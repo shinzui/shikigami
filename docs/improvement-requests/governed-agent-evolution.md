@@ -2,7 +2,7 @@
 type: Improvement Request
 title: Add governed, versioned agent evolution to Shikigami
 description: Control candidate agent artifacts from evaluation through approval, rollout, rollback, and audit.
-timestamp: "2026-07-30T00:44:00Z"
+timestamp: "2026-11-26T14:49:40Z"
 generated:
   by: process:codex
   at: "2026-10-11T03:04:54Z"
@@ -244,3 +244,7 @@ Land the replay-safety work from Shikigami MasterPlan 5 and the content-plane/`T
 Kikan plan 29 before enabling evolution in production. The reusable sandbox/workspace provider is a hard
 precondition for declaration, skill, source, tool, or runtime mutation, but not for the first immutable
 compiled-parameter slice when optimization and evaluation execute in a sealed Kotei job.
+
+## Organizational rollout consumer
+
+The `shikigami-governed-rollout` gap reuses this request for the immutable release, canary and rollback receipts consumed by `mori://shinzui/kikan/okf/use-cases/concepts/UC-45` under `mori://shinzui/kikan/docs/estuarine-probe-contract`. Keiei owns the organizational interpretation of those receipts.

@@ -34,3 +34,5 @@ okf_version: "0.2"
 - [Support continuing worker sessions with durable coordination](support-continuing-worker-sessions.md) - Let a coordinator address continuing workers, deliver follow-up assignments, observe progress and completion, and transfer ownership without losing accepted work or duplicating writers.
 - [Support optional major-task tracking for Shikigami agents without Rei](support-optional-major-task-tracking.md) - Give agents and users an explicit, durable view of progress on multi-step goals across runs without requiring a Rei intention, while preserving replay-safe updates and governed access.
 - [Support recurring objective supervision with durable checkpoints](support-recurring-objective-supervision.md) - Resume an explicitly authorized ongoing objective from authoritative checkpoints and events, coalesce overlapping wakeups, and enforce cadence, shared limits, expiry, and stop conditions.
+
+- [IR-27 — Run a budgeted investigation and submit an attributed proposal](shikigami-scoped-investigation.md)

@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-11-26
+
+* **Update**: IR-5 supplies the governed rollout receipts for Kikan UC-45.
+
+* **Update**: IR-27 requests run a budgeted investigation and submit an attributed proposal.
+
 ## 2026-11-23
 * **Audit**: Reviewed all 26 requests. IR-21 moves from completed to in-progress.
   The retained [plan 118 case 3](../evidence/plan-118/case-3.json) ends at admission
