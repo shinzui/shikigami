@@ -209,6 +209,10 @@ buildClient job build = do
     )
   replace build "scripts/generate.ts" "const schema = \"openapi.yaml\"" ("const schema = " <> literal schema)
   replace build "orval.config.ts" "\"openapi.yaml\"" (literal schema)
+  -- Keep a provider's Response component distinct from the Fetch API type
+  -- that Orval uses in its generated response wrapper.
+  when spec.hasResponseSchema $
+    replace build "orval.config.ts" "override: {" "override: {\n        components: { schemas: { suffix: \"Schema\" } },"
   replace build "mori.dhall" ", projectRef = Some source" $
     ", projectRef = Some source\n      , specPath = Some "
       <> dhallString job.specPath

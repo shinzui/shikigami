@@ -56,6 +56,8 @@ main = do
               op.pathArguments @?= ["sample"]
               op.queryArguments @?= Map.fromList [("pageSize", toJSON (1 :: Int))]
               assertBool "optional binary request body is detected" spec.optionalBinaryRequest
+              assertBool "a Response component can shadow the Fetch API" spec.hasResponseSchema
+              op.response @?= object ["items" .= ([] :: [Text]), "kind" .= ("ready" :: Text), "page" .= (1 :: Int)]
           ]
             <> [testCase "closed stdin, real recipe, isolated PostgreSQL and remote" qualification | integration]
 
@@ -317,15 +319,26 @@ parameterizedSpec =
       "          description: Items",
       "          content:",
       "            application/json;charset=utf-8:",
-      "              schema: {type: array, items: {type: string}}",
+      "              schema: {$ref: '#/components/schemas/Response'}",
       "  /upload:",
       "    put:",
       "      requestBody:",
       "        content:",
-      "          application/octet-stream:",
+      "          image/jpeg:",
       "            schema: {type: string, format: binary}",
       "      responses:",
-      "        '204': {description: Uploaded}"
+      "        '204': {description: Uploaded}",
+      "components:",
+      "  schemas:",
+      "    Response:",
+      "      type: object",
+      "      properties: {items: {type: array, items: {type: string}}, kind: {type: string}}",
+      "      required: [items, kind]",
+      "      allOf:",
+      "        - {type: object, properties: {page: {type: integer}}, required: [page]}",
+      "      oneOf:",
+      "        - {type: object, properties: {kind: {const: ready}}, required: [kind]}",
+      "        - {type: object, properties: {kind: {const: pending}}, required: [kind]}"
     ]
 
 writeProject :: FilePath -> Text -> Text -> Text -> Text -> [(FilePath, Text)] -> IO ()

@@ -24,7 +24,7 @@ import Data.Char (isAlphaNum, isAscii)
 import Data.List (find, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -34,7 +34,12 @@ import System.FilePath.Posix (isRelative, normalise, splitDirectories, takeDirec
 data Blob = Blob {path :: FilePath, oid :: Text}
   deriving stock (Eq, Show)
 
-data OpenAPI = OpenAPI {document :: Value, operation :: Maybe Operation, optionalBinaryRequest :: Bool}
+data OpenAPI = OpenAPI
+  { document :: Value,
+    operation :: Maybe Operation,
+    optionalBinaryRequest :: Bool,
+    hasResponseSchema :: Bool
+  }
 
 data Operation = Operation
   { route :: Text,
@@ -81,7 +86,8 @@ readOpenAPI bytes = do
     OpenAPI
       { document,
         operation = findOperation document paths,
-        optionalBinaryRequest = any (hasOptionalBinaryRequest document) (Object.elems paths)
+        optionalBinaryRequest = any (hasOptionalBinaryRequest document) (Object.elems paths),
+        hasResponseSchema = hasFetchResponseCollision document
       }
   where
     parseDocument fields = do
@@ -107,11 +113,37 @@ hasOptionalBinaryRequest document (Object path) = any binaryRequest (Object.elem
         ( withObject "request body" \body -> do
             required <- fromMaybe False <$> body .:? "required"
             content <- body .: "content" :: Parser (Object.KeyMap Value)
-            pure (not required && Object.member "application/octet-stream" content)
+            pure (not required && any binaryMedia (Object.toList content))
         )
         request
     binaryRequest _ = False
+    binaryMedia (key, Object media) =
+      Text.takeWhile (/= ';') (Key.toText key) == "application/octet-stream"
+        || maybe False (binarySchema 16) (Object.lookup "schema" media)
+    binaryMedia _ = False
+    binarySchema 0 _ = False
+    binarySchema depth input = case dereference document depth input of
+      Just (Object shape) ->
+        Object.lookup "format" shape == Just (String "binary")
+          || maybe False (binarySchema (depth - 1)) (Object.lookup "items" shape)
+      _ -> False
 hasOptionalBinaryRequest _ _ = False
+
+hasFetchResponseCollision :: Value -> Bool
+hasFetchResponseCollision document =
+  fromMaybe False $
+    parseMaybe
+      ( withObject "OpenAPI" \fields -> do
+          components <- fields .: "components"
+          withObject
+            "components"
+            ( \entries -> do
+                schemas <- entries .: "schemas" :: Parser (Object.KeyMap Value)
+                pure (any ((== "response") . Text.toCaseFold . Key.toText) (Object.keys schemas))
+            )
+            components
+      )
+      document
 
 findOperation :: Value -> Object.KeyMap Value -> Maybe Operation
 findOperation document paths = case sortOn preference (mapMaybe candidate (Object.toList paths)) of
@@ -230,9 +262,24 @@ sampleValue document depth input = do
     <|> Object.lookup "const" schema
     <|> Object.lookup "default" schema
     <|> (Object.lookup "enum" schema >>= firstValue)
-    <|> (Object.lookup "oneOf" schema >>= firstValue >>= descend)
-    <|> (Object.lookup "anyOf" schema >>= firstValue >>= descend)
-    <|> case Object.lookup "type" schema of
+    <|> sampleComposition schema
+  where
+    sampleComposition schema = do
+      conjunctions <- case Object.lookup "allOf" schema of
+        Just (Array values) -> traverse descend (foldr (:) [] values)
+        Nothing -> Just []
+        _ -> Nothing
+      disjunctions <- traverse (sampleAlternative schema) ["oneOf", "anyOf"]
+      case catMaybes [sampleShape schema] <> conjunctions <> catMaybes disjunctions of
+        [] -> Nothing
+        first : rest -> Just (foldl mergeSample first rest)
+    sampleAlternative schema key = case Object.lookup key schema of
+      Just (Array values) -> Just <$> foldr ((<|>) . descend) Nothing values
+      Nothing -> Just Nothing
+      _ -> Nothing
+    mergeSample (Object base) (Object addition) = Object (Object.unionWith mergeSample base addition)
+    mergeSample _ addition = addition
+    sampleShape schema = case Object.lookup "type" schema of
       Just (String "object") -> case Object.lookup "properties" schema of
         Just (Object props) ->
           case Object.lookup "required" schema of
@@ -248,7 +295,6 @@ sampleValue document depth input = do
       Just (String "number") -> Just (fromMaybe (Number 1) (Object.lookup "minimum" schema))
       Just (String "null") -> Just Null
       _ -> Nothing
-  where
     descend = sampleValue document (depth - 1)
     firstValue (Array values) = foldr (\value _ -> Just value) Nothing values
     firstValue _ = Nothing
