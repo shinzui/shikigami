@@ -11,6 +11,7 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Either (rights)
+import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.List (isInfixOf, isSuffixOf)
 import Data.Map.Strict qualified as Map
@@ -21,6 +22,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
 import Data.Time (UTCTime, addUTCTime, getCurrentTime)
+import Data.UUID qualified as UUID
 import Hasql.Pool qualified
 import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowOutcome (..), loadStepIndex)
 import Keiro.Workflow.Child (runChildWorkflow)
@@ -39,7 +41,7 @@ import Shikigami.Agent.Payload (readPayloadArgument)
 import Shikigami.Agent.Preflight (localRunChecks, passed, renderCheck)
 import Shikigami.Agent.Principal (AgentIdentity, compatibilityIdentity)
 import Shikigami.Agent.Run (AgentRunResult (..), recordActivityAsMemory, renderMemoryRecord)
-import Shikigami.Agent.Run.Key (newCliRunKey)
+import Shikigami.Agent.Run.Key (newCliRunKey, runKeyFromUUID)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (AgentWorkflowRoute), TriggerKind (TriggeredByOperator), runJobWorkflowId)
 import Shikigami.Agent.Trust (WorkspaceArgument (..), compatibilityPrincipal, lightComposition, parseWorkspaceArgument, terminalInteraction, withGrantHint, workspaceArgumentText, workspaceSelector)
 import Shikigami.Agent.Workflow qualified as AgentWorkflow
@@ -55,7 +57,7 @@ import Shikigami.Authority.Configured (buildConfiguredAuthority)
 import Shikigami.Behavior.Provider (newBehaviorEnvFor)
 import Shikigami.Behavior.Run (withProgramTasks)
 import Shikigami.CodingAgent.Types (renderOutcome)
-import Shikigami.CodingAgent.Workflow (codingAgentStepWorkflow, codingAgentStepWorkflowName, fixedCodingAgentRunner)
+import Shikigami.CodingAgent.Workflow (codingAgentStepWorkflow, codingAgentStepWorkflowName)
 import Shikigami.DeclaredTool.Workflow (declaredToolStepWorkflow, declaredToolStepWorkflowName, renderToolStepOutcome)
 import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), disabledDirectoryHandle)
 import Shikigami.Directory qualified as Directory
@@ -94,8 +96,14 @@ import System.IO (hPutStrLn, stderr)
 -- @--from-activity@ — map an @activity.v1@ envelope into a memory under the agent
 -- scope. The connection string comes from @database.connection_string@, which the
 -- development shell still supplies as @PG_CONNECTION_STRING@.
-runAgentRun :: [FlowPack.FlowPack] -> String -> Maybe FilePath -> Maybe String -> Maybe String -> Bool -> Maybe Text -> AppConfig -> IO ()
-runAgentRun packs agentArg mActivity workspace payloadArgument noConfirm resume config = do
+runAgentRun :: [FlowPack.FlowPack] -> String -> Maybe FilePath -> Maybe String -> Maybe String -> Bool -> Maybe Text -> Maybe Text -> Bool -> AppConfig -> IO ()
+runAgentRun packs agentArg mActivity workspace payloadArgument noConfirm resume requestedId json config = do
+  when (isJust resume && isJust requestedId) $
+    dieAgentRun "--run-id and --resume are mutually exclusive"
+  when (isJust mActivity && (isJust requestedId || json)) $
+    dieAgentRun "--run-id and --json require a workflow run"
+  when (json && not noConfirm) $
+    dieAgentRun "--json requires --no-confirm"
   logger <- Log.newStderrLogger Log.Info
   flows <- FlowPack.composeFlowRegistryOrExit logger "shikigami-agent-run" (builtinPack : packs)
   let path = resolvePath agentArg
@@ -146,7 +154,7 @@ runAgentRun packs agentArg mActivity workspace payloadArgument noConfirm resume 
               withGrantHint
                 ("  (to choose where it works, answer N and run: shikigami-local grant " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> " --placement in-place|separate-worktree)")
                 <$> terminalInteraction noConfirm
-            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) logger store appEnv (parseWorkspaceArgument <$> workspace) triggerPayload interaction config decl resume
+            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) logger store appEnv (parseWorkspaceArgument <$> workspace) triggerPayload interaction config decl resume requestedId json
 
 -- | The declared principal, admitted by a snapshot of the configured
 -- directory, and that snapshot. A one-shot command never runs the
@@ -162,17 +170,30 @@ admitDeclaredIdentity config decl = do
       >>= either dieAgentRun pure
   pure (admitted, runtime.handle)
 
-runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> IO ()
-runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {pool} appEnv workspace triggerPayload interaction config decl resume = do
+runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> Bool -> IO ()
+runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {pool} appEnv workspace triggerPayload interaction config decl resume requestedId json = do
   occurredAt <- getCurrentTime
-  freshKey <- newCliRunKey ((.name) decl)
+  freshKey <- case requestedId of
+    Nothing -> newCliRunKey decl.name
+    Just raw -> case UUID.fromText raw of
+      Just uuid | UUID.toText uuid == raw -> pure (runKeyFromUUID uuid)
+      _ -> dieAgentRun "--run-id requires a canonical UUID"
   -- With --resume, the run is the journaled job of an earlier invocation: the
   -- same workflow id replays its journal, so completed steps are read back and
   -- an interrupted coding-agent attempt is reattached, never relaunched.
-  journaled <- traverse (journaledJob store decl) resume
   -- The run journals the repository it was given, as an absolute path or a
   -- Mori identity, so a resume (or a worker) finds the same one.
   given <- traverse absoluteWorkspace workspace
+  journaled <- case (resume, requestedId) of
+    (Just workflowId, _) ->
+      Just <$> (journaledJob store decl workflowId >>= maybe (dieAgentRun ("no agent run " <> workflowId <> " has been journaled")) pure)
+    (_, Just workflowId) -> do
+      found <- journaledJob store decl workflowId
+      for_ found \job ->
+        when (job.triggerPayload /= triggerPayload || job.repository /= (workspaceArgumentText <$> given)) $
+          dieAgentRun ("run " <> workflowId <> " was started with a different payload or workspace")
+      pure found
+    _ -> pure Nothing
   let named = maybe (parseWorkspaceArgument . Text.unpack <$> (journaled >>= (.repository))) Just given
   -- Outside the local tier a run acts as its declared principal, admitted by
   -- the directory as enqueue-run admits it, and its workflow reads the
@@ -203,6 +224,10 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
             repository = workspaceArgumentText <$> given
           }
       unrooted = maybe fresh id journaled
+      refuseRun failure = do
+        let detail = renderTierRefusal failure
+        when json (renderMachineResult (runJobWorkflowId unrooted) "refused" (Aeson.object ["reason" .= detail]))
+        dieAgentRun detail
       record = observedRecord logger Nothing (postgresRecord pool)
       subject =
         RunSubject
@@ -229,7 +254,7 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
     if config.trustTier == LocalOperator
       then pure denyAll
       else buildConfiguredAuthority authorities logger config >>= either (\problem -> dieAgentRun ("refusing to run: " <> problem)) pure
-  tierRuntime <- (lightComposition config organization organizationAuthority interaction record).resolve subject >>= either (dieAgentRun . renderTierRefusal) pure
+  tierRuntime <- (lightComposition config organization organizationAuthority interaction record).resolve subject >>= either refuseRun pure
   -- A run that may mutate the repository spends under a resource root sized by
   -- its grant's budget (K5).
   job <- case (journaled, tierRuntime.workspace, tierRuntime.grant) of
@@ -292,18 +317,22 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
           }
   ensureRunQueue pool >>= either (dieAgentRun . Text.pack . show) pure
   let runParent = AgentWorkflow.runAgentRunWorkflow deps job
+      workflowId = (runJobWorkflowId job).unWorkflowId
+      machine = renderMachineResult (WorkflowId workflowId)
       eligible = case decl of AgentDecl {behavior = Skill {}, delegates = [], routing = Nothing} -> True; AgentDecl {behavior = CoordinatingSkill {}, routing = Nothing} -> True; _ -> False
       execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
       finish = \case
         Left err -> dieAgentRun ("workflow store failure: " <> Text.pack (show err))
         Right (Completed (Left failure)) -> dieAgentRun (AgentWorkflow.agentRunFailureDetail failure)
-        Right (Completed (Right result)) -> do
-          renderRunResult decl result
-          reportLocalRun pool tierRuntime job
-          reportOutputs appEnv job
+        Right (Completed (Right result))
+          | json -> machine "completed" result.behaviorOutput
+          | otherwise -> do
+              renderRunResult decl result
+              reportLocalRun pool tierRuntime job
+              reportOutputs appEnv job
         Right Suspended -> do
           Log.logInfo logger "execution.durable.accepted" ["workflowId" .= (runJobWorkflowId job).unWorkflowId]
-          putStrLn "Agent run accepted; a durable wake is pending."
+          if json then machine "pending" Aeson.Null else putStrLn "Agent run accepted; a durable wake is pending."
         Right Cancelled -> dieAgentRun "workflow was cancelled"
         Right Failed -> dieAgentRun "workflow journal carries a terminal failure"
         Right ContinuedAsNew -> dieAgentRun "parent advance requires a worker resume"
@@ -315,7 +344,8 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
   let drivePending :: IO ()
       drivePending = do
         progressed <- foregroundChildren appEnv deps job
-        mapM_ (\(_, outcome) -> either (const (pure ())) (mapM_ TIO.putStrLn) outcome) progressed
+        unless json $
+          mapM_ (\(_, outcome) -> either (const (pure ())) (mapM_ TIO.putStrLn) outcome) progressed
         case [problem | (_, Left problem) <- progressed] of
           problem : _ -> dieAgentRun problem
           []
@@ -326,6 +356,7 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
                 runParent >>= \case
                   Right Suspended -> drivePending
                   next -> finish next
+            | json -> machine "pending" Aeson.Null
             | otherwise -> do
                 -- Every pending child waits on the operator.
                 pendingAsks <- listPendingApprovals (localInboxDirectory stateDirectory)
@@ -405,19 +436,19 @@ absoluteWorkspace = \case
 
 -- | The job journaled by an earlier invocation of this one-off run. One-off
 -- runs never continue as new, so the job is in generation 0.
-journaledJob :: KirokuStore -> AgentDecl -> Text -> IO RunJob
+journaledJob :: KirokuStore -> AgentDecl -> Text -> IO (Maybe RunJob)
 journaledJob store decl workflowId = do
   steps <- runStoreIO store (loadStepIndex agentRunWorkflowName (WorkflowId workflowId) 0)
   case steps of
     Left problem -> dieAgentRun ("cannot read run " <> workflowId <> ": " <> Text.pack (show problem))
     Right journal -> case Map.lookup ingestJob journal of
-      Nothing -> dieAgentRun ("no agent run " <> workflowId <> " has been journaled")
+      Nothing -> pure Nothing
       Just value -> case Aeson.fromJSON value of
         Aeson.Error problem -> dieAgentRun ("run " <> workflowId <> " has an unreadable job: " <> Text.pack problem)
         Aeson.Success job
           | job.agentName /= decl.name -> dieAgentRun ("run " <> workflowId <> " belongs to agent " <> agentNameText job.agentName <> ", not " <> agentNameText decl.name)
           | (runJobWorkflowId job).unWorkflowId /= workflowId -> dieAgentRun ("run " <> workflowId <> " journals another run's job")
-          | otherwise -> pure job
+          | otherwise -> pure (Just job)
   where
     StepName ingestJob = ingestJobStepName
 
@@ -510,6 +541,10 @@ renderRunResult decl result = do
     Aeson.Object fields | Just (Aeson.String reply) <- KeyMap.lookup "reply" fields -> TIO.putStrLn ("reply:\n" <> reply)
     Aeson.Null -> pure ()
     other -> TIO.putStrLn ("output: " <> TE.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode other)))
+
+renderMachineResult :: WorkflowId -> Text -> Aeson.Value -> IO ()
+renderMachineResult workflowId status output =
+  LazyByteString.putStr (Aeson.encode (Aeson.object ["workflowId" .= workflowId.unWorkflowId, "status" .= status, "output" .= output]) <> "\n")
 
 dieAgentRun :: Text -> IO a
 dieAgentRun detail = do

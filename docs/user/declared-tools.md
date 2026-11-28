@@ -201,6 +201,22 @@ class the declaration states and you granted. It is launched at most once: if th
 interrupted, `shikigami-agent-run --resume <WORKFLOW_ID>` collects its result or reattaches to
 it, and if its launcher was lost the step ends `uncertain` and is never repeated.
 
+For automation, use `--no-confirm --json` and pass the JSON payload as an argument
+or a file-backed input. The command writes one JSON object with `workflowId`,
+`status` and `output`. A workflow with status `completed` returns the flow's
+result under `output`. For `run-declared-tool`, require
+`output.outcome == "completed"` and `output.result.contents.exit == 0`.
+A `pending` workflow still needs driving. A refused grant produces status
+`refused` and a nonzero CLI exit. Setup and runtime errors can exit before a
+JSON result is available.
+
+Use `--run-id UUID` to persist a workflow ID before launch. Reissue the same
+command with the same ID, declaration, workspace and payload to start or recover
+that run. Serialize launchers that share an ID. Use `--resume` if the workflow
+is already journaled and you only have its ID. To check the database, grant and
+executables for one declaration, run `shikigami-local doctor --agent-only
+--agent DECLARATION --workspace REPOSITORY`.
+
 ## What the record shows
 
 `shikigami-local ledger --run <WORKFLOW-ID>` shows the authority's decision for each tool

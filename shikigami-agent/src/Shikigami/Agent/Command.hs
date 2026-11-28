@@ -113,6 +113,8 @@ agentRunRoleInfoWith packs =
               <*> payloadArgument
               <*> switch (long "no-confirm" <> help "Never ask to grant a declaration; use only stored or file grants")
               <*> optional (strOption (long "resume" <> metavar "WORKFLOW_ID" <> help "Continue an interrupted run of this agent from its journal; an in-flight coding agent is reattached, never relaunched"))
+              <*> optional (strOption (long "run-id" <> metavar "UUID" <> help "Start or recover a run using a caller-assigned workflow ID and the same payload and workspace"))
+              <*> switch (long "json" <> help "Print a JSON workflow status and result")
           )
           (pure [])
     }
@@ -198,6 +200,7 @@ localRoleInfo =
                 ( DoctorOptions
                     <$> many (strOption (long "agent" <> metavar "AGENT.dhall" <> help "Also check this declaration, for example a playbook campaign"))
                     <*> optional (Text.pack <$> strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Also check that each declaration is granted on this repository"))
+                    <*> switch (long "agent-only" <> help "Check only the declarations given with --agent")
                 )
             )
             (progDesc "Check every prerequisite of routine agents; each failure names its fix")

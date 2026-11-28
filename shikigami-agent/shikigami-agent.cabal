@@ -83,6 +83,7 @@ library
     shikumi-tools ==0.4.2.1,
     text >=2.1,
     time,
+    uuid,
 
 executable shikigami-run-behavior
   import: common

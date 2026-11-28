@@ -15,7 +15,7 @@ import Data.List (isSuffixOf, sort)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Shikigami.Agent.Command.Routine (defaultAgentsDirectory)
-import Shikigami.Agent.Decl (AgentDecl (..))
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Agent.Preflight (Check (..), Problem (..), grantCheck, localRunChecks, passed, renderCheck)
@@ -24,7 +24,11 @@ import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Capability.Declared (cliTools, mcpRequests)
 import Shikigami.Capability.Declared.Catalog (checkDeclaredTools, checkMcpRequests, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError)
 import Shikigami.Capability.Declared.Local (locateCliTools)
+import Shikigami.Flow (FlowDef (..))
+import Shikigami.Flow.Builtin (builtinFlowRegistry)
+import Shikigami.Flow.Pack (PackFlow (..), RegisteredFlow (..), flowDeclarationErrors, lookupFlow)
 import Shikigami.Migrations (verifyShikigamiMigrations)
+import Shikigami.RuntimePolicy (DefaultModelRequirement (..))
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath, loadLocalApprovals, renderApprovalsError)
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory, openGrantStore)
 import Shikigami.Trust.LocalOperator.Host (repositorySelectorText)
@@ -38,11 +42,13 @@ data DoctorOptions = DoctorOptions
     agents :: ![FilePath],
     -- | The repository whose grants to check: a checkout path or a Mori
     -- identity. Absent, no grant is checked.
-    workspace :: !(Maybe Text.Text)
+    workspace :: !(Maybe Text.Text),
+    agentOnly :: !Bool
   }
 
 runDoctor :: DoctorOptions -> AppConfig -> IO ()
 runDoctor options config = do
+  whenAgentMissing
   database <- try @SomeException do
     connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local doctor" config
     verifyShikigamiMigrations connection
@@ -53,7 +59,7 @@ runDoctor options config = do
   agentsDirectory <- defaultAgentsDirectory
   exists <- doesDirectoryExist agentsDirectory
   routine <-
-    if exists
+    if exists && not options.agentOnly
       then fmap (agentsDirectory </>) . sort . filter (".dhall" `isSuffixOf`) <$> listDirectory agentsDirectory
       else pure []
   loaded <- forM (routine <> options.agents) \path -> (path,) <$> loadAgentFile path
@@ -73,12 +79,28 @@ runDoctor options config = do
               _ -> Nothing
       machine <- localRunChecks decl
       granted <- grants path decl
-      pure (Check (name <> " loads") Nothing : [Check (name <> ": declared tools resolve") toolCheck | not (null decl.tools)] <> machine <> granted)
+      let selectedChecks
+            | options.agentOnly =
+                [providerCheck | needsModel decl.behavior]
+                  <> [Check (name <> ": flow resolves") (Just (Problem problem "use a declaration for this executable's built-in flow pack")) | problem <- flowDeclarationErrors builtinFlowRegistry decl]
+            | otherwise = []
+      pure (Check (name <> " loads") Nothing : selectedChecks <> [Check (name <> ": declared tools resolve") toolCheck | not (null decl.tools)] <> machine <> granted)
   let directoryCheck = Check ("agents directory " <> Text.pack agentsDirectory) (if exists then Nothing else Just (Problem "missing" "create a routine agent: shikigami-local new NAME"))
-      checks = databaseCheck : providerCheck : directoryCheck : concat agentChecks
+      checks = [databaseCheck] <> [check | not options.agentOnly, check <- [providerCheck, directoryCheck]] <> concat agentChecks
   mapM_ (TextIO.putStrLn . renderCheck) checks
   unless (all passed checks) exitFailure
   where
+    whenAgentMissing =
+      unless (not options.agentOnly || not (null options.agents)) do
+        TextIO.putStrLn "FAIL  --agent-only requires at least one --agent"
+        exitFailure
+    needsModel = \case
+      Skill {} -> True
+      CoordinatingSkill {} -> True
+      Flow {name} -> case lookupFlow builtinFlowRegistry name of
+        Just entry -> entry.flow.definition.requiresDefaultModel /= DefaultModelOptional
+        Nothing -> False
+      _ -> False
     grantChecker = case options.workspace of
       Nothing -> pure (\_ _ -> pure [])
       Just named -> do
