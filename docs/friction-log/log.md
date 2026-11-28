@@ -1,5 +1,17 @@
 # Bundle Update Log
 
+## 2026-11-28
+
+* **Update**: FRIC-128 accepted: Qualify both the embedded-package skip and the second scan with the installed Mori release.
+
+
+* **Update**: FRIC-127 accepted: Keep Seihou's optional team default in the dedicated campaign configuration.
+
+
+* **Addition**: FRIC-128 records detour interface friction with mori://shinzui/mori: Mori registry views root apiSource paths at the consuming project
+
+* **Addition**: FRIC-127 records detour interface friction with mori://shinzui/seihou-modules/templates/openapi-typescript-client-dir: Seihou validates an explicit empty optional team as a team name
+
 ## 2026-11-20
 
 * **Addition**: FRIC-126 records cosmetic interface friction with mori://shinzui/shikigami: A coding-agent step reported the run's changes as its own

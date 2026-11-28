@@ -14,6 +14,7 @@ packages:
   packs/kikan-shikigami-binding
   packs/kikan-shikigami
   tools/api-baseline
+  tools/openapi-client-campaign
 
 -- keiro-dsl is the build-time specification toolchain, not a library this
 -- service links against. Listing it here makes `cabal run keiro-dsl -- ...`

@@ -85,6 +85,14 @@ server's tools for a binding. A coding agent's calls appear in the record only w
 the gate: Codex MCP calls are confined by `enabled_tools` but not recorded per call.
 Declared tools inherit the operator's environment under `local-operator`.
 
+An unattended caller may persist the workflow UUID before launch and pass it
+to `shikigami-agent-run --run-id`. The caller serializes launchers for the same
+ID and repeats the request with the same workspace and payload to recover it.
+The JSON output carries the workflow status and the behavior result. A settled
+tool result records the exit code separately from the workflow status. The
+caller reconciles its external effects before starting a new workflow after
+an uncertain tool attempt.
+
 
 ## References
 

@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T19:44:57Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T20:00:02Z
+      mode: "implement"
+      note: "Qualify tool-only runs and use the dedicated shinzui Kikan client recipe."
 ---
 
 # Generate missing Kikan OpenAPI TypeScript clients unattended and qualify Shikigami recovery
@@ -26,15 +32,34 @@ An operator can preview which Kikan APIs lack a generated TypeScript client, the
 
 ## Progress
 
-- [ ] M1. A real tool-only run works with closed stdin after one grant. Its success, refusal, failure and interruption are distinguishable.
-- [ ] M2. Read-only discovery produces a reproducible job list and explains existing clients, ambiguous APIs and unavailable evidence.
-- [ ] M3. A single job creates, verifies, publishes and registers a usable client in an isolated integration fixture using the actual Seihou recipe.
-- [ ] M4. Interrupted and overlapping runs reconcile their effects. Other jobs finish when one fails. Reproduced Shikigami blockers have owning fixes and regression evidence.
+- [x] M1. 2026-11-28. The stock flow ran with closed stdin and a stored declaration grant on disposable PostgreSQL. A missing grant produced zero marker writes. The child exited 0 and 17 on separate runs. Terminating the foreground launcher and driving workflow `98a3b561-4c7d-487c-8f87-ce63242ebace` again returned exit 0 and one ledger call.
+- [x] M2. 2026-11-28. Read-only discovery reported 15 eligible surfaces, 25 without OpenAPI, one existing client, one ambiguity, one naming collision, and one review. It selected the Shikigami fallback, Hanmoto's declared `docs/openapi.json`, and Kotei's separate agent API. It skipped Kotei's public client at `91609942961d0523b55f64a54aed349bb6c4694d`. The disposable scan also skipped a nonstandard, cross-namespace embedded client.
+- [x] M3. 2026-11-28. The closed-stdin Cabal fixture ran the dedicated Seihou recipe from provider revision `691410478a8a43daa493a945bd24503751417cfc`. It created one private bare destination, checked the generated client with Nix, Bun and an injected fetch, pushed `0530fbbb9be3202caf7f5318af482389244fcc14`, and resolved the registered Mori package. The second sweep reported `existing`.
+- [x] M4. 2026-11-28. The public command fixture recovered the workflow UUID after a pre-launch failure and resumed the exact job after the scaffold, generation, final push and pre-registration boundaries. An overlapping sweep reported `busy`. A generator failure left a sibling free to finish and an unrelated remote untouched. Killing the disposable tool launcher produced one uncertain outcome under workflow `0d9f412e-0a86-4e19-990f-2e43a21d55ef` with one marker write on replay.
 - [ ] M5. The operator can run the campaign on a timer. A live pilot and a second scan establish exactly which portfolio side effects occurred.
 
 ## Surprises & Discoveries
 
 The installed recipe resolved its inputs with stdin closed in a dry run. Its wrapper fixes the generator input to `openapi.yaml` and pushes a scaffold before the provider schema is installed. Repository existence alone would therefore misclassify an interrupted onboarding as a completed client.
+
+The default agent CLI exits 0 for a workflow whose tool child exits 17. Its
+human output carries the exit code. Machine callers now request a JSON result
+and supply an ID they have already persisted. The legacy output and process
+exit behavior remain compatible.
+
+Seihou rejects an empty optional team override before generating a checkout. The
+campaign uses an isolated Seihou configuration to keep the default team unset.
+See FRIC-127 in docs/friction-log/.
+
+Mori registry output expands a registered `apiSource.specPath` under the
+consuming checkout. The first disposable second sweep reported a review even
+though registration succeeded. Discovery normalizes that path to the original
+provider-relative value. See FRIC-128 in docs/friction-log/.
+
+A nested Haskell process on macOS failed with `Bad file descriptor` when a
+launcher physically closed fd 0 and the child requested the same operation
+again. Campaign subprocesses receive valid stdin that immediately yields EOF.
+The disposable proxy fixture fails before this fix and passes with it.
 
 ## Decision Log
 
@@ -42,7 +67,21 @@ The installed recipe resolved its inputs with stdin closed in a dry run. Its wra
 
 2026-11-28. Limit this campaign to initial onboarding. A new source revision on an API with a verified client is a skip. Package release, npm publication and continuous client regeneration have different completion conditions.
 
+2026-11-28. Use the dedicated Kikan recipe to fix the GitHub owner to
+`shinzui` and visibility to private. It composes the generic scaffold in the
+same registry and leaves package release outside this campaign.
+[Kikan recipe](mori://shinzui/seihou-modules/templates/kikan-openapi-typescript-client-repo)
+
 ## Outcomes & Retrospective
+
+The disposable qualification ran the real recipe and client checks. The
+initially unregistered provider resolved through the explicit source project
+and spec path in the client metadata. Mori accepted the registration and
+discovery recognized the published result. No provider metadata repair was
+needed for this contract.
+
+FRIC-127 was accepted with the dedicated Seihou configuration. FRIC-128 was
+accepted with normalization at the Mori registry read boundary.
 
 ## Context and Orientation
 
@@ -68,7 +107,7 @@ Build the reverse client inventory across namespaces, including embedded package
 
 ### M3. Generate and prove one client
 
-Persist the immutable job before any external write. Include provider URI, API key, full commit, schema path, input blob identities, target owner/name, private visibility and client root. Default to the shinzui owner and a service-specific client name for the pilot. Each job gets a stable staging directory and a persistent client checkout outside ephemeral run worktrees. Invoke the real recipe from staging, using an argument array and all required variables. Copy the pinned schema and its transitive repository-local references while preserving relative resolution. An unsupported external reference gets a diagnostic before repository creation. Keep source provenance in the client and populate its Mori source metadata. When a provider lacks an API declaration, investigate the actual validation/registration result and report or repair the provider metadata under its owner's scope.
+Persist the immutable job before any external write. Include provider URI, API key, full commit, schema path, input blob identities, target owner/name, private visibility and client root. Default to the shinzui owner and a service-specific client name for the pilot. Each job gets a stable staging directory and a persistent client checkout outside ephemeral run worktrees. Invoke `kikan-openapi-typescript-client-repo` from staging, using an argument array and all required variables. Copy the pinned schema and its transitive repository-local references while preserving relative resolution. An unsupported external reference gets a diagnostic before repository creation. Keep source provenance in the client and populate its Mori source metadata. When a provider lacks an API declaration, investigate the actual validation/registration result and report or repair the provider metadata under its owner's scope.
 
 Replace the widget fixtures with a deterministic compile-time and runtime smoke check against an actual operation and injected fetch. Verify method, path and a representative response without calling the live service. Update the generated README example. Run the generated project's installation, generation and checks. Commit the schema snapshot, provenance, source, tests and lockfile, push the verified revision, then validate and register from the persistent checkout. Acceptance compares the remote commit with the tested tree, imports and exercises the generated client, and resolves the resulting Mori package. Use real Git, Seihou and the generated toolchain with a local bare remote and a GitHub CLI stand-in for the fixture. Exercise registration against an isolated registry. Keep stand-ins confined to the test environment.
 
@@ -91,7 +130,7 @@ From the Shikigami repository root, inspect the inputs before implementing the c
 ```bash
 mori registry show shinzui/kikan --full --json | jq '.dependencies'
 mori show --full --json | jq '.apis'
-mori path mori://shinzui/seihou-modules/templates/openapi-typescript-client-repo
+mori path mori://shinzui/seihou-modules/templates/kikan-openapi-typescript-client-repo
 seihou list | rg 'openapi-typescript-client'
 ```
 

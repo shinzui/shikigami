@@ -7,7 +7,7 @@ generated:
   at: "2026-11-20T15:30:00Z"
 frictionId: FRIC-126
 status: "resolved"
-impact: cosmetic
+impact: nuisance
 kind: interface
 origin: "mori://shinzui/shikigami"
 affects: "mori://shinzui/shikigami"

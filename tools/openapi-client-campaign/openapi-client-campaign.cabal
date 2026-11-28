@@ -1,0 +1,84 @@
+cabal-version: 3.4
+name: openapi-client-campaign
+version: 0.1.0.0
+synopsis: Onboard missing Kikan OpenAPI TypeScript clients
+license: BSD-3-Clause
+build-type: Simple
+
+common common
+  default-language: GHC2024
+  default-extensions:
+    BlockArguments
+    DeriveAnyClass
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  ghc-options:
+    -Wall
+    -Werror=missing-fields
+
+library
+  import: common
+  hs-source-dirs: src
+  exposed-modules:
+    Campaign.Apply
+    Campaign.Discover
+    Campaign.Input
+    Campaign.State
+    Campaign.Sweep
+    Campaign.System
+
+  build-depends:
+    aeson,
+    async,
+    base,
+    bytestring,
+    containers,
+    cryptohash-sha256,
+    directory,
+    filelock,
+    filepath,
+    temporary,
+    text,
+    typed-process,
+    uuid,
+    yaml,
+
+executable openapi-client-campaign
+  import: common
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    openapi-client-campaign,
+    optparse-applicative,
+    text,
+
+test-suite campaign-test
+  import: common
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  build-tool-depends:
+    openapi-client-campaign:openapi-client-campaign,
+    shikigami-agent:shikigami-agent-run,
+    shikigami-agent:shikigami-local,
+    shikigami-migrations:shikigami-migrate,
+
+  build-depends:
+    aeson,
+    async,
+    base,
+    bytestring,
+    containers,
+    directory,
+    filepath,
+    openapi-client-campaign,
+    tasty,
+    tasty-hunit,
+    temporary,
+    text,

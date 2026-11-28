@@ -1,0 +1,222 @@
+module Campaign.Input
+  ( Blob (..),
+    OpenAPI (..),
+    Operation (..),
+    trackedBlobs,
+    readBlob,
+    readOpenAPI,
+    snapshot,
+    safePath,
+  )
+where
+
+import Campaign.System (checked)
+import Control.Applicative ((<|>))
+import Control.Monad (foldM, unless)
+import Data.Aeson (Value (..), toJSON, withObject, (.:), (.:?))
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as Object
+import Data.Aeson.Types (Parser, parseEither, parseMaybe)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as Bytes
+import Data.ByteString.Char8 qualified as Char8
+import Data.List (sortOn)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Yaml qualified as Yaml
+import System.FilePath.Posix (isRelative, normalise, splitDirectories, takeDirectory, (</>))
+
+data Blob = Blob {path :: FilePath, oid :: Text}
+  deriving stock (Eq, Show)
+
+data OpenAPI = OpenAPI {document :: Value, operation :: Maybe Operation}
+
+data Operation = Operation {path :: Text, identifier :: Text, response :: Value, empty :: Bool}
+  deriving stock (Eq, Show)
+
+safePath :: FilePath -> Bool
+safePath path =
+  not (null path)
+    && isRelative path
+    && all (\part -> part /= ".." && part /= "." && part /= ".git") (splitDirectories path)
+    && not (any (`elem` ("\\\NUL\n\r" :: String)) path)
+
+trackedBlobs :: FilePath -> Text -> IO (Map FilePath Blob)
+trackedBlobs checkout commit = do
+  raw <- checked (Just checkout) "git" ["ls-tree", "-rz", "--full-tree", Text.unpack commit]
+  pure (Map.fromList (mapMaybe parse (Bytes.split 0 raw)))
+  where
+    parse entry = case Char8.words metadata of
+      [mode, "blob", oid]
+        | mode == "100644" || mode == "100755" ->
+            let path = Text.unpack (decodeUtf8Lenient (Bytes.drop 1 name))
+             in Just (path, Blob {path, oid = decodeUtf8Lenient oid})
+      _ -> Nothing
+      where
+        (metadata, name) = Char8.break (== '\t') entry
+
+readBlob :: FilePath -> Blob -> IO ByteString
+readBlob checkout blob = checked (Just checkout) "git" ["cat-file", "blob", Text.unpack blob.oid]
+
+readOpenAPI :: ByteString -> Either String OpenAPI
+readOpenAPI bytes = do
+  document <- either (Left . Yaml.prettyPrintParseException) Right (Yaml.decodeEither' bytes)
+  paths <- parseEither (withObject "OpenAPI" parseDocument) document
+  pure OpenAPI {document, operation = findOperation document paths}
+  where
+    parseDocument fields = do
+      version <- fields .: "openapi"
+      unless ("3." `Text.isPrefixOf` version) (fail "expected OpenAPI 3")
+      info <- fields .: "info"
+      withObject
+        "info"
+        ( \entry -> do
+            _ <- entry .: "title" :: Parser Text
+            _ <- entry .: "version" :: Parser Text
+            pure ()
+        )
+        info
+      fields .: "paths"
+
+findOperation :: Value -> Object.KeyMap Value -> Maybe Operation
+findOperation document paths = case sortOn (\op -> (not ("/health" `Text.isPrefixOf` op.path), op.path)) (mapMaybe candidate (Object.toList paths)) of
+  first : _ -> Just first
+  [] -> Nothing
+  where
+    candidate (key, value)
+      | not ("/" `Text.isPrefixOf` path) || "{" `Text.isInfixOf` path = Nothing
+      | otherwise =
+          parseMaybe
+            ( withObject
+                "path"
+                ( \item -> do
+                    inherited <- fromMaybe [] <$> item .:? "parameters"
+                    get <- item .: "get"
+                    withObject
+                      "get"
+                      ( \op -> do
+                          identifier <- op .: "operationId"
+                          params <- fromMaybe [] <$> op .:? "parameters"
+                          responses <- op .: "responses" :: Parser (Object.KeyMap Value)
+                          unless (all optional (inherited <> params) && Object.member "200" responses) (fail "requires inputs or lacks a 200 response")
+                          rawSuccess <- responses .: "200"
+                          success <- maybe (fail "unresolved response") pure (dereference document 16 rawSuccess)
+                          (response, empty) <-
+                            withObject
+                              "200 response"
+                              ( \entry -> case Object.lookup "content" entry of
+                                  Nothing -> pure (Null, True)
+                                  Just (Object content)
+                                    | Just media <- Object.lookup "application/json" content ->
+                                        withObject
+                                          "JSON media"
+                                          ( \mediaFields -> do
+                                              schema <- mediaFields .: "schema"
+                                              sample <-
+                                                maybe
+                                                  (fail "cannot construct a representative response")
+                                                  pure
+                                                  (Object.lookup "example" mediaFields <|> sampleValue document 16 schema)
+                                              pure (sample, False)
+                                          )
+                                          media
+                                  _ -> fail "unsupported smoke-test response media"
+                              )
+                              success
+                          pure Operation {path, identifier, response, empty}
+                      )
+                      get
+                )
+            )
+            value
+      where
+        path = Key.toText key
+    optional = fromMaybe False . parseMaybe (withObject "parameter" (fmap (not . fromMaybe False) . (.:? "required")))
+
+-- | A bounded sample of the common OpenAPI JSON response shapes. Any response
+-- that cannot be sampled remains ineligible for automatic verification.
+sampleValue :: Value -> Int -> Value -> Maybe Value
+sampleValue _ 0 _ = Nothing
+sampleValue document depth input = do
+  Object schema <- dereference document depth input
+  Object.lookup "example" schema
+    <|> Object.lookup "const" schema
+    <|> Object.lookup "default" schema
+    <|> (Object.lookup "enum" schema >>= firstValue)
+    <|> (Object.lookup "oneOf" schema >>= firstValue >>= descend)
+    <|> (Object.lookup "anyOf" schema >>= firstValue >>= descend)
+    <|> case Object.lookup "type" schema of
+      Just (String "object") -> case Object.lookup "properties" schema of
+        Just (Object props) ->
+          case Object.lookup "required" schema of
+            Just (Array required) -> do
+              names <- traverse (\case String name -> Just (Key.fromText name); _ -> Nothing) (foldr (:) [] required)
+              Object . Object.fromList <$> traverse (\name -> (name,) <$> (Object.lookup name props >>= descend)) names
+            _ -> Just (Object Object.empty)
+        _ -> Just (Object Object.empty)
+      Just (String "array") -> Just (toJSON ([] :: [Value]))
+      Just (String "boolean") -> Just (Bool True)
+      Just (String "string") -> Just (String "sample")
+      Just (String "integer") -> Just (fromMaybe (Number 1) (Object.lookup "minimum" schema))
+      Just (String "number") -> Just (fromMaybe (Number 1) (Object.lookup "minimum" schema))
+      Just (String "null") -> Just Null
+      _ -> Nothing
+  where
+    descend = sampleValue document (depth - 1)
+    firstValue (Array values) = foldr (\value _ -> Just value) Nothing values
+    firstValue _ = Nothing
+
+dereference :: Value -> Int -> Value -> Maybe Value
+dereference _ 0 _ = Nothing
+dereference document depth value@(Object fields)
+  | Just (String ref) <- Object.lookup "$ref" fields = do
+      pointer <- Text.stripPrefix "#/" ref
+      target <- foldM lookupKey document (Text.splitOn "/" pointer)
+      dereference document (depth - 1) target
+  | otherwise = Just value
+  where
+    lookupKey (Object object) key = Object.lookup (Key.fromText (Text.replace "~1" "/" (Text.replace "~0" "~" key))) object
+    lookupKey _ _ = Nothing
+dereference _ _ value = Just value
+
+-- | Resolve reference documents from the same tracked tree. A reference may
+-- walk upward within the repository but may never leave the snapshot root.
+snapshot :: FilePath -> Map FilePath Blob -> Blob -> OpenAPI -> IO [Blob]
+snapshot checkout tree root spec =
+  Map.elems <$> visit (Map.singleton root.path root) root.path spec.document
+  where
+    visit seen origin value = foldM (resolve origin) seen (references value)
+    resolve origin seen ref
+      | Text.null file = pure seen
+      | otherwise = do
+          let path = Text.unpack file
+          unless (isRelative path && not (Text.any (`elem` (":?%\\" :: String)) file)) $
+            ioError (userError ("unsupported external OpenAPI reference in " <> origin <> ": " <> Text.unpack ref))
+          relative <- either (ioError . userError) pure (withinRoot (takeDirectory origin </> path))
+          case Map.lookup relative seen of
+            Just _ -> pure seen
+            Nothing -> case Map.lookup relative tree of
+              Nothing -> ioError (userError ("reference is not a tracked regular file: " <> relative))
+              Just blob -> do
+                bytes <- readBlob checkout blob
+                value <- either (ioError . userError . Yaml.prettyPrintParseException) pure (Yaml.decodeEither' bytes)
+                visit (Map.insert relative blob seen) relative value
+      where
+        file = Text.takeWhile (/= '#') ref
+    references = \case
+      Object fields ->
+        [ref | Just (String ref) <- [Object.lookup "$ref" fields]] <> concatMap references (Object.elems fields)
+      Array values -> foldMap references values
+      _ -> []
+    withinRoot path = do
+      parts <- foldM step [] (splitDirectories path)
+      let relative = normalise (foldr1 (</>) (reverse parts))
+      if null parts || not (safePath relative) then Left "invalid OpenAPI reference path" else Right relative
+    step seen "." = Right seen
+    step [] ".." = Left "OpenAPI reference escapes the repository"
+    step (_ : rest) ".." = Right rest
+    step seen component = Right (component : seen)
