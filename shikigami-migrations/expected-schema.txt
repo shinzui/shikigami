@@ -95,11 +95,14 @@ column	execution_capacity.singleton	boolean not null default true
 column	execution_capacity.turn	bigint not null default 0
 column	execution_capacity_roots.last_turn	bigint not null default 0
 column	execution_capacity_roots.root_key	text not null
+column	execution_capacity_tickets.instance_id	integer
 column	execution_capacity_tickets.owner	text
 column	execution_capacity_tickets.phase	text not null default 'waiting'::text
 column	execution_capacity_tickets.root_key	text not null
 column	execution_capacity_tickets.sequence	bigint not null
 column	execution_capacity_tickets.ticket_key	text not null
+column	execution_instances.instance_id	integer not null
+column	execution_instances.started_at	timestamp with time zone not null default now()
 column	execution_operations.operation_id	text not null
 column	execution_operations.request	jsonb not null
 column	execution_operations.root_id	text not null
@@ -606,6 +609,7 @@ constraint	execution_capacity_roots.execution_capacity_roots_last_turn_not_null	
 constraint	execution_capacity_roots.execution_capacity_roots_pkey	PRIMARY KEY (root_key)
 constraint	execution_capacity_roots.execution_capacity_roots_root_key_not_null	NOT NULL root_key
 constraint	execution_capacity_tickets.execution_capacity_tickets_check	CHECK (((phase = 'active'::text) = (owner IS NOT NULL)))
+constraint	execution_capacity_tickets.execution_capacity_tickets_instance_id_fkey	FOREIGN KEY (instance_id) REFERENCES shikigami.execution_instances(instance_id)
 constraint	execution_capacity_tickets.execution_capacity_tickets_phase_check	CHECK ((phase = ANY (ARRAY['waiting'::text, 'active'::text, 'settled'::text])))
 constraint	execution_capacity_tickets.execution_capacity_tickets_phase_not_null	NOT NULL phase
 constraint	execution_capacity_tickets.execution_capacity_tickets_pkey	PRIMARY KEY (ticket_key)
@@ -614,6 +618,9 @@ constraint	execution_capacity_tickets.execution_capacity_tickets_root_key_not_nu
 constraint	execution_capacity_tickets.execution_capacity_tickets_sequence_key	UNIQUE (sequence)
 constraint	execution_capacity_tickets.execution_capacity_tickets_sequence_not_null	NOT NULL sequence
 constraint	execution_capacity_tickets.execution_capacity_tickets_ticket_key_not_null	NOT NULL ticket_key
+constraint	execution_instances.execution_instances_instance_id_not_null	NOT NULL instance_id
+constraint	execution_instances.execution_instances_pkey	PRIMARY KEY (instance_id)
+constraint	execution_instances.execution_instances_started_at_not_null	NOT NULL started_at
 constraint	execution_operations.execution_operations_operation_id_check	CHECK (((length(operation_id) >= 1) AND (length(operation_id) <= 256)))
 constraint	execution_operations.execution_operations_operation_id_not_null	NOT NULL operation_id
 constraint	execution_operations.execution_operations_pkey	PRIMARY KEY (root_id, operation_id)
@@ -1153,11 +1160,13 @@ index	delegation_reservations_pkey	CREATE UNIQUE INDEX delegation_reservations_p
 index	execution_allocations_pkey	CREATE UNIQUE INDEX execution_allocations_pkey ON shikigami.execution_allocations USING btree (root_id, allocation_id)
 index	execution_assignment_lookup	CREATE INDEX execution_assignment_lookup ON shikigami.executions USING btree (((binding ->> 'assignmentId'::text)))
 index	execution_attempts_pkey	CREATE UNIQUE INDEX execution_attempts_pkey ON shikigami.execution_attempts USING btree (root_id, attempt_id)
+index	execution_capacity_active_instances	CREATE INDEX execution_capacity_active_instances ON shikigami.execution_capacity_tickets USING btree (instance_id) WHERE ((phase = 'active'::text) AND (instance_id IS NOT NULL))
 index	execution_capacity_pkey	CREATE UNIQUE INDEX execution_capacity_pkey ON shikigami.execution_capacity USING btree (singleton)
 index	execution_capacity_roots_pkey	CREATE UNIQUE INDEX execution_capacity_roots_pkey ON shikigami.execution_capacity_roots USING btree (root_key)
 index	execution_capacity_tickets_pkey	CREATE UNIQUE INDEX execution_capacity_tickets_pkey ON shikigami.execution_capacity_tickets USING btree (ticket_key)
 index	execution_capacity_tickets_sequence_key	CREATE UNIQUE INDEX execution_capacity_tickets_sequence_key ON shikigami.execution_capacity_tickets USING btree (sequence)
 index	execution_capacity_waiting	CREATE INDEX execution_capacity_waiting ON shikigami.execution_capacity_tickets USING btree (root_key, sequence) WHERE (phase = 'waiting'::text)
+index	execution_instances_pkey	CREATE UNIQUE INDEX execution_instances_pkey ON shikigami.execution_instances USING btree (instance_id)
 index	execution_operations_pkey	CREATE UNIQUE INDEX execution_operations_pkey ON shikigami.execution_operations USING btree (root_id, operation_id)
 index	execution_payloads_pkey	CREATE UNIQUE INDEX execution_payloads_pkey ON shikigami.execution_payloads USING btree (execution_id, payload_id)
 index	execution_root_origins_pkey	CREATE UNIQUE INDEX execution_root_origins_pkey ON shikigami.execution_root_origins USING btree (workflow_id)
@@ -1303,6 +1312,7 @@ table	execution_attempts	kind=r
 table	execution_capacity	kind=r
 table	execution_capacity_roots	kind=r
 table	execution_capacity_tickets	kind=r
+table	execution_instances	kind=r
 table	execution_operations	kind=r
 table	execution_payloads	kind=r
 table	execution_root_origins	kind=r

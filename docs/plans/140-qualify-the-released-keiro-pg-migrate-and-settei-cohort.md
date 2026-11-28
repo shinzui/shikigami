@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T20:16:18Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T21:39:16Z
+      mode: "implement"
+      note: "Qualify the released cohort and populated upgrade"
 ---
 
 # Qualify the released Keiro, pg-migrate and Settei cohort
@@ -30,9 +36,17 @@ An operator can upgrade a populated Shikigami database and run the same applicat
 - [ ] Migrated source, generated modules and configuration entry points build and pass their native contracts.
 - [ ] Fresh and populated database rehearsals, packaged roles and the existing inspection and workflow gates pass on the selected cohort.
 
+2026-11-28 — Captured the pre-upgrade witness on arm64 macOS with GHC 9.12.4 and PostgreSQL 18.6 from `3adef3b582b1e28868633c88e038396ed5233398`. The old roles applied 122 migrations across all five components. The old server accepted the objective create fixture from `tests/hurl/objectives.hurl`. Its authenticated `ObjectiveLifecycle` list and show returned the same instance and the show exposed only the objective ID and revision in its folded state. The old scheduler armed a pending `heartbeat` timer using `tests/hurl/agents/heartbeat.dhall`. A custom-format PostgreSQL dump restored both witnesses and reproduced the complete migration ledger byte for byte. The dump, ledger CSV and fixture JSON are in `~/.local/state/shikigami/qualification/masterplan-23.zNd0Fx/` on the qualification host. The dump SHA-256 is `72338d7ab95f287bd1c554230a6bd744bbc13e073e62b88d7f2e994e61586d8d`.
+
+The first milestone remains open. The verified release manifests and Seihou previews are available, but the committed-project solve requires a published Baikai Agent revision or release compatible with Settei 0.3. Recheck the actual dependency bounds before resuming the solve.
+
 ## Surprises & Discoveries
 
 Hackage reports 1.2.0.0 for each of the four pg-migrate packages pinned in `cabal.project`. The upstream tag is `v1.2.0.0`. Keiro 0.26's published migration library accepts that version. A published Kioku upgrade is required because the current Kioku core bounds Keiro to 0.22.
+
+The 2026-11-28 Cabal dry run rejected the pinned Baikai Agent 0.2.0.4. A second dry run with only Baikai Agent 0.3.0.0 and Settei 0.3.0.0 reproduced the same conflict. Both versions declare `^>=0.2` for `settei`, `settei-env`, `settei-kdl` and `settei-optparse-applicative`. Hackage lists only descriptor revision zero for both releases. `Shikigami.Agent.Command.Launch` passes the shared Settei environment snapshot into Baikai's unattended runner. [FRIC-129](../friction-log/129-published-baikai-agent-limits-shikigami-to-settei-0-2.md) · [Baikai Agent](mori://shinzui/baikai/packages/baikai-agent).
+
+The base migration binary applied `0053-execution-instance-liveness`, but its compiled verification snapshot omitted the migration's ten objects. The native migration smoke fixture regenerated the application snapshot from PostgreSQL, preserving migration SQL and ledger identities. After rebuilding, `shikigami-migrate verify-schema` passed on the restored database. All 20 migration tests passed, including repeat apply and drift detection. The old inspection host returned the same restored aggregate display apart from the snapshot observation timestamp.
 
 ## Decision Log
 

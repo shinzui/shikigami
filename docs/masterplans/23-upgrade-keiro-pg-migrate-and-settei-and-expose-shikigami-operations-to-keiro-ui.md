@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T20:16:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T21:39:16Z
+      mode: "implement"
+      note: "Coordinate release qualification and ops integration"
 ---
 
 # Upgrade Keiro, pg-migrate and Settei and expose Shikigami operations to Keiro UI
@@ -34,7 +40,7 @@ The migration CLI keeps its dedicated database setting, and deployment roles sha
 
 | # | Title | Path | Hard deps | Soft deps | Status |
 |---|---|---|---|---|---|
-| 140 | Qualify the released Keiro, pg-migrate and Settei cohort | [140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md](../plans/140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md) | None | None | Not Started |
+| 140 | Qualify the released Keiro, pg-migrate and Settei cohort | [140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md](../plans/140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md) | None | None | In Progress |
 | 141 | Expose Shikigami inspection to Keiro UI with the ops blueprint | [141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md](../plans/141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md) | 140 | None | Not Started |
 
 ## Dependency Graph
@@ -51,11 +57,13 @@ Complete 140, then start 141. The ops blueprint checks the resolved server for K
 
 ## Progress
 
-Planning complete. Child 140 is ready. Child 141 awaits the accepted upgrade. No blueprint, schema change or deployment has been applied by this planning pass.
+Child 140 captured and restored the pre-upgrade fixture from base `3adef3b582b1e28868633c88e038396ed5233398`. The dependency solve is blocked until a published Baikai Agent descriptor admits Settei 0.3. Child 141 awaits acceptance of the whole cohort.
 
 ## Surprises & Discoveries
 
 The published Kioku core currently pinned by Shikigami requires Keiro 0.22. The compatible Kioku 0.14 release entails the same four Keiro migration edges plus adapter work. Child 140 can use Seihou's edge receipts to apply shared work once. [Kioku upgrade blueprint](mori://shinzui/kioku/blueprints/kioku-upgrade).
+
+Baikai Agent links into the installed launch command and shares its Settei environment values with Shikigami. Both the pinned 0.2.0.4 and the latest 0.3.0.0 release cap the Settei packages below 0.3. The isolated solver rejects the latest release as well. [FRIC-129](../friction-log/129-published-baikai-agent-limits-shikigami-to-settei-0-2.md) · [Baikai Agent](mori://shinzui/baikai/packages/baikai-agent).
 
 ## Decision Log
 

@@ -2,6 +2,9 @@
 
 ## 2026-11-28
 
+* **Addition**: FRIC-129 records blocked interface friction with mori://shinzui/baikai/packages/baikai-agent: Published baikai-agent limits Shikigami to Settei 0.2
+
+
 * **Update**: FRIC-128 accepted: Qualify both the embedded-package skip and the second scan with the installed Mori release.
 
 
