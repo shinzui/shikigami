@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-28
+* **Update**: Linked IR-24 to [ExecPlan 138](../plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs.md) for pinned Flow reads and restart qualification. The request remains proposed.
+
 ## 2026-11-26
 
 * **Update**: IR-5 supplies the governed rollout receipts for Kikan UC-45.

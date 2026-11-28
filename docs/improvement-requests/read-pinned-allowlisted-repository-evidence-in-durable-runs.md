@@ -2,12 +2,13 @@
 type: Improvement Request
 title: Read pinned, allowlisted repository evidence in durable runs
 description: Let a durable Flow or Skill read operator-allowlisted paths of a catalog-admitted repository at one commit resolved and pinned at admission, with bounded reads that each return a content reference, so a scheduled review needs no host-built evidence payload.
-timestamp: "2026-11-12T14:30:00Z"
+timestamp: "2026-11-28T19:10:49Z"
 generated:
   by: process:claude-code
   at: "2026-11-12T14:30:00Z"
 requestId: IR-24
 status: proposed
+targetPlan: mori://shinzui/shikigami/plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs
 origin: mori://tan/tan-product-management
 originPlan: mori://tan/tan-product-management/masterplans/2-add-shikigami-product-management-reviews-and-follow-up
 ---
@@ -16,7 +17,9 @@ originPlan: mori://tan/tan-product-management/masterplans/2-add-shikigami-produc
 
 ## Status
 
-**Proposed; no implementation plan selected.** This request comes from
+**Proposed.** [ExecPlan 138](../plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs.md)
+covers the Flow reader, admission pin, per-read controls and restart qualification.
+Implementation has not started. The Skill overlay remains optional. This request comes from
 `mori://tan/tan-product-management/masterplans/2-add-shikigami-product-management-reviews-and-follow-up`,
 which reviewed Shikigami at commit `8d46662a`. It does not block that initiative.
 `mori://tan/tan-product-management/plans/11-run-recurring-product-reviews-with-durable-history-and-delivery`
