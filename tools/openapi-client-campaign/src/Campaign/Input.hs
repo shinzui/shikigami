@@ -20,7 +20,8 @@ import Data.Aeson.Types (Parser, parseEither, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Char8 qualified as Char8
-import Data.List (sortOn)
+import Data.Char (isAlphaNum, isAscii)
+import Data.List (find, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
@@ -33,10 +34,20 @@ import System.FilePath.Posix (isRelative, normalise, splitDirectories, takeDirec
 data Blob = Blob {path :: FilePath, oid :: Text}
   deriving stock (Eq, Show)
 
-data OpenAPI = OpenAPI {document :: Value, operation :: Maybe Operation}
+data OpenAPI = OpenAPI {document :: Value, operation :: Maybe Operation, optionalBinaryRequest :: Bool}
 
-data Operation = Operation {path :: Text, identifier :: Text, response :: Value, empty :: Bool}
+data Operation = Operation
+  { route :: Text,
+    path :: Text,
+    identifier :: Maybe Text,
+    pathArguments :: [Value],
+    queryArguments :: Map Text Value,
+    response :: Value,
+    empty :: Bool
+  }
   deriving stock (Eq, Show)
+
+data Parameter = Parameter {name :: Text, location :: Text, required :: Bool, schema :: Maybe Value}
 
 safePath :: FilePath -> Bool
 safePath path =
@@ -66,7 +77,12 @@ readOpenAPI :: ByteString -> Either String OpenAPI
 readOpenAPI bytes = do
   document <- either (Left . Yaml.prettyPrintParseException) Right (Yaml.decodeEither' bytes)
   paths <- parseEither (withObject "OpenAPI" parseDocument) document
-  pure OpenAPI {document, operation = findOperation document paths}
+  pure
+    OpenAPI
+      { document,
+        operation = findOperation document paths,
+        optionalBinaryRequest = any (hasOptionalBinaryRequest document) (Object.elems paths)
+      }
   where
     parseDocument fields = do
       version <- fields .: "openapi"
@@ -82,13 +98,29 @@ readOpenAPI bytes = do
         info
       fields .: "paths"
 
+hasOptionalBinaryRequest :: Value -> Value -> Bool
+hasOptionalBinaryRequest document (Object path) = any binaryRequest (Object.elems path)
+  where
+    binaryRequest (Object operation) = fromMaybe False do
+      request <- Object.lookup "requestBody" operation >>= dereference document 16
+      parseMaybe
+        ( withObject "request body" \body -> do
+            required <- fromMaybe False <$> body .:? "required"
+            content <- body .: "content" :: Parser (Object.KeyMap Value)
+            pure (not required && Object.member "application/octet-stream" content)
+        )
+        request
+    binaryRequest _ = False
+hasOptionalBinaryRequest _ _ = False
+
 findOperation :: Value -> Object.KeyMap Value -> Maybe Operation
-findOperation document paths = case sortOn (\op -> (not ("/health" `Text.isPrefixOf` op.path), op.path)) (mapMaybe candidate (Object.toList paths)) of
+findOperation document paths = case sortOn preference (mapMaybe candidate (Object.toList paths)) of
   first : _ -> Just first
   [] -> Nothing
   where
+    preference op = (not ("/health" `Text.isPrefixOf` op.path), length op.pathArguments + Map.size op.queryArguments, op.route)
     candidate (key, value)
-      | not ("/" `Text.isPrefixOf` path) || "{" `Text.isInfixOf` path = Nothing
+      | not ("/" `Text.isPrefixOf` route) = Nothing
       | otherwise =
           parseMaybe
             ( withObject
@@ -99,10 +131,11 @@ findOperation document paths = case sortOn (\op -> (not ("/health" `Text.isPrefi
                     withObject
                       "get"
                       ( \op -> do
-                          identifier <- op .: "operationId"
+                          identifier <- op .:? "operationId"
                           params <- fromMaybe [] <$> op .:? "parameters"
+                          (path, pathArguments, queryArguments) <-
+                            maybe (fail "unsupported smoke-test request parameters") pure (sampleRequest document route (inherited <> params))
                           responses <- op .: "responses" :: Parser (Object.KeyMap Value)
-                          unless (all optional (inherited <> params) && Object.member "200" responses) (fail "requires inputs or lacks a 200 response")
                           rawSuccess <- responses .: "200"
                           success <- maybe (fail "unresolved response") pure (dereference document 16 rawSuccess)
                           (response, empty) <-
@@ -111,7 +144,7 @@ findOperation document paths = case sortOn (\op -> (not ("/health" `Text.isPrefi
                               ( \entry -> case Object.lookup "content" entry of
                                   Nothing -> pure (Null, True)
                                   Just (Object content)
-                                    | Just media <- Object.lookup "application/json" content ->
+                                    | Just media <- lookupJsonMedia content ->
                                         withObject
                                           "JSON media"
                                           ( \mediaFields -> do
@@ -127,15 +160,65 @@ findOperation document paths = case sortOn (\op -> (not ("/health" `Text.isPrefi
                                   _ -> fail "unsupported smoke-test response media"
                               )
                               success
-                          pure Operation {path, identifier, response, empty}
+                          pure Operation {route, path, identifier, pathArguments, queryArguments, response, empty}
                       )
                       get
                 )
             )
             value
       where
-        path = Key.toText key
-    optional = fromMaybe False . parseMaybe (withObject "parameter" (fmap (not . fromMaybe False) . (.:? "required")))
+        route = Key.toText key
+
+lookupJsonMedia :: Object.KeyMap Value -> Maybe Value
+lookupJsonMedia content =
+  Object.lookup "application/json" content
+    <|> (snd <$> find (isJson . Key.toText . fst) (sortOn fst (Object.toList content)))
+  where
+    isJson = (== "application/json") . Text.strip . Text.toLower . Text.takeWhile (/= ';')
+
+sampleRequest :: Value -> Text -> [Value] -> Maybe (Text, [Value], Map Text Value)
+sampleRequest document route inputs = do
+  parameters <- traverse parameter inputs
+  let effective = Map.fromList [((item.location, item.name), item) | item <- parameters]
+      required = filter (.required) (Map.elems effective)
+  unless (all (\item -> item.location == "path" || item.location == "query") required) Nothing
+  vars <- routeVariables route
+  pathSamples <- traverse (\name -> Map.lookup ("path", name) effective >>= sample) vars
+  pathValues <- traverse urlPathValue pathSamples
+  let path = foldl (\acc (name, value) -> Text.replace ("{" <> name <> "}") value acc) route (zip vars pathValues)
+  query <- traverse (\item -> (item.name,) <$> sample item) (filter ((== "query") . (.location)) required)
+  unless (all (isScalar . snd) query) Nothing
+  pure (path, pathSamples, Map.fromList query)
+  where
+    parameter value =
+      dereference document 16 value
+        >>= parseMaybe
+          ( withObject "parameter" \fields ->
+              Parameter <$> fields .: "name" <*> fields .: "in" <*> (fromMaybe False <$> fields .:? "required") <*> fields .:? "schema"
+          )
+    sample item = item.schema >>= sampleValue document 16
+    isScalar = \case
+      String {} -> True
+      Number {} -> True
+      Bool {} -> True
+      _ -> False
+    urlPathValue = \case
+      String value
+        | not (Text.null value) && value /= "." && value /= "..",
+          Text.all (\c -> (isAscii c && isAlphaNum c) || c `elem` ("-._~" :: String)) value ->
+            Just value
+      Number number
+        | let whole = round number :: Integer,
+          fromInteger whole == number ->
+            Just (Text.pack (show whole))
+      Bool flag -> Just (if flag then "true" else "false")
+      _ -> Nothing
+    routeVariables path = case Text.breakOn "{" path of
+      (_, "") -> Just []
+      (_, rest) -> do
+        let (name, suffix) = Text.breakOn "}" (Text.drop 1 rest)
+        unless (not (Text.null name) && not (Text.null suffix)) Nothing
+        (name :) <$> routeVariables (Text.drop 1 suffix)
 
 -- | A bounded sample of the common OpenAPI JSON response shapes. Any response
 -- that cannot be sampled remains ineligible for automatic verification.

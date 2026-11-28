@@ -9,15 +9,16 @@ import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (poll, wait, withAsync)
 import Control.Exception (bracket_)
 import Control.Monad (forM_, unless, void, when)
-import Data.Aeson (eitherDecodeStrict', encode, object, (.=))
+import Data.Aeson (eitherDecodeStrict', encode, object, toJSON, (.=))
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.List (find)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Text.IO qualified as TextIO
-import System.Directory (canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing, createFileLink, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, listDirectory, renameFile)
+import System.Directory (canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing, createFileLink, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getPermissions, listDirectory, renameFile, setOwnerExecutable, setPermissions)
 import System.Environment (getArgs, getEnv, getExecutablePath, getProgName, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.FilePath (searchPathSeparator, takeDirectory, takeFileName, (</>))
@@ -32,7 +33,7 @@ main = do
   case program of
     "gh" -> getArgs >>= github
     "nix" -> getArgs >>= proxy "nix"
-    "git" -> getArgs >>= proxy "git"
+    "git-fixture" -> getArgs >>= proxy "git"
     "mori" -> getArgs >>= proxy "mori"
     "seihou" -> getArgs >>= proxy "seihou"
     "shikigami-agent-run" -> getArgs >>= proxy "shikigami-agent-run"
@@ -45,7 +46,16 @@ main = do
             testCase "the smoke check samples the JSON response of the pinned health operation" do
               spec <- either fail pure (readOpenAPI (encodeUtf8 fixtureSpec))
               fmap (\op -> (op.path, op.identifier, op.response)) spec.operation
-                @?= Just ("/health/live", "getHealthLive", object ["ok" .= True])
+                @?= Just ("/health/live", Just "getHealthLive", object ["ok" .= True]),
+            testCase "the smoke check samples path and query inputs with an inferred operation ID" do
+              spec <- either fail pure (readOpenAPI (encodeUtf8 parameterizedSpec))
+              op <- maybe (fail "missing smoke operation") pure spec.operation
+              op.route @?= "/v1/{name}/items"
+              op.path @?= "/v1/sample/items"
+              op.identifier @?= Nothing
+              op.pathArguments @?= ["sample"]
+              op.queryArguments @?= Map.fromList [("pageSize", toJSON (1 :: Int))]
+              assertBool "optional binary request body is detected" spec.optionalBinaryRequest
           ]
             <> [testCase "closed stdin, real recipe, isolated PostgreSQL and remote" qualification | integration]
 
@@ -82,7 +92,9 @@ qualification = do
     forM_ ["git", "nix", "mori", "seihou", "shikigami-agent-run"] \tool -> do
       origin <- findExecutable tool >>= maybe (fail ("missing " <> tool)) pure
       setEnv (proxyVariable tool) origin
-      createFileLink executable (bin </> tool)
+      if tool == "git"
+        then writeGitProxy bin executable origin
+        else createFileLink executable (bin </> tool)
     path <- getEnv "PATH"
     forM_
       [ ("PATH", bin <> [searchPathSeparator] <> path),
@@ -243,7 +255,13 @@ qualification = do
         let umbrella = root </> "kikan"
             collision = root </> "remotes/shinzui/collision-api-ts-client.git"
         forM_ ["broken-api", "sibling-api", "collision-api"] $ \name ->
-          writeProject root schemaPin "test" name "[] : List Text" [("docs/openapi.yaml", fixtureSpec)]
+          writeProject
+            root
+            schemaPin
+            "test"
+            name
+            "[] : List Text"
+            [("docs/openapi.yaml", if name == "sibling-api" then parameterizedSpec else fixtureSpec)]
         run root "git" ["clone", "--quiet", "--bare", root </> "collision-api", collision]
         collisionBefore <- gitHead collision
         descriptor <- TextIO.readFile (umbrella </> "mori.dhall")
@@ -261,6 +279,11 @@ qualification = do
         outcomes <- either fail pure (eitherDecodeStrict' @[SweepResult] portfolio.output)
         let reported uri = (.disposition) <$> find (\item -> item.provider == uri) outcomes
         reported "mori://test/broken-api" @?= Just "failed"
+        when (reported "mori://test/sibling-api" /= Just "completed") do
+          claims <- currentClaims settings
+          forM_ (lookup "sibling-api-ts-client" claims) \siblingClaim -> do
+            receipt <- readJSON @Receipt (receiptPath settings siblingClaim.jobId)
+            assertFailure (show receipt)
         reported "mori://test/sibling-api" @?= Just "completed"
         reported "mori://test/collision-api" @?= Just "collision"
         gitHead collision >>= (@?= collisionBefore)
@@ -277,6 +300,33 @@ registryPath = do
 
 fixtureSpec :: Text
 fixtureSpec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"Fixture service\",\"version\":\"1.0.0\"},\"paths\":{\"/health/live\":{\"get\":{\"operationId\":\"getHealthLive\",\"responses\":{\"200\":{\"description\":\"Live\",\"content\":{\"application/json\":{\"schema\":{\"type\":\"object\",\"required\":[\"ok\"],\"properties\":{\"ok\":{\"type\":\"boolean\"}}}}}}}}}}}"
+
+parameterizedSpec :: Text
+parameterizedSpec =
+  Text.unlines
+    [ "openapi: 3.1.0",
+      "info: {title: Fixture, version: '1.0.0'}",
+      "paths:",
+      "  /v1/{name}/items:",
+      "    get:",
+      "      parameters:",
+      "        - {in: path, name: name, required: true, schema: {type: string}}",
+      "        - {in: query, name: pageSize, required: true, schema: {type: integer, minimum: 1}}",
+      "      responses:",
+      "        '200':",
+      "          description: Items",
+      "          content:",
+      "            application/json;charset=utf-8:",
+      "              schema: {type: array, items: {type: string}}",
+      "  /upload:",
+      "    put:",
+      "      requestBody:",
+      "        content:",
+      "          application/octet-stream:",
+      "            schema: {type: string, format: binary}",
+      "      responses:",
+      "        '204': {description: Uploaded}"
+    ]
 
 writeProject :: FilePath -> Text -> Text -> Text -> Text -> [(FilePath, Text)] -> IO ()
 writeProject root schema namespace name dependencies files = do
@@ -356,6 +406,25 @@ github args = do
 proxyVariable :: String -> String
 proxyVariable tool = "OPENAPI_CAMPAIGN_TEST_REAL_" <> map (\c -> if c == '-' then '_' else c) tool
 
+-- Bun may resolve Git first, then run it to create a dependency patch with
+-- an empty environment. The fixture sends that call directly to real Git.
+writeGitProxy :: FilePath -> FilePath -> FilePath -> IO ()
+writeGitProxy bin executable origin = do
+  let git = bin </> "git"
+      fixture = bin </> "git-fixture"
+      quote value = "'" <> concatMap (\char -> if char == '\'' then "'\\''" else [char]) value <> "'"
+  createFileLink executable fixture
+  writeFile git $
+    unlines
+      [ "#!/bin/sh",
+        "if [ -z \"${OPENAPI_CAMPAIGN_TEST_ROOT:-}\" ]; then",
+        "  exec " <> quote origin <> " \"$@\"",
+        "fi",
+        "exec " <> quote fixture <> " \"$@\""
+      ]
+  permissions <- getPermissions git
+  setPermissions git (setOwnerExecutable True permissions)
+
 proxy :: String -> [String] -> IO ()
 proxy tool args = do
   root <- getEnv "OPENAPI_CAMPAIGN_TEST_ROOT"
@@ -382,6 +451,10 @@ proxy tool args = do
     ("git", "-c" : "core.hooksPath=/dev/null" : "push" : _) -> failOnce "after-push" 75
     ("nix", ["develop", "-c", "just", "generate"]) -> failOnce "after-generate" 74
     _ -> pure ()
+  forwardResult result
+
+forwardResult :: Result -> IO ()
+forwardResult result = do
   Bytes.putStr result.output
   TextIO.hPutStr stderr result.diagnostic
   exitWith result.exit

@@ -63,7 +63,18 @@ jsonCommand cwd program args = do
 
 explain :: FilePath -> Result -> Text
 explain program result =
-  Text.pack program <> " " <> Text.pack (show result.exit) <> ": " <> Text.take 1500 (Text.strip result.diagnostic)
+  Text.pack program
+    <> " "
+    <> Text.pack (show result.exit)
+    <> ": "
+    <> Text.intercalate
+      "\n"
+      ( filter
+          (not . Text.null)
+          [ Text.take 1500 (Text.strip result.diagnostic),
+            Text.takeEnd 1800 (Text.strip (decodeUtf8Lenient result.output))
+          ]
+      )
 
 withEvidence :: IO a -> IO (Either Text a)
 withEvidence action = either (Left . Text.pack . show @IOException) Right <$> try action

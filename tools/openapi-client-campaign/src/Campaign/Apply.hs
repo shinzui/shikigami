@@ -4,7 +4,7 @@ import Campaign.Discover (Destination (..), Job (..), destination, owner, regist
 import Campaign.Input (Blob (..), OpenAPI (..), Operation (..), readBlob, readOpenAPI, safePath, snapshot, trackedBlobs)
 import Campaign.State
 import Campaign.System (checked, checkedWithEnv, withEvidence)
-import Control.Monad (forM_, unless, void)
+import Control.Monad (forM_, unless, void, when)
 import Data.Aeson (ToJSON, encode, object, (.=))
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
@@ -216,14 +216,16 @@ buildClient job build = do
   void (git build ["rm", "--", "openapi.yaml"])
   void (git build ["add", "--all"])
   toolchain build ["just", "install"]
+  when spec.optionalBinaryRequest (patchOptionalBinaryRequest build)
   smoke <- case spec.operation of
     Just op -> pure op
     Nothing -> do
       let bundled = "node_modules/.campaign-openapi.json"
       toolchain build ["bun", "run", "--no-install", "redocly", "bundle", schema, "--output", bundled]
       final <- Bytes.readFile (build </> bundled) >>= either (failJob . Text.pack) pure . readOpenAPI
-      maybe (failJob "no input-free GET operation with a supported 200 response for the smoke check") pure final.operation
-  writeChecks job build smoke
+      maybe (failJob "no GET operation with a supported request and 200 response for the smoke check") pure final.operation
+  name <- generatedOperationName build smoke
+  writeChecks job build name smoke
   toolchain build ["just", "generate"]
   toolchain build ["just", "format"]
   toolchain build ["just", "check"]
@@ -232,11 +234,40 @@ buildClient job build = do
   void (git build ["-c", "core.hooksPath=/dev/null", "commit", "-m", "feat: generate client from pinned OpenAPI schema"])
   git build ["rev-parse", "HEAD"]
 
-writeChecks :: Job -> FilePath -> Operation -> IO ()
-writeChecks job build operation = do
+-- Orval 8.46 emits an explicitly undefined RequestInit.body for optional
+-- binary uploads. Keep TypeScript's exact optional properties check and
+-- record the compatibility patch in the generated client's Bun lockfile.
+patchOptionalBinaryRequest :: FilePath -> IO ()
+patchOptionalBinaryRequest build = do
+  toolchain build ["bun", "patch", "@orval/fetch@8.46.0"]
+  replace build "node_modules/@orval/fetch/dist/index.mjs" "body: ${requestBodyParams}`" "body: ${requestBodyParams} ?? null`"
+  toolchain build ["bun", "patch", "--commit", "node_modules/@orval/fetch"]
+  void (git build ["add", "--", "package.json", "bun.lock", "patches"])
+  toolchain build ["bun", "install", "--frozen-lockfile"]
+
+-- Use the installed Orval release's own default name calculation so the
+-- smoke checks call the same export for explicit and inferred operation IDs.
+generatedOperationName :: FilePath -> Operation -> IO Text
+generatedOperationName build operation =
+  Text.strip . decodeUtf8Lenient
+    <$> checked
+      (Just build)
+      "nix"
+      [ "develop",
+        "-c",
+        "bun",
+        "-e",
+        "import { camel, getOperationId, sanitize } from '@orval/core'; const [operationId, route] = JSON.parse(process.argv.at(-1)); console.log(sanitize(camel(getOperationId({ operationId: operationId ?? undefined }, route, 'get')), { es5keyword: true }));",
+        "--",
+        Text.unpack (literal (operation.identifier, operation.route))
+      ]
+
+writeChecks :: Job -> FilePath -> Text -> Operation -> IO ()
+writeChecks job build name operation = do
   slug <- targetName job
   let sample = literal operation.response
-      call = "api[" <> literal operation.identifier <> "]()"
+      arguments = map literal operation.pathArguments <> [literal operation.queryArguments | not (Map.null operation.queryArguments)]
+      call = "api[" <> literal name <> "](" <> Text.intercalate ", " arguments <> ")"
       response = if operation.empty then "new Response(null, { status: 200 })" else "Response.json(" <> sample <> ", { status: 200 })"
   TextIO.writeFile (build </> "tests/client.test.ts") $
     Text.unlines
@@ -248,13 +279,20 @@ writeChecks job build operation = do
         "  const transport = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {",
         "    called += 1",
         "    expect(init?.method ?? \"GET\").toBe(\"GET\")",
-        "    expect(new URL(String(input)).pathname).toBe(" <> literal operation.path <> ")",
-        "    return " <> response,
-        "  }, globalThis.fetch)",
-        "  const api = make({ baseUrl: \"https://service.invalid\", fetch: transport })",
-        "  const response = await " <> call,
-        "  expect(response.status).toBe(200)"
+        "    const url = new URL(String(input))",
+        "    expect(url.pathname).toBe(" <> literal operation.path <> ")"
       ]
+      <> Text.unlines
+        [ "    expect(url.searchParams.get(" <> literal key <> ")).toBe(String(" <> literal value <> "))"
+        | (key, value) <- Map.toList operation.queryArguments
+        ]
+      <> Text.unlines
+        [ "    return " <> response,
+          "  }, globalThis.fetch)",
+          "  const api = make({ baseUrl: \"https://service.invalid\", fetch: transport })",
+          "  const response = await " <> call,
+          "  expect(response.status).toBe(200)"
+        ]
       <> (if operation.empty then "" else "  expect(response.data).toEqual(" <> sample <> ")\n")
       <> "  expect(called).toBe(1)\n})\n"
   TextIO.writeFile (build </> "tests/types.ts") $
