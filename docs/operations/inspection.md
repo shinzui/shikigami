@@ -142,3 +142,69 @@ stops and joins admitted deliveries.
 
 Executed listener, real TCP backpressure, overflow, cancellation and ownership
 cases are recorded in [the inspection evidence](../evidence/keiro-0.22/native-inspection-runtime.md).
+
+## Connect Keiro UI
+
+The server, scheduler and workers load the topology from the installed
+Shikigami role assets when inspection is enabled. Keep the asset from the
+same build as the binary at `share/shikigami/shikigami.topology.json`.
+The Nix launcher supplies its data directory. Missing,
+invalid or mismatched topology bytes cause enabled inspection startup to fail.
+In the source checkout, `just keiro-topology-check` checks freshness and
+`just keiro-scaffold` regenerates the asset from the authoritative workspace.
+
+Set `SHIKIGAMI_INSPECTION` independently on the server and each job worker
+with distinct loopback ports and read tokens. Set `allowedOrigins` to the
+exact external console Origin, including its scheme and port. Start the server
+and each worker with their normal configuration. The `inspection.listening`
+event reports the bound port for that process.
+
+The [development catalog](keiro-ui/console-config.json) selects Shikigami and
+registers two example job workers. The [Caddy configuration](keiro-ui/Caddyfile)
+serves a Keiro UI bundle built for `/console/`. For a local rehearsal, set
+`SHIKIGAMI_CONSOLE_ASSETS` to the bundle directory and
+`SHIKIGAMI_CONSOLE_CONFIG_DIR` to the directory containing `console-config.json`.
+Set `SHIKIGAMI_CONSOLE_USER` and `SHIKIGAMI_CONSOLE_PASSWORD_HASH` for local
+operator authentication. Give Caddy a private `XDG_DATA_HOME` and
+`XDG_CONFIG_HOME` for the rehearsal. After setting the upstream variables
+below, start the loopback gateway from the repository root.
+
+```bash
+caddy run --adapter caddyfile --config docs/operations/keiro-ui/Caddyfile
+```
+
+| Browser route under `/inspection/dev/shikigami` | Upstream process and path | Gateway's read credential |
+| --- | --- | --- |
+| `/keiro/*` | `SHIKIGAMI_SERVER_INSPECTION`, `/keiro/*` | `SHIKIGAMI_SERVER_READ_TOKEN` |
+| `/kiroku/*` | same server, `/kiroku/*` | same server token |
+| `/pgmq/*` | same server, `/pgmq/*` | same server token |
+| `/workers/job-worker-0/shibuya/*` | `SHIKIGAMI_WORKER_0_INSPECTION`, `/shibuya/*` | `SHIKIGAMI_WORKER_0_READ_TOKEN` |
+| `/workers/job-worker-1/shibuya/*` | `SHIKIGAMI_WORKER_1_INSPECTION`, `/shibuya/*` | `SHIKIGAMI_WORKER_1_READ_TOKEN` |
+
+Set upstream addresses as `host:port`. Resolve read tokens from the gateway's
+secret source. The gateway replaces the browser Authorization header after
+authenticating the operator, including WebSocket handshakes. It preserves
+Origin and the query string. The exact catalog and inspection paths take
+precedence over the application shell. Leave unconfigured inspection paths at
+404.
+
+Open `/console/topology/map?target=shikigami-dev`. Follow an aggregate
+declaration to its live instances and check the redacted folded state. The
+lower-camel-case topology categories and the legacy capitalized names select
+the same stored streams. Compare the topology digest with the source asset.
+Open **Queues** for queue metadata and **Processors** for the selected
+worker's native rows. Switch to each worker and verify that its HTTP reads and
+`/shibuya/ws` reach its own process. The other WebSocket routes are
+`/keiro/ws`, `/kiroku/ws/metrics` and `/pgmq/ws` on the server prefix.
+Generic console controls for raw snapshots, workflow journals, raw Kiroku
+events and PGMQ message bodies receive 403 under the read grant.
+
+For a managed deployment, merge the catalog entry and route blocks into a new
+configuration generation owned by
+`mori://tan/tan-app-infrastructure/packages/tan-keiro-ui`. Use the
+environment's target ID and paths and bind the server and each worker to their
+actual private endpoints. Replace the local authentication block with the
+deployment's operator authentication and use HTTPS at the browser boundary.
+Validate the new generation using the owning console's schema and keep its
+previous generation for rollback. Record the target and process-local worker
+checks after deployment.

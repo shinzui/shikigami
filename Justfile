@@ -238,6 +238,9 @@ keiro-inspect:
     [ "$members" -ge 1 ] || fail "the workspace reported no members"
     echo "keiro-inspect: $members member(s), all declared at language 6 (candidate)"
 
+keiro-topology-check:
+    cabal run -v0 keiro-dsl -- topology domain/shikigami.keiro-workspace --check shikigami-core/data/shikigami.topology.json
+
 # Regenerate the generated layer, then prove the regeneration was a no-op.
 #
 # Determinism is the property that makes a committed generated file trustworthy:
@@ -247,8 +250,8 @@ keiro-scaffold:
     #!/usr/bin/env bash
     set -euo pipefail
     cabal run -v0 keiro-dsl -- scaffold domain/shikigami.keiro-workspace \
-      --out shikigami-core/src
-    git diff --exit-code -- shikigami-core/src \
+      --out shikigami-core/src --topology-out shikigami-core/data/shikigami.topology.json
+    git diff --exit-code -- shikigami-core/src shikigami-core/data/shikigami.topology.json \
       || { echo "keiro-scaffold: the committed generated layer is out of date; commit the regeneration" >&2; exit 1; }
 
 # Classify a proposed change to a durable contract across the six compatibility
@@ -274,6 +277,7 @@ keiro-gate since="HEAD^":
     set -euo pipefail
     just keiro-check
     just keiro-inspect
+    just keiro-topology-check
     just keiro-scaffold
     just keiro-diff {{since}}
     cabal test keiro-shikigami-conformance

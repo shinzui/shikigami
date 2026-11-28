@@ -41,11 +41,11 @@ The migration CLI keeps its dedicated database setting, and deployment roles sha
 | # | Title | Path | Hard deps | Soft deps | Status |
 |---|---|---|---|---|---|
 | 140 | Qualify the released Keiro, pg-migrate and Settei cohort | [140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md](../plans/140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md) | None | None | In Progress |
-| 141 | Expose Shikigami inspection to Keiro UI with the ops blueprint | [141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md](../plans/141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md) | 140 | None | Not Started |
+| 141 | Expose Shikigami inspection to Keiro UI with the ops blueprint | [141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md](../plans/141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md) | 140 runtime stage | None | Complete |
 
 ## Dependency Graph
 
-Complete 140, then start 141. The ops blueprint checks the resolved server for Keiro 0.26 or newer. Its acceptance also needs a working configuration loader, migrated database, matched scaffold tool and functioning inspection host. Child 140 hands over that runnable baseline with the pre-upgrade aggregate display evidence. Child 141 owns the end-to-end gateway check.
+Complete the runtime stage of 140, then start 141. The deferred Baikai and Settei configuration stage does not affect the UI interface. The ops blueprint checks the resolved server for Keiro 0.26 or newer. Its acceptance also needs a working configuration loader, migrated database, matched scaffold tool and functioning inspection host. Child 140 hands over that runnable baseline with the pre-upgrade aggregate display evidence. Child 141 owns the end-to-end gateway check.
 
 ## Integration Points
 
@@ -57,7 +57,7 @@ Complete 140, then start 141. The ops blueprint checks the resolved server for K
 
 ## Progress
 
-Child 140 completed its runtime stage with Keiro 0.26, Kioku 0.14 and the supporting cohort. The frozen macOS roles passed a populated upgrade from base `3adef3b582b1e28868633c88e038396ed5233398`, including timer execution and aggregate inspection. The Settei stage still requires a compatible published Baikai Agent bound. Child 141 remains pending.
+Child 140 completed its runtime stage with Keiro 0.26, Kioku 0.14 and the supporting cohort. The frozen macOS roles passed a populated upgrade from base `3adef3b582b1e28868633c88e038396ed5233398`, including timer execution and aggregate inspection. Child 141 qualified the packaged topology, application displays and per-worker connections in the real console through a local gateway. The Settei stage still requires a compatible published Baikai Agent bound. Managed deployment verification remains pending with the configuration owner, `mori://tan/tan-app-infrastructure/packages/tan-keiro-ui`.
 
 ## Surprises & Discoveries
 
@@ -72,5 +72,7 @@ Baikai Agent links into the installed launch command and shares its Settei envir
 2026-11-28 — Extend the existing administrative host. The separate listener and the worker-local processor providers already implement Shikigami's authority and lifetime rules. The new integration owns topology, discovery and gateway routing.
 
 2026-11-28 — Qualify the Keiro/Kioku runtime and the composed pg-migrate path first. Defer Baikai Agent and Settei 0.3 to a second stage when their published bounds agree.
+
+2026-11-28 — Start child 141 against child 140's accepted runtime stage. Its topology and gateway contracts use the qualified Keiro APIs and the existing checked inspection settings.
 
 ## Outcomes & Retrospective

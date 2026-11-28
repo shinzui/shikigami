@@ -104,7 +104,7 @@ pkgs.stdenv.mkDerivation {
     // lib.optionalAttrs (pkgs.stdenv.buildPlatform.libc == "glibc") {
     LOCALE_ARCHIVE = "${pkgs.buildPackages.glibcLocales}/lib/locale/locale-archive";
   };
-  nativeBuildInputs = [ pkgs.haskell.compiler.ghc9124 pkgs.cabal-install pkgs.pkg-config pkgs.git pkgs.python3 ];
+  nativeBuildInputs = [ pkgs.haskell.compiler.ghc9124 pkgs.cabal-install pkgs.pkg-config pkgs.git pkgs.python3 pkgs.makeWrapper ];
   buildInputs = [ pkgs.zlib pkgs.rdkafka pkgs.postgresql_18 pkgs.postgresql_18.dev pkgs.openssl.dev pkgs.curl.dev ]
     ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.systemd.dev ];
   configurePhase = ''
@@ -155,12 +155,18 @@ pkgs.stdenv.mkDerivation {
     '' else ''
       runHook preInstall
       mkdir -p "$out/bin" "$out/share/shikigami"
+      cp ${source}/shikigami-core/data/shikigami.topology.json "$out/share/shikigami/"
       ln -s ${deadlineGuard}/bin/shikigami-workspace-deadline "$out/bin/shikigami-workspace-deadline"
       for executable in ${if workspaceFixture != null then lib.concatStringsSep " " prototypeExecutables else ''shikigami shikigami-server shikigami-worker shikigami-migrate \
         shikigami-scheduler \
         shikigami-agent-run shikigami-run-behavior shikigami-agent-launch shikigami-openapi shikigami-client \
         shikigami-workspace-collector shikigami-workspace-supervisor''}; do
         cp "$(cabal list-bin --offline exe:$executable)" "$out/bin/$executable"
+        case "$executable" in
+          shikigami|shikigami-server|shikigami-worker|shikigami-scheduler)
+            wrapProgram "$out/bin/$executable" --set-default shikigami_core_datadir "$out/share/shikigami"
+            ;;
+        esac
         case "$executable" in
           shikigami-openapi|shikigami-workspace-collector|shikigami-workspace-supervisor) ;;
           *)

@@ -42,7 +42,7 @@ import Pgmq.Inspect.Config qualified as Pgmq
 import Pgmq.Inspect.Env qualified as Pgmq
 import Pgmq.Inspect.Server qualified as Pgmq
 import PostgresqlConnectionString qualified as ConnectionString
-import Shikigami.Inspection.Catalog (inspectionHooks)
+import Shikigami.Inspection.Catalog (loadInspectionHooks)
 import Shikigami.Inspection.Settings (InspectionSettings (..), MutationAccess (..), inspectionHostText, inspectionLimitInt, inspectionOriginText, inspectionPortInt, revealInspectionCredential)
 import Shikigami.Log qualified as Log
 
@@ -91,6 +91,7 @@ inspectionConnectionSettings settings = do
 withInspectionRuntime :: Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> [Ops.MountedSurface] -> (Maybe InspectionRuntime -> IO a) -> IO a
 withInspectionRuntime Nothing _ _ _ _ _ action = action Nothing
 withInspectionRuntime (Just settings) logger connection store metrics extras action = do
+  hooks <- loadInspectionHooks
   bounded <- either (fail . Text.unpack) pure (inspectionConnectionSettings connection)
   origins <- either (const (fail "invalid inspection Origin policy")) pure (traverse Metrics.allowedOrigin (map inspectionOriginText settings.allowedOrigins))
   let http = inspectionHttpConfig settings
@@ -124,7 +125,7 @@ withInspectionRuntime (Just settings) logger connection store metrics extras act
     companionBudget <- Budget.newInspectionBudget http.inspectionLimits
     Pgmq.withInspectRuntime pgmqConfig (Pgmq.poolEnv pool Nothing) \pgmq ->
       Ops.withFeedHandle http feeds inspectionStore \handle -> do
-        keiro <- Ops.opsApplicationWithFeeds http handle inspectionHooks inspectionStore
+        keiro <- Ops.opsApplicationWithFeeds http handle hooks inspectionStore
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras
             boundedCompanions = map (\surface -> surface {Ops.application = boundedCompanion settings companionBudget surface.application}) companions
         router <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.composeSurfaces (Ops.ComposeConfig (map inspectionOriginText settings.allowedOrigins)) (Ops.MountedSurface Ops.keiroPrefix keiro : boundedCompanions))
@@ -172,6 +173,7 @@ metadataRead = \case
   [] -> True
   ["keiro", "health"] -> True
   ["keiro", "ws"] -> True
+  ["keiro", "topology", verb] -> verb `elem` ["show", "summary"]
   ["keiro", "aggregate", verb] -> verb `elem` ["types", "list", "show", "snapshot"]
   "keiro" : "wf" : "inspect" : verb : _ -> verb `elem` ["list", "header"]
   ["keiro", "timer", "pending", "list"] -> True

@@ -124,6 +124,7 @@
       # deliberately NOT excluded: it is application code and is formatted like
       # any other.
       treefmt.settings.global.excludes = [
+        "shikigami-core/data/shikigami.topology.json"
         "shikigami-core/src/Shikigami/Generated/*.hs"
         "shikigami-core/src/Shikigami/Generated/Nominals/*.hs"
         "shikigami-core/src/.keiro-dsl-generated-haskell-migrations/**"

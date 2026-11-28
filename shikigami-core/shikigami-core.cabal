@@ -4,6 +4,8 @@ version: 0.1.0.0
 synopsis: Shikigami runtime core (loader, scope helper)
 build-type: Simple
 extra-source-files: test/fixtures/durable-skill/SKILL.md
+data-dir: data
+data-files: shikigami.topology.json
 
 common common
   default-language: GHC2024
@@ -821,6 +823,8 @@ library inspection
   import: common
   visibility: public
   hs-source-dirs: inspection
+  autogen-modules: Paths_shikigami_core
+  other-modules: Paths_shikigami_core
   exposed-modules:
     Shikigami.Inspection.Catalog
     Shikigami.Inspection.Runtime
@@ -832,6 +836,7 @@ library inspection
     base,
     bytestring,
     containers,
+    file-embed,
     hasql,
     hasql-pool,
     hs-opentelemetry-api,

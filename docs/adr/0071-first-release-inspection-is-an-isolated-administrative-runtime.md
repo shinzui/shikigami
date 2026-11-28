@@ -32,6 +32,19 @@ preview, schema policy and audit remain required. HTTP permanent stream deletion
 is refused because no application erasure-decision hook is mounted. Shibuya
 control remains disabled.
 
+Keiro UI uses the canonical service topology installed with each Shikigami
+role. An enabled inspection host validates the asset against its build before
+opening a listener. Topology category selectors and the legacy display names
+use the same application-reviewed encoders and physical stream resolvers.
+Every generated category needs a reviewed display before the browser catalog
+can serve it.
+
+A console gateway authenticates the operator and supplies upstream read
+credentials for HTTP and WebSocket handshakes. The managed console catalog
+contains only URLs and selection metadata. Each worker entry names a single
+inspection process. The generic browser controls for raw snapshots, streams
+and queue messages remain subject to the Shikigami host's display authority.
+
 This expands ADR-21 and ADR-38's operational scope without changing their schema, mutation, resource-aware resume, retention or live-only payload constraints. ADR-27's first-release exception remains in force: unused historical readers and patch branches are not required. This decision authorizes implementation design, not deployment or database deletion, and is implemented by the optional hosting component and native listener/socket
 fixtures. Exact qualification limits remain in the evidence and operator runbook.
 
@@ -48,6 +61,7 @@ Plan 106 owns host allocation, catalog displays, protocol/policy tests and opera
 - [MasterPlan 16](../masterplans/16-upgrade-shikigami-to-keiro-0-22-and-retire-superseded-runtime-workarounds.md)
 - [ADR-27](0027-the-first-release-establishes-one-clean-durable-baseline.md)
 - [ADR-38](0038-runtime-startup-and-maintenance-share-validated-owners.md)
+- [Keiro UI handoff](../operations/inspection.md#connect-keiro-ui)
 - `mori://shinzui/keiro/okf/adrs/concepts/ADR-28`
 - `mori://shinzui/keiro/okf/adrs/concepts/ADR-54`
 - `mori://shinzui/keiro-runtime-patterns/docs/inspection-hosting-and-browser-access`

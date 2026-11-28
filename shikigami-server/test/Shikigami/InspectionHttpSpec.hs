@@ -86,7 +86,7 @@ tests fixture =
               identifier = "http-inspection"
           appended <- runAppIO env (runCommand defaultRunCommandOptions executionLifecycleEventStream (Stream.entityStream executionLifecycleCategory identifier) (Execution.AdmitExecution (Execution.AdmitExecutionData (executionIdentity identifier) "HTTP_PRIVATE_DIGEST")))
           assertBool "native aggregate fixture" (case appended of Right (Right _) -> True; _ -> False)
-          forM_ ["/", "/keiro/aggregate/types", "/kiroku/capabilities", "/pgmq/queues"] \path -> do
+          forM_ ["/", "/keiro/topology/show", "/keiro/topology/summary", "/keiro/aggregate/types", "/kiroku/capabilities", "/pgmq/queues"] \path -> do
             denied <- request manager runtime.port methodGet path [] ""
             assertEqual "unauthenticated request" status401 denied.status
             duplicate <- request manager runtime.port methodGet path [(hAuthorization, readCredential), (hAuthorization, readCredential)] ""
@@ -96,6 +96,16 @@ tests fixture =
           viewed <- request manager runtime.port methodGet "/keiro/aggregate/show?name=ExecutionLifecycle&id=http-inspection" [(hAuthorization, readCredential)] ""
           assertEqual "HTTP lifecycle is the CLI allowlist" (Just (object ["executionId" .= identifier, "revision" .= (0 :: Int), "pendingReceipts" .= (0 :: Int)])) (field "state" viewed.value)
           assertBool "no private digest in display" (not ("HTTP_PRIVATE_DIGEST" `Text.isInfixOf` Text.decodeUtf8 (Lazy.toStrict viewed.body)))
+          let authorized = [(hAuthorization, readCredential)]
+          topology <- request manager runtime.port methodGet "/keiro/topology/show" authorized ""
+          assertEqual "canonical topology service" (Just (String "shikigami")) (field "service" topology.value)
+          listed <- request manager runtime.port methodGet "/keiro/aggregate/list?name=executionLifecycle&limit=10" authorized ""
+          assertEqual "topology category lists an existing stream" status200 listed.status
+          assertBool "category list contains the inserted aggregate" (identifier `Text.isInfixOf` Text.decodeUtf8 (Lazy.toStrict listed.body))
+          categoryView <- request manager runtime.port methodGet "/keiro/aggregate/show?name=executionLifecycle&id=http-inspection" authorized ""
+          assertEqual "topology category resolves the same display" status200 categoryView.status
+          forM_ ["state", "stream_name", "stream_version", "aggregate_id"] \key ->
+            assertEqual ("alias preserves " <> show key) (field key viewed.value) (field key categoryView.value)
           capabilities <- request manager runtime.port methodGet "/kiroku/capabilities" [(hAuthorization, readCredential)] ""
           assertEqual "raw browse is not advertised" (Just (Bool False)) (field "routes" capabilities.value >>= field "browse")
           assertEqual "event tail is not advertised" (Just (Bool False)) (field "routes" capabilities.value >>= field "websocket_events")

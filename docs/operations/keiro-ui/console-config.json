@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "defaultTargetId": "shikigami-dev",
+  "targets": [
+    {
+      "id": "shikigami-dev",
+      "label": "Shikigami development",
+      "app": "Shikigami",
+      "environment": "development",
+      "surfaces": {
+        "keiro": "/inspection/dev/shikigami/keiro",
+        "kiroku": "/inspection/dev/shikigami/kiroku",
+        "pgmq": "/inspection/dev/shikigami/pgmq"
+      },
+      "workers": [
+        {
+          "id": "job-worker-0",
+          "label": "Job worker 0",
+          "shibuyaBaseUrl": "/inspection/dev/shikigami/workers/job-worker-0/shibuya"
+        },
+        {
+          "id": "job-worker-1",
+          "label": "Job worker 1",
+          "shibuyaBaseUrl": "/inspection/dev/shikigami/workers/job-worker-1/shibuya"
+        }
+      ],
+      "defaultWorkerId": "job-worker-0",
+      "processManagerNames": []
+    }
+  ]
+}

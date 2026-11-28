@@ -1,0 +1,58 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+http://{$SHIKIGAMI_CONSOLE_ADDRESS:127.0.0.1:9088} {
+	bind 127.0.0.1
+
+	basic_auth {
+		{$SHIKIGAMI_CONSOLE_USER} {$SHIKIGAMI_CONSOLE_PASSWORD_HASH}
+	}
+
+	handle /console/console-config.json {
+		header Cache-Control "no-store"
+		root * {$SHIKIGAMI_CONSOLE_CONFIG_DIR}
+		rewrite * /console-config.json
+		file_server
+	}
+
+	@server path /inspection/dev/shikigami/keiro/* /inspection/dev/shikigami/kiroku/* /inspection/dev/shikigami/pgmq/*
+	handle @server {
+		uri strip_prefix /inspection/dev/shikigami
+		reverse_proxy {$SHIKIGAMI_SERVER_INSPECTION} {
+			header_up Authorization "Bearer {env.SHIKIGAMI_SERVER_READ_TOKEN}"
+		}
+	}
+	handle /inspection/dev/shikigami/workers/job-worker-0/shibuya/* {
+		uri strip_prefix /inspection/dev/shikigami/workers/job-worker-0
+		reverse_proxy {$SHIKIGAMI_WORKER_0_INSPECTION} {
+			header_up Authorization "Bearer {env.SHIKIGAMI_WORKER_0_READ_TOKEN}"
+		}
+	}
+	handle /inspection/dev/shikigami/workers/job-worker-1/shibuya/* {
+		uri strip_prefix /inspection/dev/shikigami/workers/job-worker-1
+		reverse_proxy {$SHIKIGAMI_WORKER_1_INSPECTION} {
+			header_up Authorization "Bearer {env.SHIKIGAMI_WORKER_1_READ_TOKEN}"
+		}
+	}
+	handle /inspection/* {
+		respond "Inspection route not configured" 404
+	}
+
+	redir /console /console/ 308
+	handle_path /console/* {
+		root * {$SHIKIGAMI_CONSOLE_ASSETS}
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+	handle {
+		respond "Not found" 404
+	}
+}
