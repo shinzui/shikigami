@@ -36,7 +36,7 @@ An operator can preview which Kikan APIs lack a generated TypeScript client, the
 - [x] M2. 2026-11-28. Read-only discovery reported 15 eligible surfaces, 25 without OpenAPI, one existing client, one ambiguity, one naming collision, and one review. It selected the Shikigami fallback, Hanmoto's declared `docs/openapi.json`, and Kotei's separate agent API. It skipped Kotei's public client at `91609942961d0523b55f64a54aed349bb6c4694d`. The disposable scan also skipped a nonstandard, cross-namespace embedded client.
 - [x] M3. 2026-11-28. The closed-stdin Cabal fixture ran the dedicated Seihou recipe from provider revision `691410478a8a43daa493a945bd24503751417cfc`. It created one private bare destination, checked the generated client with Nix, Bun and an injected fetch, pushed `0530fbbb9be3202caf7f5318af482389244fcc14`, and resolved the registered Mori package. The second sweep reported `existing`.
 - [x] M4. 2026-11-28. The public command fixture recovered the workflow UUID after a pre-launch failure and resumed the exact job after the scaffold, generation, final push and pre-registration boundaries. An overlapping sweep reported `busy`. A generator failure left a sibling free to finish and an unrelated remote untouched. Killing the disposable tool launcher produced one uncertain outcome under workflow `0d9f412e-0a86-4e19-990f-2e43a21d55ef` with one marker write on replay.
-- [ ] M5. The operator can run the campaign on a timer. A live pilot and a second scan establish exactly which portfolio side effects occurred.
+- [x] M5. 2026-11-28. The authorized Shikigami pilot used the timer launcher with a minimal environment and closed stdin. The private repository's tested HEAD was `45854da8e98707b5afe7f3d1eb7e86cd6c39b6f1`. The second scan reported `existing` for this exact client commit and for Kotei's public client at its original remote revision. The launchd example parses and the runbook documents setup and recovery.
 
 ## Surprises & Discoveries
 
@@ -74,11 +74,43 @@ same registry and leaves package release outside this campaign.
 
 ## Outcomes & Retrospective
 
-The disposable qualification ran the real recipe and client checks. The
-initially unregistered provider resolved through the explicit source project
-and spec path in the client metadata. Mori accepted the registration and
-discovery recognized the published result. No provider metadata repair was
-needed for this contract.
+The disposable qualification ran the real recipe and client checks. The fixture
+provider had no API declaration. Mori accepted the explicit source project and
+spec path in the client metadata, and discovery recognized the published
+result.
+
+The authorized live sweep ran from a minimal launchd-style environment with
+stdin closed. It rejected the original immutable job ID after the provider
+published a new HEAD. The refreshed job pinned
+`5a24c2ecc20b40b27d10ab3916afc68b6d42f41b` and ran as workflow
+`50b60742-da81-40dc-8d09-2dccc2b10f62`. Seihou pushed scaffold
+`cd7a396581c3f2863df6efe2d5619826a61eb42f`. The campaign installed dependencies,
+generated the client, and passed the generated project's checks before it
+pushed `45854da8e98707b5afe7f3d1eb7e86cd6c39b6f1` to the private GitHub
+destination. The remote HEAD matched the tested commit. A second check of
+that commit passed the injected-fetch test for `GET /health/live`. Mori
+registration resolved the client package, and the ledger showed one admitted
+tool call with exit 0.
+[Mori client package](mori://shinzui/shikigami-ts-client/packages/shikigami-ts-client)
+
+The second scan classified the new client as `existing` at its tested commit.
+The Kotei public client's remote HEAD was
+`91609942961d0523b55f64a54aed349bb6c4694d` before and after the pilot.
+[Mori Kotei client package](mori://shinzui/kotei-ts-client/packages/kotei-ts-client)
+
+The tested Seihou recipe was installed from local registry commit
+`a3719ec`. Publishing that registry revision and installing the LaunchAgent
+are pending. The operator runbook includes the launcher, environment and timer
+configuration. The pilot's receipt, ledger and check logs are in
+`~/.local/state/shikigami/openapi-client-campaign-pilot.W9Zgg0`.
+[Seihou recipe](mori://shinzui/seihou-modules/templates/kikan-openapi-typescript-client-repo)
+[Campaign runbook](../operations/openapi-client-campaign.md)
+
+The agent suite passed 43 tests. The focused PostgreSQL suite passed the
+declared-tool replay test, the campaign suite passed all three tests including
+its public-command qualification, and the v1 API baseline passed all 19
+surface checks. The strict friction-log validation also passed after correcting
+the previously invalid impact value on FRIC-126.
 
 FRIC-127 was accepted with the dedicated Seihou configuration. FRIC-128 was
 accepted with normalization at the Mori registry read boundary.

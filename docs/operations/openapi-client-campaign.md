@@ -118,9 +118,9 @@ exec /absolute/path/to/openapi-client-campaign sweep --json </dev/null
 ```
 
 Run the exact launcher once with a minimal environment before scheduling it.
-Use the `--only` campaign form during a scoped pilot. Set
-`StandardOutPath` and `StandardErrorPath` to writable files inside the
-operator state directory.
+Use the `--only` campaign form during a scoped pilot. Set `WorkingDirectory`
+to the granted checkout. Set `StandardOutPath` and `StandardErrorPath` to
+writable files inside the operator state directory.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -135,6 +135,8 @@ operator state directory.
       <string>/bin/sh</string>
       <string>/absolute/path/to/run-sweep</string>
     </array>
+    <key>WorkingDirectory</key>
+    <string>/absolute/path/to/shikigami</string>
     <key>StartInterval</key>
     <integer>86400</integer>
     <key>StandardOutPath</key>
