@@ -32,13 +32,22 @@ An operator can upgrade a populated Shikigami database and run the same applicat
 
 ## Progress
 
-- [ ] The committed project resolves the released Keiro, Kioku, pg-migrate and Settei versions together, with matching runtime and DSL tools.
-- [ ] Migrated source, generated modules and configuration entry points build and pass their native contracts.
-- [ ] Fresh and populated database rehearsals, packaged roles and the existing inspection and workflow gates pass on the selected cohort.
+- [x] The staged runtime solve selects Keiro and Kioku with matching DSL tools and the existing pg-migrate, Baikai Agent and Settei pins.
+- [x] Migrated source, generated modules, packaged roles and the existing inspection and workflow gates pass on the staged runtime.
+- [x] Fresh and populated databases pass migration verification and repeat apply, and the upgraded roles advance the retained timer and serve its companion aggregate display.
+- [ ] The later Settei stage resolves against a published compatible Baikai Agent release and qualifies checked diagnostics across the application, client and launch entry points.
 
 2026-11-28 — Captured the pre-upgrade witness on arm64 macOS with GHC 9.12.4 and PostgreSQL 18.6 from `3adef3b582b1e28868633c88e038396ed5233398`. The old roles applied 122 migrations across all five components. The old server accepted the objective create fixture from `tests/hurl/objectives.hurl`. Its authenticated `ObjectiveLifecycle` list and show returned the same instance and the show exposed only the objective ID and revision in its folded state. The old scheduler armed a pending `heartbeat` timer using `tests/hurl/agents/heartbeat.dhall`. A custom-format PostgreSQL dump restored both witnesses and reproduced the complete migration ledger byte for byte. The dump, ledger CSV and fixture JSON are in `~/.local/state/shikigami/qualification/masterplan-23.zNd0Fx/` on the qualification host. The dump SHA-256 is `72338d7ab95f287bd1c554230a6bd744bbc13e073e62b88d7f2e994e61586d8d`.
 
-The first milestone remains open. The verified release manifests and Seihou previews are available, but the committed-project solve requires a published Baikai Agent revision or release compatible with Settei 0.3. Recheck the actual dependency bounds before resuming the solve.
+The runtime-first solve resolves Keiro 0.26.0.0 and Kioku 0.14.0.0 with pg-migrate 1.2.0.0. The Baikai Agent 0.2.0.4 and Settei 0.2.0.0 pins remain in use for this stage. Qualify the runtime and composed database migration independently. Run the Settei blueprint and checked-diagnostics acceptance after a published Baikai Agent revision or release admits Settei 0.3.
+
+Fresh and restored PostgreSQL 18.6 databases passed `plan`, `up`, `status`, `verify-schema` and repeat apply on the candidate migration executable. The restored ledger retained all 122 prior entries and their checksums. Kiroku `0017` and Keiro `0033` were the only additions. The fresh and upgraded ledgers matched and repeat apply added zero entries. The upgraded scheduler advanced the retained timer from scheduled to fired with null trace context. The upgraded server returned its original redacted aggregate display apart from the observation timestamp. The 0.26 DSL check passed with language 6, and its diff against the pre-upgrade source was replay-neutral.
+
+`cabal build all --enable-tests`, `just keiro-gate`, `just api-baseline`, `mori validate` and the Hurl contract passed. All 25 inspection cases passed, including authentication, restricted reads and the bounded native WebSocket feeds. Seihou recorded nine receipts for the manually applied Kioku and entailed runtime edges. Shikigami uses upstream worker configuration defaults and keeps its existing application-owned aggregate display allowlists. The DSL's emitted inspector catalog is compiled as an internal module. Child 141 owns the topology mount.
+
+The frozen role build succeeded for server, worker, scheduler and migrate on arm64 macOS. The packaged migration role upgraded a second restored copy and passed verification and repeat apply. Outside the checkout, the packaged server returned the redacted aggregate display, the packaged scheduler advanced the original timer, and the packaged worker completed the job it enqueued. Evidence is stored alongside the backup. The operator sequence is in the [Keiro 0.26 rollout runbook](../operations/keiro-0.26-rollout.md).
+
+The full suite passed with `TASTY_NUM_THREADS=2 cabal test all -j1 --keep-going --test-show-details=direct`. The watchdog regression refreshed its historical acceptance artifact during the run. The new output was retained with this rehearsal and the historical artifact was restored. [FRIC-65](../friction-log/65-full-worker-suite-rewrites-another-plan-s-retained-acceptance-evidence.md).
 
 ## Surprises & Discoveries
 
@@ -48,11 +57,17 @@ The 2026-11-28 Cabal dry run rejected the pinned Baikai Agent 0.2.0.4. A second 
 
 The base migration binary applied `0053-execution-instance-liveness`, but its compiled verification snapshot omitted the migration's ten objects. The native migration smoke fixture regenerated the application snapshot from PostgreSQL, preserving migration SQL and ledger identities. After rebuilding, `shikigami-migrate verify-schema` passed on the restored database. All 20 migration tests passed, including repeat apply and drift detection. The old inspection host returned the same restored aggregate display apart from the snapshot observation timestamp.
 
+The stock Hurl fixture expected a Kikan-only output from its disabled agent. Runtime qualification keeps that agent in the stock catalog with a declaration the stock server can load. Default test concurrency also exceeded the local decision-provider deadlines during the cold role build. A bounded retry passed all 817 core cases. [FRIC-130](../friction-log/130-concurrent-cold-packaging-starves-timing-sensitive-core-fixtures.md).
+
 ## Decision Log
 
 2026-11-28 — Use a single committed solve and freeze the tested source closure. Source adaptations can be reviewed incrementally while all delivered executables use the same runtime, schema and compiler.
 
+2026-11-28 — Split release qualification into a Keiro runtime stage and a Baikai/Settei configuration stage. Each delivered stage owns a single solved and frozen closure.
+
 ## Outcomes & Retrospective
+
+The runtime stage is qualified on arm64 macOS. The source and frozen packages agree on Keiro 0.26 and its companion versions. Fresh provisioning, a populated upgrade and a real run from a retained timer passed. The concurrency workaround in FRIC-130 is accepted for cold qualification runs. FRIC-129 remains open for the Baikai/Settei stage.
 
 ## Context and Orientation
 
@@ -70,7 +85,7 @@ Recheck registry versions and upstream tags before setting bounds. Move the inde
 
 **2. Migrate the sources.** Use the release blueprints in a clean implementation worktree after the new dry-run solve. Install the Keiro, Kioku, Kiroku and adapter edge providers and preview the edge sequence. Kioku's two edges entail Keiro 0.22→0.23, 0.23→0.24, 0.24→0.25 and 0.25.1→0.26. Their upstream edges run first. Review the receipt for each edge and its actual diff, including concrete evidence for an inapplicable edge. Source edits must account for the intermediate 0.24 ops page/hooks and exhaustive matches, 0.25 timer/tracing records and Shibuya worker configuration, and 0.26 topology command/read classification. Preserve existing trace context on reschedule and released compatibility with old rows. Regenerate with the new DSL, preserving application-owned holes and language policy. Include emitted component declarations even when upgrading the generated conformance package is needed to bootstrap the solve. Child 141 installs and exposes the actual topology.
 
-Apply Settei's 0.2→0.3 blueprint. Review every dispatch in `shikigami-core/src/Shikigami/App/Config/Load.hs`, `shikigami-client/src/Shikigami/Client/Config.hs` and `shikigami-agent/src/Shikigami/Agent/Command/Launch.hs`, including launch preview and pack settings. Use `prepareDiagnostic` and the returned token for the same invocation. Static schema/contract modes must finish before runtime file or credential reads. Build contract output only from the actual declaration and bindings, or use the upstream explicit unavailable result for an unsupported entry point. Only `DiagnosticContinue` permits startup. Preserve precedence, redaction, exit codes and streams on failure. Update matching CLI baselines under their owning policy.
+After the runtime stage, apply Settei's 0.2→0.3 blueprint once Baikai Agent publishes compatible bounds. Review every dispatch in `shikigami-core/src/Shikigami/App/Config/Load.hs`, `shikigami-client/src/Shikigami/Client/Config.hs` and `shikigami-agent/src/Shikigami/Agent/Command/Launch.hs`, including launch preview and pack settings. Use `prepareDiagnostic` and the returned token for the same invocation. Static schema/contract modes must finish before runtime file or credential reads. Build contract output only from the actual declaration and bindings, or use the upstream explicit unavailable result for an unsupported entry point. Only `DiagnosticContinue` permits startup. Preserve precedence, redaction, exit codes and streams on failure. Update matching CLI baselines under their owning policy.
 
 **3. Prove deployment behavior.** Follow the migration and service-role routes in [the previous rollout runbook](../operations/keiro-0.22-rollout.md) with a new disposable database and a restored pre-upgrade snapshot. Stop writers before applying. Capture per-component status, old and new checksums and retained fixture identity. From a complete 0.22 framework baseline expect Kiroku 0017 and Keiro 0033, with all application-owned and external components accounted for separately. Verify before restarting new workers. Exercise the historical timer or workflow and inspection witness. Update the current rollout instructions with the verified sequence and rollback boundary. Export the successful Cabal plan and revised descriptor archive using [the qualification tooling](../../tools/qualification/README.md) and build the actual role outputs.
 
@@ -98,15 +113,13 @@ seihou install https://github.com/shinzui/keiro.git --module keiro-upgrade
 seihou install https://github.com/shinzui/kiroku.git --module kiroku-upgrade --module shibuya-kiroku-adapter-upgrade
 seihou install https://github.com/shinzui/shibuya-pgmq-adapter.git --module shibuya-pgmq-adapter-upgrade
 seihou install https://github.com/shinzui/kioku.git --module kioku-upgrade
-seihou install https://github.com/shinzui/settei.git --module settei-upgrade
 seihou agent --debug migrate kioku-upgrade --from 0.12.0.2 --to 0.14.0.0
 seihou agent migrate kioku-upgrade --from 0.12.0.2 --to 0.14.0.0
-seihou agent migrate settei-upgrade --from 0.2.0.0 --to 0.3.0.0
 cabal run -v0 keiro-dsl -- scaffold domain/shikigami.keiro-workspace --out shikigami-core/src
 cabal build all --enable-tests
 ```
 
-The resolved output should show 0.26.0.0 for the eight Keiro packages, 0.14.0.0 for the embedded Kioku family, 0.3.0.0 for the used Settei packages and 1.2.0.0 for the pg-migrate family. Adjust the recorded expectations and blueprint windows together if a newer verified release exists at implementation.
+The runtime-first output should show 0.26.0.0 for the eight Keiro packages, 0.14.0.0 for the embedded Kioku family, 0.2.0.0 for the used Settei packages and 1.2.0.0 for the pg-migrate family. After a compatible Baikai Agent release, install and run the Settei blueprint for 0.3.0.0. Adjust the recorded expectations and blueprint windows together if a newer verified release exists at implementation.
 
 ## Validation and Acceptance
 
@@ -121,7 +134,7 @@ bash tests/hurl/run.sh
 nix build --no-link .#shikigami-server .#shikigami-worker .#shikigami-migrate
 ```
 
-Using the actual role executables, request `--describe-config-json` and `--deployment-contract-json` separately with a missing config file and absent credentials. Check schema/contract JSON or the documented unavailable-contract response, output stream and exit code. Exercise invalid configuration and a successful normal run. Include all three independent loaders in native tests. Use a sentinel secret to verify redaction. No diagnostic run may connect to PostgreSQL, start workers or execute a launch.
+For the later Settei stage, use the actual role executables to request `--describe-config-json` and `--deployment-contract-json` separately with a missing config file and absent credentials. Check schema/contract JSON or the documented unavailable-contract response, output stream and exit code. Exercise invalid configuration and a successful normal run. Include all three independent loaders in native tests. Use a sentinel secret to verify redaction. No diagnostic run may connect to PostgreSQL, start workers or execute a launch.
 
 With `DATABASE_URL` pointing to each disposable rehearsal database, run the candidate `shikigami-migrate plan`, `up`, `status`, `verify-schema` and `up` again. The restored ledger retains all prior IDs/checksums, only new migrations apply, schema verification passes, the second apply adds zero entries, and the application read-model registry is reconciled. Verify the retained timer/workflow can progress and the previous inspection fixture reads correctly. Pass the base ref, package versions, rehearsal/fixture procedure and build commands to the next child. Record actual platforms and evidence.
 

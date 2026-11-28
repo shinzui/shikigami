@@ -62,7 +62,7 @@ let
     with-compiler: ghc-9.12.4
     tests: False
     benchmarks: False
-    allow-newer: claude:http-client-tls, kiroku-cli:http-client-tls
+    allow-newer: claude:http-client-tls
   '' + lib.concatMapStrings
     (name:
       let

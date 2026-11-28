@@ -344,7 +344,8 @@ armApprovalDeadline stepName aid deadline = do
             processManagerName = unWorkflowName workflowName,
             correlationId = unWorkflowId workflowId,
             fireAt = addUTCTime (durationTime deadline) now,
-            payload = Aeson.toJSON (approvalTimeoutPayload aid)
+            payload = Aeson.toJSON (approvalTimeoutPayload aid),
+            traceContext = Nothing
           }
   -- Keiro 0.4 reports whether this arm won the first-arm-wins insert. Arming an
   -- approval deadline is idempotent by construction (the timer id is derived

@@ -414,7 +414,8 @@ staleScheduleRow dueAt =
       payload = scheduleTimerPayload (fixtureAgentName "heartbeat") dueAt,
       status = Firing,
       attempts = 1,
-      firedEventId = Nothing
+      firedEventId = Nothing,
+      traceContext = Nothing
     }
 
 expectedNext :: CronSchedule -> UTCTime -> IO UTCTime

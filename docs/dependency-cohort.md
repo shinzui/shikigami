@@ -3,12 +3,30 @@
 Shikigami builds against **one** coherent set of co-developed releases. This
 document is the contract: it names each explicitly managed cohort selection,
 the upstream tag and tag commit that produced it, and the evidence that the
-cohort holds together. `cabal.project` does not repeat the matrix as exact
-constraints: the cohort is whatever the components' `build-depends` bounds
-select at the project's pinned `index-state`, and advancing that snapshot is how
-the cohort moves. Before plan 80, the only exact constraint was `keiro-dsl`, which nothing links
-and so no bound ties to the runtime's Keiro release. A drift between a matrix
-row and the solver's plan is a bug in one of them.
+cohort holds together. `cabal.project` fixes the Hackage index and pins the
+selected packages. Component bounds admit those pins. The Keiro DSL tool and
+the runtime use the same release, and `nix/qualification/cohort.json` records
+the solved runtime source and descriptor hashes.
+
+## Keiro 0.26 runtime stage — selected 2026-11-28
+
+[Plan 140](plans/140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md)
+selects the fixed Hackage index `2026-11-28T20:27:23Z`. All eight Keiro
+packages use 0.26.0.0. Kioku API, core and migrations use 0.14.0.0. Kiroku
+Store uses 0.13.0.2 with migrations 0.7.3.0, CLI 0.3.0.1, metrics 0.4.0.1
+and OpenTelemetry 0.3.0.1. Shibuya core and metrics use 0.13.0.1, Kafka
+adapter 0.13.0.0, Kiroku adapter 0.8.0.0 and PGMQ adapter 0.19.0.0.
+The PGMQ libraries remain at 0.7.0.0 and pg-migrate remains at 1.2.0.0.
+Kiroku CLI 0.3.0.1 admits the selected TLS client and removes the scoped
+Kiroku TLS exception. The frozen production export reflects the current
+seven-package boundary. Optional pack builds use the Git pins in `cabal.project`.
+
+The Keiro tag `keiro-0.26.0.0` points at `8db55f019afc87d8436310bcda47f17fc2f6ffdd`
+in `mori://shinzui/keiro`. Kioku's tag `v0.14.0.0` identifies
+`3912372da38da866ce2c578cc372c3a729ea74fe` in `mori://shinzui/kioku`.
+Baikai Agent remains at 0.2.0.4 and Settei remains at 0.2.0.0 pending a
+published compatible Settei 0.3 bound. See the
+[Keiro 0.26 rollout procedure](operations/keiro-0.26-rollout.md).
 
 ## Baikai trace-finalization candidate — selected 2026-11-12
 

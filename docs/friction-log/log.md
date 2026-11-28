@@ -2,6 +2,12 @@
 
 ## 2026-11-28
 
+* **Update**: FRIC-130 accepted: Accept bounded validation concurrency for the cold packaging rehearsal.
+
+
+* **Addition**: FRIC-130 records detour environment friction with mori://shinzui/shikigami/packages/shikigami-core: Concurrent cold packaging starves timing-sensitive core fixtures
+
+
 * **Addition**: FRIC-129 records blocked interface friction with mori://shinzui/baikai/packages/baikai-agent: Published baikai-agent limits Shikigami to Settei 0.2
 
 

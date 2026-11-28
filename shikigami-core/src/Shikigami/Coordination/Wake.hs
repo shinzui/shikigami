@@ -125,10 +125,11 @@ cutoffRequest listener cutoff =
     listener.ownerId.unWorkflowId
     cutoff
     (Aeson.object ["kind" .= cutoffTimerKind, "listener" .= listener])
+    Nothing
 
 -- Administrative reconciliation retries do not invoke a model or launch work.
 recheckRequest :: Listener -> UTCTime -> TimerRequest
-recheckRequest listener now = TimerRequest (TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (versionedDigest "shikigami.adaptive-recheck/1" (toJSON listener))))) listener.ownerName.unWorkflowName listener.ownerId.unWorkflowId (addUTCTime 1 now) (Aeson.object ["kind" .= ("shikigami.adaptive-recheck" :: Text), "listener" .= listener])
+recheckRequest listener now = TimerRequest (TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (versionedDigest "shikigami.adaptive-recheck/1" (toJSON listener))))) listener.ownerName.unWorkflowName listener.ownerId.unWorkflowId (addUTCTime 1 now) (Aeson.object ["kind" .= ("shikigami.adaptive-recheck" :: Text), "listener" .= listener]) Nothing
 
 cutoffFireAction :: (Store :> es, IOE :> es) => TimerRow -> Eff es (Maybe EventId)
 cutoffFireAction row = case parseMaybe (Aeson.withObject "adaptive cutoff" (\o -> (,) <$> o .: "kind" <*> o .: "listener")) row.payload of

@@ -49,7 +49,8 @@ armObservation wake reference = do
             processManagerName = nameText,
             correlationId = workflowText,
             fireAt = addUTCTime 60 now,
-            payload = toJSON (ObservationTimer observationTimerKind ownerName ownerId wake reference)
+            payload = toJSON (ObservationTimer observationTimerKind ownerName ownerId wake reference),
+            traceContext = Nothing
           }
   void (runTransaction (scheduleTimerOnceTx request))
 

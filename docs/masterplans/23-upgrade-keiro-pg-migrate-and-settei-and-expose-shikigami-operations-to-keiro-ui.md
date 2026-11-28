@@ -57,7 +57,7 @@ Complete 140, then start 141. The ops blueprint checks the resolved server for K
 
 ## Progress
 
-Child 140 captured and restored the pre-upgrade fixture from base `3adef3b582b1e28868633c88e038396ed5233398`. The dependency solve is blocked until a published Baikai Agent descriptor admits Settei 0.3. Child 141 awaits acceptance of the whole cohort.
+Child 140 completed its runtime stage with Keiro 0.26, Kioku 0.14 and the supporting cohort. The frozen macOS roles passed a populated upgrade from base `3adef3b582b1e28868633c88e038396ed5233398`, including timer execution and aggregate inspection. The Settei stage still requires a compatible published Baikai Agent bound. Child 141 remains pending.
 
 ## Surprises & Discoveries
 
@@ -70,5 +70,7 @@ Baikai Agent links into the installed launch command and shares its Settei envir
 2026-11-28 — Qualify pg-migrate through Shikigami's populated-database upgrade and repeat apply. A separate pg-migrate version-bump plan would have no published target beyond the version already deployed in the build graph.
 
 2026-11-28 — Extend the existing administrative host. The separate listener and the worker-local processor providers already implement Shikigami's authority and lifetime rules. The new integration owns topology, discovery and gateway routing.
+
+2026-11-28 — Qualify the Keiro/Kioku runtime and the composed pg-migrate path first. Defer Baikai Agent and Settei 0.3 to a second stage when their published bounds agree.
 
 ## Outcomes & Retrospective

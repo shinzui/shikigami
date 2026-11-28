@@ -410,6 +410,7 @@ library internal
     Shikigami.ExecutionLookup.Generated.ReadModelTable
     Shikigami.ExecutionLookup.ReadModelHoles
     Shikigami.Generated.BehaviorSourceMap
+    Shikigami.Generated.Inspection
     Shikigami.Generated.NominalProjections
     Shikigami.Generated.Nominals
     Shikigami.Generated.Nominals.Internal
@@ -499,7 +500,7 @@ library internal
     keiki,
     keiro,
     keiro-core,
-    keiro-pgmq ^>=0.22.0.0,
+    keiro-pgmq ^>=0.26.0.0,
     kioku-api,
     kioku-core,
     kiroku-store,
@@ -836,10 +837,10 @@ library inspection
     hs-opentelemetry-api,
     http-types,
     keiro,
-    keiro-ops ==0.22.0.0,
-    keiro-ops-http ==0.22.0.0,
-    kiroku-metrics ==0.4.0.0,
-    kiroku-otel ==0.3.0.0,
+    keiro-ops ==0.26.0.0,
+    keiro-ops-http ==0.26.0.0,
+    kiroku-metrics ==0.4.0.1,
+    kiroku-otel ==0.3.0.1,
     kiroku-store,
     memory,
     pgmq-inspect ==0.7.0.0,

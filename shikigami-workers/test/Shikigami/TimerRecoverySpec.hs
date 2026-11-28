@@ -140,7 +140,8 @@ guardedTimerRequest =
       processManagerName = "shikigami.timer-recovery-test",
       correlationId = "timer-recovery",
       fireAt = read "2026-09-18 00:00:00 UTC",
-      payload = object ["kind" .= ("guarded-recovery" :: Text)]
+      payload = object ["kind" .= ("guarded-recovery" :: Text)],
+      traceContext = Nothing
     }
 
 resultEventId :: EventId

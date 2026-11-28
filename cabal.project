@@ -38,12 +38,12 @@ with-compiler: ghc-9.12.4
 -- The co-developed cohort is selected by the components' own build-depends
 -- bounds, resolved against this fixed Hackage snapshot. Advance it to move the
 -- cohort; docs/dependency-cohort.md records the release matrix and evidence.
-index-state: 2026-11-12T17:25:33Z
+index-state: 2026-11-28T20:27:23Z
 -- Nothing links keiro-dsl, so no bound ties it to the runtime's Keiro release;
 -- the toolchain and the runtime move in lockstep.
 -- Preserve the qualified runtime closure while adding released Baikai surfaces.
 constraints:
-  keiro-dsl ==0.22.0.0,
+  keiro-dsl ==0.26.0.0,
   baikai ==0.10.1.0,
   baikai-claude ==0.7.3.0,
   baikai-openai ==0.7.3.0,
@@ -203,21 +203,21 @@ constraints:
   kan-extensions ==5.2.8,
   keiki ==0.9.1.0,
   keiki-codec-json ==0.9.1.0,
-  keiro ==0.22.0.0,
-  keiro-core ==0.22.0.0,
-  keiro-migrations ==0.22.0.0,
-  keiro-ops ==0.22.0.0,
-  keiro-ops-http ==0.22.0.0,
-  keiro-pgmq ==0.22.0.0,
-  keiro-test-support ==0.22.0.0,
-  kioku-api ==0.12.0.2,
-  kioku-core ==0.12.0.2,
-  kioku-migrations ==0.12.0.2,
-  kiroku-store ==0.12.0.0,
-  kiroku-metrics ==0.4.0.0,
-  kiroku-otel ==0.3.0.0,
-  kiroku-cli ==0.2.0.11,
-  kiroku-store-migrations ==0.7.2.0,
+  keiro ==0.26.0.0,
+  keiro-core ==0.26.0.0,
+  keiro-migrations ==0.26.0.0,
+  keiro-ops ==0.26.0.0,
+  keiro-ops-http ==0.26.0.0,
+  keiro-pgmq ==0.26.0.0,
+  keiro-test-support ==0.26.0.0,
+  kioku-api ==0.14.0.0,
+  kioku-core ==0.14.0.0,
+  kioku-migrations ==0.14.0.0,
+  kiroku-store ==0.13.0.2,
+  kiroku-metrics ==0.4.0.1,
+  kiroku-otel ==0.3.0.1,
+  kiroku-cli ==0.3.0.1,
+  kiroku-store-migrations ==0.7.3.0,
   language-c ==0.10.2,
   lens ==5.3.6,
   lens-family ==2.1.3,
@@ -305,11 +305,11 @@ constraints:
   settei-env ==0.2.0.0,
   settei-optparse-applicative ==0.2.0.0,
   settei-yaml ==0.2.0.0,
-  shibuya-core ==0.12.0.0,
-  shibuya-metrics ==0.12.0.0,
-  shibuya-kafka-adapter ==0.12.0.0,
-  shibuya-kiroku-adapter ==0.7.0.0,
-  shibuya-pgmq-adapter ==0.18.0.0,
+  shibuya-core ==0.13.0.1,
+  shibuya-metrics ==0.13.0.1,
+  shibuya-kafka-adapter ==0.13.0.0,
+  shibuya-kiroku-adapter ==0.8.0.0,
+  shibuya-pgmq-adapter ==0.19.0.0,
   shikumi ==0.5.1.0,
   shikumi-cache ==0.2.1.1,
   shikumi-eval ==0.3.1.0,
@@ -431,11 +431,8 @@ package postgresql-libpq
 -- The third-party claude package still caps http-client-tls below 0.4, which
 -- the selected Crypton 1.1 / TLS 2.x cohort requires; its used API is
 -- compatible. Remove after a Hackage revision or release widens the bound.
--- kiroku-metrics 0.4.0.0 uses kiroku-cli 0.2.0.11. Its sole TLS API
--- use is the unchanged tlsManagerSettings; the Store 0.13 CLI cannot replace it.
 allow-newer:
-  claude:http-client-tls,
-  kiroku-cli:http-client-tls
+  claude:http-client-tls
 
 -- Unpublished public action boundary, pinned to verified upstream HEAD.
 -- mori://shinzui/kikan-en/repos/kikan-en

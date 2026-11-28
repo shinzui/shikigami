@@ -18,4 +18,4 @@ timerIdFor :: MandateId -> Listener -> TimerId
 timerIdFor identifier listener = TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (versionedDigest "shikigami.mandate-timer/1" (toJSON (identifier, listener)))))
 
 request :: Mandate -> Listener -> UTCTime -> TimerRequest
-request state listener due = TimerRequest (timerIdFor state.admission.mandateId listener) listener.ownerName.unWorkflowName listener.ownerId.unWorkflowId due (object ["kind" .= timerKind, "mandateId" .= state.admission.mandateId, "revision" .= state.revision, "listener" .= listener])
+request state listener due = TimerRequest (timerIdFor state.admission.mandateId listener) listener.ownerName.unWorkflowName listener.ownerId.unWorkflowId due (object ["kind" .= timerKind, "mandateId" .= state.admission.mandateId, "revision" .= state.revision, "listener" .= listener]) Nothing

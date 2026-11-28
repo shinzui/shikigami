@@ -775,7 +775,8 @@ armConversationIdleTimeout deadline aid = do
             processManagerName = unWorkflowName workflowName,
             correlationId = unWorkflowId workflowId,
             fireAt = addUTCTime (durationTime deadline) now,
-            payload = Aeson.toJSON (conversationIdleTimeoutPayload aid generation)
+            payload = Aeson.toJSON (conversationIdleTimeoutPayload aid generation),
+            traceContext = Nothing
           }
   void (runTransaction (scheduleTimerOnceTx request))
 

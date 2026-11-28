@@ -120,7 +120,8 @@ armNextRun cron agent now =
             processManagerName = "shikigami.scheduler",
             correlationId = agentNameText agent,
             fireAt = dueAt,
-            payload = scheduleTimerPayload agent dueAt
+            payload = scheduleTimerPayload agent dueAt,
+            traceContext = Nothing
           }
 
 -- | Enqueue the run this timer was armed for, then arm the next one.
