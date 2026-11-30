@@ -53,13 +53,19 @@ manifest first.
 - [x] M1 (2026-11-30). The compiled example Flow read the committed UTF-8 text through the SDK
   and journaled the 4-byte result and independently checked SHA-256. The examples suite also
   passed literal-path checks and the journaled request-conflict case.
-- [ ] M2. A configured worker pins an operator-approved ref or commit at durable run admission for
-  scheduled, HTTP-addressed and stream-triggered Flows.
-- [ ] M3. Exact authorization, path checks, durable budgets and typed refusals govern every read and
-  its run evidence. The first four PostgreSQL receipt tests passed on 2026-11-30,
-  including stale-owner fencing, duplicate replay, metadata-only projection and concurrent debit.
-- [ ] M4. A restarted worker finishes the three-file review against its original commit, and the
-  next scheduled run reads the advanced commit. The operator and compatibility checks pass.
+- [x] M2 (2026-11-30). The common worker path pinned the ref after schedule enqueue and used the
+  pin for HTTP and stream jobs. The configured Kikan adapter authorized the exact connection and
+  tool coordinates through signed fixture proofs. The legacy Flow declaration retained its
+  constructor syntax, journal bytes and digest.
+- [x] M3 (2026-11-30). Nine PostgreSQL cases passed for insert-once receipts, exact request replay,
+  concurrent budget debit, worker and generation fencing, site ceilings, revocation and refusal
+  projection. The worker fixture charged nine bytes before the third read refused under a
+  fourteen-byte limit and verified that the run dispatched no report. Separate acquisition and
+  invocation counters proved both authority and path refusals.
+- [x] M4 (2026-11-30). Fresh worker processes finished the three-file review after interruptions
+  immediately following both receipt commits. The branch was absent during recovery. The next
+  schedule tick read the advanced commit and a different first-file SHA-256. The operator
+  configuration, authenticated HTTP metadata, legacy replay and release gates passed.
 
 
 ## Surprises & Discoveries
@@ -69,6 +75,10 @@ manifest first.
   The pack tests exercise the teaching Flow through the restricted SDK and real Git.
   The worker process fixture uses the same SDK capability and the configured production
   host with a test Flow owned by the worker suite.
+
+- 2026-11-30. Running all PostgreSQL-backed suites with default concurrency exhausted
+  the local fixture's connections (FRIC-132). The final qualification uses one Cabal
+  test target at a time and caps Tasty threads and GHC capabilities.
 
 
 ## Decision Log
@@ -86,8 +96,33 @@ manifest first.
   shared 40-hex `RepoRef` for evidence and report an unsupported object format explicitly. Existing
   fixed workspace policies retain their 40- or 64-hex contract.
 
+- 2026-11-30. Evaluate the evidence patch only when the journaled declaration requests a
+  policy. The lifecycle replay test checks the complete ordinary-run step set, including
+  patch decisions. This keeps the ordinary run on its original sequence.
+
 
 ## Outcomes & Retrospective
+
+Plan 138 shipped optional pinned repository evidence for compiled Flows. The named
+worker, stream and addressed HTTP fixtures verified the same admission and accounting
+path. The distribution fixture used the actual examples pack and the configured
+Kikan authority adapter with local signed proofs. Each successful read returned its
+canonical path, byte count and SHA-256. The scheduled fixture verified exactly one
+ref resolution for the recovered run and one for the next tick.
+
+The full suites passed on 2026-11-30 with one active Cabal target and two test threads.
+Results were 819 core unit, 560 core PostgreSQL, 296 worker, 97 server, 45 distribution,
+36 API, 17 examples, 9 migration and 11 migration smoke cases. The PostgreSQL result
+included nine repository evidence cases and the suspended pre-change workflow checks.
+The worker accepted the guide's YAML through `--check-config`. `just keiro-gate
+api-baseline-v1` classified the patch as additive, and `just api-baseline` reported
+all 19 surfaces clean after the reviewed pins. Migration isolation, capability and
+improvement-request validation passed.
+
+FRIC-131 was accepted. The worker fixture stays below the pack dependency boundary,
+and the distribution exercises the compiled teaching Flow. FRIC-132 was accepted
+with bounded suite concurrency for native PostgreSQL qualification.
+
 
 
 ## Context and Orientation

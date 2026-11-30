@@ -387,11 +387,11 @@ runAdmittedAgent deps job = do
     -- is process-local wiring and is never journaled.
     Just decl -> do
       let scoped = deps & #actionAuthority %~ scopeToRun (Just (runJobWorkflowId job)) job.agentName
-      useEvidence <- Workflow.patch (Workflow.PatchId "shikigami-repository-evidence-v1")
-      admitted <-
-        case (useEvidence, decl.repositoryEvidence) of
-          (True, Just key) -> admitRunEvidence scoped job decl key
-          _ -> pure (Right Nothing)
+      admitted <- case decl.repositoryEvidence of
+        Nothing -> pure (Right Nothing)
+        Just key -> do
+          useEvidence <- Workflow.patch (Workflow.PatchId "shikigami-repository-evidence-v1")
+          if useEvidence then admitRunEvidence scoped job decl key else pure (Right Nothing)
       case admitted of
         Left refusal -> pure (Left (PermanentAgentRunFailure (Evidence.refusalCode refusal)))
         Right reader -> do

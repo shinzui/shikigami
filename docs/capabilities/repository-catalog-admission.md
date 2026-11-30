@@ -45,7 +45,7 @@ Flow starts. See the [repository evidence operator guide](../operations/reposito
 ## Evidence
 
 - [Catalog.hs](../../shikigami-core/src/Shikigami/Workspace/Catalog.hs): Pure opaque resolution with no filesystem I/O or caller-selected host paths.
-- [Worker qualification](../../shikigami-workers/test/Shikigami/SchedulerSpec.hs) exercises a real Git source and a fresh worker after receipt commit.
+- [Worker qualification](../../shikigami-workers/test/Shikigami/SchedulerSpec.hs) exercises a real Git source and a fresh worker after receipt commit. The worker retains the first commit across ref deletion and reads the advanced commit on the next due minute.
 - [WorkspaceCatalogSpec.hs](../../shikigami-core/test/Shikigami/WorkspaceCatalogSpec.hs): Rejects unknown/duplicate identities, branches, unapproved commits and malformed configuration.
 
 ## Limits

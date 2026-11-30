@@ -2,6 +2,9 @@
 
 ## 2026-11-30
 
+* **Update**: FRIC-132 accepted: The bounded run cleared connection exhaustion across the core PostgreSQL suite.
+
+
 * **Addition**: FRIC-132 records detour environment friction with mori://shinzui/keiro/packages/keiro-test-support: Parallel qualification suites exhausted the shared PostgreSQL fixture
 
 

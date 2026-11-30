@@ -2,12 +2,14 @@
 type: Improvement Request
 title: Read pinned, allowlisted repository evidence in durable runs
 description: Let a durable Flow or Skill read operator-allowlisted paths of a catalog-admitted repository at one commit resolved and pinned at admission, with bounded reads that each return a content reference, so a scheduled review needs no host-built evidence payload.
-timestamp: "2026-11-28T19:10:49Z"
+timestamp: "2026-11-30T22:39:11Z"
 generated:
   by: process:claude-code
   at: "2026-11-12T14:30:00Z"
 requestId: IR-24
-status: proposed
+status: completed
+completedAt: "2026-11-30T22:39:11Z"
+resolution: "Plan 138 delivered pinned exact-file evidence for durable Flows with operator grants, replay-safe budgets and citations. Native scheduled restart, addressed HTTP and stream redelivery qualification passed."
 targetPlan: mori://shinzui/shikigami/plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs
 origin: mori://tan/tan-product-management
 originPlan: mori://tan/tan-product-management/masterplans/2-add-shikigami-product-management-reviews-and-follow-up
@@ -17,17 +19,29 @@ originPlan: mori://tan/tan-product-management/masterplans/2-add-shikigami-produc
 
 ## Status
 
-**Proposed.** [ExecPlan 138](../plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs.md)
-covers the Flow reader, admission pin, per-read controls and restart qualification.
-Implementation has not started. The Skill overlay remains optional. This request comes from
-`mori://tan/tan-product-management/masterplans/2-add-shikigami-product-management-reviews-and-follow-up`,
-which reviewed Shikigami at commit `8d46662a`. It does not block that initiative.
-`mori://tan/tan-product-management/plans/11-run-recurring-product-reviews-with-durable-history-and-delivery`
-works today with a host timer that builds a commit-pinned evidence snapshot and
-submits it as the run payload. If this request is delivered, that plan can drop the
-host-side snapshot builder, and the review can run from a native `Schedule` trigger.
+**Completed by [ExecPlan 138](../plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs.md).**
+A compiled Flow can read allowlisted committed files with exact recorded authorization.
+The worker pins the commit at admission and retains each bounded result and its SHA-256
+citation. The agent-scoped HTTP status displays the pin, counters and typed outcomes.
+The [operator guide](../operations/repository-evidence.md) includes a scheduled example.
 
-## Problem and current coverage
+The scheduled worker fixture advanced a queued ref, resumed after pin and read receipt
+commits with the ref absent, and observed the newer commit on the next tick. The HTTP
+fixture used the configured Kikan authority adapter with exact signed proofs. Stream
+redelivery retained one verified job and one pin. The nine PostgreSQL evidence cases
+passed, including duplicate replay, concurrent debit and generation rotation.
+
+```bash
+cabal test -j1 shikigami-core-postgres-test --test-options='+RTS -N2 -RTS --num-threads=2 -p RepositoryEvidence' --test-show-details=direct
+cabal test -j1 shikigami-workers-test shikigami-server-test kikan-shikigami-test --test-options='+RTS -N2 -RTS --num-threads=2 -p RepositoryEvidence' --test-show-details=direct
+```
+
+The request originated in the review under
+`mori://tan/tan-product-management/masterplans/2-add-shikigami-product-management-reviews-and-follow-up`.
+The native schedule is suitable for the recurring review described in
+`mori://tan/tan-product-management/plans/11-run-recurring-product-reviews-with-durable-history-and-delivery`.
+
+## Problem and prior coverage
 
 The consumer is a weekly advisory review of a product-knowledge repository. Each run
 needs a few dozen Markdown files read from one immutable commit, with a content hash
@@ -35,7 +49,7 @@ per file so the review can cite exactly what it saw. It must never read paths ou
 an allowlist: the repository holds an ignored private archive and raw interview
 captures that must stay out of any prompt.
 
-No durable path supplies those reads today.
+Before Plan 138, durable runs relied on the following alternatives.
 
 - Evidence in the payload is the only path that works now. `POST /agents/{agentName}/runs`
   bounds a payload to 65,536 encoded bytes

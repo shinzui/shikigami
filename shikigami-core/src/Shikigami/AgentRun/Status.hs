@@ -16,7 +16,6 @@ module Shikigami.AgentRun.Status
   )
 where
 
-import Control.Monad (forM)
 import Data.Aeson qualified as Aeson
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map

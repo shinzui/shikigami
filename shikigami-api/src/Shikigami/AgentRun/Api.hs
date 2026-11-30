@@ -168,12 +168,55 @@ instance ToSchema RepositoryEvidenceView where
     pure $
       O.NamedSchema
         (Just "RepositoryEvidenceView")
-        ( mempty
-            & O.type_
-            ?~ O.OpenApiTypeSingle O.OpenApiObject
-            & O.description
-            ?~ "Repository pin, bounded read receipts and refusal codes for a durable run."
-        )
+        (metadata & O.description ?~ "Repository pin, bounded read receipts and refusal codes for a durable run.")
+    where
+      metadata =
+        objectSchema
+          ["files", "bytes", "reads"]
+          [ ("pin", pin),
+            ("admissionRefusal", textSchema),
+            ("terminalRefusal", textSchema),
+            ("files", count 128),
+            ("bytes", count 4194304),
+            ("reads", readsSchema)
+          ]
+      pin = objectSchema ["repository", "policyDigest"] [("repository", repository), ("policyDigest", textSchema)]
+      repository = objectSchema ["repository", "revision"] [("repository", textSchema), ("revision", textSchema)]
+      reference = objectSchema ["repository", "path", "digest"] [("repository", repository), ("path", textSchema & O.maxLength ?~ 512), ("digest", textSchema)]
+      readReceipt =
+        objectSchema
+          ["generation", "site", "outcome"]
+          [ ("generation", count 2147483647),
+            ("site", textSchema & O.maxLength ?~ 64),
+            ("outcome", textSchema),
+            ("bytes", count 65536),
+            ("reference", reference)
+          ]
+      readsSchema =
+        mempty
+          & O.type_
+          ?~ O.OpenApiTypeSingle O.OpenApiArray
+          & O.maxItems
+          ?~ 128
+          & O.items
+          ?~ O.OpenApiItemsObject (O.Inline readReceipt)
+      objectSchema required fields =
+        mempty
+          & O.type_
+          ?~ O.OpenApiTypeSingle O.OpenApiObject
+          & O.required
+          .~ required
+          & O.properties
+          .~ Map.fromList (fmap O.Inline <$> fields)
+      textSchema = mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiString
+      count maximumValue =
+        mempty
+          & O.type_
+          ?~ O.OpenApiTypeSingle O.OpenApiInteger
+          & O.minimum_
+          ?~ 0
+          & O.maximum_
+          ?~ maximumValue
 
 data RunFailureView = RunFailureView {kind :: !Text, reason :: !Text}
   deriving stock (Eq, Show, Generic)

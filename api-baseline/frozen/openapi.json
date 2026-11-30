@@ -1936,6 +1936,119 @@
       },
       "RepositoryEvidenceView": {
         "description": "Repository pin, bounded read receipts and refusal codes for a durable run.",
+        "properties": {
+          "admissionRefusal": {
+            "type": "string"
+          },
+          "bytes": {
+            "maximum": 4194304,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files": {
+            "maximum": 128,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pin": {
+            "properties": {
+              "policyDigest": {
+                "type": "string"
+              },
+              "repository": {
+                "properties": {
+                  "repository": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repository",
+                  "revision"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "repository",
+              "policyDigest"
+            ],
+            "type": "object"
+          },
+          "reads": {
+            "items": {
+              "properties": {
+                "bytes": {
+                  "maximum": 65536,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "generation": {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "outcome": {
+                  "type": "string"
+                },
+                "reference": {
+                  "properties": {
+                    "digest": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    "repository": {
+                      "properties": {
+                        "repository": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "repository",
+                        "revision"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "repository",
+                    "path",
+                    "digest"
+                  ],
+                  "type": "object"
+                },
+                "site": {
+                  "maxLength": 64,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "generation",
+                "site",
+                "outcome"
+              ],
+              "type": "object"
+            },
+            "maxItems": 128,
+            "type": "array"
+          },
+          "terminalRefusal": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "files",
+          "bytes",
+          "reads"
+        ],
         "type": "object"
       },
       "ResourceView": {

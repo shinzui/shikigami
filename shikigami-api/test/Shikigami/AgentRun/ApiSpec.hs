@@ -40,7 +40,11 @@ tests =
           @?= "{\"acceptedAt\":\"2026-10-25T00:00:00Z\",\"disposition\":\"accepted\",\"idempotencyKey\":\"key\",\"requestedBy\":\"caller\",\"runId\":\"run\"}",
       statusTests,
       testCase "RepositoryEvidence metadata is an optional object on the status wire" do
-        let view =
+        let repo = object ["repository" .= ("mori://example/review" :: Text.Text), "revision" .= Text.replicate 40 "a"]
+            reference = object ["repository" .= repo, "path" .= ("review.md" :: Text.Text), "digest" .= ("sha256:" <> Text.replicate 64 "a")]
+            readReceipt = object ["generation" .= (0 :: Int), "site" .= ("example-review" :: Text.Text), "outcome" .= ("read" :: Text.Text), "bytes" .= (4 :: Int), "reference" .= reference]
+            metadata = object ["pin" .= object ["repository" .= repo, "policyDigest" .= ("sha256:" <> Text.replicate 64 "b")], "files" .= (1 :: Int), "bytes" .= (4 :: Int), "reads" .= [readReceipt]]
+            view =
               AgentRunStatus
                 "run"
                 "heartbeat"
@@ -52,7 +56,7 @@ tests =
                 Nothing
                 Nothing
                 Nothing
-                (Just (RepositoryEvidenceView (object ["files" .= (0 :: Int), "bytes" .= (0 :: Int)])))
+                (Just (RepositoryEvidenceView metadata))
         Aeson.eitherDecode (encode view) @?= Right view
         validateToJSON view @?= [],
       testCase "request bytes are stable" $

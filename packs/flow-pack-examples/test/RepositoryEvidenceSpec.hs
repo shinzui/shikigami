@@ -150,6 +150,9 @@ withSource use =
           Right path
             | allowedPath rules path -> provider.readFile pin.repository path 6 15
             | otherwise -> pure (Left PathDenied)
+    missing <- right (mkRevision "0000000000000000000000000000000000000000")
+    firstPath <- right (evidencePath "reviews/first.md")
+    provider.readFile (pin.repository {revision = missing}) firstPath 6 15 >>= (@?= Left PinnedSourceUnavailable)
     use (EvidenceReader pin readAt) pin
 
 right :: (Show e) => Either e a -> IO a

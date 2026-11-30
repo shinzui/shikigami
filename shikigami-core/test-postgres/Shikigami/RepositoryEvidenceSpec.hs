@@ -12,6 +12,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Keiro.Workflow (WorkflowId (..), WorkflowLeaseLost, WorkflowName (..))
+import Keiro.Workflow qualified as Keiro
 import Keiro.Workflow.Instance (ClaimOutcome (..), claimInstance, releaseInstance)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
@@ -88,6 +89,20 @@ tests fixture =
               Keys.lookup "files" fields @?= Just (Aeson.toJSON (0 :: Int))
               Keys.lookup "bytes" fields @?= Just (Aeson.toJSON (0 :: Int))
             _ -> assertFailure "oversized file did not retain its refusal",
+      testCase "the run budget survives rotation and a reused site is distinct in the new generation" $
+        withRun fixture \store fence pin path -> do
+          _ <- commitAdmission store.pool fence binding (Right pin)
+          let first = request "examples-first" "first-generation"
+              budget = Just (EvidenceLimits 3 6 9)
+          commitRead store.pool fence binding pin first budget (Right (file pin path 4)) >>= (@?= Right (file pin path 4))
+          rotated <- right =<< runStoreIO store (Keiro.runWorkflow fence.workflow fence.runId (Keiro.continueAsNew () >> pure ()))
+          rotated @?= Keiro.ContinuedAsNew
+          advanceOwner store fence
+          let next = fence {generation = 1, owner = Just "new-worker"}
+              repeated = first {generation = 1, requestDigest = "next-generation"}
+          startRead store.pool next binding pin repeated >>= (@?= Fresh 1 4)
+          commitRead store.pool next binding pin repeated budget (Right (file pin path 5)) >>= (@?= Right (file pin path 5))
+          startRead store.pool next binding pin (repeated {site = "examples-second"}) >>= (@?= Fresh 2 9),
       testCase "the site ceiling counts refusals and retains one terminal outcome" $
         withRun fixture \store fence pin _ -> do
           _ <- commitAdmission store.pool fence binding (Right pin)

@@ -43,7 +43,7 @@ import Shikigami.Agent.Workflow qualified as Agent
 import Shikigami.AgentRun.Api (AgentRunAccepted (..), AgentRunStatus (..), RepositoryEvidenceView (..))
 import Shikigami.AgentRun.Status (deriveRunStatus)
 import Shikigami.App (AppEnv (..))
-import Shikigami.App.Config (defaultAppConfig)
+import Shikigami.App.Config (HttpAuthSettings (AuthBearer), defaultAppConfig, opaqueSecretText)
 import Shikigami.Authority (Authority, observeDecisions, recordedIn)
 import Shikigami.Authority.Adapter (AuthorityAdapter (..), AuthorityContext (..))
 import Shikigami.Directory qualified as Directory
@@ -92,14 +92,16 @@ tests fixture =
               catalog = AgentCatalog (Map.singleton declaration.name declaration) 0
           _ <- right =<< ensureRunQueue pool
           withStore env.connectionSettings \store -> do
-            let server =
-                  newServerEnvWith env.tracer defaultAppConfig pool Log.silentLogger catalog directoryHandle (pure Healthy) (pure Healthy)
+            let authorized =
+                  defaultAppConfig & #httpAuth .~ AuthBearer (opaqueSecretText "fixture-run-reader-token") (declarationCoordinate "fixture-caller")
+                server =
+                  newServerEnvWith env.tracer authorized pool Log.silentLogger catalog directoryHandle (pure Healthy) (pure Healthy)
                     & #readRunStatus .~ deriveRunStatus store
             testWithApplication (pure (shikigamiApplication server)) \port -> do
               manager <- Http.newManager Http.defaultManagerSettings
-              let request method route value = do
-                    prepared <- Http.parseRequest ("http://127.0.0.1:" <> show port <> route)
-                    Http.httpLbs prepared {Http.method = method, Http.requestHeaders = [(hContentType, "application/json")], Http.requestBody = Http.RequestBodyLBS (JSON.encode value)} manager
+              let request method urlSuffix value = do
+                    prepared <- Http.parseRequest ("http://127.0.0.1:" <> show port <> urlSuffix)
+                    Http.httpLbs prepared {Http.method = method, Http.requestHeaders = [(hContentType, "application/json"), (hAuthorization, "Bearer fixture-run-reader-token")], Http.requestBody = Http.RequestBodyLBS (JSON.encode value)} manager
                   route = "/agents/repository-review/runs"
                   input = JSON.object ["idempotencyKey" .= ("evidence-example" :: Text), "payload" .= JSON.object ["ref" .= ("refs/heads/ignored" :: Text), "path" .= ("reviews/raw/private.md" :: Text), "fileBytes" .= (9000 :: Int)]]
               first <- request "POST" route input
