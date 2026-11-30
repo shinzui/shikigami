@@ -10,6 +10,18 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T19:10:49Z
+  reviews:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-30T12:05:45Z
+      verdict: "changes-requested"
+      note: "Bind replay to the requested path, keep Git in local-host, preserve declaration syntax, and project refusals without loading blob-bearing steps."
+  revisions:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-30T12:06:27Z
+      mode: "update"
+      note: "Applied review findings to replay integrity, component boundaries, declaration compatibility, status projection and qualification."
 ---
 
 # Read pinned, allowlisted repository evidence in durable runs
@@ -166,10 +178,17 @@ malformed output. Return typed source failures with sanitized details. The accep
 return the committed text, byte length and `sha256:` plus lowercase SHA-256 over the raw bytes,
 including any trailing newline. No model call is needed.
 
+Keep the effect, interpreter and provider port in core. Put the Git subprocess implementation in
+the worker-accessible `shikigami-core:local-host` component, for example in
+`shikigami-core/local-host/Shikigami/Repository/Evidence/Local.hs`, and inject it at composition.
+The package architecture test excludes process libraries from the domain library. Compile the example
+body against the restricted Flow SDK and run the real Git fixture in a suite that links the host adapter.
+[ADR 0125, host process adapters](../adr/0125-host-process-adapters-live-in-a-public-local-host-sublibrary.md)
+
 ### M2. Bind the policy once at worker admission
 
 Add optional worker evidence configuration through `shikigami-core/src/Shikigami/App/Config.hs` and
-its loader. Share CAP-30's validated repository identity/source mapping with both fixed workspace
+`shikigami-core/src/Shikigami/App/Config/Load.hs`. Share CAP-30's validated repository identity/source mapping with both fixed workspace
 admission and evidence admission. An evidence-only operator file can supply that mapping without a
 writable workspace grant, an objective, storage root or daemon. Reject conflicting mappings for the
 same identity. An evidence policy owns its immutable identity/digest, canonical repository, exactly
@@ -178,13 +197,17 @@ and three positive bounds. Restrict the first ref syntax to full `refs/heads/…
 Git's ref-name grammar. Reject aliases, revision expressions and a selector supplied by a run. A ref
 resolves against the configured local source as maintained by its operator.
 
-Add a default-absent policy request to the Flow declaration in `schema/Agent.dhall` and
-`shikigami-core/src/Shikigami/Agent/Decl.hs`. Operator grants bind the verified run principal, agent
+Add `repositoryEvidence : Optional Text` to `Agent.Type` in `schema/Agent.dhall` with
+`None Text` in `Agent.default`. Existing declarations construct `Behavior.Flow { name = … }`;
+preserve this constructor. In `shikigami-core/src/Shikigami/Agent/Decl.hs` follow the existing
+`execution` field's absent-key JSON encoding and legacy decoding. Refuse a present evidence request
+on a non-Flow behavior during declaration validation. Operator grants bind the verified run principal, agent
 and requested policy. A declaration may request a granted policy by key only. Ignore payload fields,
 `RunJob.repository` and the current directory as sources of authority. Resolve only for an eligible
 Flow. Prove an empty configuration is a valid boot and an explicit unsatisfied request fails closed.
 Preserve historical journal decoding and the original encoding/digest of declarations with the field
-absent.
+absent. Load an unchanged `Behavior.Flow { name = … }` fixture and compare its encoded bytes
+and declaration digest with the pre-change values. [ADR 0011, defaulted declaration fields](../adr/0011-defaulted-agent-fields-preserve-journal-codec-compatibility.md)
 
 In `runAdmittedAgent`, after declaration lookup and run-scoping, require an eligible active
 principal before touching the source. Add a declared Keiro patch around the new admission path in
@@ -226,8 +249,10 @@ Immediately before each real provider acquisition, check the exact connection ac
 real resolve or read, check the exact invocation through the worker's run-scoped recorded
 `Authority`. Use `connectProviderAction` and `invokeToolAction` from
 `shikigami-core/src/Shikigami/Authority.hs` with a reserved capability ID, an immutable revision
-bound to the admitted policy, and distinct `resolve` and `read` tool names. The read-side policy
-validates the exact repository, commit and path on every new call. Recheck current grant and policy
+bound to the admitted policy, and distinct `resolve` and `read` tool names. The authority adapter sees capability, revision and
+tool. The worker must independently match the repository and commit to the run receipt and check
+the exact path against its retained rules on every new call. Exercise two paths under the same
+allowed tool decision and show that the denied path never reaches Git. Recheck current grant and policy
 validity before new IO. A changed policy or removed grant refuses outstanding reads until the
 retained policy is again authorized. Prior journal results remain replayable. Preserve the existing
 distinction between policy denial and retryable authority/proof/record failure. Instrument
@@ -245,26 +270,41 @@ Record typed permanent refusals without content or a success charge. Replay a co
 across the gap before its workflow step commits, and refuse a site reused for differing input. Give
 configured bounds finite validation ceilings and use overflow-safe byte arithmetic. Bound failed
 requests per Flow through the read-site inventory. Size the maximum number of sites and canonical
-path length so the metadata projection also has a fixed upper bound. Never put partial text into a
+path length so the metadata projection also has a fixed upper bound. Enforce a run-wide ceiling
+on retained site outcomes, including refusals across generations. Once full, use a single terminal
+limit outcome on the run row without allocating further sites. Never put partial text into a
 successful result.
 
 Journal each permitted bounded file result separately so the Flow can deterministically recover its
-original text and reference. Keep its retry receipt in protected storage with run retention, and
-bound the encoded journal result as well as the raw file. Store only allowed contents there. Extend
+original text and reference. Each journaled outcome, including a refusal, carries a digest of the
+exact request (pin, site and raw path, encoded as a versioned structured value). Derive the step
+name from the site. Compare the digest *after* the step returns, before exposing text to the Flow.
+Keiro can satisfy a step from its journal without running the receipt lookup inside the step.
+A mismatch terminates the run without disclosing either result. Test both an already-journaled
+site and a committed receipt whose step has yet to be journaled by requesting a different path
+at that site. Neither case may return the earlier text, read Git again or charge the run.
+Keep the retry receipt in protected storage with run retention, and bound the encoded journal result as well as the raw file. Store only allowed contents there. Extend
 the existing authenticated `GET /agents/{agentName}/runs/{runId}` response with an optional, bounded
 `repositoryEvidence` field for the pin, references, raw byte counts and outcome codes. Omit the
 field for ordinary runs. Reuse the existing failure kind with a stable refusal code in
 `failure.reason`. Logs, action records and public status omit file bodies, local source paths,
 untrusted error text and denied path details. Make permanent budget exhaustion terminal for the run,
-including when a Flow would otherwise return a report. Return a typed refusal to the Flow for a
+including when a Flow would otherwise return a report. Journal the budget refusal and propagate it
+out of the interpreter as a terminal behavior failure before `finishSuccessfulRun` can dispatch
+outputs or record learning. Test that the rejected run produces no report delivery. Return a typed refusal to the Flow for a
 missing or denied file so its own policy can handle the result. Surface disabled authorization and
 terminal budget codes on the agent-scoped status response without enlarging its response with file
 contents. Test the existing status projector against these failures, including an early admission
-refusal.
+refusal. In `gatherRunFacts`, replace the full-generation `loadStepIndex` read with named lookups
+for `ingest-job`, `open-session`, `record` and `complete`. Establish agent ownership before fetching
+evidence metadata. Read a dedicated admission outcome even when refusal created neither a pin nor a
+session. Teach `classifyRun` to use its sanitized code for a completed workflow that returned failure.
+Read counters and public receipt fields in one consistent snapshot, without selecting text payloads.
+Use explicit JSON omission for absent evidence and cover both old and new response shapes.
 
 ### M4. Qualify restart, evidence inspection and compatibility
 
-Add a compiled qualification Flow and a native test driver using the migrated PostgreSQL fixtures,
+Extend the M1 compiled example Flow for qualification and add a native test driver using the migrated PostgreSQL fixtures,
 real Git, the normal trigger entry points and worker composition. Make the test Flow read three
 allowlisted files with distinct sites, pause at an observable boundary after the first receipt, and
 emit a summary containing only references. The harness must stop the worker instance it started,
@@ -295,15 +335,16 @@ cabal test shikigami-core-postgres-test --test-options='-p RepositoryEvidence' -
 cabal test shikigami-workers-test shikigami-server-test kikan-shikigami-test --test-show-details=direct
 ```
 
-Register the PostgreSQL group under `RepositoryEvidence` in `shikigami-core/test-postgres/Main.hs`.
+Register the core receipt and accounting PostgreSQL cases under `RepositoryEvidence` in `shikigami-core/test-postgres/Main.hs`.
 Use `shikigami-migrations/test-support/Shikigami/Migrations/TestSupport.hs` for disposable migrated
 databases. Keep pack and cross-role cases in their owning suites. Use
 `shikigami-workers/test/Shikigami/SchedulerSpec.hs`,
 `shikigami-workers/test/Shikigami/StreamInboxSpec.hs` and
 `shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs` for producer coverage. The filtered run
-must report a positive case count and the output must name the branch-advance, restart,
-authorization and budget cases. An empty filter is not acceptance. For the final candidate run the
-entire PostgreSQL suite and the migration and baseline checks.
+must report a positive case count for its receipt and budget cases. Require the worker and
+distribution suites to report their named branch-advance, fresh-worker restart and configured
+authorization cases. For the final candidate run the entire PostgreSQL suite and the migration
+and baseline checks.
 
 ```bash
 cabal test shikigami-core-postgres-test shikigami-migrations-test --test-show-details=direct
@@ -320,11 +361,13 @@ git diff --check
 Commit reviewed regenerated outputs before running the scaffold cleanliness gate. Review deliberate
 additive surface changes individually and re-pin the affected entries with the repository's baseline
 tool. The final gates should exit zero. For an independent check, set the following three shell
-variables to the fixture source and two values copied from a returned citation. The command's hex
-output must equal the suffix of its `sha256:` digest.
+variables to the fixture source and two values copied from a returned citation. Require a successful
+pipeline and a hex digest equal to the suffix of the citation’s `sha256:` value. A missing object must fail even if the hasher prints
+the digest of empty input.
 
 ```bash
-git -C "$evidence_source" cat-file blob "$evidence_commit:$evidence_path" | shasum -a 256
+set -o pipefail
+git --no-replace-objects -C "$evidence_source" cat-file blob "$evidence_commit:$evidence_path" | shasum -a 256
 ```
 
 
@@ -404,3 +447,7 @@ retain their current effect requirements. The public HTTP projection lives in
 `shikigami-server/src/Shikigami/AgentRun/Handler.hs`. Reuse the agent-scoped ownership check for any
 evidence view. Keep completed read metadata observable for ordinary runs without requiring a
 sanctioned execution profile.
+
+
+Revision 2026-11-30. Bound replay to the exact read request, placed Git in the host adapter,
+specified compatible declaration and status changes, and assigned acceptance cases to their owning suites.
