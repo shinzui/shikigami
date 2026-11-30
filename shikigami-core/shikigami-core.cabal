@@ -3,7 +3,10 @@ name: shikigami-core
 version: 0.1.0.0
 synopsis: Shikigami runtime core (loader, scope helper)
 build-type: Simple
-extra-source-files: test/fixtures/durable-skill/SKILL.md
+extra-source-files:
+  test/fixtures/durable-skill/SKILL.md
+  test/fixtures/wire/flow-agent-decl-v1.json
+
 data-dir: data
 data-files: shikigami.topology.json
 
@@ -196,6 +199,7 @@ library internal
     Shikigami.Flow.Delegate
     Shikigami.Flow.Objectives
     Shikigami.Flow.Pack
+    Shikigami.Flow.RepositoryEvidence
     Shikigami.Flow.Routing
     Shikigami.Flow.Sdk
     Shikigami.Flow.Sdk.Program
@@ -308,6 +312,10 @@ library internal
     Shikigami.RecurringObjective.Generated.WorkflowFacts
     Shikigami.RecurringObjective.Generated.WorkflowRuntime
     Shikigami.Repository
+    Shikigami.Repository.Evidence
+    Shikigami.Repository.Evidence.Runtime
+    Shikigami.Repository.Evidence.Settings
+    Shikigami.Repository.Evidence.Store
     Shikigami.Router.Catalog
     Shikigami.Router.Decision
     Shikigami.Router.Declaration
@@ -680,6 +688,7 @@ library
     Shikigami.Flow.Delegate,
     Shikigami.Flow.Objectives,
     Shikigami.Flow.Pack,
+    Shikigami.Flow.RepositoryEvidence,
     Shikigami.Flow.Routing,
     Shikigami.Flow.Sdk,
     Shikigami.Flow.Sdk.Program,
@@ -750,6 +759,10 @@ library
     Shikigami.Record.Invariant,
     Shikigami.RecurringObjective.Generated.WorkflowRuntime,
     Shikigami.Repository,
+    Shikigami.Repository.Evidence,
+    Shikigami.Repository.Evidence.Runtime,
+    Shikigami.Repository.Evidence.Settings,
+    Shikigami.Repository.Evidence.Store,
     Shikigami.Router.Catalog,
     Shikigami.Router.Decision,
     Shikigami.Router.Declaration,
@@ -977,6 +990,7 @@ library local-host
     Shikigami.CodingAgent.Local
     Shikigami.DeclaredTool.Local
     Shikigami.Process.Local
+    Shikigami.Repository.Evidence.Local
     Shikigami.Trust.LocalOperator.Host
     Shikigami.Workspace.Local.Adapters
     Shikigami.Workspace.Local.Checkout
@@ -989,6 +1003,7 @@ library local-host
     base,
     bytestring,
     containers,
+    cryptohash-sha256,
     directory,
     effectful-core,
     filepath,
@@ -999,6 +1014,7 @@ library local-host
     shikumi-tools,
     text,
     time,
+    transformers,
     unix,
 
 test-suite shikigami-core-test
@@ -1181,6 +1197,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.ObjectiveTrackerStoreSpec
     Shikigami.ObjectiveWorkflowSpec
     Shikigami.ProfileResolutionSpec
+    Shikigami.RepositoryEvidenceSpec
     Shikigami.RouterWorkflowSpec
     Shikigami.RunEvidenceSpec
     Shikigami.SpikeWorkflowSpec

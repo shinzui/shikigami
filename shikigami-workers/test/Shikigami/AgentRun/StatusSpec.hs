@@ -152,7 +152,7 @@ tests fixture =
           row <- right =<< runStoreIO store (lookupInstance agentRunWorkflowName (runJobWorkflowId job))
           case row of
             Just instance_ -> do
-              let facts = RunFacts Nothing (Just (instance_ & #status .~ WfFailed & #lastError .~ Just "workflow failed")) mempty Nothing Nothing
+              let facts = RunFacts Nothing (Just (instance_ & #status .~ WfFailed & #lastError .~ Just "workflow failed")) mempty Nothing Nothing Nothing
               fmap (.kind) (classifyRun job.agentName (runJobWorkflowId job) facts).failure @?= Just WorkflowFailed
             Nothing -> assertFailure "workflow instance missing",
       testCase "worker dead letters close pre-workflow acceptance, without inventing rows" $

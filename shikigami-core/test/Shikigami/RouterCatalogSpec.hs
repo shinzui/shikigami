@@ -204,6 +204,7 @@ routerDeclarationFixture delegates =
       enabled = agentEnablement (True),
       expertise = [],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing =
@@ -244,6 +245,7 @@ specialistWithDescription description name enabled declaredPrincipal =
             }
         ],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

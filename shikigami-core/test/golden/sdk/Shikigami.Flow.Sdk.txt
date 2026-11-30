@@ -7,6 +7,7 @@ ActivityEnvelope (..)
 AddressedOutput (..)
 ApprovalChannel
 ApprovalRequest (..)
+ContentReference (..)
 DecisionAbort (..)
 DecisionMode (..)
 DeclarationCoordinate
@@ -16,6 +17,8 @@ Dispatch (..)
 DispatchOf
 Eff
 Effect
+EvidenceFile (..)
+EvidenceRefusal (..)
 FlowDef (..)
 FlowEffects
 FlowPack (..)
@@ -27,6 +30,7 @@ MemoryQuery (..)
 OutputDecl (..)
 OutputKind
 PackFlow (..)
+RepositoryEvidence
 SignalImportance
 SinkCapability
 SinkMessageId
@@ -58,7 +62,10 @@ outputKindText
 parseFlowPackName
 parseSignalImportance
 parseSinkSession
+readRepositoryFile
 recall
+refusalCode
 remember
+repositoryEvidenceFlow
 send
 step

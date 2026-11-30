@@ -358,6 +358,7 @@ withWorkflowAuthority authorizer configure fixture use = Fixture.withFixture fix
             actionAuthority = authorizer,
             capabilities = host.capabilities,
             workspace = Just host,
+            repositoryEvidence = Nothing,
             coordination = Nothing,
             objectives = Nothing,
             packMetrics = const noPackMetrics,

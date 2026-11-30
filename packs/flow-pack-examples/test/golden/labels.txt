@@ -12,3 +12,6 @@ recall-examples-risk-history
 remember-examples-acknowledged
 remember-examples-declined
 remember-examples-escalated
+repository-evidence-examples-review-first
+repository-evidence-examples-review-second
+repository-evidence-examples-review-third

@@ -61,7 +61,7 @@ import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory)
 import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCodingAgents)
 import Shikigami.Trust.Tier (TrustTier (..))
-import Shikigami.Workers.Config (WorkerEnv (..), directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startProcessDirectory)
+import Shikigami.Workers.Config (WorkerEnv (..), configuredEvidenceHost, directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startProcessDirectory)
 import Shikigami.Workers.Registry (runWorkers)
 import Shikigami.Workspace.ConfiguredHost (configuredWorkspaceHostWithTransfers, configuredWorkspaceTransfers)
 import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
@@ -172,6 +172,7 @@ runWorkerCmdWith packs resumeBudget config = do
           Log.logError logger "worker.workspace.invalid" []
           Exit.exitFailure
         Right host -> pure host
+      repositoryEvidence <- configuredEvidenceHost config >>= either (Exit.die . Text.unpack) pure
       TrackerRuntime.withTrackerProviders (concatMap (.trackerProviders) packs) httpLimits config.trackerSettings \available -> do
         providers <- either (const (Exit.die "shikigami-worker: invalid objective tracker provider configuration")) pure available
         trackers <-
@@ -205,6 +206,7 @@ runWorkerCmdWith packs resumeBudget config = do
                   flows,
                   actionAuthority,
                   workspace,
+                  repositoryEvidence,
                   codingAgents,
                   workspaceTransfers = config.workspaceSettings >>= configuredWorkspaceTransfers,
                   runTimeout = (.runTimeout) config,

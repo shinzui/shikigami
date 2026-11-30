@@ -4,6 +4,7 @@ import Control.Exception (bracket, try)
 import Control.Lens ((&), (.~))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as Keys
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as ByteString.Char8
 import Data.Generics.Labels ()
@@ -14,23 +15,27 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian, getCurrentTime, secondsToDiffTime)
 import Data.Vector qualified as Vector
+import Effectful (Eff)
 import Hasql.Pool qualified as Pool
 import Hasql.Pool.Config qualified as Pool.Config
 import Keiro.Timer (TimerRow (..), TimerStatus (Firing), lookupTimer)
 import Keiro.Workflow qualified as Workflow
+import Keiro.Workflow.Schema (lookupStepResult)
 import Keiro.Workflow.Sleep qualified as Sleep
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Connection qualified as StoreConnection
 import Pgmq (Message (..), MessageBody (..), ReadMessage (..), readMessage)
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Approval qualified as Approval
-import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), Trigger (..), defaultMemoryPolicy)
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..), Trigger (..), defaultMemoryPolicy)
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
 import Shikigami.Agent.Run.Key (RunKey, parseRunKey)
-import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..))
-import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
+import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..), runJobWorkflowId)
+import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Status qualified as Status
+import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Directory (DirectoryHandle, Lifecycle (..), PrincipalRecord (..), disabledDirectoryHandle, newDirectoryHandle, refreshDirectory, staticDirectorySource)
 import Shikigami.Directory.Store qualified as DirectoryStore
 import Shikigami.Duration qualified
@@ -39,6 +44,7 @@ import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.RepositoryEvidenceFixture qualified as Evidence
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.RuntimePolicy (ManifestStrictness (..))
 import Shikigami.Trigger.Enqueue (ensureRunQueue, runQueueName)
@@ -47,6 +53,7 @@ import Shikigami.Trigger.Schedule (CatchUpPolicy (..), CronSchedule, cronExpress
 import Shikigami.Trigger.Scheduler (SchedulerEnv (..), armNextRun, parseSchedulePayload, runSchedulerTimerWorker, scheduleFireAction, scheduleTimerId, scheduleTimerPayload, shikigamiTimerFallback)
 import Shikigami.Workers.Config (schedulerSchedules)
 import System.Exit (ExitCode (ExitFailure))
+import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
 
@@ -131,6 +138,112 @@ tests databaseFixture =
 
             refired <- runAppIO appEnv (runSchedulerTimerWorker appEnv env (atMinute 2))
             assertBool "re-armed next schedule timer fired" (either (const False) (> 0) refired),
+      testCase "RepositoryEvidence pins on worker admission and survives pin and read receipt loss" $
+        withSystemTempDirectory "scheduled-repository-evidence" \temporary ->
+          withShikigamiFreshDatabase databaseFixture \database ->
+            withStore (defaultConnectionSettings database) \store -> do
+              (source, initial) <- Evidence.withRepository temporary
+              tracer <- noopTracer
+              directory <- directoryWith Active
+              cron <- parseCronOrFail "* * * * *"
+              let declaration =
+                    scheduledAgent "heartbeat" "* * * * *"
+                      & #behavior .~ Flow (declarationCoordinate "repository-review")
+                      & #repositoryEvidence .~ Just ("review" :: Text)
+                      & #identity .~ Just (IdentityDecl (declarationCoordinate "agent_heartbeat"))
+                  env =
+                    (testSchedulerEnv store.pool (Map.singleton declaration.name cron) FireAll Log.silentLogger)
+                      { declarations = [declaration],
+                        principalIds = Map.singleton declaration.name (Just (declarationCoordinate "agent_heartbeat")),
+                        directory
+                      }
+                  app = AppEnv (defaultConnectionSettings database) tracer Nothing (Just store)
+                  run :: Eff AppEffects a -> IO a
+                  run action = either (assertFailure . show) pure =<< runAppIO app action
+                  onlyJob =
+                    readRunJobs store.pool >>= \case
+                      [job] -> pure job
+                      jobs -> assertFailure ("expected one scheduled job, got " <> show jobs)
+                  leaseExpired job = run (Workflow.forceReleaseInstanceLease agentRunWorkflowName (runJobWorkflowId job)) >>= (@?= True)
+                  inspect job revision digest = do
+                    inspected <- Status.deriveRunStatus store declaration.name (runJobWorkflowId job)
+                    view <- case inspected of
+                      Right (Just value) -> pure value
+                      other -> assertFailure (show other)
+                    view.lifecycle @?= Status.Succeeded
+                    case view.repositoryEvidence of
+                      Just (Aeson.Object fields) -> do
+                        Keys.lookup "files" fields @?= Just (Aeson.toJSON (3 :: Int))
+                        Keys.lookup "bytes" fields @?= Just (Aeson.toJSON (15 :: Int))
+                        case Keys.lookup "pin" fields of
+                          Just (Aeson.Object pin) -> case Keys.lookup "repository" pin of
+                            Just (Aeson.Object ref) -> Keys.lookup "revision" ref @?= Just (Aeson.String revision)
+                            _ -> assertFailure "expected pinned repository"
+                          _ -> assertFailure "expected evidence pin"
+                        assertBool "the changed file has the expected raw digest" (digest `Text.isInfixOf` Text.pack (show fields))
+                        assertBool "source paths and raw body are absent" (not (Text.pack source `Text.isInfixOf` Text.pack (show fields)) && not ("sentinel" `Text.isInfixOf` Text.pack (show fields)))
+                      _ -> assertFailure "expected repository evidence metadata"
+              ensureQueue store.pool
+              run (armNextRun cron declaration.name (atSecond 30))
+              _ <- run (runSchedulerTimerWorker app env staleDue)
+              firstJob <- onlyJob
+              admitted <- Evidence.advanceBranch source "mid\n"
+              assertBool "branch advanced while the job was queued" (initial /= admitted)
+              Evidence.pauseWorker "pin" database source firstJob
+              next <- Evidence.advanceBranch source "new\n"
+              Evidence.removeBranch source
+              leaseExpired firstJob
+              Evidence.pauseWorker "file" database source firstJob
+              leaseExpired firstJob
+              Evidence.driveWorker "resume" database source firstJob
+              Evidence.resolutions source >>= (@?= 1)
+              inspect firstJob admitted "sha256:e9c2db5a0883fdd31b5eec1fe5bd1162b59cf9893ddd36d62a817e195966c075"
+              Status.deriveRunStatus store (fixtureAgentName "other") (runJobWorkflowId firstJob) >>= (@?= Right Nothing)
+              Evidence.restoreBranch source next
+              _ <- run (runSchedulerTimerWorker app env (atMinute 2))
+              secondJob <- onlyJob
+              assertBool "next minute gets a new run" (runJobWorkflowId firstJob /= runJobWorkflowId secondJob)
+              Evidence.driveWorker "fresh" database source secondJob
+              Evidence.resolutions source >>= (@?= 2)
+              inspect secondJob next "sha256:7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+              let withKey key = secondJob & #idempotencyKey .~ fixtureRunKey key
+                  budgeted = withKey "bounded-example"
+                  disabled = withKey "disabled-example"
+                  denied = withKey "deny-read-example"
+                  deniedPath = withKey "deny-path-example"
+                  publicStatus job =
+                    Status.deriveRunStatus store declaration.name (runJobWorkflowId job) >>= \case
+                      Right (Just view) -> pure view
+                      other -> assertFailure (show other)
+              acquiredBefore <- Evidence.acquisitions source
+              readsBefore <- Evidence.blobCalls source
+              Evidence.driveWorker "disabled" database source disabled
+              Evidence.acquisitions source >>= (@?= acquiredBefore)
+              Evidence.blobCalls source >>= (@?= readsBefore)
+              disabledView <- publicStatus disabled
+              disabledView.lifecycle @?= Status.Failed
+              fmap (.reason) disabledView.failure @?= Just "repository-evidence-authority-denied"
+              Evidence.driveWorker "deny-read" database source denied
+              Evidence.blobCalls source >>= (@?= (readsBefore + 1))
+              Evidence.driveWorker "denied-path" database source deniedPath
+              Evidence.blobCalls source >>= (@?= (readsBefore + 2))
+              deniedPathView <- publicStatus deniedPath
+              case deniedPathView.repositoryEvidence of
+                Just (Aeson.Object fields) -> do
+                  assertBool "refusal contains a stable code" ("path-denied" `Text.isInfixOf` Text.pack (show fields))
+                  assertBool "refusal omits the denied path" (not ("reviews/raw" `Text.isInfixOf` Text.pack (show fields)))
+                _ -> assertFailure "path refusal did not retain metadata"
+              Evidence.driveWorker "budget" database source budgeted
+              budgetedView <- publicStatus budgeted
+              budgetedView.lifecycle @?= Status.Failed
+              fmap (.reason) budgetedView.failure @?= Just "total-bytes-exceeded"
+              case budgetedView.repositoryEvidence of
+                Just (Aeson.Object fields) -> do
+                  Keys.lookup "bytes" fields @?= Just (Aeson.toJSON (9 :: Int))
+                  Keys.lookup "files" fields @?= Just (Aeson.toJSON (2 :: Int))
+                _ -> assertFailure "budget refusal did not retain metadata"
+              let absentStep label = run (lookupStepResult agentRunWorkflowName (runJobWorkflowId budgeted) 0 label) >>= (@?= Nothing)
+              mapM_ absentStep ["dispatch-sinks", "deliver-outputs", "record", "complete"],
       testCase "a pack's allowance enrolls a tick once at receipt, and a retry retains the original allowance" do
         withShikigamiFreshDatabase databaseFixture \connStr ->
           withStore (defaultConnectionSettings connStr) \store -> do
@@ -375,6 +488,7 @@ scheduledAgent agentName cron =
       enabled = agentEnablement (True),
       expertise = [],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

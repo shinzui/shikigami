@@ -153,6 +153,7 @@ test-suite kikan-shikigami-test
     Kikan.Fixture.Watchdog
     Kikan.Fixture.WatchdogExecution
     Kikan.OutputDeliverySpec
+    Kikan.RepositoryEvidenceSpec
     Kikan.Shikigami.Stub
     Kikan.Shikigami.Stub.Kanmon
     Kikan.Shikigami.Stub.Kawa
@@ -177,6 +178,7 @@ test-suite kikan-shikigami-test
     async,
     baikai,
     base,
+    biscuit-haskell,
     bytestring,
     containers,
     danwa-api,
@@ -184,6 +186,8 @@ test-suite kikan-shikigami-test
     directory,
     effectful,
     effectful-core,
+    en-biscuit,
+    en-core,
     filepath,
     flow-pack-examples,
     flow-pack-initiative,
@@ -203,6 +207,7 @@ test-suite kikan-shikigami-test
     kafka-effectful,
     keiro,
     keiro-pgmq,
+    kikan-en-contract,
     kikan-shikigami-binding,
     kikan-shikigami-binding:outputs,
     kikan-shikigami-binding:test-support,
@@ -213,7 +218,9 @@ test-suite kikan-shikigami-test
     mmzk-typeid,
     optparse-applicative,
     pgmq-hasql,
+    process,
     servant-client,
+    servant-health,
     settei,
     settei-env,
     shibuya-core,
@@ -226,6 +233,7 @@ test-suite kikan-shikigami-test
     shikumi-tools,
     tasty,
     tasty-hunit,
+    temporary,
     text,
     time,
     unix,

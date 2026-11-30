@@ -16,18 +16,21 @@ module Shikigami.AgentRun.Status
   )
 where
 
+import Control.Monad (forM)
 import Data.Aeson qualified as Aeson
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..), WorkflowInstanceRow (..), loadStepIndex)
+import Keiro.Workflow (WorkflowId (..), WorkflowInstanceRow (..))
 import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance)
+import Keiro.Workflow.Schema (lookupStepResult)
 import Kioku.Id (parseId)
 import Kioku.Session (SessionRow (..))
 import Kioku.Session qualified as Session
 import Kiroku.Store.Connection (KirokuStore (..))
 import Kiroku.Store.Effect (runStoreIO)
+import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..))
 import Shikigami.Agent.Workflow (StepResult (..))
@@ -37,6 +40,7 @@ import Shikigami.Behavior.Error (boundedBehaviorDetail)
 import Shikigami.Directory.Store (RunSkip (..), lookupDrainSkip)
 import Shikigami.Memory.Access (shikigamiMemorySpace)
 import Shikigami.Prelude
+import Shikigami.Repository.Evidence.Store (inspectEvidenceTx)
 
 data RunLifecycle = Accepted | Running | Succeeded | Failed | Cancelled
   deriving stock (Eq, Show, Enum, Bounded)
@@ -57,7 +61,8 @@ data RunStatusView = RunStatusView
     completedAt :: !(Maybe UTCTime),
     sessionId :: !(Maybe Text),
     summary :: !(Maybe Text),
-    failure :: !(Maybe RunFailure)
+    failure :: !(Maybe RunFailure),
+    repositoryEvidence :: !(Maybe Aeson.Value)
   }
   deriving stock (Generic, Eq, Show)
 
@@ -66,7 +71,8 @@ data RunFacts = RunFacts
     instance_ :: !(Maybe WorkflowInstanceRow),
     steps :: !(Map Text Aeson.Value),
     session :: !(Maybe SessionRow),
-    skip :: !(Maybe RunSkip)
+    skip :: !(Maybe RunSkip),
+    evidence :: !(Maybe (Maybe Text, Aeson.Value))
   }
   deriving stock (Generic, Eq, Show)
 
@@ -86,18 +92,25 @@ gatherRunFacts store agent runId = do
     Right accepted -> do
       stored <- runStoreIO store do
         instance_ <- lookupInstance agentRunWorkflowName runId
-        steps <- maybe (pure Map.empty) (\row -> loadStepIndex agentRunWorkflowName runId (fromIntegral row.generation)) instance_
-        let job = recordedJob steps
+        let lookupAt label = case instance_ of
+              Nothing -> pure Nothing
+              Just row -> lookupStepResult agentRunWorkflowName runId (fromIntegral row.generation) label
+        ingest <- lookupAt "ingest-job"
+        let job = recordedJob (maybe Map.empty (Map.singleton "ingest-job") ingest)
             owned = maybe False (const True) accepted || maybe False ((== agent) . (.agentName)) job
         if not owned || (isNothing accepted && isNothing instance_)
           then pure (Right Nothing)
-          else case sessionLink steps of
-            Left err -> pure (Left err)
-            Right Nothing -> pure (Right (Just (RunFacts accepted instance_ steps Nothing Nothing)))
-            Right (Just sid) ->
-              Session.getById shikigamiMemorySpace sid >>= \case
-                Left _ -> pure (Left unavailable)
-                Right session -> pure (Right (Just (RunFacts accepted instance_ steps session Nothing)))
+          else do
+            linked <- forM ["open-session", "record", "complete"] \label -> (label,) <$> lookupAt label
+            let steps = Map.fromList [(label, value) | (label, Just value) <- ("ingest-job", ingest) : linked]
+            evidence <- runTransaction (inspectEvidenceTx runId)
+            case sessionLink steps of
+              Left err -> pure (Left err)
+              Right Nothing -> pure (Right (Just (RunFacts accepted instance_ steps Nothing Nothing evidence)))
+              Right (Just sid) ->
+                Session.getById shikigamiMemorySpace sid >>= \case
+                  Left _ -> pure (Left unavailable)
+                  Right session -> pure (Right (Just (RunFacts accepted instance_ steps session Nothing evidence)))
       case stored of
         Left _ -> pure (Left unavailable)
         Right (Left err) -> pure (Left err)
@@ -111,7 +124,7 @@ gatherRunFacts store agent runId = do
             (Nothing, Right Nothing, Just row) -> fmap Just <$> refreshRunDisposition store.pool row
             _ -> pure (Right facts.request)
           pure $ case (skipped, refreshed) of
-            (Right skip, Right accepted') -> Right (Just (RunFacts accepted' facts.instance_ facts.steps facts.session skip))
+            (Right skip, Right accepted') -> Right (Just (RunFacts accepted' facts.instance_ facts.steps facts.session skip facts.evidence))
             _ -> Left unavailable
   where
     unavailable = RunStatusStoreUnavailable
@@ -147,7 +160,8 @@ classifyRun agent runId facts =
       completedAt = ((.completedAt) =<< facts.instance_) <|> ((.completedAt) =<< facts.session) <|> terminalDisposition,
       sessionId = (.sessionId) <$> facts.session,
       summary = if lifecycle == Succeeded then Text.take 2000 <$> ((.summary) =<< facts.session) else Nothing,
-      failure
+      failure,
+      repositoryEvidence = snd <$> facts.evidence
     }
   where
     (lifecycle, failure) = case facts.instance_ of
@@ -170,7 +184,8 @@ classifyRun agent runId facts =
       Just value -> case Aeson.fromJSON value :: Aeson.Result (StepResult ()) of Aeson.Success (StepProduced ()) -> True; _ -> False
       Nothing -> False
     behaviorReason =
-      ((.errorMessage) =<< facts.session)
+      (fst =<< facts.evidence)
+        <|> ((.errorMessage) =<< facts.session)
         <|> listToMaybe
           [reason | name <- ["open-session", "record", "complete"], Just value <- [Map.lookup name facts.steps], Aeson.Success (StepRefused reason) <- [Aeson.fromJSON value :: Aeson.Result (StepResult ())]]
         <|> ((.lastError) =<< facts.instance_)

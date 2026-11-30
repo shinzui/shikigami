@@ -160,6 +160,7 @@ workflowCase configFile prefix stage = do
               actionAuthority = authorizer,
               capabilities = host.capabilities,
               workspace = Just host,
+              repositoryEvidence = Nothing,
               coordination = Nothing,
               objectives = Nothing,
               packMetrics = const noPackMetrics,

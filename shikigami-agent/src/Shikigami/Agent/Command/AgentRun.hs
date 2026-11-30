@@ -292,6 +292,7 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
             AgentWorkflow.packMetrics = const FlowPack.noPackMetrics,
             AgentWorkflow.workspaceCatalog = [],
             AgentWorkflow.workspace = tierRuntime.workspace,
+            AgentWorkflow.repositoryEvidence = Nothing,
             AgentWorkflow.agents = [decl],
             AgentWorkflow.hooks = AgentWorkflow.defaultAgentRunHooks,
             AgentWorkflow.codingAgents = tierRuntime.codingAgents,

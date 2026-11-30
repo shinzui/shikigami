@@ -197,6 +197,7 @@ test-suite shikigami-workers-test
     Shikigami.Integration.ConsumerRuntimeSpec
     Shikigami.MandateTimerSpec
     Shikigami.ObjectiveTrackerWorkerSpec
+    Shikigami.RepositoryEvidenceFixture
     Shikigami.SchedulerSpec
     Shikigami.StreamInboxSpec
     Shikigami.TelemetrySpec
@@ -264,6 +265,7 @@ test-suite shikigami-workers-test
     shikumi-tools,
     tasty,
     tasty-hunit,
+    temporary,
     text,
     time,
     unix,

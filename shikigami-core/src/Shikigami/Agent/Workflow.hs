@@ -78,6 +78,7 @@ import Keiro.Workflow
   )
 import Keiro.Workflow qualified as Workflow
 import Keiro.Workflow.Child (WorkflowChildFailed (..))
+import Keiro.Workflow.Instance qualified as WorkflowInstance
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Kioku.Api.Types (Confidence (MediumConfidence), MemoryRecord, MemoryType (MemoryPattern))
 import Kioku.Id (MemoryId, SessionId, genMemoryId, genSessionId, idText)
@@ -172,6 +173,7 @@ import Shikigami.Flow.DeclaredTool qualified as FlowDeclaredTool
 import Shikigami.Flow.Delegate qualified as FlowDelegate
 import Shikigami.Flow.Objectives qualified as FlowObjectives
 import Shikigami.Flow.Pack qualified as FlowPack
+import Shikigami.Flow.RepositoryEvidence qualified as FlowEvidence
 import Shikigami.Flow.Routing (RoutingRuntime)
 import Shikigami.Flow.Routing qualified as FlowRouting
 import Shikigami.Flow.Workers qualified as FlowWorkers
@@ -194,6 +196,9 @@ import Shikigami.Program.DecisionRunner (DecisionAbort (..))
 import Shikigami.Program.DecisionRunner qualified as DecisionRunner
 import Shikigami.Record (RecordEntry, RecordError, recordErrorText)
 import Shikigami.Repository (RepositoryId)
+import Shikigami.Repository.Evidence qualified as Evidence
+import Shikigami.Repository.Evidence.Runtime qualified as Evidence
+import Shikigami.Repository.Evidence.Store qualified as EvidenceStore
 import Shikigami.RuntimePolicy (DefaultModelRequirement (DefaultModelOptional), defaultModelRequired)
 import Shikigami.Sink (DeliveryGuard (..), GrantSource, OutboxDelivery (..), SinkOutcome (..), SinkResult (..), dispatchOutbox)
 import Shikigami.Sink.Delivery qualified as Delivery
@@ -236,6 +241,7 @@ data AgentRunDeps = AgentRunDeps
     -- factories. Only its pure resolution result crosses the journal boundary.
     capabilities :: !CapabilityRuntime,
     workspace :: !(Maybe WorkspaceHost),
+    repositoryEvidence :: !(Maybe Evidence.EvidenceHost),
     -- | No production scope/provider is selected until IR-11/IR-13 deliver it.
     coordination :: !(Maybe WorkerCapability.CoordinationHost),
     objectives :: !(Maybe Objectives.ObjectiveRuntime),
@@ -278,9 +284,8 @@ data AgentRunDeps = AgentRunDeps
     -- | The validated settings of the composed flow packs, handed to a
     -- pack's interpreter in its run context. Empty when no pack is composed.
     packSettings :: !PackSettings,
-    -- | The Shikigami receipt store used only by the asynchronous publisher.
-    -- Production always supplies it; focused workflow tests may opt out because
-    -- they never cross the publisher boundary.
+    -- | The Shikigami receipt store for delivery, decisions and repository evidence.
+    -- Production always supplies it. Focused tests can omit it.
     deliveryPool :: !(Maybe Pool),
     -- | Where this run's log lines go. A workflow runs in whichever process
     -- picked the job up, so the logger arrives with the dependencies rather
@@ -382,14 +387,51 @@ runAdmittedAgent deps job = do
     -- is process-local wiring and is never journaled.
     Just decl -> do
       let scoped = deps & #actionAuthority %~ scopeToRun (Just (runJobWorkflowId job)) job.agentName
-      -- The admission and the end of every admitted run are record
-      -- entries (EP-8 M3), each appended once inside its own journaled
-      -- step. An admission that cannot be recorded is retried, never run
-      -- unaccounted.
-      runStep scoped (StepName "record-admission") (liftIO (recordAdmission scoped job decl))
-      result <- runResolvedAgent scoped job decl
-      runStep scoped (StepName "record-finish") (liftIO (recordFinish scoped job result))
-      pure result
+      useEvidence <- Workflow.patch (Workflow.PatchId "shikigami-repository-evidence-v1")
+      admitted <-
+        case (useEvidence, decl.repositoryEvidence) of
+          (True, Just key) -> admitRunEvidence scoped job decl key
+          _ -> pure (Right Nothing)
+      case admitted of
+        Left refusal -> pure (Left (PermanentAgentRunFailure (Evidence.refusalCode refusal)))
+        Right reader -> do
+          runStep scoped (StepName "record-admission") (liftIO (recordAdmission scoped job decl))
+          result <- runResolvedAgent scoped reader job decl
+          runStep scoped (StepName "record-finish") (liftIO (recordFinish scoped job result))
+          pure result
+
+admitRunEvidence ::
+  AgentRunDeps ->
+  RunJob ->
+  AgentDecl ->
+  Text ->
+  Eff (Workflow : AppEffects) (Either Evidence.EvidenceRefusal (Maybe FlowEvidence.EvidenceReader))
+admitRunEvidence deps job decl key = do
+  (workflow, runId) <- currentWorkflow
+  generation <- Workflow.currentRunGeneration
+  -- Capture the owner before Keiro enters any new step. Keiro renews the
+  -- execution's own lease before a fresh action, and receipt transactions
+  -- reject an owner or generation that changed after that check.
+  instanceRow <- WorkflowInstance.lookupInstance workflow runId
+  let fence = EvidenceStore.RunFence workflow runId generation (instanceRow >>= (.leasedBy))
+      run = Evidence.EvidenceRun fence job.identity decl.name key deps.directory deps.actionAuthority
+      host = case decl.behavior of
+        Flow {name = flowName} | isJust (FlowPack.lookupFlow deps.flows flowName) -> deps.repositoryEvidence
+        _ -> Nothing
+  case deps.deliveryPool of
+    Nothing -> pure (Left Evidence.EvidenceDisabled)
+    Just pool -> do
+      admitted <- runStep deps (StepName "repository-evidence-admission") (liftIO (Evidence.admitEvidence pool host run))
+      pure $
+        admitted <&> \pin ->
+          let service = Evidence.evidenceReader pool host run pin
+              readReceipt request = do
+                let label = StepName ("repository-evidence-" <> request.site)
+                deps.hooks.beforeStepBody label
+                result <- service.read request
+                deps.hooks.afterStepBody label
+                pure result
+           in Just service {FlowEvidence.read = readReceipt}
 
 -- | Append @run.admitted@ for the journaled declaration.
 recordAdmission :: AgentRunDeps -> RunJob -> AgentDecl -> IO ()
@@ -476,10 +518,11 @@ ingestJob = \case
 
 runResolvedAgent ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   RunJob ->
   AgentDecl ->
   Eff (Workflow : AppEffects) (Either AgentRunFailure AgentRunResult)
-runResolvedAgent deps job decl = do
+runResolvedAgent deps reader job decl = do
   profileResolution <- runStep deps (StepName "resolve-profile") (liftIO (resolveRequiredProfile deps decl))
   case profileResolution of
     Left refusal -> pure (Left (PermanentAgentRunFailure (renderProfileResolutionError refusal)))
@@ -498,7 +541,7 @@ runResolvedAgent deps job decl = do
                 )
             )
         Right resolvedOverlays ->
-          runProfiledAgent deps job decl resolvedProfile resolvedOverlays
+          runProfiledAgent deps reader job decl resolvedProfile resolvedOverlays
 
 -- | Resolve an agent-authored request through one operator runtime snapshot.
 -- The already journaled profile is part of the authorization subject; policy
@@ -537,12 +580,13 @@ resolveRunCapabilities installed CapabilityRuntime {catalog, authorize} decl@Age
 
 runProfiledAgent ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   RunJob ->
   AgentDecl ->
   Maybe ResolvedProfile ->
   ResolvedCapabilitySet ->
   Eff (Workflow : AppEffects) (Either AgentRunFailure AgentRunResult)
-runProfiledAgent deps job decl resolvedProfile resolvedOverlays = do
+runProfiledAgent deps reader job decl resolvedProfile resolvedOverlays = do
   selected <- runStep deps (StepName "resolve-execution-selection") do
     now <- liftIO getCurrentTime
     pure (resolveRunSelection deps job decl resolvedProfile now)
@@ -554,7 +598,7 @@ runProfiledAgent deps job decl resolvedProfile resolvedOverlays = do
           let permissions = case selection.source of
                 Selection.DeclaredAlias -> Just selection.permittedAliases
                 Selection.ProcessDefault -> inheritedPermissions decl job
-           in runProfiledAgentWith deps deps.behaviorEnv (Just selection) resolvedProfile resolvedOverlays (job & #executionPermissions .~ permissions) decl
+           in runProfiledAgentWith deps reader deps.behaviorEnv (Just selection) resolvedProfile resolvedOverlays (job & #executionPermissions .~ permissions) decl
     Right (Just selection) -> do
       built <- liftIO (SelectionRuntime.buildExecutionEnv (selectionRuntime deps job resolvedProfile) selection)
       case built of
@@ -567,7 +611,7 @@ runProfiledAgent deps job decl resolvedProfile resolvedOverlays = do
   where
     runWith active selectedJob = case behaviorEnvForProfile deps.flows decl resolvedProfile active of
       Left violation -> pure (Left (PermanentAgentRunFailure (renderProfileViolation violation)))
-      Right constrained -> runProfiledAgentWith deps constrained Nothing resolvedProfile resolvedOverlays selectedJob decl
+      Right constrained -> runProfiledAgentWith deps reader constrained Nothing resolvedProfile resolvedOverlays selectedJob decl
 
 durableSkill :: AgentDecl -> Bool
 durableSkill decl = case decl.behavior of
@@ -740,6 +784,7 @@ behaviorEnvForProfile _ _decl _resolvedProfile = Right
 
 runProfiledAgentWith ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   BehaviorEnv ->
   Maybe Selection.ExecutionSelection ->
   Maybe ResolvedProfile ->
@@ -747,7 +792,7 @@ runProfiledAgentWith ::
   RunJob ->
   AgentDecl ->
   Eff (Workflow : AppEffects) (Either AgentRunFailure AgentRunResult)
-runProfiledAgentWith deps activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays job decl =
+runProfiledAgentWith deps reader activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays job decl =
   case resolveAgentIdentity (job ^. #identity) of
     Left problem -> pure (Left (PermanentAgentRunFailure problem))
     Right recordedIdentity -> runResolved recordedIdentity
@@ -763,11 +808,12 @@ runProfiledAgentWith deps activeBehaviorEnv durableSelection resolvedProfile res
         -- kioku refused to open the session. The same command will be refused on
         -- every replay, so there is nothing to retry and the run is over.
         StepRefused detail -> pure (Left (PermanentAgentRunFailure detail))
-        StepProduced sid -> runSessionedAgent deps activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl sid
+        StepProduced sid -> runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl sid
 
 -- | The rest of one agent run, once its kioku session is open.
 runSessionedAgent ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   BehaviorEnv ->
   Maybe Selection.ExecutionSelection ->
   Maybe ResolvedProfile ->
@@ -778,7 +824,7 @@ runSessionedAgent ::
   AgentDecl ->
   SessionId ->
   Eff (Workflow : AppEffects) (Either AgentRunFailure AgentRunResult)
-runSessionedAgent deps activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl@AgentDecl {memory = MemoryPolicy {recallLimit = declaredRecallLimit}} sid = do
+runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl@AgentDecl {memory = MemoryPolicy {recallLimit = declaredRecallLimit}} sid = do
   prior <- runStep deps (StepName "recall") (liftIO (recallAgentLearnings ((.appEnv) deps) ((.deliveryPool) deps) declaredRecallLimit recordedIdentity (recallQuery decl (behaviorKindText ((.behavior) decl)) ((.triggerPayload) job))))
   behaviorE <-
     withSpan' "behavior" (spanArgs Internal) \traceSpan -> do
@@ -798,12 +844,12 @@ runSessionedAgent deps activeBehaviorEnv durableSelection resolvedProfile resolv
             Skill {path}
               | Just selection <- durableSelection ->
                   first PermanentAgentRunFailure <$> runDurableSkillStep deps resolvedProfile resolvedOverlays job decl sid prior selection path
-            Flow {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
-            Playbook {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
+            Flow {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
+            Playbook {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
             CodingAgent {} | Just requested <- codingAgentStepOf decl.behavior -> first PermanentAgentRunFailure <$> runCodingAgentBehavior job decl requested
             _
               | not (null ((.delegates) decl)) ->
-                  first PermanentAgentRunFailure <$> runBehaviorStep deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
+                  first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
               | otherwise ->
                   first PermanentAgentRunFailure
                     <$> runStep
@@ -1228,6 +1274,7 @@ openSession deps recordedIdentity job decl = liftIO do
 -- unchanged — only what the body is given.
 runBehaviorStep ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   BehaviorEnv ->
   Maybe ResolvedProfile ->
   ApprovalPolicySnapshot ->
@@ -1237,16 +1284,16 @@ runBehaviorStep ::
   RunJob ->
   [MemoryRecord] ->
   Eff (Workflow : AppEffects) (Either Text Value)
-runBehaviorStep deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl@AgentDecl {behavior = currentBehavior} job@RunJob {triggerPayload} prior =
+runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl@AgentDecl {behavior = currentBehavior} job@RunJob {triggerPayload} prior =
   case currentBehavior of
-    Flow {name = flowName} -> runFlowBehavior deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job flowName
+    Flow {name = flowName} -> runFlowBehavior deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job flowName
     -- The bundle is loaded, checked and pinned once; a replay reads the
     -- journaled bundle, so an edited file affects only later runs (EP-4).
     Playbook {bundle, provider, access, model, effort} -> do
       admitted <- step (StepName "playbook-admission") (liftIO (pinPlaybook (Text.unpack bundle)))
       case admitted of
         Left problems -> pure (Left (Text.intercalate "; " problems))
-        Right pinned -> runFlowDefinition deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job Nothing (playbookFlow PlaybookAgent {provider, access, model, effort} pinned)
+        Right pinned -> runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job Nothing (playbookFlow PlaybookAgent {provider, access, model, effort} pinned)
     _
       | not (null ((.delegates) decl)) -> Right <$> runDeclaredSupervisor deps decl sid job
       | otherwise ->
@@ -1257,6 +1304,7 @@ runBehaviorStep deps activeBehaviorEnv resolvedProfile approvalPolicyForRun reco
 
 runFlowBehavior ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   BehaviorEnv ->
   Maybe ResolvedProfile ->
   ApprovalPolicySnapshot ->
@@ -1266,12 +1314,12 @@ runFlowBehavior ::
   RunJob ->
   DeclarationCoordinate "flow" ->
   Eff (Workflow : AppEffects) (Either Text Value)
-runFlowBehavior deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job flowName =
+runFlowBehavior deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job flowName =
   case FlowPack.lookupFlow deps.flows flowName of
     Nothing -> pure (Left ("unknown flow " <> declarationCoordinateText flowName))
     Just entry -> do
       Log.logInfo deps.logger "flow.selected" ["agent" .= agentNameText decl.name, "flow" .= declarationCoordinateText flowName, "pack" .= FlowPack.flowPackNameText entry.pack, "run_id" .= runCorrelationId (jobIdempotencyKey job)]
-      runFlowDefinition deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job (Just entry.pack) entry.flow
+      runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job (Just entry.pack) entry.flow
 
 -- | A pinned playbook bundle as a flow body.
 playbookFlow :: PlaybookAgent -> Playbook.PinnedPlaybook -> FlowPack.PackFlow
@@ -1288,6 +1336,7 @@ playbookFlow agent pinned =
 
 runFlowDefinition ::
   AgentRunDeps ->
+  Maybe FlowEvidence.EvidenceReader ->
   BehaviorEnv ->
   Maybe ResolvedProfile ->
   ApprovalPolicySnapshot ->
@@ -1299,7 +1348,7 @@ runFlowDefinition ::
   Maybe FlowPack.FlowPackName ->
   FlowPack.PackFlow ->
   Eff (Workflow : AppEffects) (Either Text Value)
-runFlowDefinition deps activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job owner FlowPack.PackFlow {FlowPack.definition = flow, FlowPack.run = runFlow} = do
+runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job owner FlowPack.PackFlow {FlowPack.definition = flow, FlowPack.run = runFlow} = do
   (flowWorkflowName, childWorkflowId) <- currentWorkflow
   -- The read view a pack's interpreter is given. It is plain data built
   -- outside every step, so it adds nothing to the journal.
@@ -1325,6 +1374,7 @@ runFlowDefinition deps activeBehaviorEnv resolvedProfile approvalPolicyForRun re
             FlowPack.outputs = deps.outputs,
             FlowPack.metrics = maybe FlowPack.noPackMetrics deps.packMetrics owner,
             FlowPack.repositories = deps.workspaceCatalog,
+            FlowPack.repositoryEvidence = reader,
             FlowPack.objectiveSettings = maybe Objective.defaultObjectiveSettings (.settings) deps.objectives
           }
   let coordinator = WorkerCapability.CoordinatorRun childWorkflowId job.identity sid job.executionRootId job.executionPermissions
@@ -1387,6 +1437,7 @@ runFlowDefinition deps activeBehaviorEnv resolvedProfile approvalPolicyForRun re
       finalized <- liftIO (DecisionEvidence.finalizeDecisionReport (DecisionEvidence.postgresDecisionEvidenceStore pool) (runCorrelationId (jobIdempotencyKey job)))
       either (EffException.throwIO . DecisionAbort) (const (pure ())) finalized
   case attempted of
+    Left err | Just (FlowEvidence.EvidenceAbort refusal) <- fromException err -> pure (Left (Evidence.refusalCode refusal))
     Left err | Just (DecisionAbort failure) <- fromException err -> pure (Left (renderDecisionFailure failure))
     Left err ->
       case fromException err of

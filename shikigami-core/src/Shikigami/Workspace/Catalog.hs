@@ -12,6 +12,7 @@ module Shikigami.Workspace.Catalog
     repositoryBase,
     repositoryPolicyRevision,
     mkWorkspaceCatalog,
+    validateRepositorySource,
     resolveRepository,
   )
 where
@@ -70,11 +71,9 @@ mkWorkspaceCatalog policies = do
     else Right (WorkspaceCatalog policies)
   where
     validate policy
-      | not (canonicalIdentity policy.identity.value) = Left InvalidRepositoryIdentity
-      | not (isAbsolute (workspaceLocatorPath policy.source)) || normalise (workspaceLocatorPath policy.source) /= workspaceLocatorPath policy.source || ".." `elem` splitDirectories (workspaceLocatorPath policy.source) || '\0' `elem` workspaceLocatorPath policy.source = Left InvalidRepositorySource
       | null policy.revisions || not (all (immutableRevision . workspaceCoordinateText) policy.revisions) || policy.defaultRevision `notElem` policy.revisions = Left InvalidRepositoryRevisions
       | not (boundedToken (workspaceCoordinateText policy.policyRevision)) = Left InvalidRepositoryPolicyRevision
-      | otherwise = Right ()
+      | otherwise = validateRepositorySource policy.identity policy.source
 
 -- Exact comparison deliberately refuses aliases, local paths and branch names.
 -- The live provider must additionally verify the admitted Git object is a commit
@@ -87,6 +86,14 @@ resolveRepository (WorkspaceCatalog policies) requested revision = case filter (
           then Right (ResolvedRepository policy base)
           else Left RevisionNotAdmitted
   _ -> Left UnknownRepository
+
+validateRepositorySource :: RepositoryId -> WorkspaceLocator "repository-source" -> Either CatalogError ()
+validateRepositorySource identity source
+  | not (canonicalIdentity identity.value) = Left InvalidRepositoryIdentity
+  | not (isAbsolute path) || normalise path /= path || ".." `elem` splitDirectories path || '\0' `elem` path = Left InvalidRepositorySource
+  | otherwise = Right ()
+  where
+    path = workspaceLocatorPath source
 
 canonicalIdentity :: Text -> Bool
 canonicalIdentity value = case Text.stripPrefix "mori://" value of

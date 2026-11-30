@@ -27,6 +27,7 @@ Shikigami.Pack.Sdk FlowRunContext.outputs
 Shikigami.Pack.Sdk FlowRunContext.parentRunId
 Shikigami.Pack.Sdk FlowRunContext.parentSession
 Shikigami.Pack.Sdk FlowRunContext.repositories
+Shikigami.Pack.Sdk FlowRunContext.repositoryEvidence
 Shikigami.Pack.Sdk FlowRunContext.requestIdentity
 Shikigami.Pack.Sdk FlowRunContext.runId
 Shikigami.Pack.Sdk FlowRunContext.session

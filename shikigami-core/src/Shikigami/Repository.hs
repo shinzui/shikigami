@@ -13,6 +13,7 @@ module Shikigami.Repository
     RelativePath,
     mkRelativePath,
     relativePathText,
+    reservedObservationComponents,
   )
 where
 
@@ -107,3 +108,8 @@ instance ToJSON RelativePath where
 
 instance FromJSON RelativePath where
   parseJSON = withText "RelativePath" (either (fail . Text.unpack) pure . mkRelativePath)
+
+-- | Reserved directory names shared by workspace and committed observation.
+reservedObservationComponents :: [Text]
+reservedObservationComponents =
+  [".git", ".hg", ".svn", "dist-newstyle", ".stack-work", "node_modules", ".direnv"]

@@ -13,6 +13,7 @@ module Shikigami.Flow.Sdk
     FlowPack (..),
     PackFlow (..),
     kernelCapabilityFlow,
+    repositoryEvidenceFlow,
     FlowPackName,
     FlowPackNameError (..),
     parseFlowPackName,
@@ -62,6 +63,12 @@ module Shikigami.Flow.Sdk
     Delegate,
     delegate,
     awaitOne,
+    RepositoryEvidence,
+    readRepositoryFile,
+    EvidenceFile (..),
+    ContentReference (..),
+    EvidenceRefusal (..),
+    refusalCode,
 
     -- * The declaration vocabulary those capabilities take
     OutputDecl (..),
@@ -100,9 +107,11 @@ import Shikigami.Flow.Acknowledgement (Ack (..), Acknowledgement, awaitAck, awai
 import Shikigami.Flow.Capability (Activity, Memory, MemoryQuery (..), currentActivity, emitDirected, emitSignal, emitSignals, recall, remember)
 import Shikigami.Flow.Capability qualified as Capability
 import Shikigami.Flow.Delegate (Delegate, awaitOne, delegate)
-import Shikigami.Flow.Pack (FlowPack (..), FlowPackName, FlowPackNameError (..), PackFlow (..), TriggerHooks (..), flowPackNameText, kernelCapabilityFlow, noTriggerHooks, parseFlowPackName)
+import Shikigami.Flow.Pack (FlowPack (..), FlowPackName, FlowPackNameError (..), PackFlow (..), TriggerHooks (..), flowPackNameText, kernelCapabilityFlow, noTriggerHooks, parseFlowPackName, repositoryEvidenceFlow)
+import Shikigami.Flow.RepositoryEvidence (RepositoryEvidence, readRepositoryFile)
 import Shikigami.Output (OutputDecl (..))
 import Shikigami.Program.DecisionRunner (DecisionAbort (..))
+import Shikigami.Repository.Evidence (ContentReference (..), EvidenceFile (..), EvidenceRefusal (..), refusalCode)
 import Shikigami.RuntimePolicy (DefaultModelRequirement (..))
 import Shikigami.Sink.Coordinate (parseSinkSession)
 import Shikigami.Sink.Delivery (SinkMessageId)

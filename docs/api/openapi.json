@@ -190,6 +190,9 @@
           "failure": {
             "$ref": "#/components/schemas/RunFailureView"
           },
+          "repositoryEvidence": {
+            "$ref": "#/components/schemas/RepositoryEvidenceView"
+          },
           "runId": {
             "type": "string"
           },
@@ -1929,6 +1932,10 @@
           "digest",
           "artifacts"
         ],
+        "type": "object"
+      },
+      "RepositoryEvidenceView": {
+        "description": "Repository pin, bounded read receipts and refusal codes for a durable run.",
         "type": "object"
       },
       "ResourceView": {

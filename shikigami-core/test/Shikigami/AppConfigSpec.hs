@@ -34,7 +34,7 @@ import Data.Aeson qualified as Aeson
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as ByteString
 import Data.List (sort)
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -156,6 +156,7 @@ surfaceTests =
                 "objective_trackers",
                 "objectives",
                 "outputs.default",
+                "repository_evidence",
                 "scheduler.catch_up",
                 "trust.local_operator.approval_deadline_seconds",
                 "trust.local_operator.approvals_file",
@@ -199,6 +200,7 @@ surfaceTests =
               ("SHIKIGAMI_APPROVAL_REQUIRE", "approval.require"),
               ("SHIKIGAMI_APPROVAL_REQUIRE_OUTPUTS", "approval.require_outputs"),
               ("SHIKIGAMI_OUTPUTS_DEFAULT", "outputs.default"),
+              ("SHIKIGAMI_REPOSITORY_EVIDENCE", "repository_evidence"),
               ("SHIKIGAMI_BEHAVIOR_DECISION_MODELS", "behavior.decisionModels"),
               ("SHIKIGAMI_BEHAVIOR_HARNESS", "behavior.harness"),
               ("SHIKIGAMI_OBJECTIVES", "objectives"),
@@ -265,6 +267,7 @@ surfaceTests =
         (.kafkaIncludeAgentActors) defaultAppConfig @?= ExcludeAgentActors
         queueNameToText ((.kafkaDeadLetterQueue) defaultAppConfig) @?= "shikigami_stream_dead_letters"
         assertBool "workspace authority is opt-in" (isNothing defaultAppConfig.workspaceSettings)
+        assertBool "repository evidence is opt-in" (isNothing defaultAppConfig.repositoryEvidenceSettings)
         case (.actionAuthorization) defaultAppConfig of
           ActionAuthorizationDisabled -> pure ()
           ActionAuthorizationBy {} -> assertFailure "action authorization must default to fail-closed disabled mode"
@@ -324,6 +327,22 @@ precedenceTests =
         report.exitCode @?= 0
         assertBool "source paths are operator-private diagnostics" (not ("approved-source" `Text.isInfixOf` (report.standardOutput <> report.standardError)))
         (runWith (diagnosticOptions CheckConfig) [] [("SHIKIGAMI_WORKSPACES", "{\"storageRoot\":\"/private/approved-source\",\"repositories\":[],\"grants\":[],\"unexpected\":true}")]).exitCode @?= 4,
+      testCase "repository evidence config validates selectors, rules and bounds and redacts local sources" do
+        let supplied = "{\"repositories\":[{\"identity\":\"mori://fixture/repo\",\"source\":\"/private/evidence-source\"}],\"policies\":{\"review\":{\"repository\":\"mori://fixture/repo\",\"ref\":\"refs/heads/main\",\"allow\":[\"reviews/\"],\"limits\":{\"files\":3,\"fileBytes\":6,\"totalBytes\":15}}},\"grants\":[]}"
+            source value = [("SHIKIGAMI_REPOSITORY_EVIDENCE", value)]
+        config <- resolveOrFail (optionsWith [] []) [] (source supplied)
+        assertBool "evidence-only startup does not require workspace settings" (isJust config.repositoryEvidenceSettings && isNothing config.workspaceSettings)
+        let report = runWith (diagnosticOptions ExplainJson) [] (source supplied)
+        report.exitCode @?= 0
+        assertBool "the source is omitted from config diagnostics" (not ("evidence-source" `Text.isInfixOf` (report.standardOutput <> report.standardError)))
+        mapM_
+          (\invalid -> (runWith (diagnosticOptions CheckConfig) [] (source invalid)).exitCode @?= 4)
+          [ Text.replace "refs/heads/main" "main~1" supplied,
+            Text.replace "refs/heads/main" "refs/tags/main" supplied,
+            Text.replace "reviews/" "reviews/../" supplied,
+            Text.replace "\"files\":3" "\"files\":0" supplied,
+            Text.replace "\"fileBytes\":6" "\"fileBytes\":6,\"override\":true" supplied
+          ],
       testCase "worker capacity has serial defaults and checked independent execution and advance limits" do
         defaultAppConfig.capacity @?= Capacity.defaultRuntimeLimits
         config <- resolveOrFail (optionsWith [] []) [] [("SHIKIGAMI_WORKER_CAPACITY", "{\"execution\":2,\"advances\":3}")]

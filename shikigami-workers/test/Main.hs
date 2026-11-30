@@ -11,6 +11,7 @@ import Shikigami.Integration.ConsumerRuntimeSpec qualified as ConsumerAppSpec
 import Shikigami.MandateTimerSpec qualified as MandateTimerSpec
 import Shikigami.Migrations.TestSupport (withShikigamiMigratedSuite)
 import Shikigami.ObjectiveTrackerWorkerSpec qualified as ObjectiveTrackerWorkerSpec
+import Shikigami.RepositoryEvidenceFixture qualified as RepositoryEvidence
 import Shikigami.SchedulerSpec qualified as SchedulerSpec
 import Shikigami.StreamInboxSpec qualified as StreamInboxSpec
 import Shikigami.TelemetrySpec qualified as TelemetrySpec
@@ -39,6 +40,7 @@ main = do
   case arguments of
     ["--root-capacity-claim", ticket] -> ExecutionCapacitySpec.rootCapacityClaimProcess (Text.pack ticket)
     ["--capacity-claim", ticket] -> ExecutionCapacitySpec.capacityClaimProcess (Text.pack ticket)
+    ["--repository-evidence-worker", mode, database, source, jobFile] -> RepositoryEvidence.repositoryWorker mode database source jobFile
     _ -> suite
 
 suite :: IO ()

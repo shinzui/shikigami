@@ -12,6 +12,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Shikigami.Agent.Decl
   ( AgentDecl (..),
+    Behavior (..),
     ExpertiseDecl (..),
     IdentityDecl (..),
     MemoryPolicy (..),
@@ -36,7 +37,9 @@ import Shikigami.Agent.Loader
     loadedAgents,
   )
 import Shikigami.Agent.Name (agentNameText)
+import Shikigami.Agent.RunRecord (declarationDigest)
 import Shikigami.Capability.Overlay (capabilityIdText)
+import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Fixture.RawOutput (rawOutput)
 import Shikigami.Log qualified as Log
 import Shikigami.Router.SelectionLimit (selectionLimitInt)
@@ -110,6 +113,15 @@ tests =
         decl@AgentDecl {outputs} <- expectLoaded "../agents/proof/channel-reply.dhall"
         outputs @?= [rawOutput "channel.egress" ["channel" .= ("intercom" :: Text), "action" .= ("reply_to_conversation" :: Text), "conversationKey" .= Null]]
         eitherDecode (encode decl) @?= Right decl,
+      testCase "a pre-evidence Flow keeps its Dhall constructor, journal bytes and digest" do
+        decl <- expectLoaded "../agents/proof/adaptive-delivery.dhall"
+        decl.behavior @?= Flow {name = declarationCoordinate "adaptive-delivery"}
+        decl.repositoryEvidence @?= Nothing
+        raw <- ByteString.Char8.readFile "test/fixtures/wire/flow-agent-decl-v1.json"
+        prior <- either assertFailure pure (eitherDecodeStrict @Value raw)
+        encode decl @?= encode prior
+        declarationDigest decl @?= versionedDigest "shikigami.declaration/1" prior
+        eitherDecodeStrict @AgentDecl raw @?= Right decl,
       testCase "the v1 declaration JSON shape contains every field and round-trips" do
         decl <- expectLoaded "../agents/heartbeat.dhall"
         fixtureBytes <- ByteString.Char8.readFile "test/fixtures/wire/agent-decl-v1.json"

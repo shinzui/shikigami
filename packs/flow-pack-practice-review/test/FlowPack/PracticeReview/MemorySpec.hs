@@ -566,6 +566,7 @@ reviewAgentDecl =
       enabled = agentEnablement (True),
       expertise = [],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

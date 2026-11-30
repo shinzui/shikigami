@@ -11,6 +11,9 @@ workflow AgentRun
     step ingest-job -> RunJob
     step validate-execution-root -> ResourceAdmission
     step lookup-agent -> AgentDecl
+    patch shikigami-repository-evidence-v1 {
+      step repository-evidence-admission -> RepositoryEvidenceAdmission
+    }
     step record-admission -> RecordedAdmission
     step resolve-profile -> ProfileResolution
     step resolve-capability-overlays -> CapabilityOverlayResolution

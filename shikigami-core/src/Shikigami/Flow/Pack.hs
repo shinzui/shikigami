@@ -27,6 +27,7 @@ module Shikigami.Flow.Pack
     FlowPack (..),
     PackFlow (..),
     kernelCapabilityFlow,
+    repositoryEvidenceFlow,
     FlowRunContext (..),
     RunModel (..),
     runModel,
@@ -121,6 +122,7 @@ import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Flow (FlowDef (..), FlowEffects, flowDecisionSlotsFor)
 import Shikigami.Flow.Decision (DecisionServices (..), decisionProviders)
+import Shikigami.Flow.RepositoryEvidence (EvidenceReader, RepositoryEvidence, runRepositoryEvidence)
 import Shikigami.Log qualified as Log
 import Shikigami.Objective.Tracker.Coordinate (ProviderRevision, coordinateText)
 import Shikigami.Objective.Tracker.Provider (TrackerProviderRegistration (..))
@@ -225,6 +227,15 @@ data PackFlow = PackFlow
 kernelCapabilityFlow :: FlowDef -> (forall es. (FlowEffects es) => Value -> Eff es Value) -> PackFlow
 kernelCapabilityFlow definition body = PackFlow {definition, run = \_ payload -> body payload}
 
+-- | A Flow with a finite inventory of stable, pack-prefixed read sites.
+repositoryEvidenceFlow ::
+  FlowDef ->
+  [Text] ->
+  (forall es. (FlowEffects es, RepositoryEvidence :> es) => Value -> Eff es Value) ->
+  PackFlow
+repositoryEvidenceFlow definition sites body =
+  PackFlow {definition, run = \context payload -> runRepositoryEvidence sites context.repositoryEvidence (body payload)}
+
 -- | The read view of a run that the kernel builds once and hands a pack's
 -- interpreter. A pack reads the run from here and never reaches into the
 -- job or the kernel's composition record.
@@ -262,6 +273,7 @@ data FlowRunContext = FlowRunContext
     -- | The repositories of the operator's workspace catalog, by identity. A
     -- repository's source locator is private and is not here.
     repositories :: ![RepositoryId],
+    repositoryEvidence :: !(Maybe EvidenceReader),
     -- | Objective enablement and creation grants, for a flow that registers
     -- a run with the objective owner.
     objectiveSettings :: !ObjectiveSettings

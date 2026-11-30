@@ -51,6 +51,7 @@ import Shikigami.Capability.Provider
     CapabilityProvider (..),
   )
 import Shikigami.Execution.Coordinate (executionCoordinate)
+import Shikigami.Repository (reservedObservationComponents)
 import Shikumi.Error (ShikumiError (ProviderFailure, ValidationFailure))
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
 import Shikumi.Tool (SomeTool (..), mkTool)
@@ -532,7 +533,7 @@ tshow :: (Show value) => value -> Text
 tshow = Text.pack . show
 
 excludedNames :: [FilePath]
-excludedNames = [".git", ".hg", ".svn", "dist-newstyle", ".stack-work", "node_modules", ".direnv"]
+excludedNames = map Text.unpack reservedObservationComponents
 
 maxReadBytes :: Int
 maxReadBytes = 256 * 1024

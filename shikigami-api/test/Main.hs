@@ -62,6 +62,7 @@ packageBoundaryTests =
                   delegationBudget = Nothing,
                   sanctionedProfile = Nothing,
                   execution = Nothing,
+                  repositoryEvidence = Nothing,
                   harness = Nothing,
                   capabilityOverlays = [],
                   tools = [],

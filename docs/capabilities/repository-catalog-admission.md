@@ -21,6 +21,9 @@ evidence:
   - kind: test
     resource: "shikigami-core/test/Shikigami/WorkspaceCatalogSpec.hs"
     proves: "Rejects unknown/duplicate identities, branches, unapproved commits and malformed configuration."
+  - kind: test
+    resource: "shikigami-workers/test/Shikigami/SchedulerSpec.hs"
+    proves: "The scheduled repository evidence fixture pins a ref at admission and finishes against that commit after worker restart and ref removal."
 ---
 
 # Repository catalog admission
@@ -35,9 +38,14 @@ Construct `RepositoryPolicy` values in a trusted host, validate with `mkWorkspac
 
 Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md).
 
+Durable Flows can use the shared catalog identity and source validation with a separate
+evidence policy. The worker pins a configured literal ref or fixed commit before the
+Flow starts. See the [repository evidence operator guide](../operations/repository-evidence.md).
+
 ## Evidence
 
 - [Catalog.hs](../../shikigami-core/src/Shikigami/Workspace/Catalog.hs): Pure opaque resolution with no filesystem I/O or caller-selected host paths.
+- [Worker qualification](../../shikigami-workers/test/Shikigami/SchedulerSpec.hs) exercises a real Git source and a fresh worker after receipt commit.
 - [WorkspaceCatalogSpec.hs](../../shikigami-core/test/Shikigami/WorkspaceCatalogSpec.hs): Rejects unknown/duplicate identities, branches, unapproved commits and malformed configuration.
 
 ## Limits

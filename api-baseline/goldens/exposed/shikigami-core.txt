@@ -133,6 +133,7 @@ Shikigami.Flow.DeclaredTool
 Shikigami.Flow.Delegate
 Shikigami.Flow.Objectives
 Shikigami.Flow.Pack
+Shikigami.Flow.RepositoryEvidence
 Shikigami.Flow.Routing
 Shikigami.Flow.Sdk
 Shikigami.Flow.Sdk.Program
@@ -203,6 +204,10 @@ Shikigami.Record
 Shikigami.Record.Invariant
 Shikigami.RecurringObjective.Generated.WorkflowRuntime
 Shikigami.Repository
+Shikigami.Repository.Evidence
+Shikigami.Repository.Evidence.Runtime
+Shikigami.Repository.Evidence.Settings
+Shikigami.Repository.Evidence.Store
 Shikigami.Router.Catalog
 Shikigami.Router.Decision
 Shikigami.Router.Declaration

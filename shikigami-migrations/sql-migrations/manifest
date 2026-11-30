@@ -50,3 +50,5 @@
 0051-drop-detector-suppression-table.sql
 0052-output-kind-grants.sql
 0053-execution-instance-liveness.sql
+0054-repository-evidence-admissions.sql
+0055-repository-evidence-reads.sql

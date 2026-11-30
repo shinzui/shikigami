@@ -26,6 +26,7 @@ import Shikigami.ObjectiveStoreSpec qualified as ObjectiveStoreSpec
 import Shikigami.ObjectiveTrackerStoreSpec qualified as ObjectiveTrackerStoreSpec
 import Shikigami.ObjectiveWorkflowSpec qualified as ObjectiveWorkflowSpec
 import Shikigami.ProfileResolutionSpec qualified as ProfileResolutionSpec
+import Shikigami.RepositoryEvidenceSpec qualified as RepositoryEvidenceSpec
 import Shikigami.RouterWorkflowSpec qualified as RouterWorkflowSpec
 import Shikigami.RunEvidenceSpec qualified as RunEvidenceSpec
 import Shikigami.SpikeWorkflowSpec qualified as SpikeWorkflowSpec
@@ -89,6 +90,7 @@ suite = withShikigamiMigratedSuite \databaseFixture ->
           ActionRecordStoreSpec.tests databaseFixture,
           ProfileResolutionSpec.tests databaseFixture,
           RouterWorkflowSpec.tests databaseFixture,
+          RepositoryEvidenceSpec.tests databaseFixture,
           RunEvidenceSpec.tests databaseFixture,
           SpikeWorkflowSpec.tests databaseFixture,
           WorkflowVersioningSpec.tests databaseFixture

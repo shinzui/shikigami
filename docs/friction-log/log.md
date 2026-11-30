@@ -1,5 +1,14 @@
 # Bundle Update Log
 
+## 2026-11-30
+
+* **Addition**: FRIC-132 records detour environment friction with mori://shinzui/keiro/packages/keiro-test-support: Parallel qualification suites exhausted the shared PostgreSQL fixture
+
+
+* **Update**: FRIC-131 accepted: Accepted the solver boundary because the tests can use their owning worker, pack, and distribution suites.
+
+* **Addition**: FRIC-131 records detour tooling friction with mori://shinzui/shikigami/packages/shikigami-workers: The examples pack cannot be linked into the workers test target
+
 ## 2026-11-28
 
 * **Update**: FRIC-130 accepted: Accept bounded validation concurrency for the cold packaging rehearsal.

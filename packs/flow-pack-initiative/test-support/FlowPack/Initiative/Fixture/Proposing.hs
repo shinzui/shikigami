@@ -319,6 +319,7 @@ proposingDeps env behavior provider binding objectiveRuntime settings repository
       actionAuthority = allowAllForTests,
       capabilities = CapabilityProvider.emptyCapabilityRuntime,
       workspace = Nothing,
+      repositoryEvidence = Nothing,
       coordination = Nothing,
       objectives = Just objectiveRuntime,
       -- The proposer's counter, as the worker backs it: the event and its

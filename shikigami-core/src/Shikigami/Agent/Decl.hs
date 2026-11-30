@@ -291,6 +291,7 @@ data AgentDecl = AgentDecl
     behavior :: !Behavior,
     delegates :: ![AgentName],
     execution :: !(Maybe ExecutionPolicy),
+    repositoryEvidence :: !(Maybe Text),
     harness :: !(Maybe HarnessOverrides),
     decisionModels :: ![ModelAlias],
     delegationBudget :: !(Maybe DelegationBudget),
@@ -338,7 +339,8 @@ instance ToJSON AgentDecl where
           harness = if isNothing declaration.harness then KeyMap.delete "harness" execution else execution
           tools = if null declaration.tools then KeyMap.delete "tools" harness else harness
           outputs = if null declaration.outputs then KeyMap.delete "outputs" tools else tools
-       in Aeson.Object outputs
+          evidence = if isNothing declaration.repositoryEvidence then KeyMap.delete "repositoryEvidence" outputs else outputs
+       in Aeson.Object evidence
     value -> value
 
 instance FromJSON AgentDecl where
@@ -348,4 +350,5 @@ instance FromJSON AgentDecl where
         harness = if KeyMap.member "harness" execution then execution else KeyMap.insert "harness" Aeson.Null execution
         tools = if KeyMap.member "tools" harness then harness else KeyMap.insert "tools" (Aeson.toJSON ([] :: [ToolDecl])) harness
         outputs = if KeyMap.member "outputs" tools then tools else KeyMap.insert "outputs" (Aeson.toJSON ([] :: [OutputDecl])) tools
-     in Aeson.genericParseJSON Aeson.defaultOptions (Aeson.Object outputs)
+        evidence = if KeyMap.member "repositoryEvidence" outputs then outputs else KeyMap.insert "repositoryEvidence" Aeson.Null outputs
+     in Aeson.genericParseJSON Aeson.defaultOptions (Aeson.Object evidence)

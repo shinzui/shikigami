@@ -10,6 +10,7 @@ module Shikigami.AgentRun.Api
     RunRequestResult (..),
     validRunKey,
     AgentRunStatus (..),
+    RepositoryEvidenceView (..),
     RunFailureView (..),
     RunRequestView (..),
     RunShowResponses,
@@ -21,6 +22,7 @@ where
 
 import Data.Aeson ((.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as Keys
 import Data.Either (isRight)
 import Data.HashMap.Strict.InsOrd.Compat qualified as Map
 import Data.OpenApi (ToSchema (..), fromAesonOptions, genericDeclareNamedSchema)
@@ -144,10 +146,34 @@ data AgentRunStatus = AgentRunStatus
     completedAt :: !(Maybe UTCTime),
     sessionId :: !(Maybe Text),
     summary :: !(Maybe Text),
-    failure :: !(Maybe RunFailureView)
+    failure :: !(Maybe RunFailureView),
+    repositoryEvidence :: !(Maybe RepositoryEvidenceView)
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
+  deriving anyclass (FromJSON)
+
+instance ToJSON AgentRunStatus where
+  toJSON view = case Aeson.genericToJSON Aeson.defaultOptions view of
+    Aeson.Object fields | isNothing view.repositoryEvidence -> Aeson.Object (Keys.delete "repositoryEvidence" fields)
+    value -> value
+
+-- | Metadata selected by the run evidence store. The underlying response
+-- has a pin or refusal plus bounded counters and per-site references.
+newtype RepositoryEvidenceView = RepositoryEvidenceView Aeson.Value
+  deriving stock (Eq, Show)
+  deriving newtype (ToJSON, FromJSON)
+
+instance ToSchema RepositoryEvidenceView where
+  declareNamedSchema _ =
+    pure $
+      O.NamedSchema
+        (Just "RepositoryEvidenceView")
+        ( mempty
+            & O.type_
+            ?~ O.OpenApiTypeSingle O.OpenApiObject
+            & O.description
+            ?~ "Repository pin, bounded read receipts and refusal codes for a durable run."
+        )
 
 data RunFailureView = RunFailureView {kind :: !Text, reason :: !Text}
   deriving stock (Eq, Show, Generic)

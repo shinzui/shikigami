@@ -152,6 +152,11 @@ and the server's catalog/lifecycle-audit hooks. Runtime entry points register it
 serving requests. The static handler fails closed without captured command evidence.
 No external SQL reader has been identified in the repository.
 
+Repository evidence is a kernel primitive under the classified `Repository` and `Flow`
+roots. `Shikigami.Repository.Evidence.Store` owns insert-once admissions, bounded read
+receipts and the metadata projection. The Git adapter belongs to `local-host`. See
+[ADR 0134](../adr/0134-durable-flows-read-repository-evidence-at-an-admitted-commit.md).
+
 Kioku owns shared session streams, memory projections and session timer projections.
 Conversation session commands use Kioku's stream and inline projections. The service
 migration boundary reconciles Kioku read models through its public API. Shikigami must

@@ -34,6 +34,7 @@ import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreResource)
 import Kiroku.Store.Effect.Resource (withKirokuStore)
 import Kiroku.Store.Error (StoreError)
+import RepositoryEvidenceSpec qualified
 import Shibuya.Telemetry.Effect (runTracingNoop)
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), Subject (..), activityCoordinate, parseActorKind)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate, declarationCoordinateText)
@@ -55,7 +56,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=)
 
 main :: IO ()
 main = withShikigamiMigratedSuite \databaseFixture ->
-  defaultMain (testGroup "flow-pack-examples" [classificationTests, lifecycleTests, compositionTests, labelTests databaseFixture])
+  defaultMain (testGroup "flow-pack-examples" [classificationTests, lifecycleTests, compositionTests, RepositoryEvidenceSpec.tests databaseFixture, labelTests databaseFixture])
 
 -- ── Memory that changes a decision ──────────────────────────────────────────
 
@@ -114,13 +115,13 @@ compositionTests =
         registry <- either (assertFailure . show) pure (composeFlowRegistry [builtinPack, examplesPack])
         mapM_
           (\name -> fmap (flowPackNameText . (.pack)) (lookupFlow registry (declarationCoordinate name)) @?= Just "examples")
-          ["at-risk-customer", "objective-example", "shikumi-decision-example", "shikumi-judgment-example", "delegation-proof"]
+          ["at-risk-customer", "objective-example", "shikumi-decision-example", "shikumi-judgment-example", "delegation-proof", "repository-review"]
         flowPackNameText <$> registeredPacks registry @?= ["builtin", "examples"],
       testCase "the builtin pack alone does not have the flow" do
         registry <- either (assertFailure . show) pure (composeFlowRegistry [builtinPack])
         mapM_
           (\name -> assertBool (Text.unpack name <> " left the core") (null (lookupFlow registry (declarationCoordinate name))))
-          ["at-risk-customer", "objective-example", "shikumi-decision-example", "shikumi-judgment-example", "delegation-proof"],
+          ["at-risk-customer", "objective-example", "shikumi-decision-example", "shikumi-judgment-example", "delegation-proof", "repository-review"],
       testCase "the pack's decision programs and their retained codecs compose with the kernel's" do
         registry <- either (assertFailure . show) pure (composeFlowRegistry [builtinPack, examplesPack])
         mapM_
@@ -140,17 +141,19 @@ labelTests databaseFixture =
     "durable labels"
     [ testCase "every branch of the flow journals exactly the golden labels" do
         journaled <- sort . Set.toList <$> journaledLabels databaseFixture branches
+        evidence <- RepositoryEvidenceSpec.evidenceLabels databaseFixture
         golden <- Text.lines <$> TextIO.readFile ("test" </> "golden" </> "labels.txt")
-        assertEqual "the pack's durable labels changed; review test/golden/labels.txt" golden journaled,
+        assertEqual "the pack's durable labels changed; review test/golden/labels.txt" golden (sort (journaled <> Set.toList evidence)),
       testCase "every label is the pack's own or a kernel capability label over the pack's key" do
         journaled <- Set.toList <$> journaledLabels databaseFixture branches
+        evidence <- RepositoryEvidenceSpec.evidenceLabels databaseFixture
         assertBool "the flow journals something" (not (null journaled))
-        mapM_ (\label -> assertBool (Text.unpack label <> " is not prefixed with the pack's name") (owned label)) journaled
+        mapM_ (\label -> assertBool (Text.unpack label <> " is not prefixed with the pack's name") (owned label)) (journaled <> Set.toList evidence)
     ]
   where
     packName = flowPackNameText examplesPack.name <> "-"
     -- The prefixes the kernel's capability interpreters put before a body's key.
-    kernelPrefixes = ["recall-", "remember-", "emit-signal-", "flow-", "decision-prepare-", "decision-result-"]
+    kernelPrefixes = ["recall-", "remember-", "emit-signal-", "flow-", "decision-prepare-", "decision-result-", "repository-evidence-"]
     owned label = any (`Text.isPrefixOf` label) (packName : map (<> packName) kernelPrefixes)
     branches =
       [ (calmPayload, TimedOut),

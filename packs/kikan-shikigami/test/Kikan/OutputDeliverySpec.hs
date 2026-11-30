@@ -1,4 +1,4 @@
-module Kikan.OutputDeliverySpec (tests) where
+module Kikan.OutputDeliverySpec (tests, withEvidenceRunBase) where
 
 import Control.Exception (bracket)
 import Control.Lens ((&), (.~))
@@ -540,6 +540,10 @@ fixtureServices =
       rei = ReiConfig {baseUrl = Nothing}
     }
 
+withEvidenceRunBase :: DatabaseFixture -> (AgentWorkflow.AgentRunDeps -> AppEnv -> Pool -> IO a) -> IO a
+withEvidenceRunBase fixture use =
+  withFixture fixture "repository-evidence" [] unreachableKizashi unreachableDanwa \deps env pool _ -> use deps env pool
+
 withFixture :: DatabaseFixture -> Text -> [OutputDecl] -> KizashiConfig -> DanwaConfig -> (AgentWorkflow.AgentRunDeps -> AppEnv -> Pool -> RunJob -> IO a) -> IO a
 withFixture databaseFixture label sinks kizashi danwa use = do
   tracer <- noopTracer
@@ -567,6 +571,7 @@ withFixtureUsingTracer databaseFixture tracer label sinks kizashi danwa use =
                 AgentWorkflow.packMetrics = const noPackMetrics,
                 AgentWorkflow.workspaceCatalog = [],
                 AgentWorkflow.workspace = Nothing,
+                AgentWorkflow.repositoryEvidence = Nothing,
                 AgentWorkflow.agents = [declaration],
                 AgentWorkflow.hooks = AgentWorkflow.defaultAgentRunHooks,
                 AgentWorkflow.codingAgents = AgentWorkflow.noCodingAgents,
@@ -654,6 +659,7 @@ agentDeclaration sinks =
       enabled = agentEnablement (True),
       expertise = [],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

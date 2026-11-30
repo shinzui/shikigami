@@ -16,6 +16,7 @@ import FlowPack.Examples.Body.DecisionExample (exampleSlots, shikumiDecisionExam
 import FlowPack.Examples.Body.DelegationProof (delegationProof)
 import FlowPack.Examples.Body.JudgmentExample (judgmentSlots, shikumiJudgmentExample)
 import FlowPack.Examples.Body.ObjectiveExample (objectiveExample)
+import FlowPack.Examples.Body.RepositoryReview (repositoryReview, reviewSites)
 import FlowPack.Examples.Lifecycle.AtRiskCustomer (atRiskCustomerMermaid, atRiskCustomerValidationWarnings)
 import FlowPack.Examples.Program.Judgment (judgmentProgram)
 import FlowPack.Examples.Program.Triage (investigationProgram, triageProgram)
@@ -34,7 +35,8 @@ examplesPack =
           kernelCapabilityFlow (definition "objective-example" "Create --> Plan --> Progress --> Inspect" [] DefaultModelOptional) objectiveExample,
           kernelCapabilityFlow (definition "shikumi-decision-example" "Request --> Triage --> Investigation --> Specialist" exampleSlots DefaultModelOptional) shikumiDecisionExample,
           kernelCapabilityFlow (definition "shikumi-judgment-example" "Ticket --> Judgment --> Result" judgmentSlots DefaultModelOptional) shikumiJudgmentExample,
-          kernelCapabilityFlow (definition "delegation-proof" "Supervisor --> WebResearcher" [] DefaultModelRequired) delegationProof
+          kernelCapabilityFlow (definition "delegation-proof" "Supervisor --> WebResearcher" [] DefaultModelRequired) delegationProof,
+          repositoryEvidenceFlow (definition "repository-review" "Admit --> Read --> Cite" [] DefaultModelOptional) reviewSites repositoryReview
         ],
       -- A decision program a flow of this pack decides with, and the codec
       -- that keeps reading its committed results after the program retires.

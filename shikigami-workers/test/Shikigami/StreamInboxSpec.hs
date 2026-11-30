@@ -2,6 +2,7 @@ module Shikigami.StreamInboxSpec (tests) where
 
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as Keys
 import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
@@ -32,6 +33,7 @@ import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.Run.Key (RunKey, parseRunKey)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (AgentWorkflowRoute), runJobWorkflowId)
+import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Directory (DirectoryHandle, Lifecycle (..), PrincipalRecord (..), disabledDirectoryHandle, newDirectoryHandle, refreshDirectory, staticDirectorySource)
 import Shikigami.Directory.Store qualified as DirectoryStore
@@ -40,6 +42,7 @@ import Shikigami.Execution.Quantity (parseResourceAmount)
 import Shikigami.Execution.Resources (Dimension (..), Envelope (..), Limit (..))
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.RepositoryEvidenceFixture qualified as Evidence
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue (enqueueAddressedRunWithKey, ensureRunQueue, runQueueName)
 import Shikigami.Trigger.Hook (PackDisposition (..), StreamDisposition (..), StreamEvaluation (..), StreamSkip (..))
@@ -60,6 +63,7 @@ import Shikigami.Trigger.Intake
 import Shikigami.Trigger.RequestKey qualified as Addressed
 import Shikigami.Trigger.Schedule (parseCron)
 import Shikigami.Trigger.Stream (IncludeAgentActors (ExcludeAgentActors, IncludeAgentActors))
+import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
@@ -91,6 +95,39 @@ tests databaseFixture =
           jobs <- readRunJobs pool
           assertEqual "both native inbox deliveries enqueue" 2 (length jobs)
           assertEqual "independent workflows" 2 (Set.size (Set.fromList (map runJobWorkflowId jobs))),
+      testCase "RepositoryEvidence stream redelivery retains one verified job and one bounded pin" $
+        withSystemTempDirectory "stream-repository-evidence" \temporary ->
+          withShikigamiFreshDatabase databaseFixture \connection ->
+            withStore (defaultConnectionSettings connection) \store -> do
+              (source, _) <- Evidence.withRepository temporary
+              tracer <- noopTracer
+              directory <- Evidence.activeDirectory
+              let env = AppEnv (defaultConnectionSettings connection) tracer Nothing (Just store)
+                  declaration =
+                    streamAgent
+                      { name = fixtureAgentName "heartbeat",
+                        behavior = Flow (declarationCoordinate "repository-review"),
+                        identity = Just (IdentityDecl (declarationCoordinate "agent_heartbeat")),
+                        repositoryEvidence = Just "review"
+                      }
+                  deliver = processDecodedActivityWithDirectory Log.silentLogger env directory ExcludeAgentActors [declaration] (const (pure ())) activityEvent (Just deliveryRef)
+              ensureQueue store.pool
+              deliver >>= assertEqual "one accepted stream delivery" Enqueued
+              deliver >>= assertEqual "the redelivery is deduplicated" Duplicate
+              readInbox env >>= assertEqual "inbox committed" (Just InboxCompleted) . fmap inboxStatus
+              readRunJobs store.pool >>= \case
+                [job] -> do
+                  Evidence.driveWorker "fresh" connection source job
+                  Evidence.resolutions source >>= assertEqual "one pin resolution" 1
+                  view <- Status.deriveRunStatus store declaration.name (runJobWorkflowId job)
+                  case view of
+                    Right (Just state) -> do
+                      assertEqual "stream run succeeded" Status.Succeeded state.lifecycle
+                      case state.repositoryEvidence of
+                        Just (Aeson.Object fields) -> assertEqual "three files charged" (Just (Aeson.toJSON (15 :: Int))) (Keys.lookup "bytes" fields)
+                        _ -> assertFailure "stream evidence missing"
+                    other -> assertFailure (show other)
+                other -> assertFailure ("expected one stream evidence job, got " <> show other),
       testCase "matched event atomically records inbox row and enqueues run job" do
         (withFixture databaseFixture) \appEnv pool -> do
           ensureQueue pool
@@ -508,6 +545,7 @@ streamAgent =
       enabled = agentEnablement (True),
       expertise = [],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

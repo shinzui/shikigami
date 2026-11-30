@@ -183,6 +183,7 @@ let Agent =
           , trigger : Trigger
           , behavior : Behavior
           , delegates : List Text
+          , repositoryEvidence : Optional Text
           , execution : Optional Execution
           , harness : Optional Harness.Type
           , decisionModels : List Text
@@ -201,6 +202,7 @@ let Agent =
           { description = ""
           , trigger = Trigger.Manual
           , delegates = [] : List Text
+          , repositoryEvidence = None Text
           , execution = None Execution
           , harness = None Harness.Type
           , decisionModels = [] : List Text

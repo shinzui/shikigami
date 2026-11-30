@@ -22,6 +22,7 @@ import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding ((.=))
+import Shikigami.Repository.Evidence (validPolicyKey)
 import Shikigami.RuntimePolicy
 import System.Directory (canonicalizePath, listDirectory)
 import System.Exit (exitFailure)
@@ -48,6 +49,10 @@ loadAgent path = do
   result <- try (inputFile auto path) :: IO (Either SomeException AgentDecl)
   pure $ case result of
     Left err -> Left (LoadError (Text.pack (show err)))
+    Right decl | Just key <- decl.repositoryEvidence ->
+      case decl.behavior of
+        Flow {} | validPolicyKey key -> Right decl
+        _ -> Left (LoadError "repositoryEvidence requires a Flow and a valid policy key")
     Right decl -> Right (anchorBundle decl)
   where
     -- A playbook bundle named relative to the declaration is found beside it,

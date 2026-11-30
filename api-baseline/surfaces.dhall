@@ -83,7 +83,7 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.DhallSchema
             { schema = "schema/Agent.dhall"
-            , hash = "sha256:55f88d2c3b6af71d5a4e002f4d6217f138306702cbc9b38709b9b8b8b28e6058"
+            , hash = "sha256:7aaf41775e4a020e1a0b61f8da9fd87adcd52eeea904c5f1d33756492866b7ce"
             , corpus = "api-baseline/corpus/agents"
             }
       , freeze = S.Freeze.Declaration

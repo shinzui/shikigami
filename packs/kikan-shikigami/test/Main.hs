@@ -5,6 +5,7 @@
 module Main (main) where
 
 import Kikan.OutputDeliverySpec qualified as OutputDeliverySpec
+import Kikan.RepositoryEvidenceSpec qualified as RepositoryEvidenceSpec
 import Kikan.Stub.CommandSpec qualified as StubCommandSpec
 import Kikan.Stub.KanmonSpec qualified as KanmonStubSpec
 import Kikan.Stub.KawaSpec qualified as KawaStubSpec
@@ -23,6 +24,7 @@ main = withShikigamiMigratedSuite \databaseFixture ->
           WatchdogQualificationSpec.tests databaseFixture,
           WatchdogTelemetrySpec.tests databaseFixture,
           OutputDeliverySpec.tests databaseFixture,
+          RepositoryEvidenceSpec.tests databaseFixture,
           KawaStubSpec.tests,
           KanmonStubSpec.tests,
           StubCommandSpec.tests

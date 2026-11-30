@@ -1,0 +1,31 @@
+{
+  "name": "adaptive-delivery",
+  "description": "Deliver one finite objective; adapt only to retained findings and require an exact combined artifact check",
+  "trigger": {
+    "tag": "Event",
+    "eventType": "proof.adaptive-delivery"
+  },
+  "behavior": {
+    "tag": "Flow",
+    "name": "adaptive-delivery"
+  },
+  "delegates": [
+    "opentelemetry-practice-reviewer",
+    "code-researcher"
+  ],
+  "delegationBudget": 8,
+  "sanctionedProfile": null,
+  "capabilityOverlays": [],
+  "identity": null,
+  "memory": {
+    "scope": "AgentScope",
+    "recallLimit": 10,
+    "recordPolicy": "OnSuccess"
+  },
+  "enabled": true,
+  "expertise": [],
+  "routing": null,
+  "decisionModels": [
+    "adaptive"
+  ]
+}

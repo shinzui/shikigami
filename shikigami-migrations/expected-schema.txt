@@ -283,6 +283,20 @@ column	practice_review_identities.entity_id	text not null
 column	practice_review_identities.kind	text not null
 column	practice_review_identities.owner_key	text not null
 column	practice_review_identities.request_key	text not null
+column	repository_evidence_reads.generation	integer not null
+column	repository_evidence_reads.metadata	jsonb not null
+column	repository_evidence_reads.request_digest	text not null
+column	repository_evidence_reads.result	jsonb not null
+column	repository_evidence_reads.run_id	text not null
+column	repository_evidence_reads.site	text not null
+column	repository_evidence_runs.admission_refusal	text
+column	repository_evidence_runs.binding_digest	text not null
+column	repository_evidence_runs.bytes	integer not null default 0
+column	repository_evidence_runs.files	integer not null default 0
+column	repository_evidence_runs.pin	jsonb
+column	repository_evidence_runs.run_id	text not null
+column	repository_evidence_runs.sites	integer not null default 0
+column	repository_evidence_runs.terminal_refusal	text
 column	run_evidence.binding	jsonb not null
 column	run_evidence.created_at	timestamp with time zone not null default now()
 column	run_evidence.expected_call_count	integer not null default 0
@@ -869,6 +883,26 @@ constraint	practice_review_identities.practice_review_identities_kind_not_null	N
 constraint	practice_review_identities.practice_review_identities_owner_key_not_null	NOT NULL owner_key
 constraint	practice_review_identities.practice_review_identities_pkey	PRIMARY KEY (kind, owner_key, request_key)
 constraint	practice_review_identities.practice_review_identities_request_key_not_null	NOT NULL request_key
+constraint	repository_evidence_reads.repository_evidence_reads_generation_check	CHECK ((generation >= 0))
+constraint	repository_evidence_reads.repository_evidence_reads_generation_not_null	NOT NULL generation
+constraint	repository_evidence_reads.repository_evidence_reads_metadata_not_null	NOT NULL metadata
+constraint	repository_evidence_reads.repository_evidence_reads_pkey	PRIMARY KEY (run_id, generation, site)
+constraint	repository_evidence_reads.repository_evidence_reads_request_digest_not_null	NOT NULL request_digest
+constraint	repository_evidence_reads.repository_evidence_reads_result_not_null	NOT NULL result
+constraint	repository_evidence_reads.repository_evidence_reads_run_id_fkey	FOREIGN KEY (run_id) REFERENCES shikigami.repository_evidence_runs(run_id) ON DELETE CASCADE
+constraint	repository_evidence_reads.repository_evidence_reads_run_id_not_null	NOT NULL run_id
+constraint	repository_evidence_reads.repository_evidence_reads_site_check	CHECK (((length(site) >= 1) AND (length(site) <= 64)))
+constraint	repository_evidence_reads.repository_evidence_reads_site_not_null	NOT NULL site
+constraint	repository_evidence_runs.repository_evidence_runs_binding_digest_not_null	NOT NULL binding_digest
+constraint	repository_evidence_runs.repository_evidence_runs_bytes_check	CHECK (((bytes >= 0) AND (bytes <= 4194304)))
+constraint	repository_evidence_runs.repository_evidence_runs_bytes_not_null	NOT NULL bytes
+constraint	repository_evidence_runs.repository_evidence_runs_check	CHECK (((pin IS NULL) <> (admission_refusal IS NULL)))
+constraint	repository_evidence_runs.repository_evidence_runs_files_check	CHECK (((files >= 0) AND (files <= 128)))
+constraint	repository_evidence_runs.repository_evidence_runs_files_not_null	NOT NULL files
+constraint	repository_evidence_runs.repository_evidence_runs_pkey	PRIMARY KEY (run_id)
+constraint	repository_evidence_runs.repository_evidence_runs_run_id_not_null	NOT NULL run_id
+constraint	repository_evidence_runs.repository_evidence_runs_sites_check	CHECK (((sites >= 0) AND (sites <= 128)))
+constraint	repository_evidence_runs.repository_evidence_runs_sites_not_null	NOT NULL sites
 constraint	run_evidence.run_evidence_binding_not_null	NOT NULL binding
 constraint	run_evidence.run_evidence_counts	CHECK (((expected_call_count >= 0) AND (recorded_call_count >= 0)))
 constraint	run_evidence.run_evidence_created_at_not_null	NOT NULL created_at
@@ -1230,6 +1264,8 @@ index	practice_review_attention_pkey	CREATE UNIQUE INDEX practice_review_attenti
 index	practice_review_attention_reviews_pkey	CREATE UNIQUE INDEX practice_review_attention_reviews_pkey ON shikigami.practice_review_attention_reviews USING btree (attention_key, review_id)
 index	practice_review_identities_entity_id_key	CREATE UNIQUE INDEX practice_review_identities_entity_id_key ON shikigami.practice_review_identities USING btree (entity_id)
 index	practice_review_identities_pkey	CREATE UNIQUE INDEX practice_review_identities_pkey ON shikigami.practice_review_identities USING btree (kind, owner_key, request_key)
+index	repository_evidence_reads_pkey	CREATE UNIQUE INDEX repository_evidence_reads_pkey ON shikigami.repository_evidence_reads USING btree (run_id, generation, site)
+index	repository_evidence_runs_pkey	CREATE UNIQUE INDEX repository_evidence_runs_pkey ON shikigami.repository_evidence_runs USING btree (run_id)
 index	run_evidence_calls_baikai_call_idx	CREATE INDEX run_evidence_calls_baikai_call_idx ON shikigami.run_evidence_calls USING btree (baikai_call_id)
 index	run_evidence_calls_pkey	CREATE UNIQUE INDEX run_evidence_calls_pkey ON shikigami.run_evidence_calls USING btree (run_id, call_id)
 index	run_evidence_calls_source_run_idx	CREATE INDEX run_evidence_calls_source_run_idx ON shikigami.run_evidence_calls USING btree (source_run_id)
@@ -1348,6 +1384,8 @@ table	objectives	kind=r
 table	practice_review_attention	kind=r
 table	practice_review_attention_reviews	kind=r
 table	practice_review_identities	kind=r
+table	repository_evidence_reads	kind=r
+table	repository_evidence_runs	kind=r
 table	run_evidence	kind=r
 table	run_evidence_calls	kind=r
 table	run_skips	kind=r

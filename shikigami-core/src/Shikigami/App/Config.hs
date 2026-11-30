@@ -123,6 +123,7 @@ module Shikigami.App.Config
     behaviorDecisionModelsKey,
     behaviorHarnessKey,
     workspacesKey,
+    repositoryEvidenceKey,
     workspaceSupervisorKey,
     anthropicApiKeyKey,
     openaiApiKeyKey,
@@ -194,6 +195,7 @@ import Shikigami.Objective.Tracker.Config (TrackerSettings, defaultTrackerSettin
 import Shikigami.Objective.Types (ObjectiveSettings, defaultObjectiveSettings)
 import Shikigami.Output (DefaultOutputChoice (..), parseDefaultOutputChoice, renderDefaultOutputChoice)
 import Shikigami.Pack.Setting (PackSetting (..), PackSettings, SettingDefault (..), SettingShape (..), noPackSettings, packSettingsWithSecrets)
+import Shikigami.Repository.Evidence.Settings (EvidenceSettings)
 import Shikigami.RuntimePolicy
 import Shikigami.Trigger.Schedule (CatchUpPolicy (..))
 import Shikigami.Trigger.Stream (IncludeAgentActors (..), agentActorInclusion, agentActorsIncluded)
@@ -469,6 +471,7 @@ data AppConfig = AppConfig
     capacity :: !Capacity.RuntimeLimits,
     actionAuthorization :: !ActionAuthorizationConfig,
     workspaceSettings :: !(Maybe WorkspaceSettings),
+    repositoryEvidenceSettings :: !(Maybe EvidenceSettings),
     workspaceSupervisorSettings :: !(Maybe WorkspaceSupervisorSettings),
     objectiveSettings :: !ObjectiveSettings,
     trackerSettings :: !TrackerSettings,
@@ -539,6 +542,7 @@ kernelAppConfig =
     <*> withDefault (publicSettingWithRenderer (stableKey "worker.capacity") "Shared execution capacity and bounded workflow advances" jsonDecoder renderJson) (constant "serial-capacity" "Keep one execution and one workflow advance until qualified" Capacity.defaultRuntimeLimits)
     <*> actionAuthorizationConfig
     <*> optional (secretSetting workspacesKey "Approved workspace repositories, reviewed instruction digests, path restrictions and exact agent/principal grants" jsonDecoder)
+    <*> optional (secretSetting repositoryEvidenceKey "Approved local repository evidence sources, policy bounds and exact grants" jsonDecoder)
     <*> optional (secretSetting workspaceSupervisorKey "Private systemd socket and bounded peer-checked workspace supervisor intake" jsonDecoder)
     <*> withDefault (secretSetting (stableKey "objectives") "Objective enablement, local operator and default-deny recorded agent creation grants" jsonDecoder) (constant "objectives-disabled" "Objective tracking requires explicit enablement" defaultObjectiveSettings)
     <*> withDefault (secretSetting (stableKey "objective_trackers") "Provider-neutral objective tracker connections and explicit use/export grants" jsonDecoder) (constant "trackers-disabled" "External objective tracking requires explicit enablement" defaultTrackerSettings)
@@ -1368,6 +1372,9 @@ behaviorHarnessKey = stableKey "behavior.harness"
 workspacesKey :: Key
 workspacesKey = stableKey "workspaces"
 
+repositoryEvidenceKey :: Key
+repositoryEvidenceKey = stableKey "repository_evidence"
+
 workspaceSupervisorKey :: Key
 workspaceSupervisorKey = stableKey "workspace.supervisor"
 
@@ -1485,6 +1492,7 @@ kernelEnvironmentBindings =
     binding (EnvName "SHIKIGAMI_OBJECTIVES") (stableKey "objectives"),
     binding (EnvName "SHIKIGAMI_OBJECTIVE_TRACKERS") (stableKey "objective_trackers"),
     binding (EnvName "SHIKIGAMI_WORKSPACES") workspacesKey,
+    binding (EnvName "SHIKIGAMI_REPOSITORY_EVIDENCE") repositoryEvidenceKey,
     binding (EnvName "SHIKIGAMI_WORKSPACE_SUPERVISOR") workspaceSupervisorKey,
     binding (EnvName "SHIKIGAMI_BEHAVIOR_MODEL") behaviorModelKey,
     binding (EnvName "ANTHROPIC_API_KEY") anthropicApiKeyKey,

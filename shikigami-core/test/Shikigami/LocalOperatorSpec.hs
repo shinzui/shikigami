@@ -222,6 +222,7 @@ decl capabilities =
       behavior = Skill {path = declarationCoordinate "agents/skills/local-maintainer"},
       delegates = [],
       execution = Nothing,
+      repositoryEvidence = Nothing,
       harness = Nothing,
       decisionModels = [],
       delegationBudget = Nothing,

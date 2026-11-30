@@ -28,6 +28,7 @@ module Shikigami.Workers.Config
     envDirectory,
     envDirectoryRefresher,
     agentRunDeps,
+    configuredEvidenceHost,
     conversationEnv,
     persistAgentLoadReport,
     schedulerSchedules,
@@ -55,6 +56,7 @@ import Shikigami.Agent.Loader (AgentLoadReport)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Workflow qualified as AgentWorkflow
 import Shikigami.App (AppEnv (..))
+import Shikigami.App.Config (AppConfig (..))
 import Shikigami.Attestation.Resolve qualified as Profile
 import Shikigami.Authority (Authority)
 import Shikigami.Behavior.Run (BehaviorEnv)
@@ -78,6 +80,9 @@ import Shikigami.Output (OutputRegistry)
 import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Repository (RepositoryId)
+import Shikigami.Repository.Evidence.Local (acquireLocalEvidence)
+import Shikigami.Repository.Evidence.Runtime (EvidenceHost (..))
+import Shikigami.Repository.Evidence.Settings (mergeEvidenceSources)
 import Shikigami.RuntimePolicy
 import Shikigami.Sink (GrantSource)
 import Shikigami.Sink.GrantStore (withAuthority)
@@ -86,6 +91,9 @@ import Shikigami.Trigger.Schedule (CatchUpPolicy, CronSchedule, cronExpressionTe
 import Shikigami.Trigger.Scheduler qualified as Scheduler
 import Shikigami.WorkerSession.Transfer (WorkspaceProvider)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
+import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
+import Shikigami.Workspace.Value (workspaceLocatorPath)
+import System.Directory (findExecutable, makeAbsolute)
 import System.Exit (exitFailure)
 
 -- | Persist the one completed loader report before strict mode may refuse boot.
@@ -121,6 +129,7 @@ data WorkerEnv = WorkerEnv
     flows :: !FlowRegistry,
     actionAuthority :: !Authority,
     workspace :: !(Maybe WorkspaceHost),
+    repositoryEvidence :: !(Maybe EvidenceHost),
     -- | How each coding-agent step finds its runner: per step under
     -- @local-operator@ (EP-2 M2b), refused otherwise.
     codingAgents :: !CodingAgentRunners,
@@ -228,6 +237,22 @@ envConversationIdleTimeout :: WorkerEnv -> Duration "conversation-idle"
 envConversationIdleTimeout WorkerEnv {conversationIdleTimeout = timeout} = timeout
 
 -- | The agent-run workflow's dependencies.
+-- | The same operator configuration is used on initial drive and restart.
+configuredEvidenceHost :: AppConfig -> IO (Either Text (Maybe EvidenceHost))
+configuredEvidenceHost config = case config.repositoryEvidenceSettings of
+  Nothing -> pure (Right Nothing)
+  Just evidence -> case mergeEvidenceSources sources evidence of
+    Left detail -> pure (Left ("shikigami-worker: " <> detail))
+    Right checked -> do
+      installed <- findExecutable "git"
+      case installed of
+        Nothing -> pure (Left "shikigami-worker: repository evidence requires Git")
+        Just program -> do
+          git <- makeAbsolute program
+          pure (Right (Just (EvidenceHost checked (acquireLocalEvidence git . workspaceLocatorPath))))
+  where
+    sources = [(entry.identity, entry.source) | entry <- maybe [] (.repositories) config.workspaceSettings]
+
 agentRunDeps :: WorkerEnv -> AgentWorkflow.AgentRunDeps
 agentRunDeps env =
   AgentWorkflow.AgentRunDeps
@@ -238,6 +263,7 @@ agentRunDeps env =
       AgentWorkflow.actionAuthority = (.actionAuthority) env,
       AgentWorkflow.capabilities = maybe emptyCapabilityRuntime (.capabilities) env.workspace,
       AgentWorkflow.workspace = env.workspace,
+      AgentWorkflow.repositoryEvidence = env.repositoryEvidence,
       AgentWorkflow.coordination = Just (Objectives.coordinationHost env.appEnv env.objectiveSettings env.directory env.actionAuthority env.agents env.delegationBudget env.workspaceTransfers),
       AgentWorkflow.objectives = Just (objectiveRuntime env),
       AgentWorkflow.packMetrics = env.packMetrics,

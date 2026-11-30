@@ -736,6 +736,12 @@ adaptive and delegated child admissions use this boundary. It does not migrate
 an existing journal to a new branch. See
 [ADR 0111](adr/0111-adaptive-delivery-carries-native-admission-and-reference-only-seeds.md).
 
+Agent runs declare `shikigami-repository-evidence-v1`. A fresh generation with an
+explicit evidence policy request journals `repository-evidence-admission` before
+`record-admission`. Historical patch snapshots retain the existing admission sequence.
+Pack-owned `repository-evidence-<site>` results bind the exact request and are covered
+by the pack's label inventory. See [ADR 0134](adr/0134-durable-flows-read-repository-evidence-at-an-admitted-commit.md).
+
 ## Undeclarable label families
 
 Conversations also declare `shikigami-conversation-durable-execution-v1`.

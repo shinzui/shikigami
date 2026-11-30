@@ -1,6 +1,6 @@
 module Shikigami.AgentRun.ApiSpec (tests) where
 
-import Data.Aeson (encode, object)
+import Data.Aeson (encode, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Either (isLeft)
 import Data.OpenApi (validateToJSON)
@@ -39,6 +39,22 @@ tests =
         encode (RunRequestView "run" "key" (UTCTime (fromGregorian 2026 10 25) 0) "caller" "accepted")
           @?= "{\"acceptedAt\":\"2026-10-25T00:00:00Z\",\"disposition\":\"accepted\",\"idempotencyKey\":\"key\",\"requestedBy\":\"caller\",\"runId\":\"run\"}",
       statusTests,
+      testCase "RepositoryEvidence metadata is an optional object on the status wire" do
+        let view =
+              AgentRunStatus
+                "run"
+                "heartbeat"
+                "failed"
+                Nothing
+                Nothing
+                Nothing
+                Nothing
+                Nothing
+                Nothing
+                Nothing
+                (Just (RepositoryEvidenceView (object ["files" .= (0 :: Int), "bytes" .= (0 :: Int)])))
+        Aeson.eitherDecode (encode view) @?= Right view
+        validateToJSON view @?= [],
       testCase "request bytes are stable" $
         encode request @?= "{\"idempotencyKey\":\"key\",\"payload\":{}}",
       testCase "acceptance bytes are stable" $
@@ -56,7 +72,7 @@ statusTests = testGroup "lifecycle bytes and schema" [testCase label (check (Tex
   where
     check status literal = do
       let failure = if status == "failed" then Just (RunFailureView "behavior_failed" "failed") else Nothing
-          view = AgentRunStatus "run" "heartbeat" status Nothing Nothing Nothing Nothing Nothing Nothing failure
+          view = AgentRunStatus "run" "heartbeat" status Nothing Nothing Nothing Nothing Nothing Nothing failure Nothing
       encode view @?= literal
       validateToJSON view @?= []
     vectors =

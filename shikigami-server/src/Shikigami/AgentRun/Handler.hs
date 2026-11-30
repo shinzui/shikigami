@@ -93,6 +93,7 @@ statusView view =
     view.sessionId
     view.summary
     (fmap (\failure -> RunFailureView (Status.failureKindText failure.kind) failure.reason) view.failure)
+    (RepositoryEvidenceView <$> view.repositoryEvidence)
 
 requestView :: Ledger.RunRequestRow -> RunRequestView
 requestView row = RunRequestView row.runId.unWorkflowId (requestKeyText row.idempotencyKey) row.acceptedAt (Ledger.callerAttributionText row.requestedBy) (Ledger.renderRunDisposition row.disposition)

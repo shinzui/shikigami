@@ -46,6 +46,7 @@ library bodies
     FlowPack.Examples.Body.DelegationProof
     FlowPack.Examples.Body.JudgmentExample
     FlowPack.Examples.Body.ObjectiveExample
+    FlowPack.Examples.Body.RepositoryReview
     FlowPack.Examples.Program.Judgment
     FlowPack.Examples.Program.Triage
 
@@ -84,6 +85,7 @@ test-suite flow-pack-examples-test
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
+  other-modules: RepositoryEvidenceSpec
   ghc-options:
     -threaded
     -rtsopts
@@ -92,7 +94,9 @@ test-suite flow-pack-examples-test
   build-depends:
     aeson,
     base,
+    bytestring,
     containers,
+    directory,
     effectful-core,
     filepath,
     flow-pack-examples,
@@ -102,10 +106,14 @@ test-suite flow-pack-examples-test
     kikan-shikigami-binding:outputs,
     kioku-api,
     kiroku-store,
+    process,
     shibuya-core,
     shikigami-core,
+    shikigami-core:local-host,
     shikigami-migrations:test-support,
     tasty,
     tasty-hunit,
+    temporary,
     text,
     time,
+    unix,

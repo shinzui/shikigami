@@ -22,6 +22,11 @@ provenance:
       at: 2026-11-30T12:06:27Z
       mode: "update"
       note: "Applied review findings to replay integrity, component boundaries, declaration compatibility, status projection and qualification."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-30T21:37:17Z
+      mode: "implement"
+      note: "Implemented the read capability, worker admission, receipt accounting and status projection, and added native restart qualification."
 ---
 
 # Read pinned, allowlisted repository evidence in durable runs
@@ -45,17 +50,25 @@ manifest first.
 
 ## Progress
 
-- [ ] M1. A compiled Flow reads one real Git blob through the proposed capability and emits a
-  verifiable citation under a fixed evidence policy.
+- [x] M1 (2026-11-30). The compiled example Flow read the committed UTF-8 text through the SDK
+  and journaled the 4-byte result and independently checked SHA-256. The examples suite also
+  passed literal-path checks and the journaled request-conflict case.
 - [ ] M2. A configured worker pins an operator-approved ref or commit at durable run admission for
   scheduled, HTTP-addressed and stream-triggered Flows.
 - [ ] M3. Exact authorization, path checks, durable budgets and typed refusals govern every read and
-  its run evidence.
+  its run evidence. The first four PostgreSQL receipt tests passed on 2026-11-30,
+  including stale-owner fencing, duplicate replay, metadata-only projection and concurrent debit.
 - [ ] M4. A restarted worker finishes the three-file review against its original commit, and the
   next scheduled run reads the advanced commit. The operator and compatibility checks pass.
 
 
 ## Surprises & Discoveries
+
+- 2026-11-30. The examples pack transitively depends on the worker package through the
+  Kikan binding. Cabal cannot link the pack into the worker test suite (FRIC-131).
+  The pack tests exercise the teaching Flow through the restricted SDK and real Git.
+  The worker process fixture uses the same SDK capability and the configured production
+  host with a test Flow owned by the worker suite.
 
 
 ## Decision Log

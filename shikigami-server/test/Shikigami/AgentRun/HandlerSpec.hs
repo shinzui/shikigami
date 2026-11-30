@@ -37,6 +37,8 @@ import Shikigami.Directory qualified as Directory
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport
 import Shikigami.Prelude hiding ((.=))
+import Shikigami.Repository.Evidence (EvidenceRefusal (EvidenceDisabled))
+import Shikigami.Repository.Evidence.Store (RunFence (..), commitAdmission)
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Server.App (shikigamiApplication)
 import Shikigami.Server.Boot (newServerEnvWith)
@@ -94,6 +96,32 @@ tests fixture =
           view <- right (Aeson.eitherDecode (Http.responseBody result) :: Either String AgentRunStatus)
           view.status @?= "failed"
           fmap (.kind) view.failure @?= Just "behavior_failed",
+      testCase "RepositoryEvidence admission refusal is visible only under the addressed agent" $
+        withRunServerStore fixture Directory.disabledDirectoryHandle \store request -> do
+          let body = Aeson.object ["idempotencyKey" .= ("evidence-refusal" :: Text), "payload" .= Aeson.object []]
+          accepted <- decodeBody =<< request "POST" "/agents/heartbeat/runs" body
+          repeated <- decodeBody =<< request "POST" "/agents/heartbeat/runs" body
+          repeated.runId @?= accepted.runId
+          let runId = WorkflowId accepted.runId
+              fence = RunFence agentRunWorkflowName runId 0 Nothing
+          _ <-
+            right
+              =<< runStoreIO
+                store
+                ( runWorkflow agentRunWorkflowName runId do
+                    step (StepName "test-start") (pure ())
+                    step (StepName "repository-evidence-admission") (liftIO (commitAdmission store.pool fence "addressed-evidence-refusal" (Left EvidenceDisabled)))
+                )
+          response <- request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
+          statusCode (Http.responseStatus response) @?= 200
+          view <- right (Aeson.eitherDecode (Http.responseBody response) :: Either String AgentRunStatus)
+          fmap (.reason) view.failure @?= Just "repository-evidence-disabled"
+          view.sessionId @?= Nothing
+          case view.repositoryEvidence of
+            Just (RepositoryEvidenceView payload) ->
+              payload @?= Aeson.object ["admissionRefusal" .= ("repository-evidence-disabled" :: Text), "files" .= (0 :: Int), "bytes" .= (0 :: Int), "reads" .= ([] :: [Text])]
+            Nothing -> assertFailure "evidence refusal missing"
+          request "GET" ("/agents/disabled-heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null >>= assertProblem 404 "run_not_found",
       testCase "accepted status, cross-agent guard and run history paginate without gaps" $
         withRunServer fixture Directory.disabledDirectoryHandle \_ request -> do
           let payload key = Aeson.object ["idempotencyKey" .= key, "payload" .= Aeson.object []]
