@@ -32,6 +32,11 @@ provenance:
       at: 2026-11-12T14:08:07Z
       mode: "update"
       note: "Audit current source, retained evidence and remaining-work relevance at 8d46662a; retain evidence-backed child statuses."
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-30T21:39:03Z
+      mode: "update"
+      note: "Reconcile the retired MCP child with its shipped local and planned remote successors."
   reviews:
     - model: "gpt-6-astra"
       harness: "codex-cli"
@@ -50,13 +55,14 @@ upstream request status were audited again at `8d46662a` on **2026-11-12**.
 Release-version observations retain their original date; no dependency bound
 was selected by the later audit.
 
+**MCP handoff, 2026-11-30.** The November 15 decision in [MasterPlan 22](22-rebuild-shikigami-as-a-kernel-where-use-cases-are-declared-not-coded.md) retires EP-5. Its earlier dependency and acceptance notes below are historical. [Plan 128](../plans/128-let-agents-declare-cli-tools-and-mcp-servers-with-authority-attached-to-the-declaration.md) delivered declared local stdio tools. The [remote adoption plan](../plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md) is coordinated by `mori://shinzui/baikai/masterplans/6-mcp-support-across-the-agent-stack`.
+
 ## Vision & Scope
 
 Complete the platform's declared-agent surface with working channel egress, identity
 and memory policy, governed delegation, memory lifecycle, and remote MCP tools.
 Three streams have already shipped: channel egress, additive agent policy, and
-one-shot delegation. The remaining outcomes are managed long-term memory and an
-MCP provider integrated into the existing capability-overlay runtime.
+one-shot delegation. Managed long-term memory remains in this plan. Remote MCP adoption transferred to the Baikai initiative.
 
 The current schema already declares `ChannelEgress`, `identity`, `memory`, `enabled`,
 `delegates`, `delegationBudget`, `capabilityOverlays`, routing, execution and harness
@@ -75,11 +81,7 @@ general memory-retention worker. Flow memory does now support configurable
 `RememberOptions`; the old assertion that every write hardcodes identical metadata
 is false.
 
-MCP is now an operator-provided capability, requested through
-`capabilityOverlays : List Text`. It is **not** an agent-authored `mcpServers` field.
-[MasterPlan 11](11-add-agent-scoped-capability-overlays-without-changing-base-capabilities.md)
-completed the common declaration, catalog, registry, leases, tool loop and durable
-pinning. Plan 12 retains only MCP-specific integration and acceptance.
+Declared MCP tools now use `Agent.tools` with an operator-owned binding. Plan 128 delivered the local stdio path.
 
 This initiative does not own the Keiro/cohort upgrade
 ([MasterPlan 16](16-upgrade-shikigami-to-keiro-0-22-and-retire-superseded-runtime-workarounds.md)),
@@ -94,13 +96,7 @@ protected replay payloads; memory retention must not collect those stores.
 Keep the five original children and their paths for continuity. Plans 32, 33 and
 35 remain Complete, with their recorded acceptance evidence. Plan 34 remains Not
 Started: existing foundations and a planning refresh do not count as lifecycle
-implementation. Plan 12 remains Not Started for its surviving MCP scope; common
-work delivered by plans 56–59 is credited to those plans rather than duplicated.
-
-The remaining work streams are independently verifiable: plan 34 proves bounded,
-identity-correct memory and timer/retention behavior against PostgreSQL; plan 12
-proves authorized remote observation tools and cleanup against a hermetic MCP
-server and the real overlay/execution consumer. Neither depends on the other.
+implementation. EP-5 is Cancelled. Plan 34 owns the remaining memory and timer/retention proof.
 
 Relevant accepted decisions are [ADR 0011](../adr/0011-defaulted-agent-fields-preserve-journal-codec-compatibility.md)
 (defaulted journal fields), [ADR 0012](../adr/0012-a-declared-workflow-body-only-grows-behind-a-patch.md)
@@ -127,7 +123,7 @@ release and behavioral proof gates remain distinct from design decisions.
 | EP-2 | Identity, memory policy and enablement | [Plan 33](../plans/33-agent-schema-evolution-identity-memory-policy-and-enablement.md) | None | None | Complete (2026-08-20) |
 | EP-3 | Memory lifecycle | [Plan 34](../plans/34-memory-lifecycle-distillation-retention-and-shared-scope.md) | EP-2 | None | Not Started |
 | EP-4 | Declared one-shot delegation | [Plan 35](../plans/35-delegation-as-a-first-class-declared-capability.md) | None | None | Complete (2026-08-22) |
-| EP-5 | MCP provider for capability overlays (historical filename retained) | [Plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | None | None | Not Started |
+| EP-5 | MCP provider for capability overlays (historical filename retained) | [Plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | None | None | Cancelled |
 
 Statuses are Not Started, In Progress, Complete and Cancelled. Missing milestone
 prerequisites do not imply the entire child is blocked. Historical plan 47 is an
@@ -137,9 +133,7 @@ MasterPlan remains its coordination parent.
 
 ## Dependency Graph
 
-The remaining local hard edge is EP-2 → EP-3, already satisfied. EP-5 consumes the
-completed overlay artifacts from plans 56–59, not a second schema pattern. There
-is no EP-3 ↔ EP-5 hard edge and no cycle.
+The remaining local hard edge is EP-2 → EP-3, already satisfied. EP-5 was retired after the overlay and declared-tool work shipped.
 
 Start with plan 34 M0, implementing the selected policy/eligibility/merge fixtures and recording the producer release matrix. M1 integrates
 Kioku firing with the existing bounded timer dispatcher after the outcome/effect-row
@@ -153,11 +147,7 @@ behavior; default execution order is M0 → M2 → M4 → M3, with M1 independen
 eligible after its bounded-input/candidate release. Production
 lifecycle acceptance requires all four implementation milestones.
 
-Plan 12 M1 implements content-derived binding revisions, explicit name/schema
-mapping and fake-lease tests without live MCP IO. Its M2–M4 require released transport and adapter contracts,
-credential handling and discovery authorization. Reuse the local C13 authorizer;
-do not wait for a request-status label to change before acknowledging code that
-already exists. Conversely, C13's existence does not supply the missing MCP client.
+EP-5 has no active milestones. Remote provider qualification belongs to the [remote adoption plan](../plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md).
 
 Plans 92–95 and 82–85 are Complete. The selected cohort is Keiro 0.22,
 Kioku 0.12.0.2, Baikai 0.10.0.0 and Shikumi 0.5.1.0/tools 0.4.2.1.
@@ -210,53 +200,17 @@ With live distillation enabled, the shared drain handles one row per pass with a
 30-second AI callback bound and a 60-second heartbeat threshold; the disabled-AI
 fast path retains 100 rows. Consume completed plan 94's runtime contract and requalify this deliberate throughput change.
 
-**MCP catalog, provider and tool binding — plans 56–59 define, EP-5 consumes.**
-`Capability/Overlay.hs`, `Catalog.hs`, `Provider.hs` and `Tools.hs` own immutable
-public descriptors, exact-revision lookup, leases and final names. Model-visible
-names remain `overlay__<capability-id-with-dashes>__<logical-tool-name>`; an upstream
-`mcp__*` adapter name must be mapped explicitly without changing the remote call
-name or authorization coordinates. Plan 12 owns discovery/schema-drift rejection
-and the MCP-specific proof. Dynamic discovery must not mutate an accepted catalog
-or change a pinned tool's schema/revision silently. The approved binding commits names, schemas, descriptions, endpoint binding and
-limits into an existing-format capability revision using `versionedDigest`; no new
-generic descriptor codec is needed. Existing execution schema digests remain in use.
-Observation-only MCP uses the generic overlay lease path. The separate
-`DurableAdapter` installation path currently requires governed workspace admission;
-MCP does not gain that requirement merely by being durable. Tool-menu description
-currently acquires generic leases too: plan 12 qualifies authorization and cleanup
-on that path, and selective acquisition on pending-tool dispatch.
-
-**External action authority — existing C13 owner, EP-5 integrates discovery.**
-`Action/Authorization.hs` and `Capability/Provider.hs` already check connection and
-each exact tool invocation. Plan 12 must put `DiscoverCapabilityTools` immediately
-before discovery IO, verify revocation between stages, and resolve secrets only
-at the operator composition root. Kikan-En uses verified immutable published source commit
-`16704290d527d413568bfa40c983f5c3604c35c8`; native roles already build.
-The MCP-extended closure and discovery consumer still need their own qualification.
+**MCP handoff.** The [remote adoption plan](../plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md) owns the approved binding, fresh discovery checks and bounded release on the remote path.
 
 **Durable execution and replay — existing workflow/execution owners, both consume.**
 Any change under `Agent/` or `Flow/` follows [workflow versioning](../workflow-versioning.md)
 and the checked `domain/` declarations. Keeping names stable is insufficient:
 new steps and changed memory-target semantics need a real compatibility decision
-and patch where required. Plan 12 must exercise `Execution/Tools.hs` as well as the
-legacy behavior attempt; it must not write another completion/tool loop. Durable
-MCP acceptance is observation-only under ADR 0025. Mutating remote tools need a
-separate accepted idempotency/recovery contract and are outside this delivery.
+and patch where required. Remote Skill recovery is tracked by the successor plan.
 
 ## Progress
 
-2026-11-06: three of five children are Complete. Memory lifecycle and MCP remain
-Not Started; prerequisite/planning checkboxes have been removed from their implementation
-progress. Existing declarations, principal/alias state, shared timer, C13 connection/
-invocation checks, overlays and accepted model/tool execution are delivered foundations.
-Current code still has unbounded fallback/alias reads, no lifecycle retention/policy
-owner or Kioku timer route, and no MCP provider.
-
-Start with plan 34 M0 and plan 12 M1's local contracts/fixtures. Exact newest-first,
-conditional-retention and bounded distillation owner behavior still gate the affected
-runtime milestones; current generic Kioku pages are insufficient. Released MCP transport/
-adapter/discovery authority still gate live integration. No runtime qualification was
-performed for this refresh; the selected source and release metadata were inspected.
+2026-11-30 MCP reconciliation: EP-1, EP-2 and EP-4 are recorded Complete. EP-5 is Cancelled. EP-3 is the remaining local workstream.
 
 ## Status and relevance audit — 2026-11-12
 
@@ -290,7 +244,7 @@ qualification occurred in this audit.
 
 ## Surprises & Discoveries
 
-The audit holes now have selected remedies and explicit closure evidence:
+The November 12 audit assigned the following remedies and closure evidence. MCP rows record the historical EP-5 contract transferred to the successor.
 
 | Hole | Selected remedy and owner | Proof required to close it |
 |---|---|---|
@@ -303,7 +257,7 @@ The audit holes now have selected remedies and explicit closure evidence:
 | Upstream status hides missing delivery | Plan 34 M0 and plan 12 M1 own exact producer contract matrices; plan 92 owns accepted cohort/migrations | Tagged source and public API evidence, producer fixtures and accepted consumer solve; request metadata alone never closes a gate |
 
 This table addresses the design holes. Rows close only with implementation proof.
-No new child plan is needed: memory and MCP each retain one accountable owner.
+The MCP handoff above supersedes this audit's original ownership assignments.
 The initial historical findings were unbounded `getActiveByScope`/candidate reads,
 principal-first alias truncation, review MemoryPattern overlap, stale MCP schema
 instructions and partial upstream delivery; those observations remain valid until
@@ -327,6 +281,8 @@ Mori registrations can lag their owners; this audit read the owner files and
 released code as well as registry metadata.
 
 ## Decision Log
+
+- 2026-11-30: Reconciled EP-5 with the accepted MasterPlan 22 supersession and transferred remote adoption to the Baikai-coordinated successor.
 
 - 2026-11-06 focused audit: Apply the existing v2 compatibility-identity and
   module-ownership contracts, cover both timer-drain entry points and adaptive

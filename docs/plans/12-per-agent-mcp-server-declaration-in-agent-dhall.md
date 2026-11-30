@@ -23,6 +23,11 @@ provenance:
       at: 2026-11-06T21:35:46Z
       mode: "update"
       note: "Clarify generic observation leases, menu discovery, selective dispatch and checked-value compatibility."
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-30T21:39:03Z
+      mode: "update"
+      note: "Record the accepted supersession and identify the local delivery and remote adoption owners."
   reviews:
     - model: "gpt-6-astra"
       harness: "codex-cli"
@@ -33,10 +38,9 @@ provenance:
 
 # MCP provider integration for declared capability overlays
 
-The historical filename and frontmatter title identify this plan. Its effective
-scope changed on 2026-08-22; this body was checked against `69ac8b25` on 2026-11-06.
-It does not add `mcpServers` to Agent.dhall. Implementation of the surviving
-MCP-specific scope remains Not Started.
+**Cancelled on 2026-11-30.** The November 15 decision in [MasterPlan 22](../masterplans/22-rebuild-shikigami-as-a-kernel-where-use-cases-are-declared-not-coded.md) superseded this plan. [Plan 128](128-let-agents-declare-cli-tools-and-mcp-servers-with-authority-attached-to-the-declaration.md) delivered the declared-tool contract, operator binding and local stdio path. [Plan 142](142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md) owns the remaining remote HTTP integration against the released Baikai and Shikumi APIs.
+
+The following sections preserve the November 6 design and acceptance criteria as historical input. Their milestones are retired.
 
 ## Purpose / Big Picture
 
@@ -64,7 +68,7 @@ Do not repeat that work or treat it as evidence that MCP already runs.
 ## Progress
 
 
-Implementation of the surviving MCP scope is Not Started. Plans 56–59 deliver the
+The unchecked items below were retired when the plan was superseded. Plans 56–59 deliver the
 generic overlay declaration, catalog, leases, tool loop and durable pinning; existing
 C13 code checks connection/invocation. Those are prerequisites, not completed MCP milestones.
 
@@ -513,3 +517,5 @@ Their implementation details must be rechecked against released contracts.
 - 2026-06-27/07-22/30: Initial C6 plan, credential-reference and authorization gates;
   historical ownership is preserved without restoring superseded agent-authored
   server configuration.
+
+Revision (2026-11-30). Recorded the successor decision, shipped local implementation and remote adoption owner.
