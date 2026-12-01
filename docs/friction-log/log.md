@@ -2,6 +2,9 @@
 
 ## 2026-12-01
 
+* **Update**: FRIC-133 resolved: Resolved by the producer's 0.1.0.1 release, adopted in plan 142's cohort.
+
+
 * **Addition**: FRIC-134 records detour interface friction with mori://shinzui/kioku/packages/kioku-core: Kioku 0.14.0.0 caps the Baikai family below 0.11
 
 * **Addition**: FRIC-133 records blocked interface friction with mori://shinzui/baikai/packages/baikai-mcp: baikai-mcp 0.1.0.0 does not build against crypton 1.1

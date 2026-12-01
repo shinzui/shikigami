@@ -1,4 +1,4 @@
-module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job) where
+module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, capabilityDecl, capabilityJob, isCompleted, overlayIdentity) where
 
 import Baikai.Trace (TraceEvent (CallStarted), TraceSink (..))
 import Contravariant.Extras (contrazip5)

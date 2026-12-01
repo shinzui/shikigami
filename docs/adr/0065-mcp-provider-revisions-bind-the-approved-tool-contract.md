@@ -100,6 +100,13 @@ page and invoke checks above run in Baikai's per-send request hook, ahead of the
 credential hook, so a denial transmits nothing. An offered output schema must match the
 approved one.
 
+In a durable Skill the remote revision is the descriptor revision the execution admits.
+Pending tool work reacquires only that exact revision, so an edited binding fails the
+operation before any call, and an accepted result replays without acquiring the
+provider. A denied durable invocation currently parks the execution as uncertain
+rather than refusing it, because the overlay guard reports the denial as a thrown tool
+error; see plan 142's Surprises & Discoveries.
+
 ## References
 
 - [Plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md)

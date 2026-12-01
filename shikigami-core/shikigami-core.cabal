@@ -1198,11 +1198,14 @@ test-suite shikigami-core-postgres-test
     Shikigami.FlowLifecycleSpec
     Shikigami.GrantStoreSpec
     Shikigami.MandateStoreSpec
+    Shikigami.McpHttpFixture
     Shikigami.ObjectiveCheckpointSpec
     Shikigami.ObjectiveStoreSpec
     Shikigami.ObjectiveTrackerStoreSpec
     Shikigami.ObjectiveWorkflowSpec
     Shikigami.ProfileResolutionSpec
+    Shikigami.RemoteMcpSpec
+    Shikigami.RemoteMcpWorkflowSpec
     Shikigami.RepositoryEvidenceSpec
     Shikigami.RouterWorkflowSpec
     Shikigami.RunEvidenceSpec
@@ -1238,6 +1241,7 @@ test-suite shikigami-core-postgres-test
     contravariant-extras ^>=0.3,
     directory,
     effectful,
+    effectful-core,
     filepath,
     generic-lens,
     hasql,
@@ -1266,6 +1270,7 @@ test-suite shikigami-core-postgres-test
     settei-yaml,
     shibuya-core,
     shikigami-core:internal,
+    shikigami-core:local-host,
     shikigami-migrations:test-support,
     shikumi,
     shikumi-tools,

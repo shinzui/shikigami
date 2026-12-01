@@ -172,6 +172,16 @@ providerTests =
           recorded <- events
           assertNoSecret token recorded
           length recorded @?= 2,
+      testCase "a credential the server rejects refuses acquisition after its first request" do
+        withToken \token -> withMcpFixture (echoServer (Just "rotated-token-c41e")) \fixture -> do
+          (record, events) <- memoryRecord
+          let binding = (echoBinding fixture.url) {credentials = RemoteMcpCredentials {bearer = Just tokenVariable, headers = []}}
+          result <- (remoteMcpToolProvider (host record allowAllForTests) binding (toolName "echo" :| [])).acquire scope
+          refusal result
+          seen <- fixture.requests
+          toolMethods seen @?= ["server/discover"]
+          (.authorization) <$> seen @?= [Just ("Bearer " <> Text.Encoding.encodeUtf8 token)]
+          events >>= assertNoSecret token,
       testCase "a denied connect sends nothing" do
         withMcpFixture (echoServer Nothing) \fixture -> do
           (record, events) <- memoryRecord
