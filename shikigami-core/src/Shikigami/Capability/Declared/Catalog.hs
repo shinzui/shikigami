@@ -4,7 +4,9 @@
 -- the declaration is its authority (ADR 0124). The file holds optional
 -- ceilings; when one names a declared tool, the declaration must fit under it
 -- (the same executable, every pattern inside a ceiling pattern, and an
--- operation class no higher). MCP server bindings join this file in EP-3 M2.
+-- operation class no higher). MCP server bindings join this file in EP-3 M2;
+-- remote (HTTP) bindings in plan 142, under @remoteMcp@. A file written
+-- before @remoteMcp@ existed still loads.
 module Shikigami.Capability.Declared.Catalog
   ( CliToolCeiling (..),
     ToolCatalog (..),
@@ -15,10 +17,12 @@ module Shikigami.Capability.Declared.Catalog
     renderToolResolutionError,
     checkDeclaredTools,
     checkMcpRequests,
+    stdioMcpOnly,
   )
 where
 
 import Control.Exception (SomeException, try)
+import Data.Foldable (traverse_)
 import Data.List (find, nub)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -43,21 +47,34 @@ instance FromDhall CliToolCeiling
 
 data ToolCatalog = ToolCatalog
   { cli :: ![CliToolCeiling],
-    -- | MCP server bindings (ADR-65).
-    mcp :: ![McpBinding]
+    -- | MCP server bindings over stdio (ADR-65).
+    mcp :: ![McpBinding],
+    -- | MCP server bindings at remote HTTP endpoints (plan 142).
+    remoteMcp :: ![RemoteMcpBinding]
   }
   deriving stock (Eq, Show, Generic)
 
 instance FromDhall ToolCatalog
 
+-- | The tools file before remote bindings.
+data ToolCatalogV1 = ToolCatalogV1
+  { cli :: ![CliToolCeiling],
+    mcp :: ![McpBinding]
+  }
+  deriving stock (Generic)
+
+instance FromDhall ToolCatalogV1
+
 emptyToolCatalog :: ToolCatalog
-emptyToolCatalog = ToolCatalog {cli = [], mcp = []}
+emptyToolCatalog = ToolCatalog {cli = [], mcp = [], remoteMcp = []}
 
 -- | @$XDG_CONFIG_HOME/shikigami/tools.dhall@.
 defaultToolCatalogPath :: IO FilePath
 defaultToolCatalogPath = (</> "tools.dhall") <$> getXdgDirectory XdgConfig "shikigami"
 
--- | A missing file is the empty catalog.
+-- | A missing file is the empty catalog. A file of the shape before
+-- @remoteMcp@ loads with no remote bindings. Every remote binding is
+-- validated and server names are unique across both transports.
 loadToolCatalog :: FilePath -> IO (Either Text ToolCatalog)
 loadToolCatalog path = do
   exists <- doesFileExist path
@@ -65,9 +82,20 @@ loadToolCatalog path = do
     then pure (Right emptyToolCatalog)
     else do
       loaded <- try @SomeException (Dhall.inputFile Dhall.auto path)
-      pure case loaded of
-        Left problem -> Left ("the tools file " <> Text.pack path <> " does not load: " <> Text.pack (show problem))
-        Right catalog -> Right catalog
+      case loaded of
+        Right catalog -> pure (checkedCatalog catalog)
+        Left problem -> do
+          legacy <- try @SomeException (Dhall.inputFile Dhall.auto path)
+          pure case legacy of
+            Right ToolCatalogV1 {cli, mcp} -> checkedCatalog ToolCatalog {cli, mcp, remoteMcp = []}
+            Left _ -> Left ("the tools file " <> Text.pack path <> " does not load: " <> Text.pack (show problem))
+  where
+    checkedCatalog catalog = do
+      traverse_ validateRemoteMcpBinding catalog.remoteMcp
+      let servers = ((.server) <$> catalog.mcp) <> ((.server) <$> catalog.remoteMcp)
+      case [server | server <- nub servers, length (filter (== server) servers) > 1] of
+        server : _ -> Left ("the tools file " <> Text.pack path <> " binds the MCP server " <> mcpServerIdText server <> " more than once")
+        [] -> Right catalog
 
 data ToolResolutionError
   = DuplicateToolDeclaration !ToolName
@@ -80,6 +108,8 @@ data ToolResolutionError
   | ToolCatalogUnavailable !Text
   | UncataloguedMcpServer !McpServerId
   | McpToolNotApproved !McpServerId !McpToolName
+  | -- | A remote MCP binding requested by a host that runs only stdio servers.
+    RemoteMcpUnsupportedForHost !Text !McpServerId
   deriving stock (Eq, Show)
 
 renderToolResolutionError :: ToolResolutionError -> Text
@@ -94,14 +124,25 @@ renderToolResolutionError = \case
   ToolCatalogUnavailable detail -> detail
   UncataloguedMcpServer server -> "no MCP server " <> mcpServerIdText server <> " is bound in the operator's tools file"
   McpToolNotApproved server tool -> "the tools file does not approve " <> mcpToolNameText tool <> " of MCP server " <> mcpServerIdText server
+  RemoteMcpUnsupportedForHost host server -> "the MCP server " <> mcpServerIdText server <> " is bound at a remote endpoint, which " <> host <> " does not support; remote MCP tools run only in a Skill"
 
--- | Each requested MCP tool is approved in its server's binding.
-checkMcpRequests :: ToolCatalog -> [McpToolRequest] -> Either ToolResolutionError [(McpBinding, McpToolRequest)]
-checkMcpRequests ToolCatalog {mcp} = traverse \request -> case find (\binding -> binding.server == request.server) mcp of
+-- | Each requested MCP tool is approved in its server's binding, over
+-- either transport.
+checkMcpRequests :: ToolCatalog -> [McpToolRequest] -> Either ToolResolutionError [(McpServerBinding, McpToolRequest)]
+checkMcpRequests ToolCatalog {mcp, remoteMcp} = traverse \request -> case find (\binding -> mcpServerBindingId binding == request.server) bindings of
   Nothing -> Left (UncataloguedMcpServer request.server)
-  Just binding -> case [tool | tool <- foldr (:) [] request.tools, tool `notElem` ((.remoteName) <$> binding.tools)] of
+  Just binding -> case [tool | tool <- foldr (:) [] request.tools, tool `notElem` mcpServerBindingToolNames binding] of
     tool : _ -> Left (McpToolNotApproved request.server tool)
     [] -> Right (binding, request)
+  where
+    bindings = (StdioServer <$> mcp) <> (RemoteServer <$> remoteMcp)
+
+-- | The stdio bindings, for a host that cannot run a remote one; a remote
+-- binding is refused by name rather than silently dropped.
+stdioMcpOnly :: Text -> [(McpServerBinding, McpToolRequest)] -> Either ToolResolutionError [(McpBinding, McpToolRequest)]
+stdioMcpOnly host = traverse \case
+  (StdioServer binding, request) -> Right (binding, request)
+  (RemoteServer binding, _) -> Left (RemoteMcpUnsupportedForHost host binding.server)
 
 -- | The declaration's tools are distinct and each fits any ceiling of its name.
 checkDeclaredTools :: ToolCatalog -> [CliToolDecl] -> Either ToolResolutionError ()

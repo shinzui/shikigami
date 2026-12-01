@@ -156,7 +156,7 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.DhallSchema
             { schema = "schema/Tools.dhall"
-            , hash = "sha256:6bd44781ac052476600ed7eff3582f8b94bf5906b18bdef07d1e2061f60a7884"
+            , hash = "sha256:d0e2d66f6f8d09e1a4e5daccbc75071dfffdecfa3ad3d8313d38369f66be02ba"
             , corpus = "api-baseline/corpus/tools"
             }
       , freeze = S.Freeze.Declaration

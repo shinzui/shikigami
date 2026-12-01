@@ -48,8 +48,9 @@ import Shikigami.Capability.Declared (CliToolDecl (..), cliCapabilityName, cliTo
 import Shikigami.Capability.Declared.Catalog (CliToolCeiling (..), ToolCatalog (..), checkDeclaredTools, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError)
 import Shikigami.Capability.Declared.Gate (GateRefusal (..), GatedCall (..), decideGatedCall, renderGateRefusal)
 import Shikigami.Capability.Declared.Local (LocatedCliTool (..), locateCliTools)
-import Shikigami.Capability.Mcp (DiscoveredMcpTool (..), DiscoveryStatus (..), McpBinding (..), discoveryStatus, mkMcpServerId)
+import Shikigami.Capability.Mcp (DiscoveredMcpTool (..), DiscoveryStatus (..), McpBinding (..), OfferedRemoteTool (..), RemoteMcpBinding (..), discoveryStatus, mkMcpServerId, remoteDiscoveryStatus, remoteMcpBindingRevision)
 import Shikigami.Capability.Mcp.Local (McpSession (..), mcpBindingRevision, openMcpSession)
+import Shikigami.Capability.Mcp.Remote (RemoteDiscovery (..), discoverRemoteMcp, environmentCredentials)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText, capabilityRevisionText)
 import Shikigami.DeclaredTool.Local (ToolAttemptResult (..))
 import Shikigami.Migrations (verifyShikigamiMigrations)
@@ -261,33 +262,63 @@ runLocal command config = case command of
     catalogPath <- defaultToolCatalogPath
     catalog <- loadToolCatalog catalogPath >>= either die pure
     server <- either die pure (mkMcpServerId serverName)
-    binding <- maybe (die ("no MCP server " <> serverName <> " is bound in " <> Text.pack catalogPath)) pure (find (\candidate -> candidate.server == server) catalog.mcp)
-    approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
-    approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (die . renderApprovalsError) pure
-    repository <- selectRepository processCheckoutResolver approvals (maybe (SelectByPath ".") repositorySelector workspace) >>= either (die . renderApprovalsError) pure
-    session <- openMcpSession repository.source binding >>= either die pure
-    TextIO.putStrLn ("mcp." <> serverName <> " in " <> Text.pack repository.source <> " (revision " <> capabilityRevisionText (mcpBindingRevision binding) <> ")")
-    mapM_
-      ( \offered -> do
-          let status = discoveryStatus binding offered
-          TextIO.putStrLn ("  " <> offered.name <> "  " <> case status of Approved -> "approved"; ApprovedSchemaDiffers -> "approved-schema-changed"; NotApproved -> "not approved")
-          if status == Approved
-            then pure ()
-            else
-              TextIO.putStrLn
-                ( "    { remoteName = \""
-                    <> offered.name
-                    <> "\", description = \"…\", inputSchema = "
-                    <> Text.pack (show (Text.Encoding.decodeUtf8Lenient (LazyChar8.toStrict (Aeson.encode offered.inputSchema))))
-                    <> ", operationClass = A.OperationClass.<Observation|IdempotentMutation|IrreversibleEmission> }"
-                )
-      )
-      session.discovered
-    session.close
+    case find (\candidate -> candidate.server == server) catalog.remoteMcp of
+      Just remote -> discoverRemote serverName remote
+      Nothing -> do
+        binding <- maybe (die ("no MCP server " <> serverName <> " is bound in " <> Text.pack catalogPath)) pure (find (\candidate -> candidate.server == server) catalog.mcp)
+        approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
+        approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (die . renderApprovalsError) pure
+        repository <- selectRepository processCheckoutResolver approvals (maybe (SelectByPath ".") repositorySelector workspace) >>= either (die . renderApprovalsError) pure
+        session <- openMcpSession repository.source binding >>= either die pure
+        TextIO.putStrLn ("mcp." <> serverName <> " in " <> Text.pack repository.source <> " (revision " <> capabilityRevisionText (mcpBindingRevision binding) <> ")")
+        mapM_
+          ( \offered -> do
+              let status = discoveryStatus binding offered
+              TextIO.putStrLn ("  " <> offered.name <> "  " <> case status of Approved -> "approved"; ApprovedSchemaDiffers -> "approved-schema-changed"; NotApproved -> "not approved")
+              if status == Approved
+                then pure ()
+                else
+                  TextIO.putStrLn
+                    ( "    { remoteName = \""
+                        <> offered.name
+                        <> "\", description = \"…\", inputSchema = "
+                        <> Text.pack (show (Text.Encoding.decodeUtf8Lenient (LazyChar8.toStrict (Aeson.encode offered.inputSchema))))
+                        <> ", operationClass = A.OperationClass.<Observation|IdempotentMutation|IrreversibleEmission> }"
+                    )
+          )
+          session.discovered
+        session.close
   where
     repositorySelector named
       | "mori://" `Text.isPrefixOf` Text.pack named = SelectByIdentity (repositoryId (Text.pack named))
       | otherwise = SelectByPath named
+    jsonText value = Text.pack (show (Text.Encoding.decodeUtf8Lenient (LazyChar8.toStrict (Aeson.encode value))))
+    -- A remote binding needs no workspace: list its tools as the operator and
+    -- print an entry for each one not yet approved as offered.
+    discoverRemote serverName remote = do
+      discovered <- discoverRemoteMcp environmentCredentials remote >>= either die pure
+      TextIO.putStrLn ("mcp." <> serverName <> " at " <> remote.endpoint <> " (" <> discovered.era <> ", revision " <> capabilityRevisionText (remoteMcpBindingRevision remote) <> ")")
+      mapM_
+        ( \offered -> do
+            let status = remoteDiscoveryStatus remote offered
+            TextIO.putStrLn ("  " <> offered.name <> "  " <> case status of Approved -> "approved"; ApprovedSchemaDiffers -> "approved-schema-changed"; NotApproved -> "not approved")
+            if status == Approved
+              then pure ()
+              else
+                TextIO.putStrLn
+                  ( "    { remoteName = \""
+                      <> offered.name
+                      <> "\", description = "
+                      <> Text.pack (show (maybe "…" id (lookup offered.name discovered.descriptions)))
+                      <> ", inputSchema = "
+                      <> jsonText offered.inputSchema
+                      <> ", outputSchema = "
+                      <> maybe "None Text" (\schema -> "Some " <> jsonText schema) offered.outputSchema
+                      <> ", operationClass = A.OperationClass.Observation }"
+                  )
+        )
+        discovered.offered
+      mapM_ (\(named, reason) -> TextIO.putStrLn ("  " <> named <> "  refused by the client: " <> reason)) discovered.rejected
     stateStore = do
       directory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
       openGrantStore directory >>= either (die . Text.pack . show) pure

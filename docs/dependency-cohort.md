@@ -8,6 +8,40 @@ selected packages. Component bounds admit those pins. The Keiro DSL tool and
 the runtime use the same release, and `nix/qualification/cohort.json` records
 the solved runtime source and descriptor hashes.
 
+## Baikai MCP stage — selected 2026-12-01
+
+[Plan 142](plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md)
+advances the fixed index to `2026-12-01T09:29:02Z` to adopt the released MCP
+client. Baikai core uses 0.11.0.0, Claude 0.7.3.1, OpenAI 0.7.4.0, agent
+0.3.0.0, effectful 0.5.0.1, trace-otel 0.4.1.2 and TypeSafe 0.1.0.2.
+`baikai-mcp` 0.1.0.1 is new; its automatic `crypton-ram` flag is on, selecting
+crypton 1.1 with `ram`. Shikumi moves to 0.5.1.1 with cache 0.2.1.2, tools
+0.5.0.0 and trace 0.3.2.1. Baikai Claude 0.7.3.1 replaces the third-party
+`claude` 1.5.0 with `claude-hs` 0.1.0.0, which admits `http-client-tls` 0.4, so
+the `claude:http-client-tls` exception is removed. Every other runtime package
+is unchanged. The frozen export holds 360 runtime packages.
+
+Released `baikai-mcp` 0.1.0.0 could not build against crypton 1.1 (FRIC-133);
+0.1.0.1 fixes it without a source or API change. Kioku 0.14.0.0 still bounds
+the Baikai family below 0.11, so `kioku-core:baikai`, `baikai-claude`,
+`baikai-openai` and `baikai-effectful` carry a scoped `allow-newer` until a
+Kioku release admits 0.11 (FRIC-134). Kioku compiles unchanged against it.
+
+In `mori://shinzui/baikai`, the tags `baikai-0.11.0.0`, `baikai-claude-0.7.3.1`,
+`baikai-openai-0.7.4.0` and `baikai-agent-0.3.0.0` peel to
+`c033be62482a699ea9806a9bde74c5564f7e83b1`, and `baikai-mcp-0.1.0.1` peels to
+`b1ac84cdc5e666a2d9303c0756f1f67341590820`. Its Hackage descriptor SHA256 is
+`5adef4752187768de200a53bb52a8cabc1f1ca66231d620ac90defa8b2c03554`. In
+`mori://shinzui/shikumi`, `shikumi-0.5.1.1` peels to
+`d5dbd84822cc9735128214cbc28e4051031f3d21` and `shikumi-tools-0.5.0.0` to
+`0ab52463f53e561dd48a50c921399122056d0bb9`.
+
+`cabal build all` builds every component except `workspace-linux-fixture`,
+whose prototype already failed before this stage. `shikigami-core-test` runs
+836 tests. Its only failures are the timing-sensitive TypeSafe provider cases
+that also fail at the previous commit, and the remote MCP cases pass against
+the released package.
+
 ## Keiro 0.26 runtime stage — selected 2026-11-28
 
 [Plan 140](plans/140-qualify-the-released-keiro-pg-migrate-and-settei-cohort.md)

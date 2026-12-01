@@ -281,7 +281,7 @@ tests fixture =
           snapshot <- snapshotFor scope
           let factory = Tools.coordinationTools (Just host) authorizer
           [described] <- expectRight =<< factory.describe snapshot
-          let currentSchema = case described.tool of DynTool _ _ value _ -> value; _ -> error "native worker tool must be dynamic"
+          let currentSchema = case described.tool of DynTool _ _ value _ _ -> value; _ -> error "native worker tool must be dynamic"
               legacySchema = case currentSchema of
                 Aeson.Object fields -> case KeyMap.lookup "properties" fields of
                   Just (Aeson.Object properties) ->

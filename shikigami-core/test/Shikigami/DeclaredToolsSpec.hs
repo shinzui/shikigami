@@ -115,7 +115,7 @@ tests =
         verifyDiscoveredTools gitBinding (mcpName "git_commit" :| []) offered @?= Left (RequestedToolNotApproved (mcpName "git_commit"))
         discoveryStatus gitBinding (DiscoveredMcpTool "git_commit" statusSchema) @?= NotApproved,
       testCase "an MCP request needs its server bound and its tools approved" do
-        let catalog = ToolCatalog {cli = [], mcp = [gitBinding]}
+        let catalog = ToolCatalog {cli = [], mcp = [gitBinding], remoteMcp = []}
             request tools = McpToolRequest {server = mcpServer "git", tools}
         fmap (fmap snd) (checkMcpRequests catalog [request (mcpName "git_status" :| [])]) @?= Right [request (mcpName "git_status" :| [])]
         fmap (const ()) (checkMcpRequests catalog [request (mcpName "git_commit" :| [])]) @?= Left (McpToolNotApproved (mcpServer "git") (mcpName "git_commit"))
@@ -183,7 +183,7 @@ ceiling' :: [Text] -> CapabilityOperationClass -> CliToolCeiling
 ceiling' prefix = bound (OnPath (exe "mori")) [pat prefix AnyTrailing]
 
 catalogWith :: CliToolCeiling -> ToolCatalog
-catalogWith limit = ToolCatalog {cli = [limit], mcp = []}
+catalogWith limit = ToolCatalog {cli = [limit], mcp = [], remoteMcp = []}
 
 mcpName :: Text -> McpToolName
 mcpName = either (error . show) id . mkMcpToolName

@@ -36,7 +36,7 @@ import Shikigami.Objective.Schema qualified as Schema
 import Shikigami.Objective.Scope qualified as Scope
 import Shikigami.Objective.Types
 import Shikigami.Prelude hiding ((.=))
-import Shikumi.Tool (SomeTool (..), ToolError (..))
+import Shikumi.Tool (SomeTool (..), ToolError (..), mkDynTool)
 import Shikumi.Tool.Output (ToolOutput (..), textToolOutput)
 
 -- A creator plans assignments for its own recorded principal. Root and cutoff
@@ -95,7 +95,7 @@ objectiveTools configured = NativeToolFactory describe prepare
     unavailable = throwIO (TransientBehaviorFailure "objective preparation is unavailable")
     bound :: Runtime.ObjectiveRuntime -> Scope.ObjectiveScope -> Maybe (OperationContext, (Origin.OriginAuthority, Aeson.Value, Replay.NextWork)) -> BoundTool
     bound runtime scope accepted = BoundTool (bindingFor scope) $
-      DynTool "objectives" "Read current objective progress, create a permitted objective, plan your own assignments, record evidence or propose completion. Runtime supplies authority and operation identity; returned references confer no authority." (inputSchema scope) \arguments -> case (accepted, Aeson.fromJSON arguments) of
+      mkDynTool "objectives" "Read current objective progress, create a permitted objective, plan your own assignments, record evidence or propose completion. Runtime supplies authority and operation identity; returned references confer no authority." (inputSchema scope) \arguments -> case (accepted, Aeson.fromJSON arguments) of
         (Nothing, _) -> pure (Left (ToolRunFailed "objectives" "description cannot execute objective work"))
         (_, Aeson.Error _) -> pure (Left (ToolArgsInvalid "objectives" "invalid closed objective command"))
         (Just (_, (_, original, _)), _) | arguments /= original -> pure (Left (ToolArgsInvalid "objectives" "arguments differ from the accepted operation"))

@@ -397,8 +397,8 @@ guardCapabilityTool authorizer CapabilityScope {principal} CapabilityDescriptor 
             Left failure@PolicyDenied {} -> throwError (ValidationFailure (authorityFailureDetail failure))
             Left failure -> throwError (ProviderFailure (authorityFailureDetail failure))
       }
-guardCapabilityTool authorizer CapabilityScope {principal} CapabilityDescriptor {capability, revision} (DynTool name description schema run) =
-  DynTool name description schema \input -> do
+guardCapabilityTool authorizer CapabilityScope {principal} CapabilityDescriptor {capability, revision} (DynTool name description schema policy run) =
+  DynTool name description schema policy \input -> do
     authorization <-
       unsafeEff_
         case invokeToolAction (capabilityIdText capability) (capabilityRevisionText revision) name of

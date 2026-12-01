@@ -26,7 +26,7 @@ import Shikigami.Prelude hiding ((.=))
 import Shikigami.WorkerSession.Capability
 import Shikigami.WorkerSession.Handoff (TransferServices (..))
 import Shikigami.WorkerSession.Workflow (SessionRuntime (..))
-import Shikumi.Tool (SomeTool (..), ToolError (..))
+import Shikumi.Tool (SomeTool (..), ToolError (..), mkDynTool)
 import Shikumi.Tool.Output (ToolOutput (..), textToolOutput)
 
 coordinatorRunFor :: ExecutionSnapshot -> CoordinatorRun
@@ -69,7 +69,7 @@ coordinationTools (Just host) authorizer =
       let selectedSchema = if legacy then legacySchema else schema
        in BoundTool
             (ToolBinding (executionCoordinate name) (executionCoordinate (prefix <> executionDigestText (grantFingerprint grant))) (executionDigestFor "shikigami.tool-schema/1" selectedSchema) IdempotentEffect NoInvoiceCost)
-            ( DynTool name "Control only the continuing workers admitted for this assignment. Stable operation identity is supplied by the durable harness. Results contain bounded metadata and accepted findings." selectedSchema \arguments ->
+            ( mkDynTool name "Control only the continuing workers admitted for this assignment. Stable operation identity is supplied by the durable harness. Results contain bounded metadata and accepted findings." selectedSchema \arguments ->
                 case (context, Aeson.fromJSON arguments) of
                   (Nothing, _) -> pure (Left (ToolRunFailed name "description does not authorize execution"))
                   (_, Aeson.Error _) -> pure (Left (ToolArgsInvalid name "invalid closed worker command"))

@@ -42,4 +42,4 @@ Requires [CAP-33](local-operator-runs.md).
 
 ## Limits
 
-The hosts have different enforcement capabilities. A Codex coding step can take approved MCP tools and refuses declared shell commands. Durable Skill overlays admit observations. Declared tools require the local-operator tier.
+The hosts have different enforcement capabilities. A Codex coding step can take approved MCP tools and refuses declared shell commands. Durable Skill overlays admit observations. Declared tools require the local-operator tier. An MCP server is bound over stdio or at a remote HTTP endpoint. Only a Skill uses a remote binding, and only for observations. A coding agent, Flow or Playbook that requests a remote server is refused. Every request to a remote server is authorized first.

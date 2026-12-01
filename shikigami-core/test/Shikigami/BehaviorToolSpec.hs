@@ -26,6 +26,7 @@ import Data.Aeson (ToJSON, Value, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Generics.Labels ()
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -46,6 +47,8 @@ import Shikigami.Behavior.Input (triggerOnly)
 import Shikigami.Behavior.Run (BehaviorEnv (..), completeBehaviorRequest, defaultToolTurnLimit, newBehaviorEnv, runBehavior, withCapabilityTools)
 import Shikigami.Behavior.Skill (SkillDir (..), ToolTurnLimit, parseToolTurnLimit, runSkillWith, toolTurnLimitNumber)
 import Shikigami.Capability.Catalog (ExecutionMode (Durable))
+import Shikigami.Capability.Mcp (RemoteMcpBinding (..), mcpCapabilityId, mkMcpToolName)
+import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentials, remoteMcpDescriptor, remoteMcpToolProvider)
 import Shikigami.Capability.Overlay
 import Shikigami.Capability.Provider
 import Shikigami.Execution.Coordinate (executionCoordinate)
@@ -54,17 +57,20 @@ import Shikigami.Execution.Ephemeral (EphemeralResult (..), runEphemeralBehavior
 import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
 import Shikigami.Execution.Policy.Types
 import Shikigami.Log qualified as Log
+import Shikigami.McpHttpFixture (FixtureRequest (..), McpFixture (..), withMcpFixture)
+import Shikigami.Record (memoryRecord, unspecifiedTier)
+import Shikigami.RemoteMcpSpec (echoBinding, echoServer)
 import Shikigami.Trigger.Schedule (parseCron)
 import Shikumi.Error (ShikumiError (BudgetExceeded))
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
-import Shikumi.Tool (SomeTool (..), ToolRegistry, mkRegistry, mkTool, registryNames)
+import Shikumi.Tool (SomeTool (..), ToolRegistry, mkDynTool, mkRegistry, mkTool, registryNames)
 import Shikumi.Tool.Output (textToolOutput)
 import Streamly.Data.Fold qualified as Fold
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import Prelude
 
 data ToolInput = ToolInput {value :: !Text}
@@ -85,6 +91,7 @@ tests =
       toolLoopTests,
       overlayEnvironmentTests,
       bracketedTraceTest,
+      remoteMcpSkillTest,
       cancelledTraceTest,
       failedSinkCancellationTest,
       terminalDrainTraceTest,
@@ -435,6 +442,59 @@ bracketedTraceTest =
     length [() | CallStarted {} <- observedTrace] @?= 2
     length [() | CallFinished {} <- observedTrace] @?= 2
 
+-- | Plan 142: an approved remote observation reaches the model through the
+-- ordinary Skill overlay path, by its overlay name, and its result is on the
+-- next model turn.
+remoteMcpSkillTest :: TestTree
+remoteMcpSkillTest =
+  testCase "a Skill calls a remote MCP observation by its overlay name and reads the result on its next turn" do
+    root <- repositoryRoot
+    contexts <- newIORef []
+    turns <- newIORef (0 :: Int)
+    withMcpFixture (echoServer Nothing) \fixture -> do
+      (record, _) <- memoryRecord
+      let api = Custom "shikigami-behavior-remote-mcp"
+          model = toolModel api
+          overlayName = "overlay__mcp-echo__echo"
+          handler _model ctx _options = do
+            modifyIORef' contexts (<> [ctx])
+            index <- next turns
+            pure
+              if index == 0
+                then toolResponse (call "call-mcp" overlayName (object ["text" .= ("from the model" :: Text)]))
+                else textResponse "done"
+          binding = echoBinding fixture.url
+          requested = expectRight (mkMcpToolName "echo") :| []
+          provider = remoteMcpToolProvider RemoteMcpHost {record, tier = unspecifiedTier, agent = fixtureAgentName "remote-echo", authority = allowAllForTests, resolver = environmentCredentials} binding requested
+          resolved = mkResolvedCapabilitySet [remoteMcpDescriptor binding requested]
+          providers = expectRight (mkCapabilityProviderRegistry [provider])
+      registerApiProvider (apiProviderWith api (liftCompleteToStream handler) handler)
+      base <- newBehaviorEnv
+      let env = base & #model .~ model
+          decl = declFor [mcpCapabilityId binding.server] (Skill {path = declarationCoordinate (Text.pack (root </> "agents" </> "skills" </> "triage-note"))})
+      result <-
+        withCapabilityOverlays
+          Log.silentLogger
+          allowAllForTests
+          providers
+          CapabilityScope {runId = WorkflowRun (WorkflowId "run-remote-mcp"), principal = declarationCoordinate "principal-remote-mcp", mode = Durable}
+          resolved
+          (mkRegistry [])
+          (\registry _active -> runBehavior (withCapabilityTools resolved registry env) decl (triggerOnly Aeson.Null))
+      result @?= Right (Right (object ["reply" .= ("done" :: Text)]))
+      observed <- readIORef contexts
+      case observed of
+        [first, second] -> do
+          [(WireTool.name tool, WireTool.description tool) | tool <- V.toList (Context.tools first), WireTool.name tool == overlayName] @?= [(overlayName, "Echo the operator's text.")]
+          case toolObservations second of
+            [(callId, named, text, False)] -> do
+              (callId, named) @?= ("call-mcp", overlayName)
+              assertBool (Text.unpack text) ("from the model" `Text.isInfixOf` text)
+            other -> assertFailure ("expected one tool observation, got " <> show other)
+        _ -> assertFailure ("expected two model contexts, got " <> show (length observed))
+      seen <- fixture.requests
+      [(request.target, request.arguments) | request <- seen, request.method == "tools/call"] @?= [(Just "echo", Just (object ["text" .= ("from the model" :: Text)]))]
+
 toolInvocationAuthorizationTest :: TestTree
 toolInvocationAuthorizationTest = testGroup "exact leased tool authorization" [toolInvocationAuthorizationCase False, toolInvocationAuthorizationCase True]
 
@@ -454,7 +514,7 @@ toolInvocationAuthorizationCase dynamic =
         guardedTool =
           if dynamic
             then
-              DynTool
+              mkDynTool
                 "read"
                 "Dynamic read."
                 (object [])

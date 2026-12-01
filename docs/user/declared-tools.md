@@ -146,6 +146,74 @@ refuses before any tool is called, and the record says why (`approved tool git_s
 schema changed`). The binding's revision digests the whole binding, so editing it is visible
 in every decision.
 
+### Remote MCP servers
+
+A server can also be bound at an HTTP endpoint, under `remoteMcp`. The declaration does not
+change: it still names the server and its approved tools. You choose the endpoint, the
+protocol profile, the credential and the limits:
+
+```dhall
+let T = ../schema/Tools.dhall
+let A = ../schema/Agent.dhall
+
+in  T.Catalog::{
+    , remoteMcp =
+      [ T.RemoteMcpBinding::{
+        , server = "weather"
+        , endpoint = "https://mcp.example.com/mcp"
+        , credentials = T.RemoteMcpCredentials::{ bearer = Some "WEATHER_MCP_TOKEN" }
+        , tools =
+          [ { remoteName = "forecast"
+            , description = "Today's forecast for a city."
+            , inputSchema = "{…the schema the server reports…}"
+            , outputSchema = None Text
+            , operationClass = A.OperationClass.Observation
+            }
+          ]
+        }
+      ]
+    }
+```
+
+A credential is named by the environment variable that holds it. Shikigami reads the
+variable each time it sends a request, so a rotated token takes effect on the next request,
+and sends it only to the endpoint's own origin. It never stores, records or digests the
+value. `headers = [ { name = "X-Api-Key", reference = "WEATHER_API_KEY" } ]` sends a custom
+header instead. `Authorization`, `Cookie` and the protocol's own headers cannot be set this way.
+The endpoint must use `https`, or plain `http` only on `localhost`, `127.0.0.1` or `[::1]`. A
+URL that embeds a user name or password is refused when the tools file loads.
+
+`profile` defaults to `Auto`, which tries the 2026-07-28 protocol and falls back to the older
+handshake. `ModernOnly` refuses older servers, `LegacyStreamableHttp` skips the probe, and
+`LegacyHttpSse` selects the deprecated HTTP+SSE transport. `limits` bounds connecting, each
+request, a reply's size, and discovery's pages, tools, bytes and time. The defaults are 30
+seconds, 60 seconds, 4 MiB, 10 pages, 512 tools, 4 MiB and 60 seconds.
+
+`shikigami-local mcp weather` connects with your credential, lists each offered tool as
+`approved`, `approved-schema-changed` or `not approved`, and prints a ready-to-edit entry
+with the exact input and output schemas. A remote server needs no `--workspace`.
+
+Remote tools run only in a Skill, and every approved remote tool must be an `Observation`.
+Before every request, Shikigami asks the run's authority again. Connecting and each
+discovery page are checked as connecting to `mcp.<server>` at the binding's revision, and
+each call as invoking that tool. A denial or a revoked grant sends nothing more. Your token
+lets Shikigami reach the server; it never authorizes a tool on its own. A call is
+never retried. A call that times out, is cut short, returns too much, breaks its approved
+output schema or cannot finish ends the agent's run. The record shows that it was admitted
+and how it ended. A result the tool itself marks as an error goes back to the model.
+
+The revision is `mcp-v2-…`. It digests the endpoint, profile, limits and approved tools, but
+not the credential references. Changing the endpoint or a schema publishes a new revision.
+Rotating a token does not.
+
+### Where MCP tools run
+
+| Host | stdio binding | Remote binding |
+|------|---------------|----------------|
+| Skill, one-off or durable | yes | yes, Observation tools |
+| Coding agent (Claude Code, Codex) | yes, started by the vendor CLI | refused: `the MCP server … is bound at a remote endpoint` |
+| Flow or Playbook declared-tool step | no MCP steps | refused when the tools file is checked |
+
 ## Tools for a coding agent
 
 A `CodingAgent` declaration takes the same `tools`. Claude Code runs its declared commands

@@ -38,16 +38,17 @@ with-compiler: ghc-9.12.4
 -- The co-developed cohort is selected by the components' own build-depends
 -- bounds, resolved against this fixed Hackage snapshot. Advance it to move the
 -- cohort; docs/dependency-cohort.md records the release matrix and evidence.
-index-state: 2026-11-28T20:27:23Z
+index-state: 2026-12-01T09:29:02Z
 -- Nothing links keiro-dsl, so no bound ties it to the runtime's Keiro release;
 -- the toolchain and the runtime move in lockstep.
 -- Preserve the qualified runtime closure while adding released Baikai surfaces.
 constraints:
   keiro-dsl ==0.26.0.0,
-  baikai ==0.10.1.0,
-  baikai-claude ==0.7.3.0,
-  baikai-openai ==0.7.3.0,
-  baikai-agent ==0.2.0.4,
+  baikai ==0.11.0.0,
+  baikai-claude ==0.7.3.1,
+  baikai-openai ==0.7.4.0,
+  baikai-agent ==0.3.0.0,
+  baikai-mcp ==0.1.0.1,
   Diff ==1.0.2,
   HUnit ==1.6.2.0,
   OneTuple ==0.4.3,
@@ -97,7 +98,7 @@ constraints:
   cereal ==0.5.8.3,
   character-ps ==0.1,
   charset ==0.3.12,
-  claude ==1.5.0,
+  claude-hs ==0.1.0.0,
   clock ==0.8.4,
   colour ==2.3.7,
   comonad ==5.0.10,
@@ -310,12 +311,12 @@ constraints:
   shibuya-kafka-adapter ==0.13.0.0,
   shibuya-kiroku-adapter ==0.8.0.0,
   shibuya-pgmq-adapter ==0.19.0.0,
-  shikumi ==0.5.1.0,
-  shikumi-cache ==0.2.1.1,
-  shikumi-eval ==0.3.1.0,
-  shikumi-tools ==0.4.2.1,
-  shikumi-trace ==0.3.2.0,
-  shikumi-trace-otel ==0.1.3.0,
+  shikumi ==0.5.1.1,
+  shikumi-cache ==0.2.1.2,
+  shikumi-eval ==0.3.1.1,
+  shikumi-tools ==0.5.0.0,
+  shikumi-trace ==0.3.2.1,
+  shikumi-trace-otel ==0.1.3.1,
   simple-sendfile ==0.2.32,
   singleton-bool ==0.1.8,
   some ==1.1,
@@ -428,11 +429,15 @@ package blake3
 package postgresql-libpq
   flags: +use-pkg-config
 
--- The third-party claude package still caps http-client-tls below 0.4, which
--- the selected Crypton 1.1 / TLS 2.x cohort requires; its used API is
--- compatible. Remove after a Hackage revision or release widens the bound.
+-- baikai-claude 0.7.3.1 replaced the third-party claude package, and with it
+-- the http-client-tls exception, by claude-hs, which admits http-client-tls 0.4.
 allow-newer:
-  claude:http-client-tls
+  -- Kioku 0.14.0.0 bounds the Baikai family at the 0.10 cohort; baikai-mcp
+  -- needs baikai 0.11. Retire once a Kioku release admits baikai 0.11.
+  kioku-core:baikai,
+  kioku-core:baikai-claude,
+  kioku-core:baikai-openai,
+  kioku-core:baikai-effectful
 
 -- Unpublished public action boundary, pinned to verified upstream HEAD.
 -- mori://shinzui/kikan-en/repos/kikan-en

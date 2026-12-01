@@ -85,6 +85,21 @@ Baikai transport and Shikumi adapter releases are still required. Their acceptan
 must expose native metadata and bounded cancellation/resource handling. This
 decision defines the consumer contract, not a fictional released API.
 
+## Remote bindings (plan 142, 2026-12-01)
+
+A remote server is bound separately under `remoteMcp` (`RemoteMcpBinding`), so the stdio
+`McpBinding` and its `mcp-v1-` digest keep their codec and value. A remote revision is
+`mcp-v2-` over domain `shikigami.mcp-remote-binding/1`. It digests the server, the
+`http` transport, the endpoint, the profile, the limits and each approved tool's input
+and optional output schema. It excludes credential references. Credentials are
+environment-variable references resolved on every send and released only to the
+endpoint's origin. A credential-bearing or non-loopback `http` endpoint is refused when
+the tools file loads. Approved remote tools are observations, and only a Skill hosts
+them. Coding agents, Flows and Playbooks refuse a remote server by name. The connect,
+page and invoke checks above run in Baikai's per-send request hook, ahead of the
+credential hook, so a denial transmits nothing. An offered output schema must match the
+approved one.
+
 ## References
 
 - [Plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md)

@@ -38,10 +38,11 @@ import Shikigami.App.Config (AppConfig (..))
 import Shikigami.Authority
 import Shikigami.Capability.Catalog (CapabilityResolutionError (..), ResolutionSubject, mkCapabilityCatalog)
 import Shikigami.Capability.Declared (cliTools, mcpRequests)
-import Shikigami.Capability.Declared.Catalog (ToolResolutionError (..), checkDeclaredTools, checkMcpRequests, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError)
+import Shikigami.Capability.Declared.Catalog (ToolResolutionError (..), checkDeclaredTools, checkMcpRequests, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError, stdioMcpOnly)
 import Shikigami.Capability.Declared.Local (CliToolHost (..), LocatedCliTool (..), cliToolProvider, locateCliTools)
-import Shikigami.Capability.Mcp (McpBinding, McpToolRequest (..))
+import Shikigami.Capability.Mcp (McpServerBinding (..), McpToolRequest (..))
 import Shikigami.Capability.Mcp.Local (mcpToolProvider)
+import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentials, remoteMcpToolProvider)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText)
 import Shikigami.Capability.Provider (CapabilityProvider (..), CapabilityRuntime (..), installDurableAdapters, mkCapabilityProviderRegistry)
 import Shikigami.CodingAgent.Local (LocalCodingAgentConfig (..), localCodingAgentRunner)
@@ -202,7 +203,12 @@ lightComposition config organization organizationAuthority interaction record =
                       done capabilities workspace runner steps release = Right TierRuntime {tier = LocalOperator, authority = runAuthority, record, capabilities, workspace, grant = Just grant, codingAgents = runner, declaredTools = steps, outputs = localOutputs stateDirectory, release}
                       toolsIn root =
                         (cliToolProvider CliToolHost {record, tier = tierLabel, agent = decl.name, root, launcher = hostProcessLauncher, host = "skill"} <$> located)
-                          <> [mcpToolProvider record tierLabel decl.name root binding request.tools | (binding, request) <- servers]
+                          <> [mcpProvider root binding request | (binding, request) <- servers]
+                      -- A remote server is asked through this run's authority
+                      -- before every transmission (plan 142).
+                      mcpProvider root binding request = case binding of
+                        StdioServer stdio -> mcpToolProvider record tierLabel decl.name root stdio request.tools
+                        RemoteServer remote -> remoteMcpToolProvider RemoteMcpHost {record, tier = tierLabel, agent = decl.name, authority = runAuthority, resolver = environmentCredentials} remote request.tools
                   if not (requestsMutation decl || isCodingAgent decl || runsToolSteps decl)
                     then
                       if null located && null servers
@@ -310,19 +316,25 @@ installedOnly descriptors _ descriptor
 
 -- | The declaration's CLI tools, checked against any operator ceiling and
 -- located on this host, before anything is granted or run.
-prepareDeclaredTools :: AgentDecl -> IO (Either ToolResolutionError ([LocatedCliTool], [(McpBinding, McpToolRequest)]))
+prepareDeclaredTools :: AgentDecl -> IO (Either ToolResolutionError ([LocatedCliTool], [(McpServerBinding, McpToolRequest)]))
 prepareDeclaredTools decl@AgentDecl {behavior}
   | null decl.tools = pure (Right ([], []))
   | Skill {} <- behavior = checkedTools
   | CodingAgent {} <- behavior =
-      -- Checked and located now, rendered into the agent by its runner.
-      fmap (const ([], [])) <$> checkedTools
+      -- Checked and located now, rendered into the agent by its runner,
+      -- which starts only stdio servers.
+      stdioOnly "a coding agent" <$> checkedTools
   | Flow {} <- behavior =
       -- Checked and located now, run as durable steps by the flow.
-      fmap (const ([], [])) <$> checkedTools
-  | Playbook {} <- behavior = fmap (const ([], [])) <$> checkedTools
+      stdioOnly "a Flow" <$> checkedTools
+  | Playbook {} <- behavior = stdioOnly "a Playbook" <$> checkedTools
   | otherwise = pure (Left (ToolsUnsupportedForBehavior (behaviorName behavior)))
   where
+    -- Remote MCP bindings run only in a Skill's overlay (plan 142).
+    stdioOnly host checked = do
+      (_, servers) <- checked
+      _ <- stdioMcpOnly host servers
+      pure ([], [])
     checkedTools = do
       catalog <- loadToolCatalog =<< defaultToolCatalogPath
       case catalog of

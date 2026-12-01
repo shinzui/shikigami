@@ -36,7 +36,7 @@ import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Authority (Action (LaunchCodingAgent), mkCodingAgentTarget)
 import Shikigami.Capability.Declared (ToolDecl, cliTools, mcpRequests, renderCliToolDecl)
-import Shikigami.Capability.Declared.Catalog (checkMcpRequests, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError)
+import Shikigami.Capability.Declared.Catalog (checkMcpRequests, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError, stdioMcpOnly)
 import Shikigami.Capability.Declared.Gate (GatedTools (..), claudeHookSettings, claudeMcpConfig, codexMcpArguments)
 import Shikigami.Capability.Mcp (McpToolRequest (..), mcpServerIdText, mcpToolNameText)
 import Shikigami.CodingAgent.Types
@@ -125,7 +125,7 @@ renderTools config provider root directory tools
   | provider == Codex && not (null (cliTools tools)) = pure (Left "declared CLI tools cannot be confined for Codex; declare only MCP tools for a Codex step")
   | otherwise = do
       catalog <- loadToolCatalog =<< defaultToolCatalogPath
-      case catalog >>= \loaded -> either (Left . renderToolResolutionError) Right (checkMcpRequests loaded (mcpRequests tools)) of
+      case catalog >>= \loaded -> either (Left . renderToolResolutionError) Right (checkMcpRequests loaded (mcpRequests tools) >>= stdioMcpOnly "a coding agent") of
         Left problem -> pure (Left problem)
         Right servers -> do
           environment <- fmap (\(name, value) -> (Text.pack name, Text.pack value)) <$> getEnvironment

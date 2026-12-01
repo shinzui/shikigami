@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-30T21:32:24Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-01T06:36:09Z
+      mode: "implement"
+      note: "Remote binding, provider, host wiring, tests and operator docs; packaged-release qualification pending baikai-mcp 0.1.0.1"
 ---
 
 # Run approved remote MCP tools through the existing declared tool provider
@@ -21,15 +27,27 @@ An agent declaring `McpTools { server = "echo", tools = ["echo"] }` can call the
 
 ## Progress
 
-- [ ] M1. Shikigami solves against released producers and its operator catalog can distinguish remote and stdio bindings.
-- [ ] M2. Authorized discovery and invocation run through a bounded remote lease and preserve approved descriptors and results.
+- [x] M1. Shikigami solves against released producers and its operator catalog can distinguish remote and stdio bindings. (2026-12-01)
+  - `remoteMcp` bindings are validated on load, an old two-field tools file still loads, the stdio `mcp-v1-` revision is pinned by a golden test, and remote bindings use `mcp-v2-`. The cohort moves to index `2026-12-01T09:29:02Z`: Baikai 0.11 / Claude 0.7.3.1 / OpenAI 0.7.4.0 / agent 0.3.0.0, Shikumi 0.5.1.1 and tools 0.5.0.0, and released `baikai-mcp` 0.1.0.1 with its `crypton-ram` flag on. No dependency override remains for it (FRIC-133 is resolved by that release). Kioku keeps a scoped `allow-newer` (FRIC-134). Baikai Claude 0.7.3.1 swaps `claude` for `claude-hs`, which retires the `claude:http-client-tls` exception. The frozen export in `nix/qualification` holds 360 runtime packages, and `docs/dependency-cohort.md` records the stage with its tags. `cabal build all` builds every component except `workspace-linux-fixture`, whose `Adaptive.hs` already fails at HEAD because it predates the `EvidenceHost` argument added in 44a26ec2. `shikigami-core-test` runs 836 tests with 22 failures; HEAD in a clean worktree ran 819 with 23. Every failure is a timing-sensitive TypeSafe provider case that also fails or varies at HEAD.
+- [x] M2. Authorized discovery and invocation run through a bounded remote lease and preserve approved descriptors and results. (2026-12-01)
+  - `Shikigami.Capability.Mcp.Remote` passes 10 provider cases in `shikigami-core-test`, "remote MCP bindings", against a loopback 2026-07-28 fixture. The cases cover two-page discovery with one call and a bearer on every request, and no sentinel in the record. A denied connect sends zero requests. A grant revoked before page 2 leaves exactly `server/discover` and one `tools/list`. A denied invoke sends zero `tools/call`. The provider refuses input drift, a missing tool and an unset credential, the last with zero requests. A timeout, an oversize reply or an output-schema violation each ends the loop after exactly one call. An `isError` result stays model-visible. Cancellation returns within 0.3 s and the lease still releases.
 - [ ] M3. One-off and durable Skill fixtures prove admission, failure, cleanup and recovery through the ordinary execution path.
+  - 2026-12-01: Partly done. `behavior tools`, "a Skill calls a remote MCP observation by its overlay name…", runs `runBehavior` under `withCapabilityOverlays` with a scripted model. `overlay__mcp-echo__echo` is advertised with the operator's description. The fixture receives native `echo` with the model's arguments, and the structured result is on the second turn. Coding agents, Flows and Playbooks refuse remote bindings (`RemoteMcpUnsupportedForHost`). The operator guide and host matrix are in `docs/user/declared-tools.md`. Still open: durable Skill acquisition and offline replay of an accepted result in the PostgreSQL suite, and a live stdio-server regression run.
 
 ## Surprises & Discoveries
+
+- **2026-12-01.** Released `baikai-mcp` 0.1.0.0 cannot build in this cohort. crypton 1.1 moved `ByteArrayAccess` to `ram`, and the package imports it from `memory` (FRIC-133). The producer released 0.1.0.1 with an automatic `crypton-ram` flag, which Shikigami now selects. Kioku 0.14.0.0 caps Baikai below 0.11. It compiles unchanged under a scoped `allow-newer` (FRIC-134).
+- **2026-12-01.** The released adapter covers every M2 need. `mcpToolNamed` accepts a caller-chosen name and descriptor, so the operator's description replaces the server's in the descriptor before binding. `McpRequestHook` runs before every send, including each page and continuation round, which makes it the per-operation authority check. Shikumi's default policy already ends the loop on uncertain, unfinished and contract-breaking calls, so Shikigami adds no outcome policy of its own.
 
 [Plan 128](128-let-agents-declare-cli-tools-and-mcp-servers-with-authority-attached-to-the-declaration.md) already delivered declaration, grant, local stdio discovery and tool dispatch. The narrow local session returns raw JSON and discovery currently holds the native name and input schema. Check the released adapter against the richer output, output-schema and cancellation requirements before binding it to that interface.
 
 ## Decision Log
+
+- **2026-12-01.** Keep `McpBinding` and its `mcp-v1-` digest unchanged. Add a separate `RemoteMcpBinding` under `remoteMcp`, with `mcp-v2-` over domain `shikigami.mcp-remote-binding/1`. The digest covers server, endpoint, profile, limits and the approved input and output schemas, and excludes credential references. `McpServerBinding` joins the two transports for `checkMcpRequests`. Hosts that run only stdio use `stdioMcpOnly`, which refuses a remote server by name.
+- **2026-12-01.** `schema/Tools.dhall` adds `remoteMcp` with defaults. `Catalog::{…}` files are unaffected, and a literal two-field file loads through the earlier codec. The provisional `tools-ceiling` surface is re-pinned with a remote-binding corpus entry (`api-baseline/corpus/tools/remote-mcp-binding.dhall`). ADR-65 records the remote-binding contract.
+- **2026-12-01.** Credentials are references to environment variables, resolved through Baikai's `staticCredentialHook` on every send. This matches the stdio binding's `environment` names. Delegated OAuth is left for a later plan, because no operator flow exists to run it.
+- **2026-12-01.** Approved remote tools must be `Observation`, and the binding approves an optional output schema. The provider refuses any offered output schema that differs from it, so Baikai's output check uses only an approved contract.
+- **2026-12-01.** The request hook checks `connect_provider` at the binding's revision for connect, handshake and each page, and `invoke_tool` for every `tools/call` send. The overlay's own invoke guard also runs, so an invocation is decided twice, once at the tool boundary and once at transmission. The duplicate decision is accepted as the cost of a fresh check at the wire.
 
 - **2026-11-30.** Use the existing declared-tools provider and operator catalog. Keep local stdio available. The active host scope here is remote observations in the Skill overlay path. Vendor-managed coding-agent launches and durable CLI step execution have their own transport and admission rules. Unsupported remote bindings in other hosts must receive an explicit refusal.
 
@@ -72,3 +90,5 @@ A failed discovery never publishes a partial menu. Preserve historical bindable 
 ## Interfaces and Dependencies
 
 This child owns the remote operator binding, provider construction and host qualification. Baikai owns MCP profiles, tokens, pagination and transport. Shikumi owns rich dynamic-tool adaptation. The common overlay registry owns final names and lease cleanup after successful acquisition. [Shipped local baseline](../capabilities/declared-tools.md)
+
+Revision (2026-12-01, claude-opus-5-5). Recorded the implementation status of M1–M3 and the producer blockers FRIC-133 and FRIC-134. Recorded the remote-binding, credential-reference, observation-only and per-send authority decisions.

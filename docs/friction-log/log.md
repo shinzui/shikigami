@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-01
+
+* **Addition**: FRIC-134 records detour interface friction with mori://shinzui/kioku/packages/kioku-core: Kioku 0.14.0.0 caps the Baikai family below 0.11
+
+* **Addition**: FRIC-133 records blocked interface friction with mori://shinzui/baikai/packages/baikai-mcp: baikai-mcp 0.1.0.0 does not build against crypton 1.1
+
 ## 2026-11-30
 
 * **Update**: FRIC-132 accepted: The bounded run cleared connection exhaustion across the core PostgreSQL suite.

@@ -86,7 +86,7 @@ import Shikigami.RouterWorkflowSpec qualified as RouterFixture
 import Shikigami.Sink.GrantStore (GrantSource (StaticGrants))
 import Shikigami.Trigger.Enqueue (addressedRunJob, ensureRunQueue)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions)
-import Shikumi.Tool (SomeTool (..), runErasedOutput, someToolDescription, someToolName, someToolSchema)
+import Shikumi.Tool (SomeTool (..), mkDynTool, runErasedOutput, someToolDescription, someToolName, someToolSchema)
 import Shikumi.Tool.Output qualified as ToolOutput
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -167,7 +167,7 @@ conversationCreation fixture = Fixture.withConfiguredResourceFixture fixture id 
       executor = original {Executor.withTools = \snapshot context requested use -> case original of Executor.ExecutionRuntime {withTools = actual} -> actual snapshot context requested (use . map wrap)}
       wrap bound =
         bound
-          { Executor.tool = DynTool (someToolName bound.tool) (someToolDescription bound.tool) (someToolSchema bound.tool) \arguments -> do
+          { Executor.tool = mkDynTool (someToolName bound.tool) (someToolDescription bound.tool) (someToolSchema bound.tool) \arguments -> do
               output <- runErasedOutput bound.tool arguments
               when (tag arguments == Just "InspectObjective") case output of
                 Right rich -> unsafeEff_ (modifyIORef' readReplies (<> [fromMaybe Aeson.Null rich.structuredContent]))
@@ -385,7 +385,7 @@ skillScenario fixture scenario = Fixture.withConfiguredResourceFixture fixture i
       executor = originalExecutor {Executor.withTools = \snapshot context requested use -> case originalExecutor of Executor.ExecutionRuntime {withTools = actual} -> actual snapshot context requested (use . map wrap)}
       wrap bound =
         bound
-          { Executor.tool = DynTool (someToolName bound.tool) (someToolDescription bound.tool) (someToolSchema bound.tool) \arguments -> do
+          { Executor.tool = mkDynTool (someToolName bound.tool) (someToolDescription bound.tool) (someToolSchema bound.tool) \arguments -> do
               output <- runErasedOutput bound.tool arguments
               when (tag arguments == Just "CreateObjective") do
                 case output of
@@ -529,7 +529,7 @@ nativeScenario fixture loseAcknowledgement holdInspection = Fixture.withConfigur
           }
       wrap bound =
         bound
-          { Executor.tool = DynTool (someToolName bound.tool) (someToolDescription bound.tool) (someToolSchema bound.tool) \arguments -> do
+          { Executor.tool = mkDynTool (someToolName bound.tool) (someToolDescription bound.tool) (someToolSchema bound.tool) \arguments -> do
               output <- runErasedOutput bound.tool arguments
               when (tag arguments == Just "CreateObjective") do
                 case output of

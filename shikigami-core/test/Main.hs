@@ -53,6 +53,7 @@ import Shikigami.PlaybookSpec qualified as PlaybookSpec
 import Shikigami.ProcessLocalSpec qualified as ProcessLocalSpec
 import Shikigami.RecordInvariantSpec qualified as RecordInvariantSpec
 import Shikigami.RecordSpec qualified as RecordSpec
+import Shikigami.RemoteMcpSpec qualified as RemoteMcpSpec
 import Shikigami.RouterCatalogSpec qualified as RouterCatalogSpec
 import Shikigami.RouterDecisionSpec qualified as RouterDecisionSpec
 import Shikigami.RouterDeclarationSpec qualified as RouterDeclarationSpec
@@ -124,6 +125,7 @@ main =
           LocalOperatorSpec.tests,
           LocalHostSpec.tests,
           DeclaredToolsSpec.tests,
+          RemoteMcpSpec.tests,
           OutputsSpec.tests,
           PlaybookSpec.tests,
           ProcessLocalSpec.tests,
