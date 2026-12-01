@@ -49,7 +49,7 @@ import Shikigami.Capability.Declared.Catalog (CliToolCeiling (..), ToolCatalog (
 import Shikigami.Capability.Declared.Gate (GateRefusal (..), GatedCall (..), decideGatedCall, renderGateRefusal)
 import Shikigami.Capability.Declared.Local (LocatedCliTool (..), locateCliTools)
 import Shikigami.Capability.Mcp (DiscoveredMcpTool (..), DiscoveryStatus (..), McpBinding (..), OfferedRemoteTool (..), RemoteMcpBinding (..), discoveryStatus, mkMcpServerId, remoteDiscoveryStatus, remoteMcpBindingRevision)
-import Shikigami.Capability.Mcp.Local (McpSession (..), mcpBindingRevision, openMcpSession)
+import Shikigami.Capability.Mcp.Local (StdioDiscovery (..), discoverStdioMcp, mcpBindingRevision)
 import Shikigami.Capability.Mcp.Remote (RemoteDiscovery (..), discoverRemoteMcp, environmentCredentials)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText, capabilityRevisionText)
 import Shikigami.DeclaredTool.Local (ToolAttemptResult (..))
@@ -269,8 +269,8 @@ runLocal command config = case command of
         approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
         approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (die . renderApprovalsError) pure
         repository <- selectRepository processCheckoutResolver approvals (maybe (SelectByPath ".") repositorySelector workspace) >>= either (die . renderApprovalsError) pure
-        session <- openMcpSession repository.source binding >>= either die pure
-        TextIO.putStrLn ("mcp." <> serverName <> " in " <> Text.pack repository.source <> " (revision " <> capabilityRevisionText (mcpBindingRevision binding) <> ")")
+        session <- discoverStdioMcp repository.source binding >>= either die pure
+        TextIO.putStrLn ("mcp." <> serverName <> " in " <> Text.pack repository.source <> " (" <> session.era <> ", revision " <> capabilityRevisionText (mcpBindingRevision binding) <> ")")
         mapM_
           ( \offered -> do
               let status = discoveryStatus binding offered
@@ -287,7 +287,7 @@ runLocal command config = case command of
                     )
           )
           session.discovered
-        session.close
+        mapM_ (\(name, reason) -> TextIO.putStrLn ("  " <> (if Text.null name then "(unnamed)" else name) <> "  refused by the client: " <> reason)) session.rejected
   where
     repositorySelector named
       | "mori://" `Text.isPrefixOf` Text.pack named = SelectByIdentity (repositoryId (Text.pack named))

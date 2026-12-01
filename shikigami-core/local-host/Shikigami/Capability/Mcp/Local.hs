@@ -1,70 +1,84 @@
--- | A minimal MCP client over stdio and the provider of @mcp.<server>@
--- (ADR-65; EP-3 M2 of MasterPlan 22).
+-- | The provider of @mcp.<server>@ for a server bound as a local stdio
+-- command (ADR-65; plan 143).
 --
--- The client speaks newline-delimited JSON-RPC 2.0 to the bound server's
--- standard input and output: @initialize@, @notifications/initialized@,
--- @tools/list@ (following @nextCursor@ for a bounded number of pages) and
--- @tools/call@. Every request waits at most the call timeout. It supports no
--- HTTP, SSE or OAuth; it sits behind 'McpSession' so that Baikai's client can
--- replace it. The provider opens a session at acquisition, refuses when the
--- discovered tools differ from the approved ones, offers only the requested
--- approved tools with the approved descriptions and schemas, and closes the
--- server at release.
+-- Shikigami starts the bound command in the workspace root with a filtered
+-- environment and its own process group, and hands its standard output and
+-- input to the released Baikai MCP client
+-- (@mori:\/\/shinzui\/baikai\/packages\/baikai-mcp@) as a caller-owned
+-- stream. The client launches nothing: it probes with @server/discover@ and
+-- falls back to the @initialize@ handshake when the server is handshake-era,
+-- so a binding reaches servers of either protocol era. Releasing the lease
+-- closes the connection (and so the server's input), then waits briefly for
+-- the process and terminates it if it lingers.
+--
+-- Discovery, verification, the per-send authority check, the single-tool
+-- adapter and the @tool.called@ records are shared with remote bindings
+-- ("Shikigami.Capability.Mcp.Provider"). A stdio binding approves only the
+-- input schema, so its revision ('mcpBindingRevision', @mcp-v1-@) is
+-- unchanged and an offered output schema is not enforced.
 module Shikigami.Capability.Mcp.Local
-  ( McpSession (..),
-    openMcpSession,
-    mcpDescriptor,
+  ( mcpDescriptor,
     mcpBindingRevision,
     mcpToolProvider,
+    StdioDiscovery (..),
+    discoverStdioMcp,
   )
 where
 
-import Control.Exception (IOException, SomeException, try)
-import Data.Aeson (Value (..), object, (.=))
-import Data.Aeson qualified as Aeson
-import Data.Aeson.KeyMap qualified as KeyMap
-import Data.ByteString qualified as ByteString
-import Data.ByteString.Char8 qualified as Char8
-import Data.ByteString.Lazy qualified as LazyByteString
-import Data.IORef (atomicModifyIORef', newIORef)
+import Baikai.Mcp.Client
+  ( AttemptPurpose (..),
+    McpLimits (..),
+    McpRequestHook (..),
+    McpStreamConfig (..),
+    SendAttempt (..),
+    SendDecision (..),
+    closeMcp,
+    connectMcpStream,
+    connectionEra,
+    defaultMcpLimits,
+    mcpStreamConfig,
+  )
+import Baikai.Mcp.Error (renderMcpError)
+import Baikai.Mcp.Protocol (DrainLimits (..), defaultDrainLimits, implementation)
+import Baikai.Mcp.Tool (McpTool (..), RejectedTool (..), ToolListing (..), listTools)
+import Baikai.Mcp.Transport.Stream (handleStream)
+import Control.Exception (IOException, SomeException, bracketOnError, try)
+import Data.Aeson (object, (.=))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding qualified as Text.Encoding
-import Data.Time (getCurrentTime)
-import Effectful.Dispatch.Static (unsafeEff_)
-import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
-import Shikigami.Agent.Name (AgentName)
 import Shikigami.Capability.Mcp
+import Shikigami.Capability.Mcp.Provider (ApprovedContract (..), McpHost (..), McpOpened (..), McpTransport (..), eraText, leaseMcpTools)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), CapabilityRevision, CapabilityToolDescriptor (..), mkCapabilityRevision)
-import Shikigami.Capability.Provider (CapabilityAcquireError (..), CapabilityLease (..), CapabilityProvider (..), CapabilityRun (..), CapabilityScope (..))
+import Shikigami.Capability.Provider (CapabilityProvider (..))
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Coordinate (executionCoordinate)
-import Shikigami.Record (ActionRecord (..), RecordEvent (..), TierLabel, mkRecordEntry, mkRecordKind)
-import Shikumi.Tool (ToolError (..), mkDynTool)
-import Shikumi.Tool.Output (textToolOutput)
+import Shikumi.Tool.Mcp (McpAdapterError (..), renderMcpAdapterError)
 import System.Environment (getEnvironment)
-import System.IO (BufferMode (LineBuffering), Handle, hClose, hFlush, hSetBuffering)
+import System.IO (hClose)
 import System.Process
 import System.Timeout (timeout)
 
-data McpSession = McpSession
-  { discovered :: ![DiscoveredMcpTool],
-    call :: !(Text -> Value -> IO (Either Text Value)),
-    close :: !(IO ())
-  }
-
--- | The call timeout and the number of @tools/list@ pages.
-callTimeoutSeconds :: Int
-callTimeoutSeconds = 60
+-- | The per-request timeout and the number of @tools/list@ pages, as the
+-- interim client had them.
+requestSeconds :: Int
+requestSeconds = 60
 
 discoveryPages :: Int
 discoveryPages = 10
 
--- | Start the bound server for one workspace and discover its tools.
-openMcpSession :: FilePath -> McpBinding -> IO (Either Text McpSession)
-openMcpSession root binding = do
+-- | How long a released server may take to exit before it is terminated.
+exitGraceMicros :: Int
+exitGraceMicros = 2000000
+
+stdioDrainLimits :: DrainLimits
+stdioDrainLimits = defaultDrainLimits {maxPages = discoveryPages}
+
+-- | Start the bound server for one workspace and connect to it under the
+-- given hook. A failure stops the process.
+openStdio :: FilePath -> McpBinding -> McpRequestHook -> IO (Either Text McpOpened)
+openStdio root binding hook = do
   ambient <- getEnvironment
   let arguments = [case argument of LiteralArgument value -> Text.unpack value; WorkspaceRootArgument -> root | argument <- binding.arguments]
       wanted = ["PATH", "HOME", "USER", "LANG"] <> (Text.unpack <$> binding.environment)
@@ -84,76 +98,26 @@ openMcpSession root binding = do
       )
   case spawned of
     Left problem -> pure (Left ("the MCP server " <> mcpServerIdText binding.server <> " did not start: " <> Text.pack (show problem)))
-    Right (Just input, Just output, _, handle) -> do
-      hSetBuffering input LineBuffering
-      counter <- newIORef (1 :: Int)
-      let request method params = do
-            requestId <- atomicModifyIORef' counter (\n -> (n + 1, n))
-            sent <- try @IOException (send input (object ["jsonrpc" .= ("2.0" :: Text), "id" .= requestId, "method" .= method, "params" .= params]))
-            case sent of
-              Left problem -> pure (Left (Text.pack (show problem)))
-              Right () -> maybe (Left (method <> " timed out")) id <$> timeout (callTimeoutSeconds * 1000000) (awaitResponse output requestId)
-          stop = do
-            _ <- try @SomeException (hClose input)
-            exited <- timeout 2000000 (waitForProcess handle)
+    Right (Just toServer, Just fromServer, _, handle) -> do
+      let stop = do
+            _ <- try @SomeException (hClose toServer)
+            exited <- timeout exitGraceMicros (waitForProcess handle)
             case exited of
               Just _ -> pure ()
-              Nothing -> getPid handle >>= mapM_ (\_ -> terminateProcess handle) >> pure ()
-      initialized <- request "initialize" (object ["protocolVersion" .= ("2025-06-18" :: Text), "capabilities" .= object [], "clientInfo" .= object ["name" .= ("shikigami" :: Text), "version" .= ("1" :: Text)]])
-      case initialized of
-        Left problem -> stop >> pure (Left ("the MCP server " <> mcpServerIdText binding.server <> " did not initialize: " <> problem))
-        Right _ -> do
-          _ <- try @IOException (send input (object ["jsonrpc" .= ("2.0" :: Text), "method" .= ("notifications/initialized" :: Text)]))
-          listed <- listTools request Nothing discoveryPages []
-          case listed of
-            Left problem -> stop >> pure (Left problem)
-            Right tools ->
-              pure
-                ( Right
-                    McpSession
-                      { discovered = tools,
-                        call = \name arguments' -> request "tools/call" (object ["name" .= name, "arguments" .= arguments']),
-                        close = stop
-                      }
-                )
+              Nothing -> terminateProcess handle >> () <$ try @SomeException (waitForProcess handle)
+            () <$ try @SomeException (hClose fromServer)
+      bracketOnError (connectMcpStream (streamConfig binding hook) (handleStream fromServer toServer)) (const stop) \case
+        Left failure -> stop >> pure (Left ("the MCP server " <> mcpServerIdText binding.server <> " did not connect: " <> renderMcpError failure))
+        Right connection -> pure (Right McpOpened {connection, stop})
     Right _ -> pure (Left "the MCP server's pipes were not created")
-  where
-    listTools request cursor pages acc
-      | pages <= 0 = pure (Right acc)
-      | otherwise = do
-          page <- request "tools/list" (maybe (object []) (\c -> object ["cursor" .= c]) cursor)
-          case page of
-            Left problem -> pure (Left problem)
-            Right (Object result) -> do
-              let tools = case KeyMap.lookup "tools" result of
-                    Just (Array values) -> mapMaybe discoveredTool (foldr (:) [] values)
-                    _ -> []
-              case KeyMap.lookup "nextCursor" result of
-                Just (String next) -> listTools request (Just next) (pages - 1) (acc <> tools)
-                _ -> pure (Right (acc <> tools))
-            Right _ -> pure (Left "tools/list returned no result object")
-    discoveredTool = \case
-      Object tool | Just (String name) <- KeyMap.lookup "name" tool -> Just DiscoveredMcpTool {name, inputSchema = maybe (object []) id (KeyMap.lookup "inputSchema" tool)}
-      _ -> Nothing
 
-send :: Handle -> Value -> IO ()
-send handle message = do
-  ByteString.hPut handle (LazyByteString.toStrict (Aeson.encode message) <> "\n")
-  hFlush handle
-
--- | Read lines until the response to this id; notifications are skipped.
-awaitResponse :: Handle -> Int -> IO (Either Text Value)
-awaitResponse output requestId = do
-  line <- try @IOException (Char8.hGetLine output)
-  case line of
-    Left problem -> pure (Left ("the MCP server closed its output: " <> Text.pack (show problem)))
-    Right bytes -> case Aeson.decodeStrict bytes of
-      Just (Object message)
-        | KeyMap.lookup "id" message == Just (Aeson.toJSON requestId) -> pure case (KeyMap.lookup "result" message, KeyMap.lookup "error" message) of
-            (Just result, _) -> Right result
-            (_, Just failure) -> Left (Text.Encoding.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode failure)))
-            _ -> Left "the MCP response had neither a result nor an error"
-      _ -> awaitResponse output requestId
+streamConfig :: McpBinding -> McpRequestHook -> McpStreamConfig
+streamConfig binding hook =
+  (mcpStreamConfig (mcpServerIdText binding.server))
+    { streamLimits = defaultMcpLimits {requestTimeout = fromIntegral requestSeconds},
+      streamRequestHook = hook,
+      streamClientInfo = Just (implementation "shikigami" "1")
+    }
 
 -- | @mcp.<server>@ at the binding's revision; the logical tools are the
 -- approved remote names.
@@ -169,61 +133,56 @@ mcpDescriptor binding requested =
 mcpBindingRevision :: McpBinding -> CapabilityRevision
 mcpBindingRevision binding = either (error . show) id (mkCapabilityRevision ("mcp-v1-" <> Text.replace ":" "-" (versionedDigest "shikigami.mcp-binding/1" (mcpBindingRevisionInput binding))))
 
--- | Acquire: start the server, verify the requested tools against the
--- approved ones, and offer those tools; release: stop the server.
-mcpToolProvider :: ActionRecord -> TierLabel -> AgentName -> FilePath -> McpBinding -> NonEmpty McpToolName -> CapabilityProvider
-mcpToolProvider record tier agent root binding requested =
+-- | Acquire: start the server in the workspace root, discover once, verify
+-- the requested tools against the approved ones and offer them; release:
+-- close the connection and stop the server.
+mcpToolProvider :: McpHost -> FilePath -> McpBinding -> NonEmpty McpToolName -> CapabilityProvider
+mcpToolProvider host root binding requested =
   CapabilityProvider
     { descriptor,
-      acquire = \scope -> do
-        opened <- openMcpSession root binding
-        case opened of
-          Left problem -> refuse scope problem
-          Right session -> case verifyDiscoveredTools binding requested session.discovered of
-            Left mismatch -> session.close >> refuse scope (renderMcpBindingMismatch mismatch)
-            Right () ->
-              pure
-                ( Right
-                    CapabilityLease
-                      { descriptor,
-                        tools = [toolFor scope session approved | approved <- binding.tools, approved.remoteName `elem` requested],
-                        release = session.close >> pure (Right ())
-                      }
-                )
+      acquire = leaseMcpTools host transport descriptor contracts verify
     }
   where
     descriptor = mcpDescriptor binding requested
-    refuse scope problem = do
-      appendCalled scope "-" [] (object ["decision" .= ("refused" :: Text), "reason" .= problem])
-      pure (Left (CapabilityAcquireError problem))
-    toolFor scope session approved =
-      mkDynTool (mcpToolNameText approved.remoteName) approved.description (approvedSchema approved) \input -> unsafeEff_ do
-        let name = mcpToolNameText approved.remoteName
-        result <- session.call name input
-        case result of
-          Left problem -> do
-            appendCalled scope name [] (object ["decision" .= ("admitted" :: Text), "outcome" .= ("failed" :: Text), "reason" .= problem])
-            pure (Left (ToolRunFailed name problem))
-          Right (Object payload) -> do
-            let failed = KeyMap.lookup "isError" payload == Just (Bool True)
-                text = case KeyMap.lookup "content" payload of
-                  Just (Array blocks) -> Text.intercalate "\n" [rendered | Object block <- foldr (:) [] blocks, Just rendered <- [blockText block]]
-                  _ -> ""
-            appendCalled scope name [] (object ["decision" .= ("admitted" :: Text), "isError" .= failed])
-            pure (if failed then Left (ToolRunFailed name text) else Right (textToolOutput text))
-          Right other -> pure (Right (textToolOutput (Text.Encoding.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode other)))))
-    blockText block = case (KeyMap.lookup "type" block, KeyMap.lookup "text" block) of
-      (Just (String "text"), Just (String value)) -> Just value
-      (Just (String kind), _) -> Just ("[" <> kind <> " content]")
-      _ -> Nothing
-    appendCalled CapabilityScope {runId, principal} name arguments detail = do
-      at <- getCurrentTime
-      let payload = case detail of
-            Object fields -> Object (KeyMap.union fields (KeyMap.fromList [("tool", Aeson.toJSON ("mcp." <> mcpServerIdText binding.server)), ("remote", Aeson.toJSON name), ("host", Aeson.toJSON ("skill" :: Text)), ("arguments", Aeson.toJSON (arguments :: [Text]))]))
-            other -> other
-          run = case runId of
-            WorkflowRun workflowId -> Just workflowId
-            OneOffRun _ -> Nothing
-      case mkRecordKind "tool.called" of
-        Right kind | Right entry <- mkRecordEntry kind payload -> () <$ record.append RecordEvent {at, run, principal = declarationCoordinateText principal, tier, agent = Just agent, entry}
-        _ -> pure ()
+    contracts = [ApprovedContract {tool = tool.remoteName, description = tool.description, checksOutput = False} | tool <- binding.tools, tool.remoteName `elem` requested]
+    verify listing = verifyDiscoveredTools binding requested (discoveredTool <$> listing.tools) (rejectedTool <$> listing.rejected)
+    transport = McpTransport {server = binding.server, name = "stdio", open = openStdio root binding, discovery = stdioDrainLimits}
+
+discoveredTool :: McpTool -> DiscoveredMcpTool
+discoveredTool tool = DiscoveredMcpTool {name = tool.name, inputSchema = tool.inputSchema}
+
+rejectedTool :: RejectedTool -> (Text, Text)
+rejectedTool rejected = (maybe "" id rejected.toolName, rejected.reason)
+
+-- | What an operator sees when setting up a binding.
+data StdioDiscovery = StdioDiscovery
+  { era :: !Text,
+    discovered :: ![DiscoveredMcpTool],
+    rejected :: ![(Text, Text)]
+  }
+
+-- | Start the server as the operator (no run authority), list its tools and
+-- stop it. Discovery never calls a tool.
+discoverStdioMcp :: FilePath -> McpBinding -> IO (Either Text StdioDiscovery)
+discoverStdioMcp root binding =
+  bracketOnError (openStdio root binding operatorOnly) (either (const (pure ())) release) \case
+    Left problem -> pure (Left problem)
+    Right opened -> do
+      listed <- listTools opened.connection stdioDrainLimits
+      release opened
+      pure case listed of
+        Left failure -> Left (renderMcpAdapterError (DiscoveryFailed (mcpServerIdText binding.server) failure))
+        Right listing ->
+          Right
+            StdioDiscovery
+              { era = eraText (connectionEra opened.connection),
+                discovered = discoveredTool <$> listing.tools,
+                rejected = rejectedTool <$> listing.rejected
+              }
+  where
+    release opened = closeMcp opened.connection >> opened.stop
+    operatorOnly = McpRequestHook \attempt ->
+      pure
+        if attempt.method == "tools/call" || attempt.purpose == PurposeListen
+          then SendDenied "operator discovery does not call tools"
+          else SendAllowed []

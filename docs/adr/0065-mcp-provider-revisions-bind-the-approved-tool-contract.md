@@ -107,6 +107,18 @@ provider. A denied durable invocation currently parks the execution as uncertain
 rather than refusing it, because the overlay guard reports the denial as a thrown tool
 error; see plan 142's Surprises & Discoveries.
 
+## Stdio bindings over the shared client (plan 143, 2026-12-01)
+
+A stdio binding and a remote binding are now built by one construction
+(`Shikigami.Capability.Mcp.Provider`): the same per-send authority hook, single
+discovery, verification and Shikumi single-tool adapter, and the same `tool.called`
+records, which now name the `transport` and record the negotiated era at acquisition.
+Shikigami still starts, confines and stops a stdio server and hands its pipes to the
+Baikai stream client, which probes `server/discover` and falls back to `initialize`, so
+one binding reaches servers of either era. The stdio contract approves only the input
+schema; the `mcp-v1-` digest and codec are unchanged, so pending runs keep their saved
+revision, and an output schema the server declares is not enforced.
+
 ## References
 
 - [Plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md)

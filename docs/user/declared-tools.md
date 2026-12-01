@@ -113,8 +113,12 @@ declaration names the server and a subset of its approved tools:
 , tools = [ A.Tool.McpTools { server = "git", tools = [ "git_status", "git_log" ] } ]
 ```
 
-Bind the server in `tools.dhall`. Shikigami speaks MCP over stdio; `WorkspaceRootArgument`
-is replaced by the run's repository path when the server starts:
+Bind the server in `tools.dhall`. Shikigami starts the command and speaks MCP over its
+standard input and output. `WorkspaceRootArgument` is replaced by the run's repository path
+when the server starts. A stdio binding reaches servers of either protocol era: Shikigami
+first asks the server `server/discover` (the July 2026 revision) and falls back to the
+`initialize` handshake when the server answers with an error or stays silent for five
+seconds. You do not choose the era for a stdio server.
 
 ```dhall
 , mcp =
@@ -133,9 +137,11 @@ is replaced by the run's repository path when the server starts:
   ]
 ```
 
-`shikigami-local mcp git --workspace mori://shinzui/keiro` starts the bound server and lists
-each tool it offers as `approved`, `approved-schema-changed` or `not approved`, printing a
-ready-to-edit entry with the exact schema for each one you have not approved. Choose its
+`shikigami-local mcp git --workspace mori://shinzui/keiro` starts the bound server, prints
+the protocol era it settled on (for example `modern 2026-07-28` or `legacy 2025-11-25`) and
+lists each tool it offers as `approved`, `approved-schema-changed` or `not approved`, printing
+a ready-to-edit entry with the exact schema for each one you have not approved. A tool whose
+descriptor the client refuses is listed as `refused by the client` with the reason. Choose its
 operation class yourself; leave mutating tools such as `git_commit` unapproved for an agent
 that only reads.
 
@@ -144,7 +150,9 @@ the server's. Only the requested approved tools are offered. When the server sta
 requested tool must still be offered with exactly the approved schema; otherwise the run
 refuses before any tool is called, and the record says why (`approved tool git_status
 schema changed`). The binding's revision digests the whole binding, so editing it is visible
-in every decision.
+in every decision. A stdio binding approves only the input schema; an output schema the
+server declares is not enforced. Each discovery page and each call is checked against the
+run's authority before it is sent, and releasing the tools stops the server.
 
 ### Remote MCP servers
 

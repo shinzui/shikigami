@@ -109,10 +109,12 @@ tests =
       testCase "discovered MCP tools must match the approved ones; extra tools are ignored" do
         let requested = mcpName "git_status" :| [mcpName "git_log"]
             offered = [DiscoveredMcpTool "git_status" statusSchema, DiscoveredMcpTool "git_log" logSchema, DiscoveredMcpTool "git_commit" statusSchema]
-        verifyDiscoveredTools gitBinding requested offered @?= Right ()
-        verifyDiscoveredTools gitBinding requested (take 1 offered) @?= Left (ApprovedToolMissing (mcpName "git_log"))
-        verifyDiscoveredTools gitBinding requested [DiscoveredMcpTool "git_status" logSchema, DiscoveredMcpTool "git_log" logSchema] @?= Left (ApprovedSchemaChanged (mcpName "git_status"))
-        verifyDiscoveredTools gitBinding (mcpName "git_commit" :| []) offered @?= Left (RequestedToolNotApproved (mcpName "git_commit"))
+        verifyDiscoveredTools gitBinding requested offered [] @?= Right ()
+        verifyDiscoveredTools gitBinding requested (take 1 offered) [] @?= Left (ApprovedToolMissing (mcpName "git_log"))
+        verifyDiscoveredTools gitBinding requested [DiscoveredMcpTool "git_status" logSchema, DiscoveredMcpTool "git_log" logSchema] [] @?= Left (ApprovedSchemaChanged (mcpName "git_status"))
+        verifyDiscoveredTools gitBinding requested (offered <> take 1 offered) [] @?= Left (ApprovedToolOfferedTwice (mcpName "git_status"))
+        verifyDiscoveredTools gitBinding requested (drop 1 offered) [("git_status", "inputSchema must have type object")] @?= Left (ApprovedToolRejected (mcpName "git_status") "inputSchema must have type object")
+        verifyDiscoveredTools gitBinding (mcpName "git_commit" :| []) offered [] @?= Left (RequestedToolNotApproved (mcpName "git_commit"))
         discoveryStatus gitBinding (DiscoveredMcpTool "git_commit" statusSchema) @?= NotApproved,
       testCase "an MCP request needs its server bound and its tools approved" do
         let catalog = ToolCatalog {cli = [], mcp = [gitBinding], remoteMcp = []}

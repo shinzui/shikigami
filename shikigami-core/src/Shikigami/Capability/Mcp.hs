@@ -178,18 +178,22 @@ renderMcpBindingMismatch = \case
   ApprovedOutputSchemaChanged tool -> "approved tool " <> mcpToolNameText tool <> " output schema changed"
   ApprovedToolRejected tool reason -> "approved tool " <> mcpToolNameText tool <> " has a descriptor the client refuses: " <> Text.take 200 reason
 
--- | Every requested tool is approved, offered, and offered with exactly the
--- approved schema. Unapproved tools the server offers are ignored.
-verifyDiscoveredTools :: McpBinding -> NonEmpty McpToolName -> [DiscoveredMcpTool] -> Either McpBindingMismatch ()
-verifyDiscoveredTools binding requested discovered = mapM_ check requested
+-- | Every requested tool is approved, offered exactly once, accepted by the
+-- client, and offered with exactly the approved input schema. Unapproved
+-- tools the server offers are ignored. The second list names tools the
+-- client refused, with its reason.
+verifyDiscoveredTools :: McpBinding -> NonEmpty McpToolName -> [DiscoveredMcpTool] -> [(Text, Text)] -> Either McpBindingMismatch ()
+verifyDiscoveredTools binding requested discovered rejected = mapM_ check requested
   where
     check tool = case find (\approved -> approved.remoteName == tool) binding.tools of
       Nothing -> Left (RequestedToolNotApproved tool)
-      Just approved -> case find (\offered -> offered.name == mcpToolNameText tool) discovered of
-        Nothing -> Left (ApprovedToolMissing tool)
-        Just offered
+      Just approved -> case ([offered | offered <- discovered, offered.name == mcpToolNameText tool], lookup (mcpToolNameText tool) rejected) of
+        (_, Just reason) -> Left (ApprovedToolRejected tool reason)
+        ([], Nothing) -> Left (ApprovedToolMissing tool)
+        ([offered], Nothing)
           | offered.inputSchema == approvedSchema approved -> Right ()
           | otherwise -> Left (ApprovedSchemaChanged tool)
+        (_, Nothing) -> Left (ApprovedToolOfferedTwice tool)
 
 data DiscoveryStatus = Approved | ApprovedSchemaDiffers | NotApproved
   deriving stock (Eq, Show)

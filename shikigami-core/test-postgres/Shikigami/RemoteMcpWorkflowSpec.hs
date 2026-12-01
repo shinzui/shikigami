@@ -35,7 +35,9 @@ import Shikigami.Behavior.Run (newBehaviorEnv)
 import Shikigami.Behavior.StubProvider (stubApiProvider)
 import Shikigami.Capability.Catalog qualified as CapabilityCatalog
 import Shikigami.Capability.Mcp (RemoteMcpBinding (..), RemoteMcpLimits (..), mcpCapabilityId, mkMcpToolName)
-import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentials, remoteMcpDescriptor, remoteMcpToolProvider)
+import Shikigami.Capability.Mcp.Local (mcpToolProvider)
+import Shikigami.Capability.Mcp.Provider (McpHost (..))
+import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentials, remoteMcpToolProvider)
 import Shikigami.Capability.Provider qualified as CapabilityProvider
 import Shikigami.Execution.Attempt qualified as Attempt
 import Shikigami.Execution.Driver qualified as Driver
@@ -47,6 +49,7 @@ import Shikigami.Execution.Transcript qualified as Replay
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as DriverGenerated
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.McpHttpFixture
+import Shikigami.McpStdioFixture (StdioEra (..), StdioFixture (..), fixtureMessages, messageMethod, withStdioFixture)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Record (memoryRecord, unspecifiedTier)
 import Shikigami.RemoteMcpSpec (echoBinding, echoServer)
@@ -123,14 +126,44 @@ tests databaseFixture =
             assertEqual "every tool attempt was decided afresh and denied" toolSteps denied
             assertBool "the accepted tool operation was attempted" (toolSteps >= 1)
             calls <- toolCalls fixture
-            assertEqual "the server received no call" [] calls
+            assertEqual "the server received no call" [] calls,
+      testCase "a durable Skill calls a stdio observation and replays without starting the server" do
+        withRemoteSkill databaseFixture "stdio-mcp-replay" \harness ->
+          withStdioFixture ModernStdio False \fixture -> do
+            let deps = harness.depsWith allowAllForTests \shared -> mcpToolProvider shared fixture.root fixture.binding (either (error . show) id (mkMcpToolName "echo") :| [])
+            runAgentRunWorkflow deps harness.job >>= assertEqual "the parent releases its advance" (Right Suspended)
+            completed <- finished . fst =<< driveExecution harness.appEnv (const (executionRuntime deps)) harness.execution 20
+            assertEqual ("the durable stdio run succeeds: " <> show completed) Replay.Succeeded completed.phase
+            terminal <- runAgentRunWorkflow deps harness.job
+            assertBool (show terminal) (isCompleted terminal)
+            calls <- filter (\message -> messageMethod message == Just "tools/call") <$> fixtureMessages fixture
+            assertEqual "the server received exactly one call" 1 (length calls)
+            observations <- readIORef harness.observations
+            assertBool ("the result reached the next turn: " <> show observations) (any ("durable" `Text.isInfixOf`) observations)
+            started <- startedProcesses fixture
+            acquiredOnline <- readIORef harness.acquisitions
+            turns <- readIORef harness.turns
+            -- A replay reads the accepted result; it starts no server.
+            replayed <- run harness.appEnv (runChildWorkflow (shikigamiWorkflowRunOptions harness.appEnv) DriverGenerated.workflowName (Replay.executionWorkflowId harness.execution) (Driver.executionWorkflow (executionRuntime deps) Nothing))
+            assertEqual "the execution child replays its completed result" (Completed completed) replayed
+            again <- runAgentRunWorkflow deps harness.job
+            assertEqual "the parent replays the same terminal" (show terminal) (show again)
+            startedProcesses fixture >>= assertEqual "replay starts no server process" started
+            readIORef harness.acquisitions >>= assertEqual "replay acquires no provider" acquiredOnline
+            readIORef harness.turns >>= assertEqual "replay calls no model" turns
     ]
+
+-- | How many times the fixture server started: each start opens with
+-- @server/discover@ in the modern era.
+startedProcesses :: StdioFixture -> IO Int
+startedProcesses fixture = length . filter (\message -> messageMethod message == Just "server/discover") <$> fixtureMessages fixture
 
 data Harness = Harness
   { appEnv :: AppEnv,
     job :: RunJob,
     execution :: Replay.ExecutionId,
     depsFor :: Authority -> RemoteMcpBinding -> AgentRunDeps,
+    depsWith :: Authority -> (McpHost -> CapabilityProvider.CapabilityProvider) -> AgentRunDeps,
     acquisitions :: IORef Int,
     turns :: IORef Int,
     observations :: IORef [Text]
@@ -165,22 +198,24 @@ withRemoteSkill databaseFixture label body =
           agent = "remote-mcp-skill"
           declaration = capabilityDecl agent (Skill {path = declarationCoordinate "../agents/skills/triage-note"}) [mcpCapabilityId (echoBinding "https://unused.example/mcp").server] (Just overlayIdentity) []
           requested = either (error . show) id (mkMcpToolName "echo") :| []
-          depsFor authorizer binding =
-            let provider = remoteMcpToolProvider RemoteMcpHost {record, tier = unspecifiedTier, agent = either (error . show) id (mkAgentName agent), authority = authorizer, resolver = environmentCredentials} binding requested
+          depsWith authorizer build =
+            let provider = build McpHost {record, tier = unspecifiedTier, agent = either (error . show) id (mkAgentName agent), authority = authorizer}
                 counted = provider {CapabilityProvider.acquire = \scope -> modifyIORef' acquisitions (+ 1) >> provider.acquire scope}
                 runtime =
                   CapabilityProvider.CapabilityRuntime
-                    { CapabilityProvider.catalog = either (error . show) id (CapabilityCatalog.mkCapabilityCatalog [remoteMcpDescriptor binding requested]),
+                    { CapabilityProvider.catalog = either (error . show) id (CapabilityCatalog.mkCapabilityCatalog [provider.descriptor]),
                       CapabilityProvider.providers = either (error . show) id (CapabilityProvider.mkCapabilityProviderRegistry [counted]),
                       CapabilityProvider.authorize = \_ _ -> Right ()
                     }
              in (testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks [declaration]) {capabilities = runtime, actionAuthority = authorizer}
+          depsFor authorizer binding =
+            depsWith authorizer \shared -> remoteMcpToolProvider RemoteMcpHost {record = shared.record, tier = shared.tier, agent = shared.agent, authority = shared.authority, resolver = environmentCredentials} binding requested
           job = capabilityJob agent (label <> ":run")
           execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
       registered <- runAppIO appEnv ExecutionCatalog.registerProjectionCatalog
       assertBool (show registered) (case registered of Right (Right _) -> True; _ -> False)
       Enqueue.ensureRunQueue store.pool >>= assertEqual "execution queue ready" (Right ())
-      body Harness {appEnv, job, execution, depsFor, acquisitions, turns, observations}
+      body Harness {appEnv, job, execution, depsFor, depsWith, acquisitions, turns, observations}
 
 overlayName :: Text
 overlayName = "overlay__mcp-echo__echo"

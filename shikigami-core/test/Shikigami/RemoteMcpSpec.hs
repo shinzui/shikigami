@@ -1,6 +1,6 @@
 -- | Remote MCP bindings (plan 142): the operator binding, its revision and
 -- catalog codec, and the provider against a loopback 2026-07-28 server.
-module Shikigami.RemoteMcpSpec (tests, echoBinding, echoServer) where
+module Shikigami.RemoteMcpSpec (tests, echoBinding, echoServer, Ran (..), runTool, denying, scope, acquired, refusedAcquire, toolName) where
 
 import Control.Exception (SomeAsyncException, SomeException, fromException, tryJust)
 import Data.Aeson (Value (..), object, (.=))

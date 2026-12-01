@@ -20,6 +20,7 @@ import Shikigami.ExecutionTranscriptSpec qualified as ExecutionTranscriptSpec
 import Shikigami.FlowLifecycleSpec qualified as FlowLifecycleSpec
 import Shikigami.GrantStoreSpec qualified as GrantStoreSpec
 import Shikigami.MandateStoreSpec qualified as MandateStoreSpec
+import Shikigami.McpStdioFixture (fixtureMain)
 import Shikigami.Migrations.TestSupport (withShikigamiMigratedSuite)
 import Shikigami.ObjectiveCheckpointSpec qualified as ObjectiveCheckpointSpec
 import Shikigami.ObjectiveStoreSpec qualified as ObjectiveStoreSpec
@@ -50,6 +51,7 @@ main = do
     ["--objective-commit-and-exit"] -> ObjectiveStoreSpec.crashWriter
     ["--tracker-commit-and-exit"] -> ObjectiveTrackerStoreSpec.crashWriter
     ["--installed-judgment", operator, worker, agents] -> TypeSafeDecisionWorkflowSpec.qualifyInstalled operator worker agents
+    _ | Just server <- fixtureMain args -> server
     _ -> suite
 
 suite :: IO ()

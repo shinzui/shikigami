@@ -987,6 +987,7 @@ library local-host
   exposed-modules:
     Shikigami.Capability.Declared.Local
     Shikigami.Capability.Mcp.Local
+    Shikigami.Capability.Mcp.Provider
     Shikigami.Capability.Mcp.Remote
     Shikigami.CodingAgent.Local
     Shikigami.DeclaredTool.Local
@@ -1072,6 +1073,7 @@ test-suite shikigami-core-test
     Shikigami.LogSpec
     Shikigami.MandateSpec
     Shikigami.McpHttpFixture
+    Shikigami.McpStdioFixture
     Shikigami.ObjectiveSpec
     Shikigami.ObjectiveToolsSpec
     Shikigami.ObjectiveTrackerSpec
@@ -1088,6 +1090,7 @@ test-suite shikigami-core-test
     Shikigami.RouterDeclarationSpec
     Shikigami.SinkAuthSpec
     Shikigami.SinkIntentSpec
+    Shikigami.StdioMcpSpec
     Shikigami.TypeSafeDecisionSpec
     Shikigami.WireCompatSpec
     Shikigami.WorkerSessionPositionSpec
@@ -1199,6 +1202,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.GrantStoreSpec
     Shikigami.MandateStoreSpec
     Shikigami.McpHttpFixture
+    Shikigami.McpStdioFixture
     Shikigami.ObjectiveCheckpointSpec
     Shikigami.ObjectiveStoreSpec
     Shikigami.ObjectiveTrackerStoreSpec
@@ -1279,6 +1283,7 @@ test-suite shikigami-core-postgres-test
     tasty-hunit,
     text,
     time,
+    unix,
     unordered-containers,
     uuid,
     vector,

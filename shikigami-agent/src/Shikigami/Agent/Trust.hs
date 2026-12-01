@@ -42,6 +42,7 @@ import Shikigami.Capability.Declared.Catalog (ToolResolutionError (..), checkDec
 import Shikigami.Capability.Declared.Local (CliToolHost (..), LocatedCliTool (..), cliToolProvider, locateCliTools)
 import Shikigami.Capability.Mcp (McpServerBinding (..), McpToolRequest (..))
 import Shikigami.Capability.Mcp.Local (mcpToolProvider)
+import Shikigami.Capability.Mcp.Provider (McpHost (..))
 import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentials, remoteMcpToolProvider)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText)
 import Shikigami.Capability.Provider (CapabilityProvider (..), CapabilityRuntime (..), installDurableAdapters, mkCapabilityProviderRegistry)
@@ -204,10 +205,10 @@ lightComposition config organization organizationAuthority interaction record =
                       toolsIn root =
                         (cliToolProvider CliToolHost {record, tier = tierLabel, agent = decl.name, root, launcher = hostProcessLauncher, host = "skill"} <$> located)
                           <> [mcpProvider root binding request | (binding, request) <- servers]
-                      -- A remote server is asked through this run's authority
-                      -- before every transmission (plan 142).
+                      -- Every MCP server is asked through this run's authority
+                      -- before every transmission (plans 142 and 143).
                       mcpProvider root binding request = case binding of
-                        StdioServer stdio -> mcpToolProvider record tierLabel decl.name root stdio request.tools
+                        StdioServer stdio -> mcpToolProvider McpHost {record, tier = tierLabel, agent = decl.name, authority = runAuthority} root stdio request.tools
                         RemoteServer remote -> remoteMcpToolProvider RemoteMcpHost {record, tier = tierLabel, agent = decl.name, authority = runAuthority, resolver = environmentCredentials} remote request.tools
                   if not (requestsMutation decl || isCodingAgent decl || runsToolSteps decl)
                     then

@@ -43,6 +43,7 @@ import Shikigami.LocalHostSpec qualified as LocalHostSpec
 import Shikigami.LocalOperatorSpec qualified as LocalOperatorSpec
 import Shikigami.LogSpec qualified as LogSpec
 import Shikigami.MandateSpec qualified as MandateSpec
+import Shikigami.McpStdioFixture (fixtureMain)
 import Shikigami.ObjectiveSpec qualified as ObjectiveSpec
 import Shikigami.ObjectiveToolsSpec qualified as ObjectiveToolsSpec
 import Shikigami.ObjectiveTrackerSpec qualified as ObjectiveTrackerSpec
@@ -59,6 +60,7 @@ import Shikigami.RouterDecisionSpec qualified as RouterDecisionSpec
 import Shikigami.RouterDeclarationSpec qualified as RouterDeclarationSpec
 import Shikigami.SinkAuthSpec qualified as SinkAuthSpec
 import Shikigami.SinkIntentSpec qualified as SinkIntentSpec
+import Shikigami.StdioMcpSpec qualified as StdioMcpSpec
 import Shikigami.Trigger.Schedule (isDue, nextDue, parseCron)
 import Shikigami.Trigger.Stream (IncludeAgentActors (IncludeAgentActors), matchesStream, matchesStreamWith)
 import Shikigami.TypeSafeDecisionSpec qualified as TypeSafeDecisionSpec
@@ -68,11 +70,18 @@ import Shikigami.WorkspaceAdapterSpec qualified as WorkspaceAdapterSpec
 import Shikigami.WorkspaceCatalogSpec qualified as WorkspaceCatalogSpec
 import Shikigami.WorkspaceInstructionsSpec qualified as WorkspaceInstructionsSpec
 import Shikigami.WorkspaceProcessPolicySpec qualified as WorkspaceProcessPolicySpec
+import System.Environment (getArgs)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
 main :: IO ()
-main =
+main = do
+  arguments <- getArgs
+  -- The binary re-runs itself as a local MCP server for the stdio tests.
+  maybe suite id (fixtureMain arguments)
+
+suite :: IO ()
+suite =
   defaultMain
     ( testGroup
         "shikigami"
@@ -126,6 +135,7 @@ main =
           LocalHostSpec.tests,
           DeclaredToolsSpec.tests,
           RemoteMcpSpec.tests,
+          StdioMcpSpec.tests,
           OutputsSpec.tests,
           PlaybookSpec.tests,
           ProcessLocalSpec.tests,
