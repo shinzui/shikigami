@@ -92,7 +92,7 @@ Cross-plan decisions that deserve ADRs during implementation: the daemon is a ph
 |---|-------|------|-----------|-----------|--------|
 | EP-1 | Enroll machines and hold outbound daemon sessions with revocable identities | [docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md](../plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md) | None | None | Complete |
 | EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | Complete |
-| EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | Not Started |
+| EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | In Progress |
 | EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1 for M1–M2; EP-3's local-host backend milestone for M3 (real-use gate); EP-3 Complete for M4 | EP-2 (real refusals) | In Progress |
 | EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | Not Started |
 
@@ -430,8 +430,10 @@ This section is the reconciled contract of 2026-12-01. It applies the three deci
 between two processes, and an enrolled daemon admits, refuses and retains commands under its
 approvals file (ADR 0139). EP-4 M1 is done: the kernel workspace-site port exists, a
 central binding keeps its bytes and digest, and both roots refuse an unserved site before
-anything is reserved. EP-4 M2 is done: the relay check passes against an in-process fake daemon. EP-3's
-local-host backend is next, then the EP-4 M3 real-use gate, as the execution order states. The reconciliation
+anything is reserved. EP-4 M2 is done: the relay check passes against an in-process fake daemon. EP-3 M1 is
+done: the daemon executes admitted provisioning, reads, edits and Git in private worktrees,
+retaining each receipt before sending it. The EP-4 M3 real-use gate is next, as the
+execution order states. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
 2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
 revised for every finding. Cross-plan gates:
@@ -813,6 +815,9 @@ decision 3.
   Rationale: This is the gate the 2026-11-30 review set. Revising all five children at once keeps the contract and the children from disagreeing. The first fresh review requested changes for four plan-119 contradictions and a gate that had been checked before any approval existed. Those are fixed and the set has been re-reviewed.
   Date: 2026-12-01
 
+- Decision: `MachineRefusal` gains `PathUnavailable` (`path-unavailable`). Plan 122 maps it to the command state `refused`, as it maps every refusal. The site turns it into a tool failure naming the cause.
+  Rationale: Plan 121's local-host backend found no outcome for a read of a missing file or a refused path. A read is the most common tool call, and every existing outcome either misreported it or blamed the command's shape.
+  Date: 2026-12-01
 
 ## Outcomes & Retrospective
 

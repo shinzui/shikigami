@@ -109,3 +109,4 @@ refusalKind = \case
   DeadlinePassed -> "deadline-passed"
   MalformedCommand -> "malformed-command"
   MachineRevoked -> "machine-revoked"
+  PathUnavailable -> "path-unavailable"

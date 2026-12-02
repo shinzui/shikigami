@@ -15,6 +15,14 @@ module Shikigami.Workspace.Local.Worktree
     releaseRunWorktree,
     worktreeOpenedEntry,
     gitIn,
+
+    -- * A separate worktree at a given base, for the machine daemon
+    GitOptions (..),
+    noGitOptions,
+    gitWith,
+    WorktreeAt (..),
+    openWorktreeAt,
+    repositoryDirectory,
   )
 where
 
@@ -73,43 +81,78 @@ renderWorktreeError = \case
   CheckoutLocked run -> "another run (" <> run <> ") holds this checkout"
   GitFailed detail -> "git failed: " <> Text.take 256 detail
 
--- | Open (or reopen) the place a run works in a repository.
-openRunWorktree :: FilePath -> AgentName -> WorkflowId -> LocalRepository -> IO (Either WorktreeError RunWorktree)
-openRunWorktree stateDirectory agent runId repository = case repository.placement of
-  SeparateWorktree -> openSeparate
-  InPlace -> openInPlace
-  where
-    suffix = Text.take 12 (Text.filter isHexDigit (Text.drop 7 (versionedDigest "shikigami.local-worktree/1" (runId.unWorkflowId, repositoryIdText repository.identity))))
-    directoryName = Text.unpack (Text.map (\c -> if isAlphaNum c then c else '-') (stripScheme (repositoryIdText repository.identity)))
-    stripScheme = Text.dropWhile (== '-') . snd . Text.breakOnEnd "//"
-    runBranch = "shikigami/" <> agentNameText agent <> "/" <> suffix
-    rootPath = stateDirectory </> "worktrees" </> directoryName </> Text.unpack suffix
+-- | Options placed before every Git subcommand; the local-operator tools
+-- pass none.
+newtype GitOptions = GitOptions [Text]
+  deriving stock (Eq, Show)
 
-    openSeparate = do
-      checked <- gitIn repository.source ["check-ref-format", "--branch", runBranch]
-      commit <- gitIn repository.source ["rev-parse", "--verify", repository.base <> "^{commit}"]
+noGitOptions :: GitOptions
+noGitOptions = GitOptions []
+
+-- | A separate worktree on the branch @shikigami/<agent>/<key>@, at the
+-- commit @base@ names in @source@'s object store.
+data WorktreeAt = WorktreeAt
+  { stateDirectory :: !FilePath,
+    agent :: !AgentName,
+    -- | Letters, digits and @-@ only: it names the branch and a directory.
+    key :: !Text,
+    repository :: !RepositoryId,
+    source :: !FilePath,
+    -- | A commit or a reference, resolved with @rev-parse@.
+    base :: !Text,
+    git :: !GitOptions
+  }
+
+-- | Open or reopen a separate worktree. A new one is created from the
+-- commit's tree with its own index, so nothing uncommitted in the source
+-- reaches it. A branch at another commit or a root on another branch is
+-- refused, never reset. Reopened, its base is where its branch started.
+openWorktreeAt :: WorktreeAt -> IO (Either WorktreeError RunWorktree)
+openWorktreeAt at
+  | Text.null at.key || not (Text.all (\c -> isAlphaNum c || c == '-') at.key) = pure (Left (BranchNameInvalid at.key))
+  | otherwise = do
+      checked <- git at.source ["check-ref-format", "--branch", runBranch]
+      commit <- git at.source ["rev-parse", "--verify", at.base <> "^{commit}"]
       case (checked, commit) of
         (Left _, _) -> pure (Left (BranchNameInvalid runBranch))
         (_, Left detail) -> pure (Left (BaseUnresolvable detail))
         (Right _, Right baseCommit) -> do
-          let worktree = RunWorktree {repository = repository.identity, source = repository.source, root = worktreeRoot rootPath, branch = runBranch, base = baseCommit, placement = SeparateWorktree, suffix}
+          let worktreeFrom resolved = RunWorktree {repository = at.repository, source = at.source, root = worktreeRoot rootPath, branch = runBranch, base = resolved, placement = SeparateWorktree, suffix = at.key}
+              worktree = worktreeFrom baseCommit
           exists <- doesDirectoryExist rootPath
           if exists
             then
-              gitIn rootPath ["symbolic-ref", "--short", "HEAD"] <&&> \case
+              git rootPath ["symbolic-ref", "--short", "HEAD"] <&&> \case
                 current
                   | current == runBranch -> do
-                      -- Reopening: the worktree's base is where its branch started.
-                      started <- gitIn repository.source ["merge-base", baseCommit, runBranch]
-                      pure (first GitFailed started >>= \b -> Right worktree {base = b})
+                      started <- git at.source ["merge-base", baseCommit, runBranch]
+                      pure (first GitFailed started >>= Right . worktreeFrom)
                   | otherwise -> pure (Left (WorktreeConflict (Text.pack rootPath <> " is on " <> current)))
             else
-              gitIn repository.source ["rev-parse", "--verify", "--quiet", "refs/heads/" <> runBranch] >>= \case
+              git at.source ["rev-parse", "--verify", "--quiet", "refs/heads/" <> runBranch] >>= \case
                 Right _ -> pure (Left (WorktreeConflict ("branch " <> runBranch <> " exists without its worktree")))
                 Left _ -> do
                   createDirectoryIfMissing True (takeDirectory rootPath)
-                  added <- gitIn repository.source ["worktree", "add", "--quiet", "-b", runBranch, Text.pack rootPath, baseCommit]
+                  added <- git at.source ["worktree", "add", "--quiet", "-b", runBranch, Text.pack rootPath, baseCommit]
                   pure (first GitFailed added >> Right worktree)
+  where
+    git = gitWith at.git
+    runBranch = "shikigami/" <> agentNameText at.agent <> "/" <> at.key
+    rootPath = at.stateDirectory </> "worktrees" </> repositoryDirectory at.repository </> Text.unpack at.key
+    action <&&> continue = action >>= either (pure . Left . GitFailed) continue
+
+-- | The directory name a repository's worktrees live under.
+repositoryDirectory :: RepositoryId -> FilePath
+repositoryDirectory identity = Text.unpack (Text.map (\c -> if isAlphaNum c then c else '-') (Text.dropWhile (== '-') (snd (Text.breakOnEnd "//" (repositoryIdText identity)))))
+
+-- | Open (or reopen) the place a run works in a repository.
+openRunWorktree :: FilePath -> AgentName -> WorkflowId -> LocalRepository -> IO (Either WorktreeError RunWorktree)
+openRunWorktree stateDirectory agent runId repository = case repository.placement of
+  SeparateWorktree -> openWorktreeAt WorktreeAt {stateDirectory, agent, key = suffix, repository = repository.identity, source = repository.source, base = repository.base, git = noGitOptions}
+  InPlace -> openInPlace
+  where
+    suffix = Text.take 12 (Text.filter isHexDigit (Text.drop 7 (versionedDigest "shikigami.local-worktree/1" (runId.unWorkflowId, repositoryIdText repository.identity))))
+    directoryName = repositoryDirectory repository.identity
 
     -- The run that holds the lock reopens without the clean-tree check: its
     -- own edits are what made the tree dirty. The lock records the base.
@@ -144,7 +187,7 @@ releaseRunWorktree :: FilePath -> WorkflowId -> RunWorktree -> IO ()
 releaseRunWorktree stateDirectory runId RunWorktree {placement, repository}
   | placement /= InPlace = pure ()
   | otherwise = do
-      let path = lockPath stateDirectory (Text.unpack (Text.map (\c -> if isAlphaNum c then c else '-') (snd (Text.breakOnEnd "//" (repositoryIdText repository)))))
+      let path = lockPath stateDirectory (repositoryDirectory repository)
       heldBy path >>= \case
         Just (holder, _) | holder == runId.unWorkflowId -> removeFile path
         _ -> pure ()
@@ -197,8 +240,12 @@ worktreeOpenedEntry RunWorktree {repository, root, branch, base, placement} = do
 
 -- | Run @git -C directory args@ and return trimmed standard output.
 gitIn :: FilePath -> [Text] -> IO (Either Text Text)
-gitIn directory arguments = do
-  result <- try (readProcessWithExitCode "git" ("-C" : directory : (Text.unpack <$> arguments)) "")
+gitIn = gitWith noGitOptions
+
+-- | Run @git -C directory options args@ and return trimmed standard output.
+gitWith :: GitOptions -> FilePath -> [Text] -> IO (Either Text Text)
+gitWith (GitOptions options) directory arguments = do
+  result <- try (readProcessWithExitCode "git" ("-C" : directory : (Text.unpack <$> options <> arguments)) "")
   pure case result of
     Left (problem :: IOException) -> Left (Text.pack (show problem))
     Right (ExitSuccess, out, _) -> Right (Text.strip (Text.pack out))

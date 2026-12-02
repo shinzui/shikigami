@@ -7,6 +7,7 @@ import MachinePack.AdminSpec qualified as AdminSpec
 import MachinePack.AdmissionSpec qualified as AdmissionSpec
 import MachinePack.CommandStoreSpec qualified as CommandStoreSpec
 import MachinePack.HandlerSpec qualified as HandlerSpec
+import MachinePack.HostSpec qualified as HostSpec
 import MachinePack.LedgerSpec qualified as LedgerSpec
 import MachinePack.PackSpec qualified as PackSpec
 import MachinePack.PolicySpec qualified as PolicySpec
@@ -30,6 +31,7 @@ main =
             AdmissionSpec.tests,
             LedgerSpec.tests,
             HandlerSpec.tests,
+            HostSpec.tests,
             StoreSpec.tests databaseFixture,
             CommandStoreSpec.tests databaseFixture,
             RelaySpec.tests databaseFixture,

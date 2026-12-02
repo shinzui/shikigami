@@ -1010,6 +1010,7 @@ library local-host
     Shikigami.Workspace.Local.Adapters
     Shikigami.Workspace.Local.Checkout
     Shikigami.Workspace.Local.Launcher
+    Shikigami.Workspace.Local.Steps
     Shikigami.Workspace.Local.Worktree
 
   build-depends:

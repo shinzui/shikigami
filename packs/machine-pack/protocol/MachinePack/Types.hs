@@ -535,6 +535,9 @@ data MachineRefusal
   | DeadlinePassed
   | MalformedCommand
   | MachineRevoked
+  | -- | The path names no regular file in the workspace, names @.git@, or
+    -- passes through a symbolic link (plan 121).
+    PathUnavailable
   deriving stock (Eq, Show)
 
 instance ToJSON MachineRefusal where
@@ -549,6 +552,7 @@ instance ToJSON MachineRefusal where
     DeadlinePassed -> tag "deadline-passed"
     MalformedCommand -> tag "malformed-command"
     MachineRevoked -> tag "machine-revoked"
+    PathUnavailable -> tag "path-unavailable"
     where
       tag (name :: Text) = object ["kind" .= name]
 
@@ -567,6 +571,7 @@ instance FromJSON MachineRefusal where
       "deadline-passed" -> simple DeadlinePassed
       "malformed-command" -> simple MalformedCommand
       "machine-revoked" -> simple MachineRevoked
+      "path-unavailable" -> simple PathUnavailable
       _ -> fail "unknown machine refusal"
 
 -- Helpers --------------------------------------------------------------------

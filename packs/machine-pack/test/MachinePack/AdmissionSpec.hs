@@ -454,7 +454,8 @@ operationTagOf = \case
   AdmitWrite _ -> "AdmitWrite"
   Cleanup -> "Cleanup"
 
--- | Every refusal but 'MachineRevoked', which admission never returns.
+-- | Every refusal but 'MachineRevoked' and 'PathUnavailable', which
+-- admission never returns.
 refusalTags :: [String]
 refusalTags = ["OutsidePolicy", "WrongMachine", "StaleEpoch", "UnknownRepository", "PrincipalNotApproved", "UnqualifiedContainment", "CeilingExceeded", "DeadlinePassed", "MalformedCommand"]
 
@@ -472,3 +473,4 @@ refusalTag = \case
     DeadlinePassed -> "DeadlinePassed"
     MalformedCommand -> "MalformedCommand"
     MachineRevoked -> "MachineRevoked"
+    PathUnavailable -> "PathUnavailable"

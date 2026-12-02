@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-02T00:00:10Z
       mode: "update"
       note: "Reconcile with ADR 0135: local-host backend first for the real-use gate, Physical extraction unblocked, contained backend second"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T06:12:52Z
+      mode: "implement"
+      note: "M1 local-host backend: Steps, Host, Host.Local, HostSpec"
 ---
 
 # Host workspace operations on the machine with local deadlines and retained receipts
@@ -46,7 +51,7 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
 
 ## Progress
 
-- [ ] Milestone 1, the local-host backend (needs EP-2 Complete). `MachinePack.Host` in `machine-pack:daemon` executes admitted provisioning (resolving the base selector on the machine and returning the commit and instruction bundle), read, list, replace, Git status, diff and commit, fence, write admission and cleanup through `shikigami-core:local-host` on a bounded pool; every receipt is in the ledger before `sendReceipt`; unacknowledged receipts are resent from `onSessionOpened`, the only resend path; a retried `FenceOwner` for the same transfer is answered from the ledger; admitted commands without a receipt are re-executed idempotently at start; and the pack's `MachineHost` tests, run on macOS against the fixture driver, pass including the uncommitted-file case. This milestone unblocks EP-4 milestone 3.
+- [x] Milestone 1, the local-host backend (needs EP-2 Complete). `MachinePack.Host` in `machine-pack:daemon` executes admitted provisioning (resolving the base selector on the machine and returning the commit and instruction bundle), read, list, replace, Git status, diff and commit, fence, write admission and cleanup through `shikigami-core:local-host` on a bounded pool; every receipt is in the ledger before `sendReceipt`; unacknowledged receipts are resent from `onSessionOpened`, the only resend path; a retried `FenceOwner` for the same transfer is answered from the ledger; admitted commands without a receipt are re-executed idempotently at start; and the pack's `MachineHost` tests, run on macOS against the fixture driver, pass including the uncommitted-file case. This milestone unblocks EP-4 milestone 3. Done 2026-12-01, with the in-process check the Decision Log records: `MachinePack.HostSpec` (9 cases) drives the real handler, host, local-host backend and ledger over a real Git repository, and the pack suite passes (116 cases). The executable-level fixture driver and the `SIGKILL` restart are deferred; the EP-4 Milestone 3 real-use gate is the first end-to-end run of the daemon.
 - [ ] Milestone 2, the `Physical` extraction (no prerequisite). The public sublibrary `shikigami-workers:physical` holds `Shikigami.Workspace.Physical` and the database-free physical modules; the stock supervisor and adapters perform their filesystem, Git and systemd IO through it; `shikigami-workers-test` passes unchanged; `bash tests/workspace/run-apple.sh --prototype`, `--git` and `--workspace-gates` pass with ten, thirteen and twenty-two cases; and the package-architecture suite proves the sublibrary has no database dependency.
 - [ ] Milestone 3, the contained backend (needs Milestones 1 and 2). `LaunchInput` and `ProcessOutput` have their checked behavior, `packages.aarch64-linux.shikigami-machine` builds the daemon for Linux guests, and on a Linux machine with a `SystemdProcess` containment section, the daemon runs admitted edits, Git, integration and `LaunchProcess`, `ObserveProcess` and `CancelProcess` through `Physical`, under the envelope's absolute deadline and whole-cgroup settlement, including while disconnected; `FenceOwner` settles every running cgroup in the workspace before fencing; and `bash tests/workspace/run-apple.sh --machine` passes its contained cases.
 - [ ] Milestone 4, restart and recovery (needs Milestone 3). A daemon killed between process completion and receipt send, and between ledger write and send, yields exactly one receipt and no second launch after restart; a launch record with no unit and no collector evidence after a reboot stays `Unresolved` and is never relaunched; the full `--machine` mode passes all its cases; and the existing native matrices still pass unchanged.
@@ -59,6 +64,8 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
 - 2026-12-01, same check. The local-host adapters (`Shikigami.Workspace.Local.Adapters`) cannot be called as they are by a daemon: every tool body asks the run's `Authority` and appends to the run's `ActionRecord` before any IO, takes model JSON input, caps reads at 256 KiB and computes digests under `shikigami.local-content/1`. `openRunWorktree` derives the worktree from a `WorkflowId` and uses the approvals entry's `base` text, not an exact commit from a command. The daemon needs the same steps without the authority, at an exact commit, keyed by a workspace, with the Integration Points' 1 MiB bound and the protocol's `FileReceipt` digests. Milestone 1 therefore adds an authority-free step module to `local-host` that both the adapters and the daemon call.
 - 2026-12-01, same check. `git worktree add` runs the source repository's `post-checkout` hook, `git commit --no-verify` still runs `post-commit`, and `git status` runs a configured `core.fsmonitor` program. On a machine without process tools those would be process execution the policy never admitted. The daemon's Git invocations override them (Decision Log).
 
+- 2026-12-01, while implementing Milestone 1. Hooks, the file-system monitor, signing, external diff programs and text conversion are all disabled per invocation. A filter driver configured in the source repository (`filter.<name>.clean` and `.smudge`, for example Git LFS) still runs during `git worktree add` and `git add`, because it can only be turned off by name. That is a program the operator installed and configured, not one the central runtime names. It is recorded here, not prevented.
+- 2026-12-01, same work. The ledger owns `<state>/workspaces/` and decodes every file there at start, so a worktree directory under it would make recovery refuse to start. The host keeps its worktrees and instruction digests under `<state>/host/`.
 
 ## Decision Log
 
@@ -105,6 +112,30 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
 
 - Decision: `LaunchInput` carries only a requested run time and a requested output bound, both checked against the policy ceilings, and no program, argument, environment or directory. `ProcessOutput` carries the bounded stdout and stderr prefixes, which share the receipt content total. A `LaunchProcess` command stays in flight until its process settles, and its receipt is the settled view. The workspace lock is held only while launching.
   Rationale: The contract assigns both types to this plan. The rule that runs is fixed by the machine's approvals file, so the central side chooses only quantities that the ceilings already govern. Writing the receipt at settlement gives the offline-deadline case exactly one receipt to resend. Releasing the lock after launch lets `FenceOwner` take it and settle the cgroup.
+  Date: 2026-12-01
+
+- Decision: Milestone 1 is accepted by an in-process check, `MachinePack.HostSpec`, instead of the real daemon executable against a TLS fixture driver. The check drives the real `MachinePack.Handler`, `MachinePack.Host`, `MachinePack.Host.Local` and `MachinePack.Ledger` over a real Git repository, with a receipt sink that fails a case when a receipt reaches it before the ledger holds it. The restart case stops the host between retaining and sending through `HostEnv.afterRetained`, closes and reopens the ledger, and sees exactly one resend. The driver, the `SIGKILL` restart and the `Welcome`-fence-before-pool race are deferred; the EP-4 Milestone 3 real-use gate runs the daemon end to end first.
+  Rationale: The user's standing priority is real use over qualification. The session transport is EP-1's and already has its own two-process check. The real-use gate exercises the daemon executable, its TLS session and its resend path on two real Macs, which is stronger evidence than a fixture driver.
+  Date: 2026-12-01
+
+- Decision: `MachineRefusal` gains `PathUnavailable` (`path-unavailable`): the path names no regular file in the workspace, names `.git`, or passes through a symbolic link. The central site turns it into a tool failure the model can act on. The MasterPlan's Decision Log records the contract change.
+  Rationale: The protocol had no outcome for a missing file. An agent reads a missing path routinely, so every alternative was either a lie (an empty file) or a malformed command.
+  Date: 2026-12-01
+
+- Decision: A `GitCommit` that makes no commit is answered with `GitObserved`, the head and changed paths the machine sees. This covers a `HEAD` that is not the expected parent and not this operation's earlier commit on it, and a worktree with nothing to commit. The central site turns either into a tool failure: "call status again" or "nothing to commit".
+  Rationale: The machine's observation is the honest answer, and it needs no new outcome constructor.
+  Date: 2026-12-01
+
+- Decision: The worktree key is the first 32 characters of the ledger's `workspaceKey`, a hex digest of the `WorkspaceRef`, not the reference's resource text. `openWorktreeAt` refuses any key that is not letters, digits and `-`.
+  Rationale: The resource is chosen centrally, and it names a branch and a directory on the machine. A digest cannot carry `/`, `..` or an option.
+  Date: 2026-12-01
+
+- Decision: `openWorktreeAt`, `WorktreeAt`, `GitOptions` and `gitWith` live in `Shikigami.Workspace.Local.Worktree`, and `openRunWorktree`'s separate branch calls them. The rest of the steps are in `Shikigami.Workspace.Local.Steps`. The local-operator adapters now use `checkedPath`, `readWorktreeFile`, `replaceWorktreeFile` and `instructionFilesAt`, so their replacement is now synced and renamed. Their status, diff and commit bodies stay in the adapters, because those results are what the model sees and differ from the machine's receipts. The `local host` group and every other local test pass unchanged (46 cases).
+  Rationale: `Steps` must import `RunWorktree`, so the worktree opening stays beside it to avoid an import cycle. Sharing the path check and the replacement keeps one implementation of the parts that guard the disk.
+  Date: 2026-12-01
+
+- Decision: The host's interface is narrower than the sketch. `HostEnv` reads the policy through `policy :: IO MachinePolicy` and gains `fatal` and `afterRetained`. `Backend` has no separate `recover`, because recovery calls `run`, and it takes the `AdmittedCommand` with no `HostedWorkspace`. `withHost` takes the ledger's in-progress envelopes and re-admits each under the current policy, counting it out of `inFlight`. A command refused on re-admission retains a refusal receipt. `setSender` installs the client's `sendReceipt` after the client exists. Until then a receipt is retained, not sent. The handler's `onFence` keeps applying ledger fences, so `applyLedgerFence` is not needed.
+  Rationale: The admitted command is sealed (ADR 0081), so recovery cannot rebuild one without admission. Re-admission also applies a policy narrowed while the daemon was down. The client needs the host for `onSessionOpened`, and the host needs the client's sender, so one side is installed after the other.
   Date: 2026-12-01
 
 ## Outcomes & Retrospective

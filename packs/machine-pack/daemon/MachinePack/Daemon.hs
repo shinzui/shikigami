@@ -7,9 +7,9 @@
 --
 -- @run@ loads the local policy, the approvals file's @machine@ section
 -- (ADR 0136), opens the ledger and admits or refuses each command against
--- it (plan 120). Execution belongs to plan 121; until it lands, admitted
--- commands wait in the executor queue. @reload@ asks the running daemon to
--- load the approvals file again.
+-- it (plan 120), and executes admitted commands through the host's
+-- local-host backend (plan 121). @reload@ asks the running daemon to load
+-- the approvals file again.
 module MachinePack.Daemon
   ( machineDaemonRoleInfo,
     DaemonCommand (..),
@@ -25,6 +25,7 @@ import Control.Concurrent (myThreadId, threadDelay, throwTo)
 import Control.Concurrent.MVar (newMVar)
 import Control.Concurrent.STM (newTBQueueIO)
 import Control.Exception (AsyncException (UserInterrupt), Exception, catch, throwIO, try)
+import Control.Monad (void)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as ByteString
@@ -34,12 +35,15 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as Text.IO
+import Data.Time (getCurrentTime)
 import GHC.IO.Handle.Lock (LockMode (..), hTryLock)
 import MachinePack.Client
 import MachinePack.Durable (publishFile)
 import MachinePack.Handler
+import MachinePack.Host (HostEnv (..), logHostEvent, resendUnacknowledged, setSender, withHost)
+import MachinePack.Host.Local (LocalHostSettings (..), localHostBackend)
 import MachinePack.Identity
-import MachinePack.Ledger (LedgerError (..), closeLedger, openLedger, renderLedgerError)
+import MachinePack.Ledger (LedgerError (..), LedgerState (..), closeLedger, openLedger, renderLedgerError)
 import MachinePack.Policy (MachinePolicy, PolicyError (..), containmentProfile, loadMachinePolicy, policyRevision, renderPolicyError)
 import MachinePack.Protocol (MachineFacts (..), SessionRefusal (..))
 import MachinePack.Setting (DaemonSettings (..), daemonSettingsFrom)
@@ -166,7 +170,7 @@ run logger settings target = do
     else pure ()
   approvals <- approvalsPath settings
   initial <- either (refuse policyExitCode . renderPolicyError) pure =<< loadMachinePolicy processCheckoutResolver approvals
-  (ledger, _) <-
+  (ledger, recovered) <-
     openLedger settings.stateDirectory >>= \case
       Right opened -> pure opened
       Left problem -> do
@@ -194,11 +198,24 @@ run logger settings target = do
       facts = do
         policy <- readIORef current
         pure (localFacts (containmentProfile policy) (Just (policyRevision policy)))
-  client <- newMachineClient ClientSettings {target, secret = identity.secret, machine, facts, logger} (machineHandler . env)
-  _ <- installHandler sigTERM (Catch (throwTo main' UserInterrupt)) Nothing
-  _ <- installHandler sigHUP (Catch (reloadRunning logger settings approvals (env client) client)) Nothing
-  Log.logInfo logger "machine.daemon.started" ["machine" .= machine]
-  stopped <-
+  let hostEnv =
+        HostEnv
+          { machine,
+            policy = readIORef current,
+            ledger,
+            backend = localHostBackend LocalHostSettings {stateDirectory = settings.stateDirectory, ledger, machine},
+            clock = getCurrentTime,
+            emit = logHostEvent logger,
+            fatal = throwTo main' . LedgerFailure,
+            afterRetained = const (pure ())
+          }
+  stopped <- withHost hostEnv recovered.inProgress queue \host -> do
+    let handlerFor client = (machineHandler (env client)) {onSessionOpened = void . resendUnacknowledged host}
+    client <- newMachineClient ClientSettings {target, secret = identity.secret, machine, facts, logger} handlerFor
+    setSender host client.sendReceipt
+    _ <- installHandler sigTERM (Catch (throwTo main' UserInterrupt)) Nothing
+    _ <- installHandler sigHUP (Catch (reloadRunning logger settings approvals (env client) client)) Nothing
+    Log.logInfo logger "machine.daemon.started" ["machine" .= machine]
     (Right <$> client.sessions)
       `catch` ( \case
                   UserInterrupt -> pure (Left Nothing)

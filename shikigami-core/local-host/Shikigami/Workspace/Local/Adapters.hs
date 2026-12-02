@@ -24,15 +24,12 @@ module Shikigami.Workspace.Local.Adapters
   )
 where
 
-import Control.Exception (IOException, try)
-import Control.Monad (forM)
 import Data.Aeson (Value, object, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
-import Data.List (isSuffixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
@@ -56,17 +53,15 @@ import Shikigami.StateRevision (initialRevision)
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant (LocalGrant)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
-import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), mkInstructionBundle, validWorkspacePath)
+import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), mkInstructionBundle)
 import Shikigami.Workspace.Launch
+import Shikigami.Workspace.Local.Steps (ReplaceResult (..), checkedPath, instructionFilesAt, readWorktreeFile, renderPathRefusal, replaceWorktreeFile)
 import Shikigami.Workspace.Local.Worktree
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Value (FilePolicy (LocalHostFilesV1), workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool (SomeTool, ToolError (..), mkDynTool)
 import Shikumi.Tool.Output (textToolOutput)
-import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
-import System.FilePath (splitDirectories, takeDirectory, (</>))
-import System.Posix.Files (getSymbolicLinkStatus, isSymbolicLink)
 
 -- | What the local tools act on for one run: the grant and repository it was
 -- resolved with, the run's (recorded, run-scoped) authority and record, and
@@ -175,14 +170,12 @@ editTool local _runId worktree name input = case name of
     case allowed of
       Left problem -> pure (Left problem)
       Right () -> do
-        bytes <- try (ByteString.readFile (root </> path))
+        bytes <- readWorktreeFile root 262144 path
         pure case bytes of
-          Left (_ :: IOException) -> Left "the file does not exist or cannot be read"
-          Right content
-            | ByteString.length content > 262144 -> Left "the file is larger than 256 KiB"
-            | otherwise -> case Text.Encoding.decodeUtf8' content of
-                Left _ -> Left "the file is not UTF-8 text"
-                Right text -> Right (object ["path" .= path, "content" .= text, "contentDigest" .= digestOf content])
+          Left problem -> Left problem
+          Right content -> case Text.Encoding.decodeUtf8' content of
+            Left _ -> Left "the file is not UTF-8 text"
+            Right text -> Right (object ["path" .= path, "content" .= text, "contentDigest" .= digestOf content])
   "replace" -> withPath root input \path -> case parseEither (Aeson.withObject "replace" \o -> (,) <$> o .: "expected" <*> o .: "content") input of
     Left problem -> pure (Left (Text.pack problem))
     Right (expected :: Text, content :: Text)
@@ -191,19 +184,12 @@ editTool local _runId worktree name input = case name of
           authorize local "workspace.edit" "replace" >>= \case
             Left problem -> pure (Left problem)
             Right () -> do
-              let target = root </> path
-                  wanted = Text.Encoding.encodeUtf8 content
-              exists <- doesFileExist target
-              current <- if exists then Just <$> ByteString.readFile target else pure Nothing
-              case current of
-                Just bytes | bytes == wanted -> pure (Right (object ["path" .= path, "contentDigest" .= digestOf wanted, "changed" .= False]))
-                _
-                  | maybe "" digestOf current /= expected -> pure (Left "the file changed since it was read; read it again")
-                  | otherwise -> do
-                      createDirectoryIfMissing True (takeDirectory target)
-                      ByteString.writeFile (target <> ".shikigami-tmp") wanted
-                      renameFile (target <> ".shikigami-tmp") target
-                      pure (Right (object ["path" .= path, "contentDigest" .= digestOf wanted, "changed" .= True]))
+              let wanted = Text.Encoding.encodeUtf8 content
+              replaceWorktreeFile digestOf root path (if Text.null expected then Nothing else Just expected) wanted >>= \case
+                Left problem -> pure (Left problem)
+                Right AlreadyApplied -> pure (Right (object ["path" .= path, "contentDigest" .= digestOf wanted, "changed" .= False]))
+                Right (ReplaceConflict _) -> pure (Left "the file changed since it was read; read it again")
+                Right Replaced -> pure (Right (object ["path" .= path, "contentDigest" .= digestOf wanted, "changed" .= True]))
   _ -> pure (Left "unknown tool")
   where
     root = worktreeRootPath worktree.root
@@ -269,19 +255,7 @@ gitTool local runId worktree name input = case name of
 withPath :: FilePath -> Value -> (FilePath -> IO (Either Text Value)) -> IO (Either Text Value)
 withPath root input use = case parseEither (Aeson.withObject "path" (.: "path")) input of
   Left problem -> pure (Left (Text.pack problem))
-  Right (raw :: Text)
-    | not (validWorkspacePath raw) -> pure (Left "the path must be a relative workspace path")
-    | ".git" `elem` Text.splitOn "/" raw -> pure (Left "the path may not name .git")
-    | otherwise -> do
-        let path = Text.unpack raw
-        linked <- anySymlink path
-        if linked then pure (Left "the path may not pass through a symbolic link") else use path
-  where
-    anySymlink path =
-      or <$> forM (prefixes (splitDirectories path)) \prefix -> do
-        status <- try (getSymbolicLinkStatus (root </> prefix))
-        pure (either (\(_ :: IOException) -> False) isSymbolicLink status)
-    prefixes parts = [foldr1 (</>) (take n parts) | n <- [1 .. length parts]]
+  Right raw -> checkedPath root raw >>= either (pure . Left . renderPathRefusal) use
 
 digestOf :: ByteString.ByteString -> Text
 digestOf bytes = versionedDigest "shikigami.local-content/1" (Text.Encoding.decodeUtf8Lenient bytes)
@@ -331,12 +305,8 @@ localWorkspaceHost local runtime = WorkspaceHost {capabilities = runtime, load}
     appendOpened assignment entry = do
       at <- getCurrentTime
       () <$ local.record.append RecordEvent {at, run = Just assignment.runId, principal = declarationCoordinateText local.principal, tier = local.tier, agent = Just local.agent, entry}
-    instructionFiles worktree = do
-      listed <- gitIn (worktreeRootPath worktree.root) ["ls-tree", "-r", "--name-only", worktree.base]
-      let names = either (const []) (filter (\n -> n == "AGENTS.md" || "/AGENTS.md" `isSuffixOf` Text.unpack n) . Text.lines) listed
-      fmap concat . forM names $ \n -> do
-        shown <- gitIn (worktreeRootPath worktree.root) ["show", worktree.base <> ":" <> n]
-        pure (either (const []) (\content -> [(workspaceCoordinate n, content)]) shown)
+    instructionFiles worktree =
+      either (const []) (map (\(name, content) -> (workspaceCoordinate name, content))) <$> instructionFilesAt noGitOptions (worktreeRootPath worktree.root) worktree.base
 
 must :: (Show e) => Either e a -> a
 must = either (error . show) id

@@ -140,7 +140,7 @@ refusalTests =
               [OutsidePolicy class' | class' <- [minBound .. maxBound]]
                 <> [WrongMachine, StaleEpoch, UnknownRepository, PrincipalNotApproved, UnqualifiedContainment]
                 <> [CeilingExceeded kind | kind <- [minBound .. maxBound]]
-                <> [DeadlinePassed, MalformedCommand, MachineRevoked]
+                <> [DeadlinePassed, MalformedCommand, MachineRevoked, PathUnavailable]
         roundTrips refusals
         Aeson.toJSON (OutsidePolicy ReadClass) @?= object ["kind" .= String "outside-policy", "class" .= String "read"]
         Aeson.toJSON (CeilingExceeded DiskBytes) @?= object ["kind" .= String "ceiling-exceeded", "ceiling" .= String "disk-bytes"]

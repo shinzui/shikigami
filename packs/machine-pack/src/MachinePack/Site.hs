@@ -91,7 +91,7 @@ import Shikigami.StateRevision (StateRevision, initialRevision)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleRepository, validWorkspacePath)
-import Shikigami.Workspace.Provider (FileReceipt (..), Replacement (..))
+import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
 import Shikigami.Workspace.Site
 import Shikigami.Workspace.Value (CapturedBytes, FilePolicy (LocalHostFilesV1), OutputTruncation (..), WorkspaceCoordinate, parseCapturedBytes, workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool (SomeTool, ToolError (..), mkDynTool)
@@ -437,6 +437,7 @@ relayCall machineRun site origin capability name input = case toolOperation capa
       Right () ->
         relayed machineRun site origin operation >>= \case
           Left problem -> pure (Left problem)
+          Right (CommandRefusedWith PathUnavailable) -> pure (Left "the path names no readable file in the workspace, names .git, or passes through a symbolic link")
           Right (CommandRefusedWith refusal) -> pure (Left ("the machine refused: " <> refusalKind refusal))
           Right (CommandPending command) -> throwIO (MachineCommandPending command)
           Right (CommandSettledWith outcome) -> do
@@ -479,7 +480,9 @@ toolOperation capability name input = case (capability, name) of
     pure
       ( ReplaceFile Replacement {path = workspaceCoordinate path, expected = if Text.null expected then Nothing else Just (workspaceCoordinate expected), content},
         \case
-          FileReplaced receipt -> Right (object ["path" .= path, "contentDigest" .= receipt.result])
+          FileReplaced receipt
+            | receipt.state == EditRefused -> Left "the file changed since it was read; read it again"
+            | otherwise -> Right (object ["path" .= path, "contentDigest" .= receipt.result])
           other -> unexpected other
       )
   ("workspace.git", "status") ->
@@ -504,6 +507,10 @@ toolOperation capability name input = case (capability, name) of
       ( GitCommit GitCommitRequest {expectedParent = workspaceCoordinate expectedParent, message = workspaceCoordinate (Text.strip message)},
         \case
           GitCommitted candidate -> Right (object ["commit" .= candidate.result, "parent" .= candidate.parent, "paths" .= candidate.paths])
+          -- The machine made no commit and reports what it sees.
+          GitObserved head' changed _
+            | null changed -> Left "nothing changed; there is nothing to commit"
+            | otherwise -> Left ("HEAD is " <> workspaceCoordinateText head' <> ", not the expected parent; call status again")
           other -> unexpected other
       )
   _ -> Left "unknown tool"

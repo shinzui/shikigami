@@ -155,6 +155,8 @@ library daemon
     MachinePack.Daemon
     MachinePack.Durable
     MachinePack.Handler
+    MachinePack.Host
+    MachinePack.Host.Local
     MachinePack.Identity
     MachinePack.Ledger
     MachinePack.Policy
@@ -197,6 +199,7 @@ test-suite machine-pack-test
     MachinePack.CommandFixture
     MachinePack.CommandStoreSpec
     MachinePack.HandlerSpec
+    MachinePack.HostSpec
     MachinePack.LedgerSpec
     MachinePack.PackSpec
     MachinePack.PolicyFixture
@@ -239,4 +242,5 @@ test-suite machine-pack-test
     tasty-hunit,
     text,
     time,
+    unix,
     uuid,
