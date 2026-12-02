@@ -16,6 +16,32 @@ provenance:
       at: 2026-11-12T14:08:07Z
       mode: "update"
       note: "Audit current source, retained evidence and remaining-work relevance at 8d46662a; retain evidence-backed child statuses."
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-01T01:45:35Z
+      mode: "update"
+      note: "Refresh at 4ff64c81: add pre-start reconciliation gate, open decisions and review findings after the kernel boundary and v1 baseline landed."
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T00:25:00Z
+      mode: "update"
+      note: "Apply 2026-12-01 decisions (ADR 0135/0136, real-use gate), reconcile contract and children, close pre-start gate on approved re-review"
+  reviews:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-01T01:45:35Z
+      verdict: "changes-requested"
+      note: "Children predate ADR 0129/0131/0133; shared protocol has a duplicate constructor, contradictory frame bound, non-converging enqueue and no redelivery."
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T00:17:13Z
+      verdict: "changes-requested"
+      note: "Plan 119 omits the contract's credentials.providers.* refusal, specifies {}-only LaunchInput/ProcessOutput against its own code, and claims kernel-fitness checks protocol; pre-start gate is pre-checked."
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T00:24:42Z
+      verdict: "approved"
+      note: "All four EP-1 blockers verified fixed in contract and plan 119; remaining nits (EP-3 diskBytes check, daemon Nix attribute needing warp-tls) belong to EP-3."
 ---
 
 # Execute governed work through enrolled machine daemons
@@ -31,11 +57,11 @@ Deliver [IR-20](../improvement-requests/execute-governed-work-through-machine-da
 
 The machine is the enforcement point. Its operator writes a local policy file naming the repositories the machine will host and where their Git object stores live, the agent principals it accepts, the operation classes it allows, the containment profile it has qualified, and the resource ceilings it imposes. The daemon admits a command only when the central grant and the local policy both allow it, and nothing in a command can widen the local policy. Every command is bound to the machine's identity, the workspace, the assignment, the owner epoch, the logical operation and the actual attempt, so a captured command cannot run on another machine, under another owner, or twice. A compromised central runtime holding every central credential can therefore do no more on a machine than that machine's local policy already allowed for the repositories it already hosted.
 
-The durable workflow, model calls, objective state, resource accounting and every PostgreSQL store stay in the central runtime exactly as today. The daemon holds no database credential, no model provider credential and no Kikan-En client; it holds its own key, its local policy, a ledger of fences it has applied, and the receipts of commands it has executed until the central runtime acknowledges them. Absence is a normal state: a disconnected machine leaves its commands queued and its executions unresolved, never failed; a command already admitted on the machine settles under its own absolute deadline and local cancellation without the central connection; a lost acknowledgement is unknown until the machine's retained receipt settles it exactly once on reconnection; and a timeout alone never counts as failure. Fencing holds across a partition: a transfer away from an unreachable machine starts the successor on an explicit approved base in a new workspace, the old machine receives the pending fence before anything else when it returns, its stale commands are refused, and its late results settle only the former attempt's accounting. The single-host deployment keeps working unchanged: a grant without a machine placement still uses the socket-activated supervisor from [plan 96](../plans/96-provide-governed-mutable-repository-workspaces-for-durable-agents.md).
+The durable workflow, model calls, objective state, resource accounting and every PostgreSQL store stay in the central runtime exactly as today. The daemon holds no database credential, no model provider credential and no authority client; it holds its own key, its local policy, a ledger of fences it has applied, and the receipts of commands it has executed until the central runtime acknowledges them. Absence is a normal state: a disconnected machine leaves its commands queued and its executions unresolved, never failed; a command already admitted on the machine settles under its own absolute deadline and local cancellation without the central connection; a lost acknowledgement is unknown until the machine's retained receipt settles it exactly once on reconnection; and a timeout alone never counts as failure. Fencing holds across a partition: a transfer away from an unreachable machine starts the successor on an explicit approved base in a new workspace, the old machine receives the pending fence before anything else when it returns, its stale commands are refused, and its late results settle only the former attempt's accounting. The single-host deployment keeps working unchanged: a grant without a machine placement still uses the socket-activated supervisor from [plan 96](../plans/96-provide-governed-mutable-repository-workspaces-for-durable-agents.md).
 
 Operators see enrolled machines, their connection state, platform and containment profile, policy revision, placed assignments, queued and unresolved commands and pending fences through `shikigami machines list|inspect --json` centrally and `shikigami-machine status --json` on the machine, and through exported metrics. Qualification runs on at least two disposable Apple containers behind a severable network, not on the host alone.
 
-Out of scope, as the request states: native macOS containment (a machine without a qualified profile hosts edits and Git but refuses process tools), mobile or intermittently powered devices beyond the disconnected-state contract, a machine marketplace, model calls from the daemon, and interactive terminal attachment. Reading a person's uncommitted working tree is excluded by design: the only supported value of the working-tree grant in this delivery is refusal, and the daemon provisions every workspace from the Git object store at an approved commit. Integrating worker commits that live on different machines is excluded as well: the central host receives commit identities, never objects, so exact-artifact integration runs on a machine only when every worker workspace and the integration workspace share that machine, and artifact transport between machines is future work. [A2A interoperability](../improvement-requests/support-a2a-cross-runtime-agent-interoperability.md) connects independent runtimes and is unrelated; [plan 78](../plans/78-run-external-operations-from-durable-flows-through-idempotent-shiki-jobs.md)'s generic executor is not selected. A dedicated lightweight package for the daemon binary is a deliberate exclusion recorded in the Decision Log.
+Out of scope, as the request states: native macOS containment (a machine without a qualified profile hosts edits and Git but refuses process tools), mobile or intermittently powered devices beyond the disconnected-state contract, coding-agent workers ([ADR 0126](../adr/0126-coding-agents-are-durable-workers-and-batch-qualification-is-tier-scoped.md)) and declared CLI tools and MCP servers ([ADR 0127](../adr/0127-declared-tools-carry-their-authority-and-reach-each-host-through-one-decision.md)) on a machine site (selection refuses them), a machine marketplace, model calls from the daemon, and interactive terminal attachment. Reading a person's uncommitted working tree is excluded by design: the only supported value of the working-tree grant in this delivery is refusal, and the daemon provisions every workspace from the Git object store at an approved commit. Integrating worker commits that live on different machines is excluded as well: the central host receives commit identities, never objects, so exact-artifact integration runs on a machine only when every worker workspace and the integration workspace share that machine, and artifact transport between machines is future work. [A2A interoperability](../improvement-requests/support-a2a-cross-runtime-agent-interoperability.md) connects independent runtimes and is unrelated; [plan 78](../plans/78-run-external-operations-from-durable-flows-through-idempotent-shiki-jobs.md)'s generic executor is not selected. Since 2026-12-01 the machine concept ships as the pack `packs/machine-pack` behind a kernel workspace-site port ([ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md)). A Mac, or any machine without a qualified profile, hosts provisioning, edits and Git through the `shikigami-core:local-host` backend; a Linux machine with a qualified systemd profile also hosts process tools through the contained backend. The local policy is the machine's local-operator approvals file ([ADR 0136](../adr/0136-a-machine-local-policy-is-the-local-operator-approvals-file.md)). Wherever the text below or the historical sections name a `Shikigami.Machine` core namespace, a JSON policy file, a server command module or worker-package executables, Integration Points supersedes it.
 
 
 ## Decomposition Strategy
@@ -44,7 +70,7 @@ Five children in three phases. Phase A is EP-1, the trust and transport slice: m
 
 Trust and transport are separate from policy because they have different proofs and different failure modes. EP-1 is proven by enrollment, authentication, revocation and reconnection against the registry with the daemon executing nothing; its acceptance is about identities and sessions. EP-2 is proven in-process by feeding bound command frames to a pure admission function over a policy file and a fence ledger, with no network and no runtime; its acceptance is about refusals and convergence. Policy is separate from the physical host because the admission rule is pure Haskell that must be total and property-checkable, while EP-3 touches the C-backed contained file adapter, Git object store, systemd units and the output collector and can only be qualified inside a Linux guest. The central relay is its own child because it is the only one that edits the durable execution owner's integration (`Shikigami.Execution.Store` receipt paths, the protected admission snapshot, the workspace catalog and binding, and the worker composition root), and because its semantics for absence and partition are the request's central contract and deserve a PostgreSQL suite of their own against an in-process fake daemon before the real one exists. Observability and qualification are a separate child because the operator surface and metrics need real sessions and real commands, and because IR-20 closure must not be claimed before every acceptance case has evidence from at least two machines behind a severed network.
 
-The decisive architectural choice is that the daemon is thin. The current `shikigami-workspace-supervisor` (`shikigami-workers/src/Shikigami/Workspace/Daemon.hs`) opens the central database, verifies migrations, builds the Kikan-En authorizer and the Meibo directory, and serves four requests (`RpcLaunch`, `RpcObserve`, `RpcFence`, `RpcAdmitWrite`) on a kernel-peer-checked Unix socket; its stores (`Workspace.Store`, `ProcessStore`, `GitStore`, `TransferStore`, `CleanupStore`, `ProcessProfileStore`) are PostgreSQL transactions. Running that process on a remote machine would hand every machine a central database credential, which is precisely what the request forbids. Rewriting those stores for a machine-local database would duplicate the durable bookkeeping and introduce a second owner of reservations and epochs. Instead the physical steps that are already separate modules (`ContainedFile`, `GitObjects`, `GitCapture`, `Systemd`, `Collector`, `Provision`, `Allocation`) are exposed behind one physical interface that both the existing supervisor and the new daemon call; the central runtime keeps every reservation, epoch, receipt row and attempt in PostgreSQL; and the daemon retains only its identity, its policy, the fences it has applied and the receipts not yet acknowledged, in fsynced files under its state directory. Receipts enter the central execution owner through the same independent late-receipt path the supervisor uses today (`publishProcessReceipt` in `shikigami-workers/src/Shikigami/Workspace/Supervisor.hs`, which calls `Execution.recordIndependentToolReceipt`), so [ADR 0060](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md)'s contract is reused rather than reinvented.
+The decisive architectural choice is that the daemon is thin. The current `shikigami-workspace-supervisor` (`shikigami-workers/src/Shikigami/Workspace/Daemon.hs`) opens the central database, verifies migrations, builds the composed authority ([ADR 0123](../adr/0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md)) and the directory, and serves four requests (`RpcLaunch`, `RpcObserve`, `RpcFence`, `RpcAdmitWrite`) on a kernel-peer-checked Unix socket; its stores (`Workspace.Store`, `ProcessStore`, `GitStore`, `TransferStore`, `CleanupStore`, `ProcessProfileStore`) are PostgreSQL transactions. Running that process on a remote machine would hand every machine a central database credential, which is precisely what the request forbids. Rewriting those stores for a machine-local database would duplicate the durable bookkeeping and introduce a second owner of reservations and epochs. Instead the physical steps that are already separate modules (`ContainedFile`, `GitObjects`, `GitCapture`, `Systemd`, `Collector`, `Provision`, `Allocation`) are exposed behind one physical interface that both the existing supervisor and the new daemon call; the central runtime keeps every reservation, epoch, receipt row and attempt in PostgreSQL; and the daemon retains only its identity, its policy, the fences it has applied and the receipts not yet acknowledged, in fsynced files under its state directory. Receipts enter the central execution owner through the same independent late-receipt path the supervisor uses today (`publishProcessReceipt` in `shikigami-workers/src/Shikigami/Workspace/Supervisor.hs`, which calls `Execution.recordIndependentToolReceipt`), so [ADR 0060](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md)'s contract is reused rather than reinvented.
 
 Alternatives considered. One ExecPlan was rejected: identity, policy, physical hosting, central relay and qualification cut across core, workers and server, add two roles and two migrations, and have independent proofs. One child per IR-20 acceptance item was rejected because the items share mechanisms (items 1, 4 and 6 all exercise relay and receipts; items 2, 3 and 8 all exercise local admission). A fat daemon that opens the central database was rejected for the credential reason above. Mutual TLS with X.509 client certificates was rejected in favor of a server-authenticated TLS session with the gateway certificate pinned at enrollment plus an Ed25519 challenge-response for the machine: the private key still never leaves the machine, each session is bound to a fresh server nonce, revocation is a registry check at hello, and no certificate authority or client-certificate plumbing is needed; Mori has `crypton` registered (`kazu-yamamoto/crypton`) and `warp-tls`, `wai-websockets` and `websockets` in `yesodweb/wai`, while no X.509 helper is registered. A raw framed TCP stream was rejected in favor of WebSocket over TLS through Warp because the gateway then shares the health routes, proxy and load-balancer behavior the server already has, and `websockets` is already a dependency of both core and workers. A machine-local SQLite ledger was rejected because no SQLite binding is registered in Mori and the file provider already proves fsynced receipt files with atomic publication. Moving an assignment between machines by copying the old workspace was rejected by the request: a move uses fenced handoff and an explicit base. An eighth Cabal package for a lightweight daemon binary was deferred: the physical modules live in `shikigami-workers`, the Nix cohort asserts seven application packages, and [ADR 0003](../adr/0003-a-seventh-package-keeps-one-off-agent-runs-light.md) makes a package split a recorded decision; the first delivery places `shikigami-machine` in `shikigami-workers`, requires that it start with no database, queue or Kafka configuration, and records the weight cost.
 
@@ -61,66 +87,368 @@ Cross-plan decisions that deserve ADRs during implementation: the daemon is a ph
 |---|-------|------|-----------|-----------|--------|
 | EP-1 | Enroll machines and hold outbound daemon sessions with revocable identities | [docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md](../plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md) | None | None | Not Started |
 | EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | Not Started |
-| EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 | EP-4 (real relay for the end-to-end case; the child's own driver speaks the protocol directly) | Not Started |
-| EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1; completion gate EP-3 for milestone 3 | EP-2 (refusal vocabulary is EP-1's; EP-2 supplies the real refusals) | Not Started |
+| EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | Not Started |
+| EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1 for M1–M2; EP-3's local-host backend milestone for M3 (real-use gate); EP-3 Complete for M4 | EP-2 (real refusals) | Not Started |
 | EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | Not Started |
 
-Status values: Not Started, In Progress, Complete, Cancelled. EP numbers identify rows here; the linked ExecPlan file ids are 119–123. A whole-child reference is a start gate: that child must be Complete before the dependent child begins. EP-4's row names one completion gate: its milestones 1 and 2 (placement, the command table, relay against an in-process fake daemon, absence and settlement in the PostgreSQL suite) may start as soon as EP-1 is Complete, but its milestone 3 (the partition and reconnection cases against the real daemon in a Linux guest) cannot start until EP-3 is Complete, and EP-4 cannot be marked Complete before that milestone passes. EP-3's soft dependency on EP-4 means EP-3 proves itself with its own protocol-speaking fixture driver and does not wait for the central relay.
+Status values: Not Started, In Progress, Complete, Cancelled. EP numbers identify rows
+here; the linked ExecPlan file ids are 119–123. A whole-child reference is a start gate.
+A milestone reference requires that milestone's accepted behavior, not the whole child.
+
+- **EP-3's `Physical` extraction** refactors the stock supervisor and needs nothing from
+  this initiative, so it may run at any time, including before EP-1.
+- **EP-4 is split by milestone.**
+  - M1 and M2 (the kernel site port, the command table, relay and settlement against an
+    in-process fake daemon) start when EP-1 is Complete.
+  - M3, the real-use gate, needs EP-3's local-host backend milestone.
+  - M4 (supervised placement and the partition and reconnection cases against the
+    contained daemon in a Linux guest) needs EP-3 Complete.
+  - EP-4 is not Complete before M4 passes.
 
 
 ## Dependency Graph
 
 ```text
-EP-1 (119) ---+---> EP-2 (120) ---> EP-3 (121) ---+
-              |                        ^          +---> EP-5 (123)
-              +---> EP-4 (122) --------+ (completion gate for EP-4 M3)
-                        |
-                        +-------------------------+
+EP-1 (119) ---> EP-2 (120) ---> EP-3 (121) local-host backend --+--> EP-3 contained backend --+
+   |                                                            |                             |
+   +--> EP-4 (122) M1-M2 (site port, relay, fake daemon) -------+--> EP-4 M3 real-use gate     |
+                                                                       |                       |
+                                                                       +--> EP-4 M4 <----------+
+                                                                                |
+                                                          EP-3 + EP-4 Complete --> EP-5 (123)
 
-EP-2 and EP-4 proceed in parallel once EP-1 is Complete.
-EP-3 follows EP-2 on the machine line; EP-4 M1-M2 run on the central line
-against a fake daemon; EP-4 M3 needs the real daemon from EP-3.
+EP-3 Physical extraction: no prerequisite; may run at any time.
 ```
 
-EP-2 requires EP-1 because its admission function consumes EP-1's `CommandEnvelope`, `MachineOperation`, `OperationClass` and `MachineRefusal` types and because the ledger it retains is keyed by EP-1's `MachineCommandId`; defining those in EP-2 would force EP-4 to wait for the whole machine line. EP-3 requires EP-2 because every physical operation runs only after `admitCommand` has accepted the envelope, and because the receipts EP-3 produces are retained by EP-2's ledger until acknowledged. EP-4 requires EP-1 because it enqueues commands into EP-1's registry, delivers them through EP-1's gateway session and reads EP-1's refusal vocabulary when a machine refuses; it does not require EP-2 or EP-3 to begin, because its absence and settlement semantics are proven against an in-process fake daemon that speaks EP-1's protocol. EP-4's third milestone requires EP-3 because the partition cases (sever during a command, transfer during a partition, reconnect with a pending fence) need a daemon that really enforces a local deadline and really retains a receipt. EP-5 requires EP-3 and EP-4 because inspection reads what real sessions and real commands write, and the qualification harness drives real enrollment, real commands and real severance.
+Execution order:
 
-No child waits on any plan outside this MasterPlan. EP-1 may begin immediately. The one representative producer/consumer check scheduled before dependent variants expand is owned by EP-1 milestone 3: a daemon enrolled in one process authenticates to a gateway in another process over TLS, receives a `Welcome` carrying an empty fence list, heartbeats, is revoked, and is refused on reconnection, with the registry row showing each state. EP-2 and EP-4 both build on that session.
+1. EP-1.
+2. EP-2 and EP-4 M1–M2, in either order.
+3. EP-3's local-host backend milestone.
+4. EP-4 M3, the real-use gate. This is the first point at which an operator uses the
+   initiative for real.
+5. EP-3's contained backend and the rest of EP-3.
+6. EP-4 M4.
+7. EP-5.
+
+Hardening and the nine-case matrix come after the real-use gate, by the user's decision
+of 2026-12-01.
+
+Each child depends on another for a reason:
+
+- **EP-2 needs EP-1.** EP-2 consumes EP-1's `CommandEnvelope`, `MachineOperation`,
+  `OperationClass`, `MachineRefusal` and `MachineCommandId`.
+- **EP-3's backends need EP-2.** They execute only an `AdmittedCommand`, and EP-2's
+  ledger retains the receipts they produce.
+- **EP-4 needs EP-1.** It enqueues commands into EP-1's registry and delivers them through
+  EP-1's gateway. Its M1–M2 semantics are proven against an in-process fake daemon.
+- **EP-4 M3 needs a real daemon on a real second machine.**
+- **EP-4 M4 needs EP-3's contained backend.** That backend enforces a real local deadline
+  and retains a real receipt under a severed network.
+- **EP-5 needs EP-3 and EP-4.** It reads what real sessions and commands write.
+
+The representative producer and consumer check is owned by EP-1 M3. A daemon enrolled in
+one process authenticates to a gateway in another over TLS. It receives a `Welcome` with an
+empty fence list, heartbeats, is revoked, and is refused on reconnection, and the registry
+row shows each state.
 
 
 ## Integration Points
 
-**Machine vocabulary and protocol — EP-1 owns; EP-2, EP-3, EP-4 and EP-5 consume.** `shikigami-core/src/Shikigami/Machine/Types.hs` defines, following the house value rules: allocated identities `MachineId`, `EnrollmentOfferId`, `MachineSessionId` and `MachineCommandId` as private newtypes over `KindID` with the singular prefixes `shikigami_machine`, `shikigami_machine_enrollment`, `shikigami_machine_session` and `shikigami_machine_command`, minted as UUIDv7 only by the owning store or ledger and admitted through checked parsers (`parseMachineId :: Text -> Either Text MachineId`, `machineIdText`, `newMachineId :: IO MachineId`), with no `Generic`, `IsString` or coercion escape; the checked `MachineName` (1 to 64 lowercase letters, digits and hyphens, the operator-facing label); `KeyFingerprint` (lowercase hex SHA-256 of the raw Ed25519 public key) and `MachinePublicKey` (32 bytes, checked); `EnrollmentCode`, an opaque secret with no `Show` or JSON encoder beyond the one-time printer; the closed `MachineStatus` (`Offered | AwaitingApproval | Enrolled | Revoked`); the closed `Platform` (`LinuxPlatform | DarwinPlatform | OtherPlatform`) and `ContainmentProfile` (`SystemdCgroupV2 !(WorkspaceCoordinate "process-properties") | UnqualifiedPlatform`; the refusal constructor `UnqualifiedContainment` below is a different type, so the two names must stay distinct); `PolicyRevision` as `WorkspaceCoordinate "machine-policy"`; the closed `ConnectionState` (`NeverConnected | Connected {since, session} | Disconnected {since, lastSession}`); the closed `OperationClass` (`ProvisionClass | ReadClass | EditClass | ProcessClass | GitClass | IntegrationClass | OwnershipClass | CleanupClass`); and the closed `MachineRefusal` (`OutsidePolicy !OperationClass | WrongMachine | StaleEpoch | UnknownRepository | UnqualifiedContainment | CeilingExceeded !CeilingKind | MalformedCommand | MachineRevoked`). `shikigami-core/src/Shikigami/Machine/Protocol.hs` defines the frames (`Hello`, `Challenge`, `Proof`, `Welcome`, `Refused`, `Heartbeat`, `Command`, `Receipt`, `Ack`, `Fence`, `FenceApplied`), each JSON object carrying a `format` version and refusing unknown keys as `Workspace.Protocol` does; `CommandEnvelope {commandId, binding :: CommandBinding, operation :: MachineOperation, deadline :: UTCTime, issuedAt}` where `CommandBinding {machine :: MachineId, workspace :: WorkspaceRef, bindingDigest :: WorkspaceCoordinate "binding-digest", repository :: RepositoryId, base :: WorkspaceCoordinate "git-object", assignment :: AssignmentKey, owner :: AgentIdentity, epoch :: StateRevision "worker-owner", operationId, attemptId, claimOwner :: ClaimOwner, generation :: StateRevision "execution-attempt"}` (the repository and base travel in the binding so that every operation, not only `Provision`, can be checked against local policy); the closed `MachineOperation` sum (`Provision`, `ReadFile`, `ListFiles`, `ReplaceFile !Replacement`, `LaunchProcess`, `ObserveProcess`, `CancelProcess`, `GitStatus`, `GitDiff`, `GitCommit`, `Integrate`, `FenceOwner !TransferIntent`, `AdmitWrite`, `Cleanup`) with `operationClass :: MachineOperation -> OperationClass` total; and `ReceiptEnvelope {commandId, binding, outcome :: MachineOutcome}` where `MachineOutcome` is the closed sum of `Provisioned`, `FileRead`, `FilesListed`, `FileReplaced !FileReceipt`, `ProcessObserved !ProcessView`, `GitObserved`, `GitCommitted`, `Integrated`, `Fenced !FenceOutcome`, `WriteAdmitted`, `CleanedUp`, `Refused !MachineRefusal` and `Unresolved`. Payload types reuse `Shikigami.Workspace.Provider.Replacement` and `FileReceipt`, `Shikigami.Workspace.Protocol.ProcessView`, `Shikigami.Workspace.Process.ProcessReceipt`, `Shikigami.Workspace.GitTypes`, and `Shikigami.WorkerSession.Transfer.TransferIntent` and `FenceOutcome`; no child defines a second edit, process, Git or fence vocabulary. Bounded content fields (read bytes, diff bytes, stdout and stderr prefixes) keep the existing 1 MiB ceiling from `validView`. Later children add constructors only by recording the change here; EP-2 may not widen `MachineRefusal` without EP-4 agreeing, because EP-4 maps every refusal to a central command state.
+This section is the reconciled contract of 2026-12-01. It applies the three decisions recorded in the Decision Log ([ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md) and [ADR 0136](../adr/0136-a-machine-local-policy-is-the-local-operator-approvals-file.md)) and fixes every finding of the 2026-11-30 review. Where a child plan and this section disagree, this section wins and the child is wrong. Each item names the single owning child and its consumers.
 
-**Machine registry — EP-1 owns the schema and store; EP-4 and EP-5 extend and read.** One migration, allocated with `just new-migration machine-registry` at implementation time, creates `shikigami.machines` (machine id, name, status, key fingerprint, public key, platform, containment profile, policy revision, enrolled and revoked timestamps), `shikigami.machine_enrollments` (offer id, name, hashed code, expiry, approving operator, resulting machine) and `shikigami.machine_sessions` (session id, machine, connected and disconnected timestamps, gateway instance). `shikigami-core/src/Shikigami/Machine/Store.hs` exposes `offerEnrollmentTx`, `claimEnrollmentTx`, `approveMachineTx`, `revokeMachineTx`, `recordSessionOpenedTx`, `recordSessionClosedTx`, `inspectMachineTx`, `inspectMachinePageTx` and the typed-row readers that refuse corruption inside the transaction as [ADR 0101](../adr/0101-process-intent-decoding-preserves-launch-and-receipt-uncertainty.md) requires. EP-4 adds `shikigami.machine_commands` and `shikigami.machine_fences` in its own migration and extends the store with `enqueueCommandTx`, `deliverableCommandsTx`, `markDeliveredTx`, `settleCommandTx`, `supersedeCommandsTx`, `recordPendingFenceTx` and `markFenceAppliedTx`. EP-5 adds bounded page readers. Every state change is a conditional transition on the current status, and revocation is a terminal status that no later transition reopens.
+**Where things live — fixed by ADR 0135, under the pack rules `just kernel-fitness` enforces (`shikigami-core/test/Shikigami/KernelBoundarySpec.hs`).**
+- **Kernel additions.** The kernel gains no namespace. Its additions all sit under existing kernel roots, and EP-4 owns most of them: the workspace site port in `Shikigami.Workspace.Site`, the `site` fields, the new `FenceOutcome` constructor and handoff stage, and the non-central refusals. EP-1 owns the two `Role` constructors, the required-pack-key rule and the wire-type pack-SDK additions.
+- **The pack.** Everything that knows what a machine is lives in the pack package `packs/machine-pack` (Cabal package `machine-pack`, module root `MachinePack`). It follows the Kikan binding's precedent (`packs/kikan-shikigami-binding` with its `intake` sublibrary). A package under `packs/` may not take the `shikigami-` prefix, may not ship an executable, and must have a test suite.
+  - **Main library** (`MachinePack`, exporting `machinePack :: FlowPack`). It depends only on `shikigami-core:flow-sdk`, `shikigami-core:pack-sdk`, non-forbidden Hackage packages and the pack's own `protocol` sublibrary. It holds the admin verbs, the pack settings, the gauges, the registry and command stores (through the SDK's `Store`), and the site registration with its remote adapters.
+  - **Sublibrary `machine-pack:protocol`** (`MachinePack.Types`, `MachinePack.Protocol`, `MachinePack.Bounds`). It has the same SDK-only rule, so the main library may depend on it.
+  - **Sublibrary `machine-pack:gateway`** (`MachinePack.Gateway`, `MachinePack.Relay`). It may depend on `shikigami-core`, `shikigami-migrations`, `shikigami-workers`, `warp`, `warp-tls` and `wai-websockets`.
+  - **Sublibrary `machine-pack:daemon`** (`MachinePack.Client`, `MachinePack.Policy`, `MachinePack.Ledger`, `MachinePack.Host`). It may depend on `shikigami-core`, `shikigami-core:local-host` and, from EP-3's contained backend onward, the worker package's physical modules.
+  - The main library never depends on `gateway` or `daemon`.
+  - `outOfCoreViolations` checks only the main library and a `bodies` sublibrary. EP-1 extends `KernelBoundarySpec` so that every sublibrary a pack's main library depends on is held to the main library's SDK-only rule. Without that, `protocol` could link `shikigami-core` unnoticed.
+- **The pack SDK grows only for these.** Any kernel type that the main library or `protocol` needs and the SDKs do not export is a reviewed pack-SDK addition, listed by the child that first needs it. EP-1 adds nine: `Shikigami.Workspace.Value`, `Shikigami.WorkerSession.Transfer`, `Shikigami.Workspace.Provider`, `Shikigami.Workspace.Protocol`, `Shikigami.Workspace.GitTypes`, `Shikigami.Execution.Claim`, `Shikigami.Execution.AssignmentKey`, and the modules exporting `RuleName` and the instruction bundle, as plan 119 names them. EP-1 declares `LaunchInput` and `ProcessOutput` in `MachinePack.Protocol` exactly as plan 121 specifies them, so the wire never ships placeholders.
+- **The distribution.** The executables live in the new library-less package `packs/machine-distribution`:
+  - `shikigami-machine-gateway` and `shikigami-machine` (EP-1);
+  - `shikigami-machine-admin`, the admin command composed with `[machinePack]` (EP-1);
+  - `shikigami-machine-agent-run`, built with `agentRunRoleInfoWith [machinePack]` (EP-4 M3, for the local-operator real-use gate);
+  - `shikigami-machine-worker`, built with `workerRoleInfoWith [machinePack]` (EP-4 M4).
+  - `packs/kikan-shikigami/src-shared/Packs.hs` also lists `machinePack`, so the Kikan distribution's admin and worker know machines. EP-1 adds it to the list; EP-4 M4 exercises it.
+- **Tables.** They live in `shikigami-migrations`, because no pack owns SQL. Migration names are allocated at implementation time with `just new-migration`; the manifest currently ends at `0055-repository-evidence-reads.sql`.
+- **Roles.** Two constructors join the kernel's closed `Shikigami.App.Config.Role`, as `StreamConsumerRole` and `EventConsumerRole` did for the Kikan binding: `MachineGatewayRole` (binary `shikigami-machine-gateway`, required keys: database plus the pack's gateway settings) and `MachineDaemonRole` (binary `shikigami-machine`, no database). The pack's sublibraries own the `RoleInfo` for each.
+- **Settings.** All machine settings are the pack's `PackSetting`s, not new `AppConfig` fields:
+  - gateway: bind, port, certificate path, private key path, heartbeat seconds, maximum sessions
+  - daemon: state directory, approvals path, gateway host, gateway port, pinned gateway fingerprint
+- **Daemon start refusal.** The daemon refuses to start when `database.connection_string`, any `kafka.*` key or any `credentials.providers.*` key is set, and `--check-config` reports the same refusal. The dev shell exports `PG_CONNECTION_STRING`, and developers usually export `ANTHROPIC_API_KEY`, which `kernelEnvironmentBindings` maps to `credentials.providers.anthropic.api_key`. Daemon tests, the session check, the walk-through and `docs/operations/machines.md` unset every variable that maps to a forbidden key.
+- **Required pack keys.** Pack settings are never required today. EP-1 makes the kernel treat a role's required pack key as supplied only when a composed pack supplied it.
+- **Package metadata to update.** Register both packages in `cabal.project` and `docs/architecture/packages.md`; packs are not listed in `nix/qualification/cohort.json`. `warp-tls` and its dependency `tls-session-manager` are new to the solve, and `docs/dependency-cohort.md` records them.
+- **Linux packaging.** `nix/qualification-package.nix` asserts the seven `shikigami-*` packages. Neither new package uses that prefix, so the assertion is unaffected. EP-3's contained-backend milestone owns the Nix attribute that builds `shikigami-machine` for `aarch64-linux` guests. EP-4 M4 owns the attributes for `shikigami-machine-gateway`, `shikigami-machine-worker` and `shikigami-machine-admin`, which bring `warp-tls` and `tls-session-manager` into the Nix build.
+- **API baseline build list.** Once EP-1 adds `CliHelp` surfaces for two distribution executables, `just api-baseline` needs them built. EP-1 adds them to the build list the `Justfile` recipe uses.
 
-**Gateway role and daemon skeleton — EP-1 owns; EP-3 and EP-4 extend.** `shikigami-workers/src/Shikigami/Machine/Gateway.hs` serves the WebSocket endpoint over TLS through `warp-tls` and `wai-websockets`, performs the hello, challenge, proof and welcome exchange, binds the socket to the authenticated `MachineId`, enforces heartbeats and closes on revocation. `shikigami-workers/src/Shikigami/Machine/Client.hs` is the daemon's outbound session with bounded reconnection backoff, the pinned gateway fingerprint check (`crypton` SHA-256 over the DER certificate), Ed25519 signing (`crypton`), and a `MachineSessionHandler` record of callbacks (`onCommand`, `onFence`, `onAck`) that EP-3 fills. Two new roles join `Shikigami.App.Config.Role`: `MachineGatewayRole` (binary `shikigami-machine-gateway`, required keys database and `machine.gateway`) and `MachineDaemonRole` (binary `shikigami-machine`, required key `machine` only, and it must refuse to start when a database connection string, queue or Kafka setting is present). Settings are `MachineGatewaySettings {bind, port, certificatePath, privateKeyPath, heartbeatSeconds, maxSessions}` under `SHIKIGAMI_MACHINE_GATEWAY` and `MachineDaemonSettings {stateDirectory, policyPath, gateway :: GatewayEndpoint {host, port, pinnedFingerprint}}` under `SHIKIGAMI_MACHINE`, declared once in `shikigami-core/src/Shikigami/App/Config.hs` and loaded through Settei like `workspaces`. Both executables live in `shikigami-workers` (`app/machine-gateway/Main.hs`, `app/machine/Main.hs`), are registered in `shikigami-workers.cabal`, in `docs/architecture/packages.md`'s executable table and in `nix/qualification-package.nix`'s `prototypeExecutables`. EP-1 adds `Machine` to `domainRoots` in `tools/style/module-ownership.json` with a rationale comment citing ADR 0075.
+**Machine vocabulary — EP-1 owns `MachinePack.Types`; all children consume it.**
+- **Allocated identities.** `MachineId`, `EnrollmentOfferId`, `MachineSessionId` and `MachineCommandId`.
+  - Each is a private newtype over `KindID`, with prefixes `shikigami_machine`, `shikigami_machine_enrollment`, `shikigami_machine_session` and `shikigami_machine_command`.
+  - Each is minted as UUIDv7 only by its owning store or ledger, and is read only through checked parsers and text printers ([ADR 0080](../adr/0080-opaque-checked-values-do-not-expose-generic-construction.md), [ADR 0094](../adr/0094-accounting-entities-use-allocated-identities-and-root-origin-receipts.md)).
+- **Machine identity values.**
+  - `MachineName`: 1 to 64 lowercase letters, digits and hyphens.
+  - `MachinePublicKey`: 32 bytes, checked.
+  - `KeyFingerprint`: lowercase hex SHA-256 of the raw public key.
+  - `EnrollmentCode`: opaque, with no `Show` and no JSON encoder.
+- **Closed enumerations.**
+  - `MachineStatus`: `Offered | AwaitingApproval | Enrolled | Revoked`.
+  - `Platform`: `LinuxPlatform | DarwinPlatform | OtherPlatform`.
+  - `ContainmentProfile`: `SystemdCgroupV2 !(WorkspaceCoordinate "process-properties") | NoProcessProfile`.
+  - `ConnectionState`: `NeverConnected | Connected {since, session} | Disconnected {since, lastSession}`.
+  - `OperationClass`: `ProvisionClass | ReadClass | EditClass | ProcessClass | GitClass | IntegrationClass | OwnershipClass | CleanupClass`.
+  - `CeilingKind`: `ConcurrentCommands | ProcessSeconds | OutputBytes | DiskBytes`.
+- **`PolicyRevision`.** A newtype over `WorkspaceCoordinate "machine-policy"`; it is not a type alias.
+- **`MachineRefusal`.** Closed: `OutsidePolicy !OperationClass | WrongMachine | StaleEpoch | UnknownRepository | PrincipalNotApproved | UnqualifiedContainment | CeilingExceeded !CeilingKind | DeadlinePassed | MalformedCommand | MachineRevoked`.
+  - EP-1 defines `PrincipalNotApproved` and `DeadlinePassed` now; EP-2 is the first to produce them.
+  - Any later constructor is recorded here first, because EP-4 maps every refusal to a central command state.
+  - No constructor name in `MachinePack.Types` or `MachinePack.Protocol` is reused by another type in either module. In particular, the refusal `UnqualifiedContainment` and the profile constructor `NoProcessProfile` are different names.
 
-**Local policy and admission — EP-2 owns; EP-3 and EP-5 consume.** `shikigami-core/src/Shikigami/Machine/Policy.hs` defines the pure `LocalPolicy` (machine name, `[LocalRepository]` each with identity, local Git object store locator, allowed bases or `AnyApprovedBase`, read and write prefixes; `[AllowedPrincipal]`; `Set OperationClass`; `ContainmentDeclaration` of `SystemdProcessPolicy !ProcessPolicy !IdentityRange` or `NoProcessTools`; `Ceilings {concurrentCommands, processSeconds, outputBytes, diskBytes}`; and `workingTree :: WorkingTreeAccess` whose only constructor is `WorkingTreeRefused`), its strict JSON decoder and validator modelled on `Workspace.Settings`, `policyRevision :: LocalPolicy -> PolicyRevision` as a versioned digest, and the total pure `admitCommand :: LocalPolicy -> MachineId -> FenceView -> CommandEnvelope -> Either MachineRefusal AdmittedCommand` that implements the intersection rule: the machine must equal the daemon's identity, the repository must be hosted, the principal must be allowed, the operation class must be allowed, a process operation requires `SystemdProcessPolicy` and a rule the policy names, the epoch must exceed every fence applied for that workspace, and ceilings must hold. `AdmittedCommand` is a sealed value with a public read view ([ADR 0081](../adr/0081-validated-results-use-private-seals-and-public-read-views.md)); EP-3 executes only `AdmittedCommand`, never a raw envelope. `shikigami-workers/src/Shikigami/Machine/Ledger.hs` retains, under the daemon state directory with fsync and atomic rename: the identity (private key, machine id, gateway pin), applied fences per `WorkspaceRef`, and per `MachineCommandId` the admitted envelope, the receipt and the acknowledgement marker; `recoverLedger` rebuilds the in-memory view on start and refuses to start on a corrupt record rather than treating it as absence.
+**Wire protocol — EP-1 owns `MachinePack.Protocol`; EP-2, EP-3 and EP-4 consume it.**
+- **Frames.** `MachineFrame` is the closed sum `Hello | Challenge | Proof | Welcome | SessionRefused | Heartbeat | Command | Receipt | Ack | Fence | FenceApplied`.
+  - Each frame is a JSON object with a `format` version, and unknown keys are refused, as `Shikigami.Workspace.Protocol` does.
+  - `SessionRefused` is the frame constructor. `RefusedByMachine` is the outcome constructor. No other `Refused` constructor exists in the pack.
+- **Bounds.**
+  - Frames before authentication are at most 16 KiB.
+  - Frames after authentication are at most 2 MiB, checked before parsing.
+  - The bounded content of one receipt (read bytes, diff bytes, stdout and stderr prefixes) totals at most 1 MiB of raw bytes, carried base64-encoded, so a maximal receipt fits in one frame.
+  - A ledger record is at most 2 MiB. One constant module, `MachinePack.Bounds`, defines all four numbers, and every child uses it.
+- **`CommandEnvelope {commandId, binding :: CommandBinding, operation :: MachineOperation, deadline :: UTCTime, issuedAt :: UTCTime}`.**
+- **`CommandBinding`.** Its fields are `machine :: MachineId`, `workspace :: WorkspaceRef`, `bindingDigest :: WorkspaceCoordinate "binding-digest"`, `repository :: RepositoryId`, `base :: Maybe (WorkspaceCoordinate "git-object")`, `assignment :: AssignmentKey`, `principal :: AgentName`, `owner :: AgentIdentity`, `epoch :: StateRevision "worker-owner"` and `origin :: CommandOrigin`. `CommandOrigin` is closed:
+  - `ToolDispatch {operationId, attemptId, claimOwner :: ClaimOwner, generation :: StateRevision "execution-attempt"}` for commands issued by a dispatched tool;
+  - `SiteControl {operationId}` for provisioning, fencing, write admission and cleanup issued by the central workspace host, which have no dispatch context.
+  - The command's convergence key is its origin: `(operationId, attemptId)` for a dispatch and `operationId` for a control command. The agent's declared name is `principal`, the key the approvals file is written in; `owner` is its resolved identity.
+- **`MachineOperation`.** Closed: `Provision !BaseSelector`, `ReadFile`, `ListFiles`, `ReplaceFile !Replacement`, `LaunchProcess !RuleName !LaunchInput`, `ObserveProcess`, `CancelProcess`, `GitStatus`, `GitDiff`, `GitCommit`, `Integrate !(NonEmpty WorkspaceRef)`, `FenceOwner !TransferIntent`, `AdmitWrite`, `Cleanup`. The function `operationClass` is total.
+- **The machine resolves the base.** For a machine site, the central host holds none of the repository's objects and cannot resolve a base.
+  - `Provision` carries a `BaseSelector`: the text of the approvals entry's `base`, either a commit or a reference.
+  - The machine resolves the selector in its own object store and returns the commit in the `Provisioned` receipt.
+  - The central binding records that commit. EP-4 defines how the binding digest covers it.
+  - `Provisioned` also carries the workspace's instruction bundle (`AGENTS.md` and its relatives, under the existing instruction bounds), because only the machine can read it. The central admission snapshot and `FileReceipt.instructionDigest` use it.
+  - Every later command carries `base = Just commit`; only `Provision` carries `Nothing`.
+  - `RuleName` is the approvals file's rule name. EP-3 defines `LaunchInput` and gives it no program or argv field.
+- **`ReceiptEnvelope {commandId, binding, outcome :: MachineOutcome}`.**
+- **`MachineOutcome`.** Closed: `Provisioned`, `FileRead`, `FilesListed`, `FileReplaced !FileReceipt`, `ProcessObserved !ProcessView !ProcessOutput` (EP-3 defines `ProcessOutput`, the bounded stdout and stderr prefixes), `GitObserved`, `GitCommitted`, `Integrated`, `Fenced !FenceOutcome`, `WriteAdmitted`, `CleanedUp`, `RefusedByMachine !MachineRefusal`, `Unresolved`.
+- **`FenceEnvelope {workspace :: WorkspaceRef, fencedBelow :: StateRevision "worker-owner", transfer :: OperationId}`.**
+  - A machine retains, for each workspace, the greatest `fencedBelow` it has applied.
+  - A command whose `epoch` is below that value is refused with `StaleEpoch`.
+  - The retained value is the successor's epoch, not the former one.
+- **`OutputPrefix.bytes`** is `BoundedContent`, the pack's base64-carried bounded byte type, in both plan 119 and plan 121.
+- **Reused payload types.** Payloads reuse `Shikigami.Workspace.Provider.Replacement` and `FileReceipt`, `Shikigami.Workspace.Protocol.ProcessView`, `Shikigami.Workspace.Process.ProcessReceipt`, `Shikigami.Workspace.GitTypes` and `Shikigami.WorkerSession.Transfer.TransferIntent` and `FenceOutcome`. No child defines a second edit, process, Git or fence vocabulary.
 
-**Physical workspace interface — EP-3 owns; the existing supervisor keeps consuming.** `shikigami-workers/src/Shikigami/Workspace/Physical.hs` exposes the IO steps already implemented in `ContainedFile`, `GitObjects`, `GitCapture`, `Systemd`, `Collector`, `Provision` and `Allocation` as functions over explicit inputs (binding, admission or profile, record) returning receipts, with no `AppEnv`, pool or transaction argument. `Shikigami.Workspace.Supervisor`, `FileProvider`, `GitProvider` and `Integration` are refactored to call `Physical` for their IO while keeping their PostgreSQL stores; their existing worker-suite cases and the plan 96 native matrix must pass unchanged. `shikigami-workers/src/Shikigami/Machine/Host.hs` executes an `AdmittedCommand` through `Physical`, enforces the envelope deadline locally through the existing absolute-deadline guard and `RuntimeMaxSec`, cancels whole cgroups on `CancelProcess`, writes the receipt into the ledger before sending it, and resends unacknowledged receipts on every new session. Provisioning reads only the Git object store named by the local policy at the approved base; it never reads the working tree.
+**Sessions — EP-1 owns; EP-4 extends.**
+- **The signed message.** It is domain-separated: the ASCII label `shikigami-machine-session/1`, a zero byte, the 32-byte server nonce, the machine id text (or, when enrolling, the offer id text), a zero byte, and the SHA-256 of the gateway's DER certificate.
+- **Exchange order.** `Hello` carries the public key, plus either the machine id or, for enrollment, the offer id. The gateway verifies the `Proof` against that key, and only then compares the key's fingerprint with the registry. The gateway always answers `Challenge` with a fresh nonce. It reads and changes registry state only after a valid `Proof`.
+- **What is decided after `Proof`.**
+  - Claiming an enrollment offer.
+  - Checking for revocation.
+  - Revealing the specific refusal reason (`Revoked`, `AwaitingApproval`, unknown key). Before a valid proof, every failure is the same `SessionRefused NotAccepted`.
+- **One session per machine.** `recordSessionOpenedTx` opens the new session and closes any open session for the same machine, with reason `Superseded`, in one transaction. A gateway instance closes a socket whose session row is closed; it checks at every heartbeat and before every delivery. Delivery is conditional on the command's machine's current open session.
+- **The callback record.** `MachineSessionHandler {onSessionOpened :: MachineSessionId -> IO (), onCommand :: CommandEnvelope -> IO (), onFence :: FenceEnvelope -> IO (), onAck :: MachineCommandId -> IO ()}`. `onSessionOpened` runs after the `Welcome` fences are applied; EP-3 resends unacknowledged receipts from it.
+  - The callbacks are non-blocking: they record and enqueue, they do not execute.
+  - The client exposes `sendReceipt :: ReceiptEnvelope -> IO ()`. Receipts queue until a session exists.
+  - EP-1 supplies a handler that refuses every command with `RefusedByMachine MalformedCommand`. EP-2 and EP-3 replace it.
 
-**Placement, binding and admission snapshot — EP-4 owns; EP-5 reads.** `Shikigami.Workspace.Settings.WorkspaceGrant` gains `placement :: Placement` (closed: `LocalHost | OnMachine !MachineName`; omitted decodes to `LocalHost`), `WorkspaceRepository.source` becomes the closed `RepositorySource` (`HostPath !(WorkspaceLocator "repository-source")`, encoded as the existing string, or `OnMachines !(NonEmpty MachineName)`), `WorkspaceBinding` gains `placement :: Placement`, and `WorkspaceAdmission` carries the placement into the protected snapshot additively per [ADR 0011](../adr/0011-defaulted-agent-fields-preserve-journal-codec-compatibility.md). Binding JSON and digests change for new bindings only, which [ADR 0027](../adr/0027-the-first-release-establishes-one-clean-durable-baseline.md) permits before v1; old bindings decode as `LocalHost` with a `HostPath` source. Selection at admission resolves the grant's placement, requires the machine to be `Enrolled`, requires its containment profile to be `SystemdCgroupV2` before any process adapter is installed for that assignment, and refuses otherwise. `Shikigami.Workspace.ConfiguredHost` selects, per placement, either the existing local adapters or the remote adapters from `shikigami-workers/src/Shikigami/Workspace/RemoteProvider.hs`.
+**Machine registry and commands — EP-1 owns the registry; EP-4 owns commands and fences.**
+- **EP-1's migration** creates three tables:
+  - `shikigami.machines`: id, name, status, key fingerprint, public key, platform, containment profile, policy revision, and enrolled and revoked timestamps.
+  - `shikigami.machine_enrollments`: offer id, name, hashed code, expiry, approving operator and resulting machine.
+  - `shikigami.machine_sessions`: id, machine, opened and closed timestamps, close reason and gateway instance, with a partial unique index on one open session per machine.
+- **`MachinePack.Store`** exposes `offerEnrollmentTx`, `claimEnrollmentTx`, `approveMachineTx`, `revokeMachineTx`, `recordSessionOpenedTx`, `recordSessionClosedTx`, `sessionIsOpenTx`, `inspectMachineTx` and `inspectMachinePageTx`. Its typed readers refuse a corrupt row inside the transaction ([ADR 0101](../adr/0101-process-intent-decoding-preserves-launch-and-receipt-uncertainty.md)). Every change is a conditional transition, and `Revoked` is terminal.
+- **EP-4's migration** adds two tables:
+  - `shikigami.machine_commands`: command id, machine, session delivered on, an `origin_key` derived from `CommandOrigin`, a central-only `routing` value (which central owner publishes a late receipt, needed by the local-operator tier), the envelope, a `request_digest` over binding and operation only, state, receipt, refusal, and timestamps; unique on `origin_key`.
+  - `shikigami.machine_fences`: workspace, machine, fenced-below epoch, transfer operation, recorded and applied timestamps.
+- **Command store functions.** EP-4 adds `enqueueCommandTx`, `deliverableCommandsTx`, `markDeliveredTx`, `settleCommandTx`, `supersedeCommandsTx`, `recordPendingFenceTx` and `markFenceAppliedTx`.
+- **Convergence.** `enqueueCommandTx` converges on the origin key.
+  - The first enqueue wins. A later enqueue whose `request_digest` is equal returns the existing command, together with its original id, deadline and `issuedAt`.
+  - A different digest is a typed conflict.
+  - So a redelivered dispatch always converges, even though it builds a fresh envelope.
+- **Command states.** Closed `CommandState`: `CommandQueued | CommandDelivered | CommandSettled | CommandRefused | CommandUnresolved | CommandSuperseded`. The prefix keeps every constructor distinct from `MachineOutcome` and `MachineFrame`; prose below uses the short names.
+  - Nothing moves a command to a failed state on time alone.
+  - `Revoked` machines refuse new enqueues and retries. Their retained `Unresolved` commands stay inspectable.
+- **Redelivery.** On every new session, the gateway re-sends that machine's unsettled commands, both `Queued` and `Delivered`, in enqueue order. The daemon converges through its ledger:
+  - a known command with a receipt resends the receipt;
+  - a known command without a receipt is in progress or recovering, so the duplicate is ignored;
+  - an unknown command goes through admission.
+  - The net effect is that delivery is at-least-once and execution is at-most-once per command id.
+- **Wakes and query load.**
+  - Each gateway instance holds one `LISTEN shikigami_machine_commands` connection. On a notification, or on a 5-second fallback, it runs one `deliverableCommandsTx` per connected machine.
+  - A waiting remote adapter wakes on the same channel, with a 2-second fallback query.
+  - No loop polls faster than these bounds.
 
-**Durable relay and settlement — EP-4 owns; EP-5 reads.** A remote `DurableAdapter` reserves centrally exactly as its local counterpart does, enqueues one `CommandEnvelope` keyed by `(operationId, attemptId)` so a redelivered dispatch converges on the same command, waits up to the configured `waitSeconds` for a receipt, and on timeout throws so the executor keeps the uncertain-effect reservation and the local finalizer releases the capacity permit ([ADR 0109](../adr/0109-runtime-capacity-admission-shares-accepted-attempt-fences.md)); root usage stays held. The gateway's delivery loop sends `Queued` commands to a connected machine, marks them `Delivered`, and on `Receipt` records the receipt through the owning store (`recordWorkspaceReceiptTx`, `recordProcessReceiptTx`, `GitStore`, `TransferStore`) and the execution owner (`recordIndependentToolReceipt` through the same checks `publishProcessReceipt` performs today), then sends `Ack`. The remote integration adapter sends `Integrate` only when the integration workspace and every worker binding it names share one `OnMachine` placement and refuses otherwise before reserving anything. Command states are the closed `Queued | Delivered | Settled | Refused | Unresolved | Superseded`; `Refused` carries the machine's `MachineRefusal`; nothing moves a command to a failed state on time alone. A disconnected machine leaves commands `Queued` and executions `Unresolved` with pending receipts. A `Revoked` machine refuses new enqueues and retries while retained `Unresolved` commands stay inspectable.
+**Local policy, admission and ledger — EP-2 owns; EP-3 and EP-5 consume (ADR 0136).**
+- **The approvals file is the policy.**
+  - `schema/LocalOperator.dhall` gains an optional `machine` field: `{ containment : < NoProcessTools | SystemdProcess : { properties : Text, identities : { first : Natural, count : Natural } } >, ceilings : { concurrentCommands : Natural, processSeconds : Natural, outputBytes : Natural, diskBytes : Natural } }`.
+  - The field is added to `Approvals.default` as `None`.
+  - `Shikigami.Trust.LocalOperator.Approvals` decodes it in the kernel, because the schema file is a kernel surface.
+  - This is a reviewed `DhallSchema` re-pin with a new corpus file.
+- **`MachinePack.Policy`** builds `MachinePolicy` from `LocalApprovals`. It refuses a file with no `machine` section. It computes `policyRevision :: MachinePolicy -> PolicyRevision` as a versioned digest of the decoded value.
+- **Capability to class.**
+  - `workspace.read` allows `ReadClass`.
+  - `workspace.edit` allows `EditClass`.
+  - `workspace.git` allows `GitClass` and, when every named workspace is on this machine, `IntegrationClass`.
+  - `workspace.exec` allows `ProcessClass`, restricted to the entry's named rules.
+  - Provision, ownership and cleanup are allowed when any of the four classes is.
+- **The single admission signature.** `admitCommand :: MachinePolicy -> AdmissionState -> UTCTime -> CommandEnvelope -> Either MachineRefusal AdmittedCommand`, where `AdmissionState {machine :: MachineId, fences :: FenceView, inFlight :: Natural, provisioned :: Map WorkspaceRef (WorkspaceCoordinate "git-object")}`. It is pure and total.
+  - `inFlight` counts every admitted command of any class whose receipt is not yet written.
+  - `provisioned` is the ledger's record of each workspace provisioned here and the commit it was provisioned at.
+- **Check order.** The first failing check names the refusal:
+  1. malformed envelope: `MalformedCommand`
+  2. deadline at or before now: `DeadlinePassed`
+  3. machine is not this one: `WrongMachine`
+  4. epoch below the workspace fence: `StaleEpoch`. One exception: a `FenceOwner` whose transfer operation id equals the one that set the retained fence is admitted, and the host answers it from the ledger with the retained outcome. A retried fence from a new attempt therefore converges.
+  5. `UnknownRepository` in three cases: the repository is not hosted; or for `Provision`, the selector is neither the approvals entry's `base` text nor an exact commit (an exact commit is the explicit base of a partition successor; the host then refuses it with `UnknownRepository` unless the commit is in the local object store and reachable from the entry's `base`); or for any other command, the workspace is not in `provisioned`, its base differs from the recorded commit, or an `Integrate` names a workspace not in `provisioned`
+  6. no approval entry for `principal` on that repository: `PrincipalNotApproved`
+  7. class not allowed by that entry's capabilities: `OutsidePolicy class`
+  8. process class while containment is `NoProcessTools`: `UnqualifiedContainment`
+  9. process rule not named by the entry: `OutsidePolicy ProcessClass`
+  10. ceilings: `CeilingExceeded kind`. `inFlight` is compared with `concurrentCommands` only for work operations (`Provision`, `ReadFile`, `ListFiles`, `ReplaceFile`, `LaunchProcess`, Git operations, `Integrate`). Control operations (`ObserveProcess`, `CancelProcess`, `FenceOwner`, `AdmitWrite`, `Cleanup`) are never refused for concurrency, because they free capacity or protect ownership. `diskBytes` is checked by the host when it provisions. For `LaunchProcess`, `LaunchInput.seconds` must not exceed the smaller of the rule's deadline and `processSeconds`, and `LaunchInput.outputBytes` the smaller of the rule's output limit and `outputBytes`.
+- **Sealed result.** `AdmittedCommand` is sealed with a public read view ([ADR 0081](../adr/0081-validated-results-use-private-seals-and-public-read-views.md)). EP-3 executes only an `AdmittedCommand`.
+- **Identity and ledger.** EP-1 owns `MachinePack.Identity`: the private key, machine id and gateway pin, written at enrollment with fsync and atomic rename. EP-2's `MachinePack.Ledger` retains, under the same state directory, with fsync and atomic rename:
+  - for each workspace, the greatest applied `fencedBelow` and the provisioned commit;
+  - for each command id: the admitted envelope, the receipt and the acknowledgement marker.
+- **Reload.** EP-2 owns `shikigami-machine reload`, which re-reads the approvals file and changes the policy revision. EP-1's client exposes `endSession :: MachineClient -> IO ()`, so a reload can end the session and the next `Hello` reports the new revision.
+- **Recovery.** `recoverLedger` refuses to start on a corrupt record instead of treating it as absent.
 
-**Partition transfer — EP-4 owns; EP-2 and EP-3 apply the fence.** `TransferIntent` processing checks the workspace's placement. For a connected machine the fence is `FenceOwner` over the session, and the outcome follows [ADR 0063](../adr/0063-handoffs-establish-epochs-only-after-fences-and-versioned-owner-receipts.md) unchanged. For a disconnected machine the operator or coordinator must supply an explicit approved base; the successor is allocated a new `WorkspaceBinding` on its own placement, the old binding is frozen centrally through `freezeWorkspaceTx`, a `shikigami.machine_fences` row records the pending fence, and queued commands under the old epoch are `Superseded`. On the old machine's next session the `Welcome` frame carries every pending fence; the daemon writes each to its ledger and answers `FenceApplied` before the gateway delivers or accepts anything else. Late receipts from the old epoch settle only the former attempt's accounting ([ADR 0060](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md)) and cannot complete the assignment, because the assignment's current binding and epoch differ.
+**Machine host — EP-3 owns `MachinePack.Host`; EP-4 consumes it through the protocol.**
+- **Signature.** `executeAdmitted :: HostEnv -> AdmittedCommand -> IO MachineOutcome` runs on a bounded pool sized by `ceilings.concurrentCommands`.
+- **Settle before send.** The host writes the receipt to the ledger, then calls `sendReceipt`. From `onSessionOpened` it resends each receipt that is not yet acknowledged. EP-3 is the only owner of resending; EP-2's ledger only retains receipts and answers duplicate commands.
+- **The local-host backend** comes first and runs on every platform. It is built on `shikigami-core:local-host` ([ADR 0125](../adr/0125-host-process-adapters-live-in-a-public-local-host-sublibrary.md)):
+  - provisioning makes a worktree on a run branch at the approved base, from the approved repository's object store only, and never reads the working tree;
+  - it serves read, list and replace, Git status, diff and commit, fence and cleanup;
+  - a process operation is refused, already at admission.
+- **The contained backend** comes second and is Linux-only. It is selected when containment is `SystemdProcess`:
+  - It runs the steps already in `ContainedFile`, `GitObjects`, `GitCapture`, `Systemd`, `Collector`, `Provision` and `Allocation`, behind `Shikigami.Workspace.Physical` in a public `shikigami-workers:physical` sublibrary (source under `shikigami-workers/physical/`).
+  - That module takes explicit inputs and no `AppEnv`, pool or transaction.
+  - The stock supervisor is refactored to call `Physical`, and its suites and the plan 96 native matrix must pass unchanged.
+  - The local deadline is enforced by the existing absolute-deadline guard and `RuntimeMaxSec`. `CancelProcess` settles whole cgroups.
+- **Fencing a connected machine.** `FenceOwner` first settles every running process cgroup in the workspace, then writes the fence to the ledger, then answers `Fenced (FencedAndSettled proof)`.
+- **Ledger-only fence.** A fence that arrives in `Welcome` or as a `Fence` frame is applied to the ledger before any other frame is handled.
 
-**Operator surface and metrics — EP-1 owns the enrollment verbs; EP-5 owns inspection and metrics.** `shikigami-server/src/Shikigami/Server/Command/Machines.hs` wraps `Shikigami.Machine.Store` per [ADR 0021](../adr/0021-operator-verbs-wrap-the-owning-library.md); the server does not depend on the workers package ([ADR 0066](../adr/0066-worker-commands-require-retained-scopes-and-fresh-exact-authority.md)). EP-1 creates the module with `shikigami machines offer|approve|revoke --json`, adds it to `compositionModules`, and gives the daemon `shikigami-machine enroll|run`. EP-5 adds `shikigami machines list|inspect --json`, the daemon's `shikigami-machine status|check-policy --json`, and the new `ShikigamiMetrics` instruments `shikigami.machine.sessions` (gauge), `shikigami.machine.commands`, `shikigami.machine.receipts` and `shikigami.machine.refusals` (counters with `outcome`, `operation.class` and `refusal.kind` attributes), and `shikigami.machine.disconnected.age` (gauge with `machine.name`); no identifier or path is an attribute. Neither health probe changes ([ADR 0020](../adr/0020-readiness-covers-only-what-restarting-can-fix.md)).
+**Workspace site port and the kernel's side — EP-4 owns (ADR 0135).**
+- **Site values in `Shikigami.Workspace.Site`.**
+  - `WorkspaceSite` is closed: `CentralSite | PackSite !SiteProvider !SiteTarget`. `SiteProvider` is a checked name such as `machines`; `SiteTarget` is checked text, here a `MachineName`.
+  - `WorkspaceGrant.site` defaults to `CentralSite` and is omitted in encoding when it has that value.
+  - `WorkspaceBinding.site` and the admission snapshot carry the site additively ([ADR 0011](../adr/0011-defaulted-agent-fields-preserve-journal-codec-compatibility.md), [ADR 0133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)).
+  - A binding with the default site keeps today's exact JSON and digest. A golden test proves it.
+  - `WorkspaceRepository.source` is not retyped.
+- **Registration.** `FlowPack.workspaceSites :: [WorkspaceSiteRegistration]`, where `WorkspaceSiteRegistration {provider :: SiteProvider, hostFor :: SiteContext -> SiteTarget -> IO (Either Text SiteHost)}` and `SiteHost` carries the `WorkspaceHost`, the durable adapters and a transfer route for that target.
+  - `FlowPack` is pinned by the `flow-sdk` surface, so this is a `flow-sdk` re-pin. Every existing pack gains `workspaceSites = []`.
+  - `WorkspaceGrant` has no encoder today and `WorkspaceBinding` derives its codecs generically. Both need hand-written codecs that omit a default `site`.
+  - The local-operator tier has no `WorkspaceGrant`. Its site comes from `--site` on `shikigami-agent-run` and `shikigami-local grant`, and a non-central site enters the grant digest only when present.
+- **Selection.** `Shikigami.Workspace.ConfiguredHost` (worker) and `Shikigami.Agent.Trust` (local-operator `shikigami-agent-run`) both resolve a non-central site through the composed registrations. Before anything is reserved, selection refuses in these cases:
+  - an unregistered provider;
+  - a machine that is not `Enrolled`;
+  - a process adapter on a machine whose profile is `NoProcessProfile`;
+  - a declared tool ([ADR 0127](../adr/0127-declared-tools-carry-their-authority-and-reach-each-host-through-one-decision.md)) or a coding-agent worker ([ADR 0126](../adr/0126-coding-agents-are-durable-workers-and-batch-qualification-is-tier-scoped.md)) on a non-central site;
+  - a repository-evidence read ([ADR 0134](../adr/0134-durable-flows-read-repository-evidence-at-an-admitted-commit.md)) for a repository whose grant site is not central.
+- **The site in the local-operator tier.** It is part of what the operator confirms: a stored grant for the central site does not cover a machine site.
+- **Pack-SDK additions.** These are reviewed re-pins of `pack-sdk`: `WorkspaceSiteRegistration` and what it carries, the workspace receipt stores, and `recordIndependentToolReceipt`, so that the pack settles receipts through the same checks `publishProcessReceipt` performs. Only the main library and the `protocol` sublibrary need SDK additions. The `gateway` and `daemon` sublibraries depend on `shikigami-core` directly, so `MachinePack.Policy`, `.Ledger` and `.Host` need none. Each child lists the additions it makes.
 
-**Shared process and schema wiring — each child owns its additions.** `Shikigami.App.Config` and its loader, `Shikigami.App.Config.Role`, `Shikigami.Workers.Command` role list, `shikigami-workers.cabal`, `shikigami-core.cabal`, `tools/style/module-ownership.json`, `docs/architecture/packages.md`, `nix/qualification-package.nix` and the migration manifest are shared. EP-1 adds roles, settings, the registry migration and the `Machine` root; EP-2 adds the policy module and ledger; EP-3 adds `Physical` and `Host`; EP-4 adds the command migration, placement fields and remote adapters; EP-5 adds the command module and metrics. Serialize edits to these files, allocate migration numbers only at implementation time, and rerun `just haskell-conventions`, `just domain-value-types` and `cabal test` for every prior consumer. No child changes a declared workflow body; each child confirms this with `just keiro-gate` and, if a patch ever becomes necessary, follows [workflow versioning](../workflow-versioning.md).
+**Durable relay and settlement — EP-4 owns `MachinePack.Site` and `MachinePack.Relay`; EP-5 reads.**
+- **The remote adapter.** It reserves centrally exactly as its local counterpart does. It enqueues one envelope through `enqueueCommandTx` and waits up to its configured `waitSeconds` for a receipt.
+- **On timeout.** It throws, so the executor keeps the uncertain-effect reservation and the local finalizer releases the capacity permit ([ADR 0109](../adr/0109-runtime-capacity-admission-shares-accepted-attempt-fences.md)). Root usage stays held.
+- **On `Receipt`.** The gateway records the receipt through the owning store and the execution owner, then sends `Ack`.
+  - The `gateway` sublibrary may depend on `shikigami-workers`, as the Kikan binding's `intake` does. Settlement reuses `publishProcessReceipt`, `publishFileReceipt` and `publishGitReceipt`, or functions extracted from them, and never duplicates their checks.
+  - The gateway refuses any receipt whose outcome is `Fenced (SupersededAcrossPartition _)`. Only the central runtime constructs that outcome.
+- **Integration.** `Integrate` is sent only when the integration workspace and every worker binding it names share one machine. Otherwise it is refused before anything is reserved.
 
-**Acceptance ownership.** IR-20 acceptance 1 (enroll, edit, validate, commit, exact artifacts) is built by EP-1, EP-3 and EP-4 and demonstrated by EP-5. Acceptance 2 (local policy forbids a centrally allowed operation; a forged wider command is refused the same way) belongs to EP-2 and is demonstrated by EP-5. Acceptance 3 (a compromised-runtime fixture cannot read outside the repository, cannot obtain a shell, cannot use one machine's identity on another) is built by EP-1 for session binding and EP-2 for command binding and the typed surface, and demonstrated by EP-5. Acceptance 4 (sever during a command; local deadline; unresolved not failed; reconnect settles once) is built by EP-3 and EP-4 and demonstrated by EP-5. Acceptance 5 (transfer during a partition; former machine's writes refused; late results cannot complete) is built by EP-4 with EP-2's fence ledger and demonstrated by EP-5. Acceptance 6 (restart daemon and central worker at each side of an accepted operation) is built by EP-3 and EP-4 and demonstrated by EP-5. Acceptance 7 (revoke; new commands and retries refused; uncertain outcomes inspectable) is built by EP-1 and EP-4 and demonstrated by EP-5. Acceptance 8 (no qualified profile refuses process tools at admission) is built by EP-2 and EP-4 and demonstrated by EP-5. Acceptance 9 (uncommitted file neither read nor sent) belongs to EP-3 and is demonstrated by EP-5. This is the completion matrix, not a claim of current implementation.
+**Partition transfer — EP-4 owns; EP-2 and EP-3 apply the fence.**
+- **A new outcome.** `Shikigami.WorkerSession.Transfer.FenceOutcome` gains `SupersededAcrossPartition !PartitionProof`.
+  - The proof names the pending fence, the explicit approved base and the successor's new workspace.
+  - Every consumer of `FenceOutcome` handles it, and none treats it as `FencedAndSettled`.
+  - It is an additive durable-wire change.
+- **A connected machine.** The fence is a `FenceOwner` command. Its outcome follows [ADR 0063](../adr/0063-handoffs-establish-epochs-only-after-fences-and-versioned-owner-receipts.md) unchanged.
+- **A disconnected machine.**
+  - The coordinator or operator must supply an explicit approved base, through the pack verb `machines relocate`. The fingerprinted `TransferIntent` is not changed. EP-4 owns the verb, its `machine_relocations` table, which joins EP-4's migration, and the `machines.relay.*` pack settings (adapter wait seconds and fallback intervals).
+  - If the successor is on a machine site, its `Provision` carries the explicit base as an exact commit. Admission check 5 accepts it, and the host provisions only if the commit is in its object store and reachable from the approvals entry's `base`. Otherwise it answers `RefusedByMachine UnknownRepository`.
+  - The successor is established through a new `HandoffStage` and a `HandoffProof` that accepts either an ADR 0063 fence proof or a `PartitionProof`. Both are additions to `Shikigami.WorkerSession`, owned by EP-4, and every handoff consumer handles the new stage.
+  - The successor is allocated a new binding on its own site.
+  - The old binding is frozen through `freezeWorkspaceTx`, a `machine_fences` row records the pending fence, and queued commands under the old epoch become `Superseded`.
+  - `Welcome` carries every pending fence, and the daemon answers `FenceApplied` before anything else is exchanged.
+- **Late results.** They settle only the former attempt's accounting ([ADR 0060](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md)).
+
+**Operator surface and metrics — EP-1 owns the enrollment verbs; EP-5 owns inspection and metrics.**
+- **EP-1's verbs.** EP-1 adds `machines offer|approve|revoke --json` as pack admin verbs, which wrap `MachinePack.Store` ([ADR 0021](../adr/0021-operator-verbs-wrap-the-owning-library.md)), and the daemon's `shikigami-machine enroll|run`.
+- **EP-5's additions.**
+  - `machines list|inspect --json`.
+  - The daemon's `status|check-policy --json`.
+  - Pack gauges and counters: sessions, commands, receipts, refusals by `operation.class` and `refusal.kind`, the count of disconnected enrolled machines, and the age of the oldest one. A per-machine age is read through `machines list`, not exported as a metric. They are recorded through `PackGauge` and `PackMetrics`, with no machine name, identifier or path as an attribute.
+- Pack admin verbs are not pinned by any current baseline surface. EP-1 adds a provisional `CliHelp` entry for `shikigami-machine-admin` and one for `shikigami-machine`.
+- **Health probes.** Neither probe changes ([ADR 0020](../adr/0020-readiness-covers-only-what-restarting-can-fix.md)).
+
+**Shared files — each child owns its additions; serialize edits.**
+- **The shared files.**
+  - `Shikigami.App.Config.Role`
+  - `Shikigami.Flow.Pack.FlowPack`
+  - `Shikigami.Pack.Sdk` and its golden export list
+  - `schema/LocalOperator.dhall` and its corpus
+  - `cabal.project`
+  - the Nix cohort and lock
+  - `packs/kikan-shikigami/src-shared/Packs.hs`
+  - `packs/machine-distribution/machine-distribution.cabal`
+  - the migration manifest
+  - `tools/style/module-ownership.json`
+- **Who adds what.**
+  - EP-1: the pack, the roles, the registry migration and the distribution entries.
+  - EP-2: the `machine` schema field.
+  - EP-3: `Physical`.
+  - EP-4: the site port, the SDK additions, the command migration and the fence outcome.
+  - EP-5: the inspection verbs and metrics.
+- **Checks every child runs.** `just haskell-conventions`, `just domain-value-types`, `just kernel-fitness`, `just api-baseline`, `just keiro-gate` and `cabal test` for every prior consumer.
+- **Workflow bodies.** No child changes a declared workflow body. If a patch ever becomes necessary, follow [workflow versioning](../workflow-versioning.md).
+
+**Initiative ADRs — written by the child that makes the decision.**
+- EP-1: the thin daemon with no central credential, and machine identity and session binding.
+- EP-2: the intersection rule and command binding, extending ADR 0136. The same ADR records that a platform without a qualified profile refuses process operations at both admission points; EP-4 adds the central half to that record.
+- EP-4: absence as a queued state, a timeout is never a failure, and partition transfer to a new workspace on an explicit base.
+- EP-5 cites them and writes none of them.
+
+**Acceptance ownership.**
+- **Real-use gate.** This MasterPlan's added gate, owned by EP-4 milestone 3: one real declared agent, run by `shikigami-agent-run` under the local-operator tier on the operator's Mac, completes an edit and a commit in a workspace on a second real machine (a Mac, with the local-host backend) through the daemon, and the commit exists only there.
+- **IR-20 acceptance 1** (enroll, edit, validate, commit, exact artifacts) is built by EP-1, EP-3 and EP-4.
+- **IR-20 acceptance 2** (local policy forbids a centrally allowed operation; a forged wider command is refused the same way) belongs to EP-2.
+- **IR-20 acceptance 3** (a compromised-runtime fixture cannot read outside the repository, cannot obtain a shell, and cannot use one machine's identity on another) is built by EP-1 for session binding and by EP-2 for command binding and principal approval.
+- **IR-20 acceptance 4** (sever during a command; the local deadline holds; the command is unresolved, not failed; reconnecting settles it once) is built by EP-3 and EP-4.
+- **IR-20 acceptance 5** (transfer during a partition; the former machine's writes are refused; late results cannot complete) is built by EP-4 with EP-2's ledger.
+- **IR-20 acceptance 6** (restart the daemon and the central worker at each side of an accepted operation) is built by EP-3 and EP-4.
+- **IR-20 acceptance 7** (revoke; new commands and retries are refused; uncertain outcomes stay inspectable) is built by EP-1 and EP-4.
+- **IR-20 acceptance 8** (no qualified profile refuses process tools at both admission points) is built by EP-2 and EP-4.
+- **IR-20 acceptance 9** (an uncommitted file is neither read nor sent) belongs to EP-3.
+- **Demonstration.** EP-5 demonstrates all nine IR-20 cases together, after the real-use gate.
 
 
 ## Progress
 
-2026-11-12 audit at `8d46662a`: no child plan has started. EP-1 is eligible
-immediately; later children retain their declared dependencies. Three cross-plan
-gates have their own acceptance beyond any single child:
+2026-12-01 reconciliation at `b3cb6342`: the user answered the three open decisions of the
+2026-11-30 review (Decision Log, 2026-12-01). ADRs 0135 and 0136 record them. Integration
+Points and plans 119–123 were revised for every finding. No child has started. Cross-plan
+gates:
 
-- [ ] Session check (EP-1 M3): a daemon in one process enrolls, authenticates to a gateway in another process over TLS, receives a `Welcome` with an empty fence list, heartbeats, is revoked and is refused on reconnection, with the registry showing each state.
-- [ ] Relay check (EP-4 M2): a remote edit adapter enqueues a bound command, an in-process fake daemon returns a receipt, the execution settles once through `recordIndependentToolReceipt`, and a second delivery of the same dispatch converges on the same command.
-- [ ] Integrated IR-20 acceptance (EP-5): all nine acceptance cases pass on at least two disposable Apple containers behind a severable network, and the request's lifecycle is set to completed with evidence under `docs/evidence/plan-123/`.
+- [x] Pre-start reconciliation (owner: this MasterPlan, before EP-1). The decisions are
+  recorded, ADRs 0135 and 0136 exist, and the contract and children are revised. The first
+  fresh review (2026-12-01) requested changes, and the four blocking items were fixed. The
+  re-review recorded `approved` on 2026-12-01 (see `provenance.reviews`). Two items remain
+  for later children:
+  - EP-3 M1 must implement and test the host's `diskBytes` check at provisioning, which the
+    contract and plan 120 assign to it.
+  - EP-3 M3 must confirm whether building `shikigami-machine` already brings `warp-tls` and
+    `tls-session-manager` into the Nix build through `machine-pack`.
+- [ ] Session check (EP-1 M3). A daemon in one process enrolls and authenticates to a
+  gateway in another process over TLS. It receives a `Welcome` with an empty fence list,
+  heartbeats, is revoked, and is refused on reconnection, and the registry shows each
+  state.
+- [ ] Relay check (EP-4 M2). A remote edit adapter enqueues a bound command, and an
+  in-process fake daemon returns a receipt. The execution settles once through
+  `recordIndependentToolReceipt`, and a redelivered dispatch, with a fresh envelope,
+  converges on the same command.
+- [ ] Real-use gate (EP-4 M3). A real declared agent, run by `shikigami-agent-run` under
+  the local-operator tier, completes an edit and a commit on a second real machine through
+  the daemon.
+- [ ] Integrated IR-20 acceptance (EP-5). All nine acceptance cases pass on at least two
+  disposable Apple containers behind a severable network. The request's lifecycle is set
+  to completed, with evidence under `docs/evidence/plan-123/`.
 
 
 ## Status and relevance audit — 2026-11-12
@@ -154,9 +482,242 @@ through Mori before implementing the proposed transport; this status audit
 selects no transport dependency or bound. No container or runtime acceptance
 was rerun.
 
+## Refresh and review — 2026-11-30
+
+Checked at `4ff64c81`, 177 commits after the previous audit. The MasterPlan and
+plans 119–123 were read in full and their cited files, symbols, recipes and
+fixture modes were checked against the working tree. No build, suite or
+container was run. Verdict: changes-requested. Nothing here is implemented; this
+section replaces neither the Decision Log nor the children, and the children
+were deliberately not edited (see the Decision Log entry of the same date).
+
+### Status
+
+All five Not Started statuses remain correct. There is still no
+`Shikigami.Machine` module, machine role, machine table,
+`shikigami-server/src/Shikigami/Server/Command/Machines.hs`,
+`docs/operations/machines.md` or `tests/workspace/run-machines-apple.sh`. IR-20
+is still `proposed`. Most cited symbols survive unchanged: every `Workspace`
+store function, `publishProcessReceipt`, `publishFileReceipt`,
+`publishGitReceipt`, `recordIndependentToolReceipt`,
+`markExpiredExecutionAttemptUncertain`, `publishExecutionWake`,
+`reconcileExecutionControlAttempt`, `DispatchContext`, `DurableAdapter`,
+`configuredWorkspaceHostFor`, `workerRoles`, the `Role` sum with
+`roleRequiredKeys`, `roleBinary`, `defaultHealthPort` and `missingRequirements`
+in `shikigami-core/src/Shikigami/App/Config.hs`, `RoleInfo` in
+`Shikigami.App.Role`, the three `run-apple.sh` modes plan 121 reruns, and every
+`just` recipe the children name.
+
+### What changed under the plan
+
+The kernel boundary now exists and `Machine` is outside it.
+[ADR 0129](../adr/0129-the-kernel-owns-primitives-and-use-cases-ship-as-declarations-or-packs.md)
+closes the list of namespaces under `shikigami-core/src/Shikigami/` (the `kernel`
+section of `tools/style/module-ownership.json`); the list only shrinks, and a
+genuine new primitive needs an ADR and a `kernel` entry. `just kernel-fitness`
+fails on an unclassified namespace. Plans 119, 120 and 122 create
+`Shikigami.Machine.{Types,Protocol,Store,Settings,Policy,Relay}` in core and add
+`Machine` only to `domainRoots`, which is no longer sufficient. This is open
+decision 1 below.
+
+Core is split into a private `library internal` and a public library that
+re-exports a pinned set. A new core module must be listed in both, and the
+`core-exposed-modules` surface must be re-pinned. No child says so.
+
+The v1 baseline is frozen.
+[ADR 0133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
+ended the pre-release exception of ADR 0027 at `89151747`. This MasterPlan's
+"Placement, binding and admission snapshot" integration point and plan 122 both
+justify changing binding JSON and digests by ADR 0027; that justification is
+gone. The affected surfaces are `durable-wire` (stable, checked by
+`just keiro-gate` since `api-baseline-v1`), `cli-shikigami` (stable; the
+`machines` verbs and `--explicit-base` are additive and need a golden re-pin)
+and `core-exposed-modules` (provisional). Plan 122's design is already additive
+(an omitted `placement` decodes to the default and is omitted on encoding; a
+`HostPath` source keeps the bare-string encoding), so it probably conforms, but
+it must say so under [ADR 0011](../adr/0011-defaulted-agent-fields-preserve-journal-codec-compatibility.md)
+and ADR 0133, prove that a default-placement binding's digest is byte-identical
+to today's, and every child must run `just api-baseline` and
+`just kernel-fitness`.
+
+One kernel is now composed two ways
+([ADR 0131](../adr/0131-one-kernel-is-composed-two-ways-and-kikan-services-are-bindings.md)).
+The stock executables know no Kikan service, and `packs/kikan-shikigami` builds
+its own executable for each role, including
+`kikan-shikigami-workspace-supervisor`. The children add
+`shikigami-machine-gateway` and `shikigami-machine` to the stock worker package
+only and do not say whether the Kikan distribution composes them. The
+supervisor no longer builds a Kikan-En authorizer: `Workspace.Daemon` calls
+`buildConfiguredAuthority`, the kernel authority port of
+[ADR 0123](../adr/0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md),
+selected by trust tier
+([ADR 0124](../adr/0124-authority-is-selected-by-trust-tier-and-the-local-operator-grants-a-declaration-once.md)).
+Every "Kikan-En" in the Decomposition Strategy and the children, including
+"fresh exact Kikan-En authorization" for ADR 0036, should read "the composed
+authority". No child states which trust tier may place work on a machine.
+
+A second local workspace implementation exists.
+[ADR 0125](../adr/0125-host-process-adapters-live-in-a-public-local-host-sublibrary.md)
+put the local-operator adapters in `shikigami-core:local-host` (provider
+`shikigami.workspace.local/1`), which the worker links. Plan 122's `LocalHost`
+placement means the contained supervisor path, not that sublibrary, and
+`Shikigami.Workspace.Local.Worktree` already has a `placement` field
+(`SeparateWorktree | InPlace`). Plan 122's `RepositorySource` also collides with
+the existing record `Shikigami.Repository.Evidence.Settings.RepositorySource`.
+Rename the new types.
+
+The field plan 122 retypes has more readers than the plan lists.
+`WorkspaceRepository.source` and `WorkspaceBinding.source` are now read by
+`Workspace.Catalog` (`RepositoryPolicy.source`, `repositorySource`),
+`Workspace.TransferStore`, `Workspace.Host`, `Workspace.ConfiguredHost`,
+`Workspace.Allocation`, and `shikigami-workers/src/Shikigami/Workers/Config.hs`,
+which feeds the pinned repository evidence reader of
+[ADR 0134](../adr/0134-durable-flows-read-repository-evidence-at-an-admitted-commit.md)
+from the same repository list. A repository sourced `OnMachines` has no objects
+on the central host, so evidence reads for it must refuse; that consumer needs
+an integration point.
+
+Two host capabilities added since the plan are outside the closed
+`MachineOperation` set: coding agents as durable workers
+([ADR 0126](../adr/0126-coding-agents-are-durable-workers-and-batch-qualification-is-tier-scoped.md))
+and declared CLI tools and MCP servers
+([ADR 0127](../adr/0127-declared-tools-carry-their-authority-and-reach-each-host-through-one-decision.md)).
+An assignment placed on a machine cannot use either. Vision & Scope should
+exclude them by name and selection should refuse them, as it does process tools
+on an unqualified platform.
+
+Smaller drift. The migration manifest ends at
+`0055-repository-evidence-reads.sql`; plan 119's remark that MasterPlans 19 and
+20 have not landed their migrations is stale (both are complete). The highest
+capability handle is `CAP-38`, not `CAP-30` as plan 123 states. The dependency
+graph is a frozen cohort (`docs/dependency-cohort.md`,
+`nix/qualification/cohort.json`): `crypton` 1.1.5, `tls`, `crypton-connection`,
+`wai-websockets`, `websockets` and `warp` are already in it, so `warp-tls` is
+the only package plan 119 adds to the solve, and adding it means regenerating
+the lock, which no child mentions. Mori still registers `crypton`, `warp-tls`
+and `wai-websockets`; it has no project entry for `tls` or
+`crypton-connection`. `nix/qualification-package.nix` still asserts seven
+application packages, and packs are a sanctioned home for further Cabal
+packages that did not exist when the eighth-package alternative was deferred.
+
+### Open decisions
+
+These are the user's to make. Each has a recommendation; none is recorded as
+decided.
+
+1. Where the machine concept lives. Either `Machine` becomes a kernel
+   namespace by a new ADR, or the kernel gains only the placement port and the
+   wire types the worker needs, and the registry verbs, gateway and daemon ship
+   as a pack with its own executables. Recommendation: the pack. Enrollment,
+   revocation and a compromised-runtime threat model are deployment concerns of
+   an organization, not something a routine agent on one Mac needs, and a pack
+   may own roles and executables today (`packs/kikan-shikigami-binding` does).
+   Not verified: that the pack SDK can register a workspace host adapter set.
+   Tables stay in `shikigami-migrations` either way, since no pack owns SQL.
+2. Whether the local policy file should be a second operator grant format.
+   Plan 120's JSON `LocalPolicy` and the local-operator approvals file
+   (`schema/LocalOperator.dhall`, a stable baseline surface) both answer "what
+   may run on my machine, for which agent and repository". Recommendation:
+   settle the relationship before plan 120 fixes a format, and prefer one
+   operator-authored grant vocabulary over two.
+3. Whether this initiative is worth starting before a macOS process story
+   exists. Native macOS containment is out of scope, so a daemon on any of the
+   operator's Macs hosts edits and Git only, while the local-operator tier
+   already runs approved commands there. Recommendation: keep the initiative
+   deferred, as the 2026-11-12 audit advised, and when it is selected add a
+   real-use gate ahead of the nine-case matrix: one real declared agent
+   completing an edit and a commit on a second real machine.
+
+### Findings on the decomposition
+
+1. The shared protocol in Integration Points does not compile as written.
+   `MachineFrame` and `MachineOutcome` both declare a constructor `Refused` in
+   `Shikigami.Machine.Protocol`. Plan 119 notes this exact rule when it avoids
+   the `UnqualifiedPlatform` clash and then breaks it.
+2. Frame and content bounds contradict each other. Plan 119 sets `frameLimit`
+   to 65536 bytes and refuses larger frames before parsing, while this
+   MasterPlan, plan 119's `validReceipt`, plan 121 and plan 122 allow 1 MiB of
+   read, diff and output content in a receipt, and plan 120 caps a ledger file
+   at 1 MiB, which a 1 MiB payload exceeds once JSON-escaped. A legitimate
+   receipt cannot cross the wire.
+3. The relay check cannot pass as specified. Plan 122's `enqueueCommandTx`
+   converges only for an identical envelope and refuses a different one, but
+   `commandFor` builds `issuedAt` and `deadline` from the current time and the
+   command id is minted in IO, so a redelivered dispatch always produces a
+   different envelope. Convergence must compare the binding and operation only.
+4. A lost `Command` frame is never recovered. Plan 122 marks a command
+   `Delivered` when it is sent and re-delivers only `Queued` rows on a new
+   session; the daemon resends only receipts it holds. A socket that dies
+   between `markDeliveredTx` and the daemon's ledger write leaves the command
+   `Delivered` forever. Unsettled `Delivered` commands must be re-sent on each
+   new session and converge through the ledger.
+5. `admitCommand` has three signatures: four arguments here, five with
+   `UTCTime` in plan 120's sketch, and a sixth occupancy count in plan 120's
+   prose. `PolicyRevision` is a type alias in plan 119 and a newtype in plan
+   120. `onFence` takes a `FenceEnvelope` in plan 119 and a workspace and epoch
+   in plan 120, and it is not stated whether the old or the new epoch is the
+   one retained. The executor is `AdmittedCommand -> IO ()` in plan 120,
+   returns a `ReceiptEnvelope` in plan 121, and plan 119's `onCommand` returns
+   `Maybe ReceiptEnvelope` synchronously, which would hold the session for the
+   length of a process launch.
+6. Allowed principals are declared and never enforced. This MasterPlan says
+   admission requires "the principal must be allowed"; plan 120's precedence
+   list contains no principal check, `MachineRefusal` has no fitting
+   constructor, and the plan's own monotonicity case asserts that the binding's
+   `owner` cannot change the outcome. Acceptance 2 and 3 depend on this.
+7. A partition transfer reports `FencedAndSettled` for a writer that is neither
+   fenced nor settled. Plan 122 returns that outcome with a proof naming a
+   pending fence. The new-workspace argument is sound, but every other reader
+   of `FenceOutcome` trusts that constructor to mean what ADR 0063 says. It
+   needs its own outcome, which is a change to `Shikigami.WorkerSession.Transfer`
+   and belongs in Integration Points.
+8. One session per machine is not stated. Nothing in plan 119 refuses a second
+   concurrent session for the same machine, on the same or another gateway
+   instance, and plan 122 then runs one delivery loop per session.
+9. EP-3's first milestone depends on neither EP-1 nor EP-2. Extracting
+   `Workspace.Physical` under six working adapters is the riskiest change to
+   the single-host path, and it is held behind the whole machine line by a
+   whole-child dependency. Name the dependency at milestone granularity so that
+   milestone can run first or in parallel.
+10. The six initiative ADRs are scheduled at the end, in plan 123, while this
+    MasterPlan says "during implementation" and ADR 0129 needs its record
+    before a kernel namespace is added.
+
+### Findings on individual children
+
+Plan 119, Milestone 3: the gateway calls `claimEnrollmentTx` on `Hello` before
+the key is proven, and may reveal the distinct revocation reason from a
+fingerprint lookup alone. Claim and reveal only after a valid `Proof`. The
+signed message has no domain-separation label.
+
+Plan 120, Milestone 2: a base outside `OnlyBases` is refused as
+`UnknownRepository` and then listed again under `OutsidePolicy`, which is
+unreachable.
+
+Plan 121, Milestone 2: `FenceOwner` is answered from the ledger without
+touching files. A fence on a connected machine with a process still running in
+that workspace must settle the cgroup before it reports settlement.
+
+Plan 122, Milestone 2: the adapter polls `inspectCommandTx` every 250
+milliseconds per waiting command and the gateway pages `deliverableCommandsTx`
+every 250 milliseconds per session, up to 1024 sessions. State the query load
+as a bound or wake on a notification.
+
+Plan 123: the three-guest matrix is the only definition of done. See open
+decision 3.
+
 ## Surprises & Discoveries
 
-(None yet.)
+- The kernel rebuild (MasterPlan 22) and the v1 baseline landed between this
+  plan's writing and its first implementation step, and neither named this plan
+  as affected. Every child cites a rule that has since changed: ADR 0027's
+  exception, `domainRoots` as the only namespace gate, a single core library,
+  and a Kikan-En authorizer in the supervisor. Evidence: the "What changed
+  under the plan" paragraphs above, checked at `4ff64c81`.
+- Operator-authored machine authority now exists twice in outline: the
+  local-operator approvals file that shipped, and plan 120's local policy that
+  has not. They were designed eleven days apart with no reference to each
+  other.
 
 
 ## Decision Log
@@ -193,15 +754,51 @@ was rerun.
   Rationale: Requested by the user at creation; no recurring automation is implied.
   Date: 2026-11-04
 
+- Decision: The 2026-11-30 refresh records its findings here and gates EP-1 on a reconciliation pass; it does not edit plans 119–123 or the Integration Points contract.
+  Rationale: The first open decision moves most new modules between core and a pack, and the second may replace plan 120's policy format, so editing five children now would mean editing them twice. The contract defects (duplicate constructor, frame bound, envelope convergence, redelivery) are fixed in the same pass so the MasterPlan and plan 119 never disagree.
+  Date: 2026-11-30
+
+
+- Decision: The machine concept ships as the pack `packs/machine-pack` behind a kernel workspace-site port under the existing `Workspace` root. The kernel gains no namespace. (Open decision 1.)
+  Rationale: The user chose this on 2026-12-01. Enrollment, revocation and a gateway are organizational deployment concerns, and ADR 0129 closed the kernel namespace list. The pack SDK had no way to contribute a workspace host, which was checked on 2026-12-01, so the port is the one kernel addition. Recorded in ADR 0135, which supersedes the 2026-11-04 decision to place the daemon in `shikigami-workers`.
+  Date: 2026-12-01
+
+- Decision: A machine's local policy is its local-operator approvals file (`schema/LocalOperator.dhall`) with an optional `machine` section. Plan 120's JSON policy format is withdrawn. (Open decision 2.)
+  Rationale: The user chose this on 2026-12-01. There is one operator-authored grant vocabulary. Its agent approvals make the allowed-principal rule enforceable, which fixes finding 6. Recorded in ADR 0136.
+  Date: 2026-12-01
+
+- Decision: The initiative proceeds. A real-use gate (EP-4 M3) precedes the contained backend, the partition matrix and EP-5: one real declared agent completes an edit and a commit on a second real Mac through the daemon. (Open decision 3.)
+  Rationale: The user chose this on 2026-12-01 and asked to implement. The operator's machines are Macs, and the contained file adapter is Linux-only. So the daemon's first backend is built on `shikigami-core:local-host`, which already runs on macOS, and the first use needs no Linux host.
+  Date: 2026-12-01
+
+- Decision: The children were revised against the reconciled Integration Points in one coordinated pass. EP-1 starts only after a fresh reviewer records `approved`.
+  Rationale: This is the gate the 2026-11-30 review set. Revising all five children at once keeps the contract and the children from disagreeing. The first fresh review requested changes for four plan-119 contradictions and a gate that had been checked before any approval existed. Those are fixed and the set has been re-reviewed.
+  Date: 2026-12-01
+
 
 ## Outcomes & Retrospective
 
 Not Started. The 2026-11-12 audit confirms no machine-specific milestone has
 landed. The existing local provider is usable without this deployment expansion;
 all enrollment, policy, remote-host, relay and multi-machine acceptance remains.
+The 2026-11-30 refresh found the same state and a plan set that must be
+reconciled with the kernel boundary and the v1 baseline before work begins.
 
 ## Revision Notes
 
 2026-11-12: Confirm the five unstarted children against current modules, roles,
 migrations and qualification runners; assess remote deployment relevance,
 separate new outcome/publication requests, and retain historical research dates.
+
+2026-11-30: Refresh against `4ff64c81` and review the decomposition and all five
+children. Add the pre-start reconciliation gate, three open decisions and the
+findings, because the kernel boundary, the two compositions and the frozen
+baseline changed the rules the children were written under.
+
+2026-12-01: Apply the user's three decisions (ADRs 0135 and 0136) and rewrite Integration
+Points, the Registry, the Dependency Graph and Progress. The changes fix the review's
+findings: distinct `Refused` constructors, consistent frame and content bounds, convergence
+on a request digest, redelivery of unsettled commands, one admission signature,
+principal enforcement, `SupersededAcrossPartition`, one session per machine,
+milestone-granular EP-3 and EP-4 dependencies, ADRs written by the deciding child, and
+stated wake bounds. Add the real-use gate.
