@@ -70,6 +70,7 @@ import Shikigami.WorkspaceAdapterSpec qualified as WorkspaceAdapterSpec
 import Shikigami.WorkspaceCatalogSpec qualified as WorkspaceCatalogSpec
 import Shikigami.WorkspaceInstructionsSpec qualified as WorkspaceInstructionsSpec
 import Shikigami.WorkspaceProcessPolicySpec qualified as WorkspaceProcessPolicySpec
+import Shikigami.WorkspaceSiteSpec qualified as WorkspaceSiteSpec
 import System.Environment (getArgs)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
@@ -91,6 +92,7 @@ suite =
           PayloadValueSpec.tests,
           WorkspaceCatalogSpec.tests,
           WorkspaceInstructionsSpec.tests,
+          WorkspaceSiteSpec.tests,
           WorkspaceProcessPolicySpec.tests,
           WorkspaceAdapterSpec.tests,
           AgentLoaderSpec.tests,

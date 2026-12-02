@@ -1107,6 +1107,7 @@ test-suite shikigami-core-test
     Shikigami.WorkspaceCatalogSpec
     Shikigami.WorkspaceInstructionsSpec
     Shikigami.WorkspaceProcessPolicySpec
+    Shikigami.WorkspaceSiteSpec
 
   hs-source-dirs:
     test
