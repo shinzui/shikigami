@@ -86,6 +86,7 @@ import Shikigami.Workspace.ProcessPolicy (IdentityRangeInput (..), mkIdentityRan
 import Shikigami.Workspace.ProcessPolicy hiding (strictOptions)
 import Shikigami.Workspace.Provider (Replacement (..), contentDigest)
 import Shikigami.Workspace.Settings
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Supervisor (workspaceExecDescriptor)
 import Shikigami.Workspace.Types
@@ -111,10 +112,10 @@ workflowCase configFile prefix stage = do
     socket <- maybe (fail "fixture socket missing") (pure . (.socketPath)) config.workspaceSupervisorSettings
     let repository = WorkspaceRepository initial.binding.repository initial.binding.source [WorkspaceRevision initial.binding.base (bundleDigest initial.admission.instructions)] initial.binding.base (workspaceCoordinate "workflow-reviewed") initial.profile.policy.readPaths initial.profile.policy.writePaths
         process = WorkspaceProcessSettings socket ((either (error . show) id . parseRpcPeerUserId) 0) ((either (error . show) id . parseRpcRequestSeconds) 5) ((either (error . show) id . parseRpcWaitSeconds) 60) (((either (error . show) id . mkIdentityRange) (IdentityRangeInput ((either (error . show) id . parseWorkspaceIdentity) 64000) ((either (error . show) id . parseWorkspaceIdentity) 64031)))) (Map.singleton repository.identity initial.profile.policy)
-        settings = WorkspaceSettings initial.binding.storageRoot [repository] [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-upgrade") (declarationCoordinate principal) repository.identity Nothing] (Just process)
+        settings = WorkspaceSettings initial.binding.storageRoot [repository] [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-upgrade") (declarationCoordinate principal) repository.identity Nothing CentralSite] (Just process)
         code = "/var/lib/shikigami-workspace-fixture-code"
         skill = code </> "agents/skills/triage-note"
-    host <- right (configuredWorkspaceHostWithTransfers env store.pool directory.handle authorizer settings)
+    host <- right (configuredWorkspaceHostWithTransfers noWorkerSites env store.pool directory.handle authorizer settings)
     original <- right =<< loadAgent (code </> "agents/triage-note.dhall")
     base <- newBehaviorEnv
     let complete model context options = do

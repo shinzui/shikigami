@@ -26,5 +26,6 @@ machinePack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = []
+      conversationChannels = [],
+      workspaceSites = []
     }

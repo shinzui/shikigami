@@ -72,4 +72,4 @@ loadInstructions qualifyFiles binding budget = do
 loadWorkspaceAdmission :: WorkspaceBinding -> AssignmentKey -> Int -> IO (Either InstructionError WorkspaceAdmission)
 loadWorkspaceAdmission binding assignmentId budget = do
   loaded <- loadInstructions True binding budget
-  pure ((\bundle -> WorkspaceAdmission binding.workspace (workspaceBindingDigest binding) binding.request.runId assignmentId binding.request.rootId binding.request.owner binding.request.epoch bundle (Just nativeFilePolicy)) <$> loaded)
+  pure ((\bundle -> WorkspaceAdmission binding.workspace (workspaceBindingDigest binding) binding.request.runId assignmentId binding.request.rootId binding.request.owner binding.request.epoch bundle (Just nativeFilePolicy) binding.site) <$> loaded)

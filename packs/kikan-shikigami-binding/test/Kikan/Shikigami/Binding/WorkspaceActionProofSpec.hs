@@ -54,6 +54,7 @@ import Shikigami.Workspace.Process
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Provider
 import Shikigami.Workspace.Reference
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
 import Test.Tasty (TestTree, testGroup)
@@ -84,7 +85,7 @@ tests =
         otherWorkspaceId <- newWorkspaceId
         let owner = VerifiedIdentity actor
             request = WorkspaceRequest (WorkflowId "run") Nothing (fixtureRootId "root") owner owner (fixtureRevision 0)
-            binding = WorkspaceBinding workspaceId request (WorkspaceRef (workspaceCoordinate ("shikigami.workspace/1")) (workspaceCoordinate "resource")) (repositoryId "mori://fixture/repo") ((workspaceCoordinate (Text.replicate 40 "a"))) (workspaceCoordinate "policy-1") (workspaceLocator "/private/workspaces") (workspaceLocator "/operator/source")
+            binding = WorkspaceBinding workspaceId request (WorkspaceRef (workspaceCoordinate ("shikigami.workspace/1")) (workspaceCoordinate "resource")) (repositoryId "mori://fixture/repo") ((workspaceCoordinate (Text.replicate 40 "a"))) (workspaceCoordinate "policy-1") (workspaceLocator "/private/workspaces") (workspaceLocator "/operator/source") CentralSite
             logical = OperationContext (executionIdentity "execution") (fixtureOperationId "operation") (fixtureOperationId "operation") (ExecutionValue.executionDigest "fingerprint") (ExecutionValue.executionDigest "scope")
             dispatch = DispatchContext logical (fixtureAttemptId "attempt") (fixtureOwner "claim-owner") (fixtureGeneration 1)
             now = read "2026-10-29 12:00:00 UTC"
@@ -92,7 +93,7 @@ tests =
             verifier = newActionProofVerifier (singleKey keyId (toPublic secret)) (Set.singleton schema) (const (pure False))
             admissionFor b = do
               bundle <- right (mkInstructionBundle 65536 b.repository b.base [((workspaceCoordinate ("AGENTS.md")), "fixture policy")])
-              pure (WorkspaceAdmission b.workspace (workspaceBindingDigest b) b.request.runId (fixtureAssignment "assignment") b.request.rootId b.request.owner b.request.epoch bundle (Just nativeFilePolicy))
+              pure (WorkspaceAdmission b.workspace (workspaceBindingDigest b) b.request.runId (fixtureAssignment "assignment") b.request.rootId b.request.owner b.request.epoch bundle (Just nativeFilePolicy) CentralSite)
         admission <- admissionFor binding
         workspaceFileAction binding (admission & #filePolicy .~ Nothing) dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash") @?= Left FileEffectRefused
         workspaceFileAction binding (admission & #filePolicy .~ Just TransferFilesV1) dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash") @?= Left FileEffectRefused

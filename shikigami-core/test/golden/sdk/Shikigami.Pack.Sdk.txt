@@ -1,7 +1,13 @@
 AdminContext (..)
 AdminVerb (..)
 AppEffects
+CapabilityRuntime (..)
+DispatchContext (..)
+DurableAdapter (..)
+DurableToolContract (..)
 Error
+ExecutionError (..)
+ExecutionSnapshot
 FlowRunContext (..)
 IOE
 Logger
@@ -24,6 +30,7 @@ StreamEvaluation (..)
 StreamHook (..)
 StreamSkip (..)
 Transaction
+WorkspaceHost (..)
 interpret
 liftIO
 logDebug

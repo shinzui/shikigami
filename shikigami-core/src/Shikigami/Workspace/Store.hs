@@ -3,7 +3,7 @@
 
 -- | Reserve before filesystem effects. Matching duplicate requests converge;
 -- reservation metadata remains immutable after the workspace becomes ready.
-module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, reserveWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
+module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
 import Data.Aeson qualified as Aeson
@@ -29,12 +29,19 @@ import Shikigami.Workspace.GitTypes qualified as Git
 import Shikigami.Workspace.Instructions (validWorkspacePath)
 import Shikigami.Workspace.Process (ProcessPhase (..), ProcessRecord (..), ProcessRouting (..), digestText, processUnit, validProcessCommand, validProcessReceipt, validProcessRouting)
 import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..))
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
 import System.FilePath (isAbsolute, normalise, splitDirectories)
 
 reserveWorkspaceTx :: FilePath -> WorkspaceRequest -> ResolvedRepository -> Transaction (Either WorkspaceError (WorkspaceBinding, AllocationState))
-reserveWorkspaceTx storageRoot request repository = do
+reserveWorkspaceTx storageRoot = reserveSiteWorkspaceTx storageRoot CentralSite
+
+-- | Reserve a workspace whose files live at the given site. The stored
+-- binding, including its site, must equal the proposed one, so a retry at
+-- another site conflicts instead of converging.
+reserveSiteWorkspaceTx :: FilePath -> WorkspaceSite -> WorkspaceRequest -> ResolvedRepository -> Transaction (Either WorkspaceError (WorkspaceBinding, AllocationState))
+reserveSiteWorkspaceTx storageRoot site request repository = do
   result <- if not valid then pure (Left InvalidWorkspaceRequest) else reserve
   case result of Left _ -> Tx.condemn; Right _ -> pure ()
   pure result
@@ -57,7 +64,7 @@ reserveWorkspaceTx storageRoot request repository = do
     key = workspaceOriginKey (maybe (toJSON request.runId.unWorkflowId) toJSON request.assignment)
     -- This is the provider address of the natural origin, not its entity ID.
     resource = workspaceCoordinateText (workspaceRefForKey key).resource
-    bindingFor identifier = WorkspaceBinding identifier request (workspaceRefForKey key) (repositoryIdentity repository) (repositoryBase repository) (repositoryPolicyRevision repository) (workspaceLocator storageRoot) (repositorySource repository)
+    bindingFor identifier = WorkspaceBinding identifier request (workspaceRefForKey key) (repositoryIdentity repository) (repositoryBase repository) (repositoryPolicyRevision repository) (workspaceLocator storageRoot) (repositorySource repository) site
 
 validWorkspaceRequest :: FilePath -> WorkspaceRequest -> Bool
 validWorkspaceRequest storageRoot request =

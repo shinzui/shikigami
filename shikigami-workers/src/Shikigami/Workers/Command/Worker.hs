@@ -63,7 +63,7 @@ import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCoding
 import Shikigami.Trust.Tier (TrustTier (..))
 import Shikigami.Workers.Config (WorkerEnv (..), configuredEvidenceHost, directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startProcessDirectory)
 import Shikigami.Workers.Registry (runWorkers)
-import Shikigami.Workspace.ConfiguredHost (configuredWorkspaceHostWithTransfers, configuredWorkspaceTransfers)
+import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkspaceHostWithTransfers, configuredWorkspaceTransfers)
 import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
 import System.Exit qualified as Exit
 
@@ -167,7 +167,7 @@ runWorkerCmdWith packs resumeBudget config = do
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
         startProcessDirectory logger registry ((.directorySettings) config)
       let appEnv = AppEnv {connectionSettings = settings, tracer = tr, metrics = keiroMetrics, store = Just st}
-      workspace <- case traverse (configuredWorkspaceHostWithTransfers appEnv storePool directory actionAuthority) config.workspaceSettings of
+      workspace <- case traverse (configuredWorkspaceHostWithTransfers WorkerSites {registrations = concatMap (.workspaceSites) packs, settings = config.packSettings, record = postgresRecord storePool} appEnv storePool directory actionAuthority) config.workspaceSettings of
         Left _ -> do
           Log.logError logger "worker.workspace.invalid" []
           Exit.exitFailure

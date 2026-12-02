@@ -300,6 +300,7 @@
         "Shikigami.Workspace.Instructions",
         "Shikigami.Workspace.Protocol",
         "Shikigami.Workspace.Provider",
+        "Shikigami.Workspace.Site",
         "Shikigami.Workspace.Types",
         "Shikigami.Workspace.Value"
       ]

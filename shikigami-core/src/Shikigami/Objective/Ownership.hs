@@ -43,7 +43,9 @@ ownershipProvider env identity supplied workspace = Transfer.OwnershipProvider t
                 Transfer.FencedAndSettled actual | actual == proof -> Right ()
                 Transfer.FenceConflict -> Left ObjectiveConflict
                 Transfer.FenceUnavailable -> Left ObjectiveUnavailable
-                _ -> Left ObjectiveUnresolved
+                Transfer.FencedAndSettled _ -> Left ObjectiveUnresolved
+                Transfer.FenceUnresolved -> Left ObjectiveUnresolved
+                Transfer.SupersededAcrossPartition _ -> Left ObjectiveUnresolved
             _ -> pure (Left ObjectiveUnavailable)
       _ -> pure (Left ObjectiveDenied)
     transfer intent proof

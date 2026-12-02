@@ -2,6 +2,12 @@
 
 ## 2026-12-02
 
+* **Addition**: FRIC-138 records slowdown tooling friction with mori://shinzui/shikigami/packages/workspace-linux-fixture: The workspace prototype's Adaptive.hs no longer compiles, so cabal build all fails
+
+
+* **Addition**: FRIC-137 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-workers: The worker inspection tests hang before their listener starts, also at HEAD
+
+
 * **Update**: FRIC-136 accepted: Recurred under plan 120; accepted with FRIC-6's staging rule
 
 

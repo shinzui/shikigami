@@ -271,6 +271,7 @@ Shikigami.Workspace.Provider
 Shikigami.Workspace.Reference
 Shikigami.Workspace.RpcClient
 Shikigami.Workspace.Settings
+Shikigami.Workspace.Site
 Shikigami.Workspace.Store
 Shikigami.Workspace.TransferClient
 Shikigami.Workspace.TransferStore

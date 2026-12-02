@@ -17,6 +17,7 @@ import Shikigami.Workspace.Catalog (repositoryPolicyRevision, resolveRepository)
 import Shikigami.Workspace.Process
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Settings qualified as Settings
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Value
 import Test.Tasty (TestTree, testGroup)
@@ -102,7 +103,7 @@ tests =
         let base = Text.replicate 40 "a"
             repository = Settings.WorkspaceRepository (repositoryId ("mori://fixture/repo")) (workspaceLocator ("/operator/repo")) [Settings.WorkspaceRevision (workspaceCoordinate (base)) (workspaceCoordinate (digest))] (workspaceCoordinate (base)) (workspaceCoordinate ("reviewed")) [(workspaceCoordinate (""))] [(workspaceCoordinate ("src"))]
             process = Settings.WorkspaceProcessSettings (workspaceLocator ("/run/workspace/supervisor.sock")) ((either (error . show) id . parseRpcPeerUserId) (0)) ((either (error . show) id . parseRpcRequestSeconds) (5)) ((either (error . show) id . parseRpcWaitSeconds) (60)) (((either (error . show) id . mkIdentityRange) (IdentityRangeInput ((either (error . show) id . parseWorkspaceIdentity) (64000)) ((either (error . show) id . parseWorkspaceIdentity) (64031))))) (Map.singleton repository.identity policy)
-            settings = Settings.WorkspaceSettings (workspaceLocator ("/private/workspaces")) [repository] [Settings.WorkspaceGrant ((either (error . show) id . mkAgentName) ("worker")) (declarationCoordinate ("agent_fixture")) repository.identity Nothing] (Just process)
+            settings = Settings.WorkspaceSettings (workspaceLocator ("/private/workspaces")) [repository] [Settings.WorkspaceGrant ((either (error . show) id . mkAgentName) ("worker")) (declarationCoordinate ("agent_fixture")) repository.identity Nothing CentralSite] (Just process)
             invalid changed = case Settings.validateWorkspaceSettings (settings & #process .~ Just changed) of Left _ -> pure (); Right _ -> assertFailure "invalid process configuration admitted"
         case Settings.validateWorkspaceSettings settings >>= (either (const (Left "resolution refused")) Right . (\catalog -> resolveRepository catalog repository.identity Nothing)) of
           Right selected -> repositoryPolicyRevision selected @?= processPolicyIdentity policy

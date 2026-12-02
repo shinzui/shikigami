@@ -60,6 +60,7 @@ import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), mkInstructionB
 import Shikigami.Workspace.Launch
 import Shikigami.Workspace.Local.Worktree
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Value (FilePolicy (LocalHostFilesV1), workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool (SomeTool, ToolError (..), mkDynTool)
 import Shikumi.Tool.Output (textToolOutput)
@@ -324,7 +325,8 @@ localWorkspaceHost local runtime = WorkspaceHost {capabilities = runtime, load}
                       owner = assignment.identity,
                       epoch = initialRevision,
                       instructions,
-                      filePolicy = Just LocalHostFilesV1
+                      filePolicy = Just LocalHostFilesV1,
+                      site = CentralSite
                     }
     appendOpened assignment entry = do
       at <- getCurrentTime

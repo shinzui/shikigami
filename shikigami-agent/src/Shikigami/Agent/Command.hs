@@ -47,6 +47,7 @@ import Shikigami.App.Config.Load (withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..), runRole)
 import Shikigami.Flow.Pack (FlowPack (..))
 import Shikigami.Trust.LocalOperator.Approvals (parsePlacement)
+import Shikigami.Workspace.Site (WorkspaceSite (..), parseWorkspaceSite, renderSiteError)
 
 -- | Every one-off executable, in the order they are documented.
 --
@@ -110,6 +111,7 @@ agentRunRoleInfoWith packs =
               <$> strOption (long "agent" <> metavar "NAME|FILE" <> help "Agent name (agents/<name>.dhall) or manifest path")
               <*> optional (strOption (long "from-activity" <> metavar "FILE" <> help "Record an activity.v1 envelope as a memory instead of running"))
               <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Repository for requested capability overlays: a checkout path or a Mori identity"))
+              <*> siteOption
               <*> payloadArgument
               <*> switch (long "no-confirm" <> help "Never ask to grant a declaration; use only stored or file grants")
               <*> optional (strOption (long "resume" <> metavar "WORKFLOW_ID" <> help "Continue an interrupted run of this agent from its journal; an in-flight coding agent is reattached, never relaunched"))
@@ -260,6 +262,7 @@ localRoleInfo =
                 <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's")
                 <*> optional (strOption (long "in" <> metavar "DIR|mori://…" <> help "The repository (default: the current checkout)"))
                 <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> help "Where its runs work (default: the stored grant's, else the approvals file's, else separate-worktree)"))
+                <*> siteOption
             )
             (progDesc "Confirm a declaration on a repository in this terminal, without starting a run; choose where its runs work")
         )
@@ -279,3 +282,11 @@ localRoleInfo =
             )
             (progDesc "Print the action record, oldest first")
         )
+
+-- | @--site PROVIDER:TARGET@: where the run's workspace lives, such as an
+-- enrolled machine (@machines:mac-b@). The default is this host.
+siteOption :: Parser WorkspaceSite
+siteOption =
+  option
+    (eitherReader (first (Text.unpack . renderSiteError) . parseWorkspaceSite . Text.pack))
+    (long "site" <> metavar "PROVIDER:TARGET" <> value CentralSite <> help "Where the run's workspace lives: central (this host, the default) or a site a pack serves, such as machines:mac-b")

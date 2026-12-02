@@ -44,6 +44,7 @@ import Shikigami.Authority (mkOutputKind)
 import Shikigami.Behavior.Run (newBehaviorEnv)
 import Shikigami.Behavior.StubProvider (stubApiProvider)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..))
+import Shikigami.Capability.Provider (emptyCapabilityRuntime)
 import Shikigami.Directory (disabledDirectoryHandle)
 import Shikigami.Duration (parseDuration)
 import Shikigami.Execution.Driver (ExecutionStart (..))
@@ -89,6 +90,7 @@ import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Provider
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Settings
+import Shikigami.Workspace.Site
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Systemd qualified as Systemd
 import Shikigami.Workspace.Types
@@ -267,18 +269,40 @@ tests fixture =
               digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
               policy = ((either (error . show) id . mkProcessPolicy) (ProcessPolicyInput ProcessPolicyV1 (((either (error . show) id . mkProcessImage) (ProcessImageInput (workspaceLocator "/qualified/root") digest (workspaceLocator "/bin/env") (workspaceLocator "/bin/deadline") (workspaceLocator "/qualified/collector")))) digest [((either (error . show) id . mkCommandRule) (CommandRuleInput (workspaceCoordinate "validate") (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") Map.empty ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)))] [(workspaceCoordinate "")] [(workspaceCoordinate "dependency.txt")]))
               process = WorkspaceProcessSettings (workspaceLocator "/run/shikigami/supervisor.sock") ((either (error . show) id . parseRpcPeerUserId) 0) ((either (error . show) id . parseRpcRequestSeconds) 5) ((either (error . show) id . parseRpcWaitSeconds) 60) (((either (error . show) id . mkIdentityRange) (IdentityRangeInput ((either (error . show) id . parseWorkspaceIdentity) 64000) ((either (error . show) id . parseWorkspaceIdentity) 64031)))) (Map.singleton binding.repository policy)
-              settings = WorkspaceSettings (workspaceLocator root) [WorkspaceRepository binding.repository binding.source [WorkspaceRevision binding.base (bundleDigest admission.instructions)] binding.base (workspaceCoordinate "policy-1") [(workspaceCoordinate "")] [(workspaceCoordinate "dependency.txt")]] [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-worker") (declarationCoordinate principal) binding.repository Nothing] (Just process)
-          host <- right (configuredWorkspaceHostWithTransfers env store.pool disabledDirectoryHandle allowAllForTests settings)
+              settings = WorkspaceSettings (workspaceLocator root) [WorkspaceRepository binding.repository binding.source [WorkspaceRevision binding.base (bundleDigest admission.instructions)] binding.base (workspaceCoordinate "policy-1") [(workspaceCoordinate "")] [(workspaceCoordinate "dependency.txt")]] [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-worker") (declarationCoordinate principal) binding.repository Nothing CentralSite] (Just process)
+          host <- right (configuredWorkspaceHostWithTransfers noWorkerSites env store.pool disabledDirectoryHandle allowAllForTests settings)
           let resumed = (deps & #capabilities .~ (host.capabilities) & #workspace .~ (Just ((host & #load .~ (\_ -> assertFailure "old file assignment attempted process provisioning" >> fail "unreachable")))))
           _ <- right =<< driveExecutionForeground (Agent.executionRuntime resumed) (ExecutionStart execution) 30
           Agent.runAgentRunWorkflow resumed job >>= assertCompleted
           readFile (workspaceFiles root binding </> "dependency.txt") >>= (@?= "workflow replacement\n")
           length <$> readIORef observed >>= (@?= 2),
       testCase "operator principal mismatch refuses before source allocation" $
-        withWorkflowConfig (\settings -> settings & #grants .~ [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-worker") (declarationCoordinate "other-principal") (repositoryId "mori://fixture/repo") Nothing]) fixture \_ root job _ deps observed -> do
+        withWorkflowConfig (\settings -> settings & #grants .~ [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-worker") (declarationCoordinate "other-principal") (repositoryId "mori://fixture/repo") Nothing CentralSite]) fixture \_ root job _ deps observed -> do
           Agent.runAgentRunWorkflow deps job >>= assertRefused
           doesPathExist root >>= (@?= False)
           readIORef observed >>= (@?= []),
+      testCase "a grant at an unregistered site refuses before source allocation or model dispatch" $
+        withWorkflowConfig (atSite "machines:mac-b") fixture \_ root job _ deps observed -> do
+          Agent.runAgentRunWorkflow deps job >>= assertRefused
+          doesPathExist root >>= (@?= False)
+          readIORef observed >>= (@?= []),
+      testCase "a registered site is asked with the worker's grant and refuses until worker-side sites exist" do
+        asked <- newIORef []
+        let registration =
+              WorkspaceSiteRegistration
+                { provider = either (error . show) id (parseSiteProvider "machines"),
+                  hostFor = \context target -> do
+                    case context.root of
+                      WorkerRoot served -> modifyIORef' asked (<> [(served.grant.site, siteTargetText target)])
+                      LocalOperatorRoot _ -> assertFailure "a worker asked as a local operator"
+                    pure (Right SiteHost {host = WorkspaceHost {capabilities = emptyCapabilityRuntime, load = \_ -> assertFailure "a site host was installed" >> fail "unreachable"}, adapters = [], transfers = Nothing})
+                }
+            sites = WorkerSites {registrations = [registration], settings = noPackSettings, record = noWorkerSites.record}
+        withWorkflowAuthorityAt sites allowAllForTests (atSite "machines:mac-b") fixture \_ root job _ deps observed -> do
+          Agent.runAgentRunWorkflow deps job >>= assertRefused
+          doesPathExist root >>= (@?= False)
+          readIORef observed >>= (@?= [])
+        readIORef asked >>= (@?= [(either (error . show) id (parseWorkspaceSite "machines:mac-b"), "mac-b")]),
       testCase "unreviewed instruction digest refuses before protected execution or model dispatch" $
         withWorkflowConfig (\settings -> settings & #repositories .~ [(entry & #revisions .~ ([(revision & #instructionDigest .~ workspaceCoordinate ("sha256:" <> Text.replicate 64 "0")) | revision <- entry.revisions])) | entry <- settings.repositories]) fixture \env _ job _ deps observed -> do
           Agent.runAgentRunWorkflow deps job >>= assertRefused
@@ -327,7 +351,14 @@ withWorkflowConfig :: (WorkspaceSettings -> WorkspaceSettings) -> DatabaseFixtur
 withWorkflowConfig = withWorkflowAuthority allowAllForTests
 
 withWorkflowAuthority :: Authority -> (WorkspaceSettings -> WorkspaceSettings) -> DatabaseFixture -> (AppEnv -> FilePath -> RunJob -> WorkspaceHost -> Agent.AgentRunDeps -> IORef [Context.Context] -> IO a) -> IO a
-withWorkflowAuthority authorizer configure fixture use = Fixture.withFixture fixture \env source root _ -> withStore env.connectionSettings \store -> do
+withWorkflowAuthority = withWorkflowAuthorityAt noWorkerSites
+
+-- | Every grant at the given site (plan 122).
+atSite :: Text.Text -> WorkspaceSettings -> WorkspaceSettings
+atSite text settings = settings & #grants .~ [grant & #site .~ either (error . show) id (parseWorkspaceSite text) | grant <- settings.grants]
+
+withWorkflowAuthorityAt :: WorkerSites -> Authority -> (WorkspaceSettings -> WorkspaceSettings) -> DatabaseFixture -> (AppEnv -> FilePath -> RunJob -> WorkspaceHost -> Agent.AgentRunDeps -> IORef [Context.Context] -> IO a) -> IO a
+withWorkflowAuthorityAt sites authorizer configure fixture use = Fixture.withFixture fixture \env source root _ -> withStore env.connectionSettings \store -> do
   writeFile (source </> "AGENTS.md") "PRIVATE_WORKFLOW_POLICY: validate changes"
   repository <- Fixture.commitRepository source
   original <- right =<< loadAgent "../agents/triage-note.dhall"
@@ -343,8 +374,8 @@ withWorkflowAuthority authorizer configure fixture use = Fixture.withFixture fix
   providers <- Provider.newProviderRegistryFrom [provider]
   expected <- right (mkInstructionBundle 65536 (repositoryId "mori://fixture/repo") (repositoryBase repository) [(workspaceCoordinate "AGENTS.md", "PRIVATE_WORKFLOW_POLICY: validate changes")])
   principal <- right (identityText (CompatibilityIdentity (fixtureAgentName "workspace-worker")))
-  let settings = WorkspaceSettings (workspaceLocator root) [WorkspaceRepository (repositoryId "mori://fixture/repo") (workspaceLocator source) [WorkspaceRevision (repositoryBase repository) (bundleDigest expected)] (repositoryBase repository) (workspaceCoordinate "policy-1") [(workspaceCoordinate "")] [(workspaceCoordinate "dependency.txt")]] [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-worker") (declarationCoordinate principal) (repositoryId "mori://fixture/repo") Nothing] Nothing
-  host <- right (configuredWorkspaceHost env store.pool disabledDirectoryHandle authorizer (configure settings))
+  let settings = WorkspaceSettings (workspaceLocator root) [WorkspaceRepository (repositoryId "mori://fixture/repo") (workspaceLocator source) [WorkspaceRevision (repositoryBase repository) (bundleDigest expected)] (repositoryBase repository) (workspaceCoordinate "policy-1") [(workspaceCoordinate "")] [(workspaceCoordinate "dependency.txt")]] [WorkspaceGrant ((either (error . show) id . mkAgentName) "workspace-worker") (declarationCoordinate principal) (repositoryId "mori://fixture/repo") Nothing CentralSite] Nothing
+  host <- right (configuredWorkspaceHost sites env store.pool disabledDirectoryHandle authorizer (configure settings))
   let declaration = original & #name .~ fixtureAgentName "workspace-worker" & #behavior .~ Skill (declarationCoordinate ((Text.pack skill))) & #identity .~ Just (IdentityDecl (declarationCoordinate ("workspace-principal"))) & #capabilityOverlays .~ [workspaceEditDescriptor.capability]
       identity = CompatibilityIdentity (fixtureAgentName "workspace-worker")
       rootId = fixtureRootId "workflow-root"

@@ -45,5 +45,6 @@ kikanBinding =
       outputs = kikanOutputRegistrations,
       approvalChannels = kikanApprovalChannels,
       trackerProviders = [reiTrackerProvider],
-      conversationChannels = [danwaChannel]
+      conversationChannels = [danwaChannel],
+      workspaceSites = []
     }

@@ -28,6 +28,7 @@ import Shikigami.Trust.LocalOperator.Approvals (ApprovalsError, RepositorySelect
 import Shikigami.Trust.LocalOperator.Grant (GrantRefusal, LocalGrant, renderGrantRefusal)
 import Shikigami.Trust.Tier (TrustTier, trustTierText)
 import Shikigami.Workspace.Admission (WorkspaceHost)
+import Shikigami.Workspace.SiteValue (WorkspaceSite)
 
 -- | What a run is: the declaration, the principal it acts as, its run (absent
 -- for a database-free one-off) and the repository it works in, when the
@@ -36,7 +37,10 @@ data RunSubject = RunSubject
   { agent :: !AgentDecl,
     principal :: !Principal,
     run :: !(Maybe WorkflowId),
-    repository :: !(Maybe RepositorySelector)
+    repository :: !(Maybe RepositorySelector),
+    -- | Where the run's workspace lives (plan 122); 'CentralSite' unless the
+    -- run was given @--site@.
+    site :: !WorkspaceSite
   }
 
 -- | The ports resolved for one run and one repository. The authority is

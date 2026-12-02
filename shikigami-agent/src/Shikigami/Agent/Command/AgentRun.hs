@@ -43,7 +43,7 @@ import Shikigami.Agent.Principal (AgentIdentity, compatibilityIdentity)
 import Shikigami.Agent.Run (AgentRunResult (..), recordActivityAsMemory, renderMemoryRecord)
 import Shikigami.Agent.Run.Key (newCliRunKey, runKeyFromUUID)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (AgentWorkflowRoute), TriggerKind (TriggeredByOperator), runJobWorkflowId)
-import Shikigami.Agent.Trust (WorkspaceArgument (..), compatibilityPrincipal, lightComposition, parseWorkspaceArgument, terminalInteraction, withGrantHint, workspaceArgumentText, workspaceSelector)
+import Shikigami.Agent.Trust (LightSites (..), WorkspaceArgument (..), compatibilityPrincipal, lightComposition, parseWorkspaceArgument, terminalInteraction, withGrantHint, workspaceArgumentText, workspaceSelector)
 import Shikigami.Agent.Workflow qualified as AgentWorkflow
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName, ingestJobStepName)
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
@@ -86,6 +86,7 @@ import Shikigami.Trust.LocalOperator.Grant (Interaction, defaultStateDirectory)
 import Shikigami.Trust.Runtime (RunSubject (..), TierComposition (..), TierRuntime (..), renderTierRefusal)
 import Shikigami.Trust.Tier (TrustTier (LocalOperator))
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
+import Shikigami.Workspace.Site (WorkspaceSite (..), WorkspaceSiteRegistration, isCentralSite, workspaceSiteText)
 import System.Directory (makeAbsolute)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -96,8 +97,8 @@ import System.IO (hPutStrLn, stderr)
 -- @--from-activity@ — map an @activity.v1@ envelope into a memory under the agent
 -- scope. The connection string comes from @database.connection_string@, which the
 -- development shell still supplies as @PG_CONNECTION_STRING@.
-runAgentRun :: [FlowPack.FlowPack] -> String -> Maybe FilePath -> Maybe String -> Maybe String -> Bool -> Maybe Text -> Maybe Text -> Bool -> AppConfig -> IO ()
-runAgentRun packs agentArg mActivity workspace payloadArgument noConfirm resume requestedId json config = do
+runAgentRun :: [FlowPack.FlowPack] -> String -> Maybe FilePath -> Maybe String -> WorkspaceSite -> Maybe String -> Bool -> Maybe Text -> Maybe Text -> Bool -> AppConfig -> IO ()
+runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm resume requestedId json config = do
   when (isJust resume && isJust requestedId) $
     dieAgentRun "--run-id and --resume are mutually exclusive"
   when (isJust mActivity && (isJust requestedId || json)) $
@@ -152,9 +153,9 @@ runAgentRun packs agentArg mActivity workspace payloadArgument noConfirm resume 
                 dieAgentRun "this machine is not ready for the run; shikigami-local doctor --agent <declaration> checks it again"
             interaction <-
               withGrantHint
-                ("  (to choose where it works, answer N and run: shikigami-local grant " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> " --placement in-place|separate-worktree)")
+                ("  (to choose where it works, answer N and run: shikigami-local grant " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")
                 <$> terminalInteraction noConfirm
-            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) logger store appEnv (parseWorkspaceArgument <$> workspace) triggerPayload interaction config decl resume requestedId json
+            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId json
 
 -- | The declared principal, admitted by a snapshot of the configured
 -- directory, and that snapshot. A one-shot command never runs the
@@ -170,8 +171,8 @@ admitDeclaredIdentity config decl = do
       >>= either dieAgentRun pure
   pure (admitted, runtime.handle)
 
-runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> Bool -> IO ()
-runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {pool} appEnv workspace triggerPayload interaction config decl resume requestedId json = do
+runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> Bool -> IO ()
+runDurableAgent flows outputRegistrations authorities sites logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId json = do
   occurredAt <- getCurrentTime
   freshKey <- case requestedId of
     Nothing -> newCliRunKey decl.name
@@ -234,7 +235,8 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
           { agent = decl,
             principal = compatibilityPrincipal decl.name,
             run = Just (runJobWorkflowId unrooted),
-            repository = workspaceSelector <$> named
+            repository = workspaceSelector <$> named,
+            site
           }
   -- Outside the local tier a run's outputs are enqueued through the adapters
   -- the composed packs register, for a worker's publisher (plan 135, M3).
@@ -254,7 +256,7 @@ runDurableAgent flows outputRegistrations authorities logger store@KirokuStore {
     if config.trustTier == LocalOperator
       then pure denyAll
       else buildConfiguredAuthority authorities logger config >>= either (\problem -> dieAgentRun ("refusing to run: " <> problem)) pure
-  tierRuntime <- (lightComposition config organization organizationAuthority interaction record).resolve subject >>= either refuseRun pure
+  tierRuntime <- (lightComposition config LightSites {registrations = sites, appEnv = Just appEnv} organization organizationAuthority interaction record).resolve subject >>= either refuseRun pure
   -- A run that may mutate the repository spends under a resource root sized by
   -- its grant's budget (K5).
   job <- case (journaled, tierRuntime.workspace, tierRuntime.grant) of

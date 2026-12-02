@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-02T00:00:55Z
       mode: "update"
       note: "Reconcile with ADR 0135 site port, digest convergence, redelivery and the real-use gate"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T04:55:05Z
+      mode: "implement"
+      note: "M1: kernel workspace-site port, site on grants/bindings/admissions, both roots refuse, PartitionProof"
 ---
 
 # Place assignments on machines and relay durable commands with absence and partition fencing
@@ -46,7 +51,7 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 
 ## Progress
 
-- [ ] Milestone 1: The kernel workspace-site port exists. `Shikigami.Workspace.Site` defines `WorkspaceSite`; grants, bindings and admission snapshots carry a site additively; a golden test proves a default-site binding's JSON and digest are byte-identical to today's; `FlowPack.workspaceSites` exists; `Shikigami.Workspace.ConfiguredHost` and `Shikigami.Agent.Trust` resolve a non-central site through the composed registrations and refuse the six listed cases before anything is reserved; `FenceOutcome` has `SupersededAcrossPartition` and every consumer handles it; `just api-baseline` passes after reviewed re-pins.
+- [x] Milestone 1: The kernel workspace-site port exists. `Shikigami.Workspace.Site` defines `WorkspaceSite`; grants, bindings and admission snapshots carry a site additively; a golden test proves a default-site binding's JSON and digest are byte-identical to today's; `FlowPack.workspaceSites` exists; `Shikigami.Workspace.ConfiguredHost` and `Shikigami.Agent.Trust` resolve a non-central site through the composed registrations and refuse the six listed cases before anything is reserved; `FenceOutcome` has `SupersededAcrossPartition` and every consumer handles it; `just api-baseline` passes after reviewed re-pins. Done 2026-12-01. The worker refuses a selected pack site until Milestone 4, and both inspection cases in `shikigami-workers-test` fail at HEAD as well (FRIC-137).
 - [ ] Milestone 2: The relay check passes. The command, fence and relocation tables exist; `enqueueCommandTx` converges on the origin key by a request digest; the site host provisions through `Provision` and builds the admission from the `Provisioned` commit and instruction bundle before any other command; the gateway redelivers every unsettled command on each new session, wakes on `LISTEN` with the stated fallbacks, and acknowledges receipts it has recorded; `MachinePack.Site` and `MachinePack.Relay` run local-operator edits, reads and Git operations against an in-process fake daemon; late receipts settle through a function extracted from the workers' `publishProcessReceipt`, `publishFileReceipt` and `publishGitReceipt`. The MasterPlan's relay check is checked off.
 - [ ] Milestone 3: Real-use gate. On the operator's Mac, `shikigami-machine-agent-run` (added to `packs/machine-distribution`) under the local-operator tier, with a confirmed grant for the site `machines:mac-b`, runs a real declared agent that edits a file and commits on a second real Mac running `shikigami-machine` with the local-host backend; the commit exists only on that Mac; every command is settled and the action record shows each decision.
 - [ ] Milestone 4: Supervised placement and partition. `shikigami-machine-worker` (added to `packs/machine-distribution`) places a grant's workspace on a machine through `ConfiguredHost`, reserving through the workspace stores; a transfer during a partition starts the successor in a new workspace on an explicit approved base and returns `SupersededAcrossPartition`; pending fences in `Welcome` are applied before anything else; late receipts settle only the former attempt; revocation refuses new commands and retries while unresolved ones stay inspectable. The Nix attributes `shikigami-machine-gateway`, `shikigami-machine-worker` and `shikigami-machine-admin` build for `aarch64-linux`, and the `--machine-relay` mode passes in Linux Apple containers. The initiative ADR is written and EP-2's ADR gains the central half of the unqualified-platform refusal.
@@ -58,7 +63,8 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 - `KernelBoundarySpec` forbids a pack package from shipping an executable or taking the `shikigami-` prefix. It also forbids its main library from depending on anything but `shikigami-core:flow-sdk` and `shikigami-core:pack-sdk`, or on `warp` or `wai`. The contract therefore places the machine code in `packs/machine-pack`, the gateway and relay in its `gateway` sublibrary (which may depend on `shikigami-workers`), and the executables in `packs/machine-distribution`.
 - `FlowPack` is pinned by the `flow-sdk` surface through `Shikigami.Flow.Sdk` (`api-baseline/goldens/exports/flow-sdk.txt`), not by `pack-sdk`. `WorkspaceBinding` derives its JSON generically, and `WorkspaceGrant` has only a generic `FromJSON` that refuses unknown fields. Both facts are now in the contract.
 - `publishProcessReceipt` takes a `SupervisorRuntime` and reconciles the supervisor's own process record before it publishes. `publishFileReceipt` and `publishGitReceipt` read registered rows that the local-operator tier never writes. Their shared attempt-phase logic therefore has to be extracted before the relay can reuse it (Milestone 2).
-
+- Under full parallel load, `shikigami-core-test` loses 17 to 23 `TypeSafeDecisionSpec` cases to "decision provider attempt timed out", and the Postgres-backed suites time out the same way. On one thread core passes all 859 and core's Postgres suite all 564; this is FRIC-72 and FRIC-130. Both `shikigami-workers` inspection cases hang before the listener starts, also on HEAD `8be60b56` with this change stashed (FRIC-137). Evidence: runs of 2026-12-01.
+- The `shikigami-workspace-prototype` executable in `tests/workspace/prototype/Adaptive.hs` does not compile at HEAD: its positional `AgentRunDeps` construction predates fields added since. This milestone updated its `configuredWorkspaceHostWithTransfers` call but left the rest. `cabal build all` therefore fails only on that executable (FRIC-138).
 
 ## Decision Log
 
@@ -97,6 +103,29 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   Rationale: The user's decisions of 2026-12-01 ([ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md), [ADR 0136](../adr/0136-a-machine-local-policy-is-the-local-operator-approvals-file.md), and the real-use gate), the 2026-11-30 review findings, and the contract's revision of the same day, which adopted the origin, transfer-route, relocation, handoff-proof and machine-resolved-base rules. `SiteControl` replaces invented attempt identities, which [ADR 0085](../adr/0085-attempt-fencing-retains-its-owner-token-and-generation-scope.md) forbids. `machines relocate` avoids changing the fingerprinted `TransferIntent`. The startup evidence refusal is the earliest point at which the conflict is known.
   Date: 2026-12-01
 
+- Decision: Milestone 1 split the site port into two modules. `Shikigami.Workspace.SiteValue` holds `WorkspaceSite`, `SiteProvider`, `SiteTarget`, their parsers, printers and codecs, and is internal to `shikigami-core`. `Shikigami.Workspace.Site` re-exports it and adds the registration, context, host, refusal and `selectSite`. Only `Shikigami.Workspace.Site` is re-exported by the main library and `pack-sdk`, and only it is listed in `kernel.sdkModules`.
+  Rationale: `Types`, `Settings`, `Instructions`, `Grant` and `Runtime` carry the value, and `Site` imports `Grant`, `Settings` and `Admission` for its context. One module would be an import cycle. Packs still see one module.
+  Date: 2026-12-01
+
+- Decision: Milestone 1's composition arguments are records. `lightComposition` takes `LightSites {registrations, appEnv}`, with `noLightSites` for callers that serve only the central site; a site needs an `AppEnv` for its `SiteContext`, and a composition without one refuses a pack site. `configuredWorkspaceHost` and `configuredWorkspaceHostWithTransfers` take `WorkerSites {registrations, settings, record}`, with `noWorkerSites` for test and prototype callers; the worker passes `concatMap (.workspaceSites) packs`, `config.packSettings` and its PostgreSQL action record.
+  Rationale: The plan named a bare list of registrations, but `SiteContext` also needs the pack settings, the action record and the application environment. A record keeps every caller's argument list stable when Milestone 4 adds what worker-side adapters need.
+  Date: 2026-12-01
+
+- Decision: `composeFlowRegistry` refuses two packs that register the same site provider, with `DuplicateSiteProvider provider pack pack`.
+  Rationale: `selectSite` takes the first registration for a provider. Two would make the selected host depend on pack order, so composition refuses them as it already refuses duplicate flow names.
+  Date: 2026-12-01
+
+- Decision: The worker's central resolution refuses a grant at a pack site. Only `siteSelection` answers such a grant, so `activeSnapshot` and `current` never reach a central adapter for it. `loadWorkspaceAdmission` builds the admission with the binding's site.
+  Rationale: The central path must not serve a workspace it does not host. Copying the binding's site keeps `matchesWorkspaceAdmission` true for the admission it builds.
+  Date: 2026-12-01
+
+- Decision: A `Playbook` declaration at a pack site is refused by `CodingAgentOffCentralSite`, because `codingAgentAccessOf` counts a playbook as a coding agent. Its step that names another repository is never reached, so that path needs no separate refusal. The central path's other-repository grants keep `CentralSite`.
+  Rationale: The plan requires that refusal. The coding-agent guard already gives it, before anything is asked.
+  Date: 2026-12-01
+
+- Decision: The evidence check reads the policies' repositories through a new `evidencePolicyRepositories`, exported by `Shikigami.Repository.Evidence.Settings`, rather than by opening `EvidenceSettings`' fields.
+  Rationale: `EvidenceSettings` is exported abstractly. A read-only view keeps it that way.
+  Date: 2026-12-01
 
 ## Outcomes & Retrospective
 

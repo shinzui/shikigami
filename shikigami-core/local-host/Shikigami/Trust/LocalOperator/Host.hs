@@ -45,6 +45,7 @@ import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Local.Worktree (RunWorktree (..), openRunWorktree, renderWorktreeError)
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import System.Directory (doesFileExist, findExecutable)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath (takeDirectory, (</>))
@@ -126,7 +127,7 @@ queuedCodingAgents paths record agents CodingAgentStepInput {agent, parent, repo
                   (Left problem, _) -> pure (Left (WorkspaceUnavailable (renderApprovalsError problem)))
                   (_, Left problem) -> pure (Left (WorkspaceUnavailable (Text.pack (show problem))))
                   (Right repo, Right grants) ->
-                    resolveGrant Unattended approvals grants (recordGrantIn record principal (Just runId) decl.name) decl repo >>= \case
+                    resolveGrant Unattended approvals grants (recordGrantIn record principal (Just runId) decl.name) CentralSite decl repo >>= \case
                       Left refusal -> pure (Left (TierRefused (renderGrantRefusal refusal)))
                       Right grant ->
                         openLocalRun paths.stateDirectory record decl (localRunAuthority record decl (Just runId) grant) grant repo runId >>= \case

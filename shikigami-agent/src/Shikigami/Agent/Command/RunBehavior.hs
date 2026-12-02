@@ -16,7 +16,7 @@ import Shikigami.Agent.Capability.OneOff (renderOneOffCapabilityError, withOneOf
 import Shikigami.Agent.Decl (AgentDecl (..), ProfileRequirement (..))
 import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Payload (readPayloadArgument)
-import Shikigami.Agent.Trust (compatibilityPrincipal, lightComposition, parseWorkspaceArgument, terminalInteraction, workspaceSelector)
+import Shikigami.Agent.Trust (compatibilityPrincipal, lightComposition, noLightSites, parseWorkspaceArgument, terminalInteraction, workspaceSelector)
 import Shikigami.App.Config (AppConfig)
 import Shikigami.App.Config qualified as Config
 import Shikigami.Attestation.Profile (ProfileId (..))
@@ -29,6 +29,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Output (emptyOutputRegistry)
 import Shikigami.Record (ActionRecord (..), fileRecord, observedRecord)
 import Shikigami.Trust.Runtime (RunSubject (..), TierComposition (..), TierRuntime (..), renderTierRefusal)
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (XdgDirectory (XdgState), getXdgDirectory)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
@@ -72,8 +73,8 @@ runRunBehavior path mpayload workspace noConfirm config = do
           Log.logInfo logger "execution.mode" ["mode" .= ("ephemeral" :: Text), "resumable" .= False]
           interaction <- terminalInteraction noConfirm
           record <- oneOffRecord logger
-          let subject = RunSubject {agent = decl, principal = compatibilityPrincipal decl.name, run = Nothing, repository = workspaceSelector . parseWorkspaceArgument <$> workspace}
-          runtime <- (lightComposition config emptyOutputRegistry denyAll interaction record).resolve subject >>= either (\refusal -> hPutStrLn stderr ("run-behavior: " <> Text.unpack (renderTierRefusal refusal)) >> exitFailure) pure
+          let subject = RunSubject {agent = decl, principal = compatibilityPrincipal decl.name, run = Nothing, repository = workspaceSelector . parseWorkspaceArgument <$> workspace, site = CentralSite}
+          runtime <- (lightComposition config noLightSites emptyOutputRegistry denyAll interaction record).resolve subject >>= either (\refusal -> hPutStrLn stderr ("run-behavior: " <> Text.unpack (renderTierRefusal refusal)) >> exitFailure) pure
           let checkout = maybe workspace (\grant -> Just grant.source) runtime.grant
           resultE <-
             withOneOffCapabilityOverlays logger runtime.authority checkout decl env \derivedEnv ->

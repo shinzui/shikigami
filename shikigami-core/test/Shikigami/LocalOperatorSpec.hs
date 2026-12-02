@@ -17,6 +17,7 @@ import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Authority
 import Shikigami.Trust.LocalOperator.Grant
 import Shikigami.Trust.Tier
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..), parseWorkspaceSite)
 import Shikigami.Workspace.Value (processOutputBytesNumber, processSecondsNumber)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.Exit (ExitCode (..))
@@ -164,13 +165,13 @@ grantTests =
         (approvals, repository) <- approvedRepository checkout state ["workspace.read"]
         store <- openStore state
         (ask, asked) <- countingPrompt True
-        grant <- resolveGrant ask approvals store noRecord (decl ["workspace.read"]) repository
+        grant <- resolveGrant ask approvals store noRecord CentralSite (decl ["workspace.read"]) repository
         fmap (\g -> g.grantedBy) grant @?= Right FromApprovalsFile
         asked >>= (@?= 0),
       testCase "a request beyond its approvals entry is refused" $ withCheckout \checkout state -> do
         (approvals, repository) <- approvedRepository checkout state ["workspace.read"]
         store <- openStore state
-        grant <- resolveGrant Unattended approvals store noRecord (decl ["workspace.read", "workspace.edit"]) repository
+        grant <- resolveGrant Unattended approvals store noRecord CentralSite (decl ["workspace.read", "workspace.edit"]) repository
         grant @?= Left (RequestExceedsApproval (Set.fromList [capability "workspace.edit"])),
       testCase "an interactive yes is recorded, stored and not asked again" $ withCheckout \checkout state -> do
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
@@ -178,8 +179,8 @@ grantTests =
         (ask, asked) <- countingPrompt True
         recorded' <- newIORef (0 :: Int)
         let recordOnce _ = modifyIORef' recorded' (+ 1) >> pure (Right ())
-        first' <- resolveGrant ask emptyApprovals store recordOnce (decl ["workspace.read"]) repository
-        second <- resolveGrant ask emptyApprovals store recordOnce (decl ["workspace.read"]) repository
+        first' <- resolveGrant ask emptyApprovals store recordOnce CentralSite (decl ["workspace.read"]) repository
+        second <- resolveGrant ask emptyApprovals store recordOnce CentralSite (decl ["workspace.read"]) repository
         assertBool "first grant confirmed" (either (const False) (\g -> case g.grantedBy of ConfirmedByOperator _ -> True; _ -> False) first')
         fmap (\g -> g.digest) second @?= fmap (\g -> g.digest) first'
         asked >>= (@?= 1)
@@ -188,12 +189,12 @@ grantTests =
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
         store <- openStore state
         (ask, _) <- countingPrompt False
-        resolveGrant ask emptyApprovals store noRecord (decl ["workspace.read"]) repository >>= (@?= Left OperatorDeclined)
+        resolveGrant ask emptyApprovals store noRecord CentralSite (decl ["workspace.read"]) repository >>= (@?= Left OperatorDeclined)
         store.list >>= \listed -> fmap length listed @?= Right 0,
       testCase "an unattended run with no stored grant is refused" $ withCheckout \checkout state -> do
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
         store <- openStore state
-        resolveGrant Unattended emptyApprovals store noRecord (decl ["workspace.read"]) repository >>= \case
+        resolveGrant Unattended emptyApprovals store noRecord CentralSite (decl ["workspace.read"]) repository >>= \case
           Left NoStoredGrant {} -> pure ()
           other -> assertFailure ("expected NoStoredGrant, got " <> show other),
       testCase "any change to the declaration changes its digest" $ withCheckout \checkout _ -> do
@@ -205,22 +206,22 @@ grantTests =
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
         store <- openStore state
         (ask, _) <- countingPrompt True
-        first' <- either (fail . show) pure =<< resolveGrant ask emptyApprovals store noRecord (decl ["workspace.read"]) repository
+        first' <- either (fail . show) pure =<< resolveGrant ask emptyApprovals store noRecord CentralSite (decl ["workspace.read"]) repository
         first'.placement @?= SeparateWorktree
-        again <- either (fail . show) pure =<< confirmGrant (\_ -> pure True) store noRecord (decl ["workspace.read"]) (withPlacement InPlace repository)
+        again <- either (fail . show) pure =<< confirmGrant (\_ -> pure True) store noRecord CentralSite (decl ["workspace.read"]) (withPlacement InPlace repository)
         again.digest @?= first'.digest
         store.list >>= \listed -> fmap (fmap (\g -> g.placement)) listed @?= Right [InPlace]
-        resolveGrant Unattended emptyApprovals store noRecord (decl ["workspace.read"]) repository >>= \stored -> fmap (\g -> g.placement) stored @?= Right InPlace,
+        resolveGrant Unattended emptyApprovals store noRecord CentralSite (decl ["workspace.read"]) repository >>= \stored -> fmap (\g -> g.placement) stored @?= Right InPlace,
       testCase "the confirmation shows the chosen placement" $ withCheckout \checkout state -> do
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
         store <- openStore state
         shown <- newIORef ""
-        _ <- confirmGrant (\request -> modifyIORef' shown (const request) >> pure False) store noRecord (decl ["workspace.read"]) (withPlacement InPlace repository)
+        _ <- confirmGrant (\request -> modifyIORef' shown (const request) >> pure False) store noRecord CentralSite (decl ["workspace.read"]) (withPlacement InPlace repository)
         readIORef shown >>= \request -> assertBool (Text.unpack request) (placementText InPlace `Text.isInfixOf` request),
       testCase "an unattended refusal names the repository and the grant command" $ withCheckout \checkout state -> do
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
         store <- openStore state
-        resolveGrant Unattended emptyApprovals store noRecord (decl ["workspace.read"]) repository >>= \case
+        resolveGrant Unattended emptyApprovals store noRecord CentralSite (decl ["workspace.read"]) repository >>= \case
           Left refusal -> do
             let text = renderGrantRefusal refusal
             assertBool (Text.unpack text) ("shikigami-local grant" `Text.isInfixOf` text && repositoryIdText repository.identity `Text.isInfixOf` text)
@@ -229,9 +230,38 @@ grantTests =
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)
         store <- openStore state
         (ask, _) <- countingPrompt True
-        resolveGrant ask emptyApprovals store (\_ -> pure (Left "record unavailable")) (decl ["workspace.read"]) repository
+        resolveGrant ask emptyApprovals store (\_ -> pure (Left "record unavailable")) CentralSite (decl ["workspace.read"]) repository
           >>= (@?= Left (GrantUnavailable "record unavailable"))
-        store.list >>= \listed -> fmap length listed @?= Right 0
+        store.list >>= \listed -> fmap length listed @?= Right 0,
+      testCase "a grant at a pack site is its own: neither the approvals file nor a central grant covers it" $ withCheckout \checkout state -> do
+        (approvals, repository) <- approvedRepository checkout state ["workspace.read"]
+        store <- openStore state
+        machine <- either (fail . show) pure (parseWorkspaceSite "machines:mac-b")
+        let declaration = decl ["workspace.read"]
+        -- A central grant's digest is unchanged, and a site's differs.
+        grantDigestAt CentralSite declaration repository @?= grantDigest declaration repository
+        assertBool "a site has its own digest" (grantDigestAt machine declaration repository /= grantDigest declaration repository)
+        central <- either (fail . show) pure =<< resolveGrant Unattended approvals store noRecord CentralSite declaration repository
+        central.grantedBy @?= FromApprovalsFile
+        -- The approvals-file entry does not cover the machine.
+        resolveGrant Unattended approvals store noRecord machine declaration repository >>= \case
+          Left (NoStoredGrant _ _ site) -> site @?= machine
+          other -> assertFailure ("expected NoStoredGrant, got " <> show other)
+        -- A stored central confirmation does not cover it either.
+        _ <- either (fail . show) pure =<< confirmGrant (\_ -> pure True) store noRecord CentralSite declaration repository
+        resolveGrant Unattended emptyApprovals store noRecord machine declaration repository >>= \case
+          Left refusal -> assertBool (Text.unpack (renderGrantRefusal refusal)) ("--site machines:mac-b" `Text.isInfixOf` renderGrantRefusal refusal)
+          Right _ -> assertFailure "a central grant covered a machine"
+        -- A confirmation at the site shows it, is stored with it and is found again.
+        shown <- newIORef ""
+        atSite <- either (fail . show) pure =<< confirmGrant (\request -> modifyIORef' shown (const request) >> pure True) store noRecord machine declaration repository
+        readIORef shown >>= \request -> assertBool (Text.unpack request) ("site         machines:mac-b" `Text.isInfixOf` request)
+        atSite.site @?= machine
+        resolveGrant Unattended emptyApprovals store noRecord machine declaration repository >>= \found -> fmap (.digest) found @?= Right atSite.digest
+        -- A central confirmation shows no site line.
+        central' <- newIORef ""
+        _ <- confirmGrant (\request -> modifyIORef' central' (const request) >> pure False) store noRecord CentralSite declaration repository
+        readIORef central' >>= \request -> assertBool (Text.unpack request) (not ("site " `Text.isInfixOf` request))
     ]
 
 authorityTests :: TestTree
@@ -241,7 +271,7 @@ authorityTests =
     [ testCase "granted capabilities are approved and everything else is refused" $ withCheckout \checkout state -> do
         (approvals, repository) <- approvedRepository checkout state ["workspace.read"]
         store <- openStore state
-        grant <- either (fail . show) pure =<< resolveGrant Unattended approvals store noRecord (decl ["workspace.read"]) repository
+        grant <- either (fail . show) pure =<< resolveGrant Unattended approvals store noRecord CentralSite (decl ["workspace.read"]) repository
         let selection = LocalSelection {agent = agentName, principals = Set.fromList [principal], grant}
             read' = either (error . Text.unpack) id (invokeToolAction "workspace.read" "1" "read")
             edit = either (error . Text.unpack) id (invokeToolAction "workspace.edit" "local-1" "replace")

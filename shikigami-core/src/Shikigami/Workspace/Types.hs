@@ -32,6 +32,7 @@ import Shikigami.StateRevision
 import Shikigami.WorkerSession.Transfer (WorkspaceRef)
 import Shikigami.WorkerSession.Types (AssignmentId, WorkerSessionId)
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), bundleBase, bundleRepository, transferableFilePolicy)
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..), isCentralSite)
 import Shikigami.Workspace.Value
 
 -- | The allocated workspace outlives its initial run/assignment and can retain
@@ -95,10 +96,40 @@ data WorkspaceBinding = WorkspaceBinding
     base :: !(WorkspaceCoordinate "git-object"),
     policyRevision :: !(WorkspaceCoordinate "policy-identity"),
     storageRoot :: !(WorkspaceLocator "storage-root"),
-    source :: !(WorkspaceLocator "repository-source")
+    source :: !(WorkspaceLocator "repository-source"),
+    -- | Where the workspace's files live. A central binding omits it, so its
+    -- JSON and its digest are what they were before sites existed.
+    site :: !WorkspaceSite
   }
   deriving stock (Eq, Generic)
-  deriving anyclass (ToJSON, FromJSON)
+
+instance ToJSON WorkspaceBinding where
+  toJSON value =
+    object
+      ( [ "id" .= value.id,
+          "request" .= value.request,
+          "workspace" .= value.workspace,
+          "repository" .= value.repository,
+          "base" .= value.base,
+          "policyRevision" .= value.policyRevision,
+          "storageRoot" .= value.storageRoot,
+          "source" .= value.source
+        ]
+          <> ["site" .= value.site | not (isCentralSite value.site)]
+      )
+
+instance FromJSON WorkspaceBinding where
+  parseJSON = withObject "WorkspaceBinding" \fields ->
+    WorkspaceBinding
+      <$> fields .: "id"
+      <*> fields .: "request"
+      <*> fields .: "workspace"
+      <*> fields .: "repository"
+      <*> fields .: "base"
+      <*> fields .: "policyRevision"
+      <*> fields .: "storageRoot"
+      <*> fields .: "source"
+      <*> (fields .:? "site" >>= maybe (pure CentralSite) pure)
 
 instance Show WorkspaceBinding where show _ = "WorkspaceBinding <protected>"
 
@@ -121,6 +152,7 @@ matchesWorkspaceAdmission binding admission =
   admission.workspace == binding.workspace
     && admission.bindingDigest == workspaceBindingDigest binding
     && admission.rootId == binding.request.rootId
+    && admission.site == binding.site
     && bundleRepository admission.instructions == binding.repository
     && bundleBase admission.instructions == binding.base
     && ( (admission.runId == binding.request.runId && admission.owner == binding.request.owner && admission.epoch == binding.request.epoch)

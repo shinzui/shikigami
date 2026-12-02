@@ -869,14 +869,19 @@ retainTransferFence access expected epoch operation transfer outcome = guarded $
       progress <- transferProgress state transfer
       intent <- readPayload state.sessionId "transfer-intent" progress.intent
       unless (progress.stage /= TransferEstablished) (abort AssignmentConflict)
+      let unresolved = do
+            when (isJust progress.fence) (abort AssignmentConflict)
+            pure (progress & #stage .~ TransferUnresolved)
       next <- case outcome of
         FencedAndSettled proof -> do
           unless (matchesFence intent proof) (abort SessionBindingConflict)
           ref <- writePayload state.sessionId (body "transfer-fence" proof)
           pure (progress & #stage .~ TransferFenced & #fence .~ Just ref)
-        _ -> do
-          when (isJust progress.fence) (abort AssignmentConflict)
-          pure (progress & #stage .~ TransferUnresolved)
+        FenceUnresolved -> unresolved
+        FenceConflict -> unresolved
+        FenceUnavailable -> unresolved
+        -- Not a settled fence: the former writer was never proven stopped.
+        SupersededAcrossPartition _ -> unresolved
       appendEvent state (TransferStatusChanged transfer next.stage)
       pure (next, state & #handoff .~ Just next & #eventCursor .~ (advanceRevision state.eventCursor))
 

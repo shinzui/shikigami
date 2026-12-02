@@ -147,6 +147,7 @@ test-suite shikigami-agent-test
     Shikigami.Agent.Capability.WorkspaceSpec
     Shikigami.Agent.CommandSpec
     Shikigami.Agent.LaunchSpec
+    Shikigami.Agent.LocalSiteSpec
     Shikigami.Agent.RoutineSpec
 
   build-depends:
@@ -160,6 +161,8 @@ test-suite shikigami-agent-test
     effectful,
     filepath,
     generic-lens,
+    keiro,
+    kiroku-store,
     lens,
     optparse-applicative,
     process,
@@ -168,6 +171,7 @@ test-suite shikigami-agent-test
     settei-optparse-applicative,
     shikigami-agent,
     shikigami-core,
+    shikigami-core:local-host,
     shikumi,
     shikumi-tools,
     tasty,

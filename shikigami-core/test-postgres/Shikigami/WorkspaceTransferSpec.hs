@@ -41,6 +41,7 @@ import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.CleanupStore
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Provider
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Store qualified as Workspaces
 import Shikigami.Workspace.TransferStore
 import Shikigami.Workspace.Types
@@ -216,7 +217,7 @@ withWorkspace fixture callback = Fixture.withConfiguredFixture fixture (\admissi
   (binding, _) <- right =<< run env (runTransaction (Workspaces.reserveWorkspaceTx "/private/owned-workspaces" (WorkspaceRequest runId (Just (sessionIdFor session, started.assignmentId)) root session.identity session.identity (fixtureRevision 0)) repository))
   run env (runTransaction (Workspaces.markWorkspaceReadyTx binding)) >>= (@?= Right ())
   instructions <- right (mkInstructionBundle 65536 binding.repository binding.base [(workspaceCoordinate "AGENTS.md", "validate before committing")])
-  let original = WorkspaceAdmission binding.workspace (workspaceBindingDigest binding) runId (Selection.assignmentIdFor runId.unWorkflowId) root session.identity (fixtureRevision 0) instructions (Just transferableFilePolicy)
+  let original = WorkspaceAdmission binding.workspace (workspaceBindingDigest binding) runId (Selection.assignmentIdFor runId.unWorkflowId) root session.identity (fixtureRevision 0) instructions (Just transferableFilePolicy) CentralSite
   callback env session access binding original
 
 request :: AppEnv -> SessionAdmission -> Sessions.SessionAccess -> WorkspaceBinding -> IO TransferIntent

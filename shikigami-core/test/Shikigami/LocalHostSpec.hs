@@ -21,6 +21,7 @@ import Shikigami.Workspace.Launch
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..), editTool, gitTool)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Local.Worktree
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -114,7 +115,7 @@ tests =
       testCase "a run works under the placement its grant holds, not the repository entry's" $ withRepository \repo state -> do
         (record, _) <- memoryRecord
         store <- either (fail . show) pure =<< openGrantStore state
-        grant <- either (fail . show) pure =<< confirmGrant (\_ -> pure True) store (\_ -> pure (Right ())) fixtureDecl (localRepo repo InPlace)
+        grant <- either (fail . show) pure =<< confirmGrant (\_ -> pure True) store (\_ -> pure (Right ())) CentralSite fixtureDecl (localRepo repo InPlace)
         openLocalRun state record fixtureDecl allowAllForTests grant (localRepo repo SeparateWorktree) (WorkflowId "run-a") >>= \case
           Right (local, worktree) -> do
             worktree.placement @?= InPlace
@@ -157,7 +158,7 @@ fixtureWorkspace repo state = do
   git <- maybe (assertFailure "no git" >> undefined) pure =<< resolveProgram "git"
   approvals <- either (fail . show) pure =<< pure (Right emptyApprovals :: Either String LocalApprovals)
   store <- either (fail . show) pure =<< openGrantStore state
-  grant <- either (fail . show) pure =<< resolveGrant (Interactive (\_ -> pure True)) approvals store (\_ -> pure (Right ())) fixtureDecl (localRepo repo SeparateWorktree)
+  grant <- either (fail . show) pure =<< resolveGrant (Interactive (\_ -> pure True)) approvals store (\_ -> pure (Right ())) CentralSite fixtureDecl (localRepo repo SeparateWorktree)
   pure
     LocalWorkspace
       { stateDirectory = state,

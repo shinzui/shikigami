@@ -5,6 +5,7 @@ module Shikigami.Repository.Evidence.Settings
   ( EvidenceSettings,
     EvidencePolicy (..),
     mergeEvidenceSources,
+    evidencePolicyRepositories,
     grantedEvidencePolicy,
   )
 where
@@ -99,6 +100,10 @@ parsePolicy key = withObject "EvidencePolicy" \fields -> do
 
 -- | Prefer the explicitly supplied source when the workspace and evidence
 -- catalogs agree. A policy always has a validated source before worker boot.
+-- | The repositories the evidence policies read.
+evidencePolicyRepositories :: EvidenceSettings -> [RepositoryId]
+evidencePolicyRepositories settings = nub [policy.repository | policy <- Map.elems settings.policies]
+
 mergeEvidenceSources :: [(RepositoryId, Source)] -> EvidenceSettings -> Either Text EvidenceSettings
 mergeEvidenceSources workspace settings = do
   let shared = Map.fromList workspace

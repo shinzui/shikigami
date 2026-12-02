@@ -137,6 +137,7 @@ import Shikigami.Program.Task (ProgramTask (..))
 import Shikigami.Repository (RepositoryId)
 import Shikigami.Sink (GrantSource)
 import Shikigami.Trigger.Hook (PackAllowance (..), PackDisposition (..), ScheduleCandidate (..), ScheduleHook (..), ScheduleIntake, ScheduledAllowance (..), StreamCandidate (..), StreamDisposition (..), StreamEvaluation (..), StreamHook (..), StreamIntake, StreamSkip (..), TriggerHooks (..), noTriggerHooks)
+import Shikigami.Workspace.Site (SiteProvider, WorkspaceSiteRegistration (..), siteProviderText)
 import System.Exit (exitFailure)
 
 -- | A pack's checked name: lowercase ASCII words joined by @-@, 1 to 64 bytes.
@@ -192,7 +193,10 @@ data FlowPack = FlowPack
     trackerProviders :: ![TrackerProviderRegistration],
     -- | Conversation services the pack connects the kernel's conversation
     -- loop to (plan 135, M5).
-    conversationChannels :: ![ConversationChannel]
+    conversationChannels :: ![ConversationChannel],
+    -- | Places other than the central host where the pack can keep
+    -- workspaces (plan 122, ADR 0135), such as enrolled machines.
+    workspaceSites :: ![WorkspaceSiteRegistration]
   }
 
 -- | One level a pack wants sampled: how stale its last result is, how deep
@@ -342,6 +346,8 @@ data FlowRegistryError
   | DuplicateTrackerProvider !ProviderRevision !FlowPackName !FlowPackName
   | -- | A channel name or event type two packs both claim.
     DuplicateConversationChannel !Text !FlowPackName !FlowPackName
+  | -- | A workspace site provider two packs both serve.
+    DuplicateSiteProvider !SiteProvider !FlowPackName !FlowPackName
   | DecisionProgramsRejected !DecisionFailure
   | ResultCodecsRejected !DecisionFailure
   deriving stock (Eq, Show)
@@ -365,6 +371,8 @@ renderFlowRegistryError = \case
     "objective tracker provider " <> coordinateText revision <> " is installed by both pack " <> flowPackNameText first <> " and pack " <> flowPackNameText second
   DuplicateConversationChannel claim first second ->
     "conversation channel " <> claim <> " is registered by both pack " <> flowPackNameText first <> " and pack " <> flowPackNameText second
+  DuplicateSiteProvider provider first second ->
+    "workspace site provider " <> siteProviderText provider <> " is served by both pack " <> flowPackNameText first <> " and pack " <> flowPackNameText second
   DecisionProgramsRejected failure -> "the composed decision programs were refused: " <> Text.pack (show failure)
   ResultCodecsRejected failure -> "the composed result codecs were refused: " <> Text.pack (show failure)
 
@@ -372,7 +380,7 @@ renderFlowRegistryError = \case
 -- first, so one failed start names everything an operator must fix.
 composeFlowRegistry :: [FlowPack] -> Either (NonEmpty FlowRegistryError) FlowRegistry
 composeFlowRegistry composed =
-  case NonEmpty.nonEmpty (packErrors <> flowErrors <> taskErrors <> settingErrors <> authorityErrors <> outputErrors <> channelErrors <> trackerErrors <> conversationErrors <> programErrors <> codecErrors) of
+  case NonEmpty.nonEmpty (packErrors <> flowErrors <> taskErrors <> settingErrors <> authorityErrors <> outputErrors <> channelErrors <> trackerErrors <> conversationErrors <> siteErrors <> programErrors <> codecErrors) of
     Just errors -> Left errors
     Nothing -> case (programsResult, codecsResult) of
       (Right programs, Right codecs) -> Right FlowRegistry {packs = packNames, entries, taskEntries, hooks = [(pack.name, pack.triggers) | pack <- composed], gaugeEntries = [(pack.name, gauge) | pack <- composed, gauge <- pack.gauges], programs, codecs, conversations = either (const noConversationChannels) id (mkConversationChannels (concatMap (.conversationChannels) composed))}
@@ -396,6 +404,7 @@ composeFlowRegistry composed =
           repeated [(channel.name, pack.name) | pack <- composed, channel <- pack.conversationChannels]
             <> repeated [(channel.eventType, pack.name) | pack <- composed, channel <- pack.conversationChannels]
       ]
+    siteErrors = [DuplicateSiteProvider provider first second | (provider, first, second) <- repeated [(registration.provider, pack.name) | pack <- composed, registration <- pack.workspaceSites]]
     programsResult = Decision.programRegistry (concatMap (.decisionPrograms) composed)
     codecsResult = Decision.resultCodecRegistry (concatMap (.retainedCodecs) composed)
     programErrors = either (pure . DecisionProgramsRejected) (const []) programsResult

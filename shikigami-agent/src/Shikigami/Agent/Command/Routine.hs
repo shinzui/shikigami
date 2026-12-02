@@ -34,6 +34,7 @@ import Shikigami.App.Config (AppConfig (..))
 import Shikigami.Trust.LocalOperator.Approvals (CheckoutResolver (..))
 import Shikigami.Trust.Tier (TrustTier (LocalOperator))
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (XdgDirectory (XdgConfig), createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getXdgDirectory, makeAbsolute)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (exitFailure)
@@ -151,7 +152,7 @@ runRoutine RunRoutine {agent, task, repository = requested, noConfirm} config = 
         Right top -> pure (Just top)
         Left _ -> die (renderRoutineRefusal (NotInRepository here))
   let payload = if null task then Nothing else Just (LazyChar8.unpack (Aeson.encode (Aeson.object ["task" .= Text.unwords task])))
-  runAgentRun [] path Nothing repository payload noConfirm Nothing Nothing False config {trustTier = LocalOperator}
+  runAgentRun [] path Nothing repository CentralSite payload noConfirm Nothing Nothing False config {trustTier = LocalOperator}
 
 -- | A name is @<agents directory>/<name>.dhall@; a path is used as it is.
 resolveAgent :: String -> IO FilePath

@@ -56,6 +56,15 @@ module Shikigami.Pack.Sdk
     runTransaction,
     runTransactionNoRetry,
 
+    -- * Hosting workspaces at a site (plan 122)
+    WorkspaceHost (..),
+    CapabilityRuntime (..),
+    DurableAdapter (..),
+    DurableToolContract (..),
+    DispatchContext (..),
+    ExecutionSnapshot,
+    ExecutionError (..),
+
     -- * Logging
     Logger,
     logDebug,
@@ -73,6 +82,10 @@ import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Error (StoreError)
 import Kiroku.Store.Transaction (runTransaction, runTransactionNoRetry)
 import Shikigami.App (AppEffects)
+import Shikigami.Capability.Provider (CapabilityRuntime (..), DurableAdapter (..), DurableToolContract (..))
+import Shikigami.Execution.Runner (DispatchContext (..))
+import Shikigami.Execution.Transcript (ExecutionError (..), ExecutionSnapshot)
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowRunContext (..), PackGauge (..), PackMetrics (..), PackSetting (..), PackSettings, RunModel (..), ScheduleCandidate (..), ScheduleHook (..), ScheduledAllowance (..), SettingDefault (..), SettingShape (..), StreamCandidate (..), StreamDisposition (..), StreamEvaluation (..), StreamHook (..), StreamSkip (..), packSettingText, packSettingValue)
 import Shikigami.Log (Logger, logDebug, logError, logInfo, logWarn)
 import Shikigami.Pack.Setting (PackSecret, packSettingSecret, revealPackSecret)
+import Shikigami.Workspace.Admission (WorkspaceHost (..))

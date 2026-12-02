@@ -73,7 +73,8 @@ practiceReviewPackWith runtime =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = []
+      conversationChannels = [],
+      workspaceSites = []
     }
 
 routerDefinition :: FlowDef

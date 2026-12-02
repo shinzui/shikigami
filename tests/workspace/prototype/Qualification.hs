@@ -71,6 +71,7 @@ import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.ProcessProvider (ProcessClient (..))
 import Shikigami.Workspace.Provider (Replacement (..), contentDigest)
 import Shikigami.Workspace.Settings
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
@@ -110,10 +111,10 @@ withQualification configFile prefix use = do
   withStore env.connectionSettings \store -> do
     let repository = WorkspaceRepository initial.binding.repository initial.binding.source [WorkspaceRevision initial.binding.base (bundleDigest initial.admission.instructions)] initial.binding.base (workspaceCoordinate "qualification-reviewed") initial.profile.policy.readPaths initial.profile.policy.writePaths
         process = WorkspaceProcessSettings socket ((either (error . show) id . parseRpcPeerUserId) 0) ((either (error . show) id . parseRpcRequestSeconds) 5) ((either (error . show) id . parseRpcWaitSeconds) 60) (((either (error . show) id . mkIdentityRange) (IdentityRangeInput ((either (error . show) id . parseWorkspaceIdentity) 64000) ((either (error . show) id . parseWorkspaceIdentity) 64031)))) (Map.singleton repository.identity initial.profile.policy)
-        settings = WorkspaceSettings initial.binding.storageRoot [repository] [WorkspaceGrant ((either (error . show) id . mkAgentName) agent) (declarationCoordinate actor) repository.identity Nothing | (agent, actor) <- [("fixture", principal), ("successor", "agent_01h000000000000000successor")]] (Just process)
+        settings = WorkspaceSettings initial.binding.storageRoot [repository] [WorkspaceGrant ((either (error . show) id . mkAgentName) agent) (declarationCoordinate actor) repository.identity Nothing CentralSite | (agent, actor) <- [("fixture", principal), ("successor", "agent_01h000000000000000successor")]] (Just process)
         client = ProcessClient socket ((either (error . show) id . parseRpcPeerUserId) 0) ((either (error . show) id . parseRpcRequestSeconds) 5) ((either (error . show) id . parseRpcWaitSeconds) 60)
         current = identityLifecycleAdmission directory.handle . (.identity)
-    host <- right (configuredWorkspaceHostWithTransfers env store.pool directory.handle authorizer settings)
+    host <- right (configuredWorkspaceHostWithTransfers noWorkerSites env store.pool directory.handle authorizer settings)
     let qualifiedConfig = config & #workspaceSettings .~ Just settings & #objectiveSettings . #enabled .~ Goal.ObjectivesEnabled
     use (Qualification qualifiedConfig env authorizer current (identityLifecycleAdmission directory.handle) client host (objectiveHost (Goal.defaultObjectiveSettings & #enabled .~ Goal.ObjectivesEnabled) directory.handle authorizer) initial prefix)
 

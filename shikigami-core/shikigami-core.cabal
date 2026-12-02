@@ -384,6 +384,8 @@ library internal
     Shikigami.Workspace.Reference
     Shikigami.Workspace.RpcClient
     Shikigami.Workspace.Settings
+    Shikigami.Workspace.Site
+    Shikigami.Workspace.SiteValue
     Shikigami.Workspace.Store
     Shikigami.Workspace.TransferClient
     Shikigami.Workspace.TransferStore
@@ -826,6 +828,7 @@ library
     Shikigami.Workspace.Reference,
     Shikigami.Workspace.RpcClient,
     Shikigami.Workspace.Settings,
+    Shikigami.Workspace.Site,
     Shikigami.Workspace.Store,
     Shikigami.Workspace.TransferClient,
     Shikigami.Workspace.TransferStore,
@@ -982,6 +985,7 @@ library pack-sdk
     Shikigami.Workspace.Instructions,
     Shikigami.Workspace.Protocol,
     Shikigami.Workspace.Provider,
+    Shikigami.Workspace.Site,
     Shikigami.Workspace.Types,
     Shikigami.Workspace.Value,
 

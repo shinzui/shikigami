@@ -3,6 +3,7 @@ module Main (main) where
 import Data.Text qualified as Text
 import Shikigami.Agent.RunJob.WorkerSpec qualified as RunJobWorkerSpec
 import Shikigami.AgentRun.StatusSpec qualified as StatusSpec
+import Shikigami.ConfiguredHostSiteSpec qualified as ConfiguredHostSiteSpec
 import Shikigami.ExecutionCapacitySpec qualified as ExecutionCapacitySpec
 import Shikigami.Health.SupervisionSpec qualified as SupervisionSpec
 import Shikigami.Health.WorkerSpec qualified as HealthWorkerSpec
@@ -52,7 +53,8 @@ suite = do
       defaultMain
         ( testGroup
             "shikigami-workers"
-            [ ExecutionCapacitySpec.tests databaseFixture,
+            [ ConfiguredHostSiteSpec.tests,
+              ExecutionCapacitySpec.tests databaseFixture,
               WorkspaceGitProviderSpec.tests databaseFixture,
               WorkspaceTransferSpec.tests databaseFixture,
               WorkspaceGitStoreSpec.tests databaseFixture,

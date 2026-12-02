@@ -1,5 +1,5 @@
 Usage: shikigami-agent-run --agent NAME|FILE [--from-activity FILE] 
-                           [--workspace DIR|mori://…] 
+                           [--workspace DIR|mori://…] [--site PROVIDER:TARGET] 
                            [--stdin | --payload JSON|-] [--no-confirm] 
                            [--resume WORKFLOW_ID] [--run-id UUID] [--json] 
                            [--config PATH] [--set KEY=VALUE] 
@@ -15,6 +15,9 @@ Available options:
                            running
   --workspace DIR|mori://… Repository for requested capability overlays: a
                            checkout path or a Mori identity
+  --site PROVIDER:TARGET   Where the run's workspace lives: central (this host,
+                           the default) or a site a pack serves, such as
+                           machines:mac-b
   --stdin                  Read JSON payload from stdin (up to 4 MiB)
   --payload JSON|-         JSON payload, or - to read stdin
   --no-confirm             Never ask to grant a declaration; use only stored or

@@ -4,8 +4,9 @@ import Shikigami.Agent.Capability.OneOffSpec qualified as OneOffSpec
 import Shikigami.Agent.Capability.WorkspaceSpec qualified as WorkspaceSpec
 import Shikigami.Agent.CommandSpec qualified as CommandSpec
 import Shikigami.Agent.LaunchSpec qualified as LaunchSpec
+import Shikigami.Agent.LocalSiteSpec qualified as LocalSiteSpec
 import Shikigami.Agent.RoutineSpec qualified as RoutineSpec
 import Test.Tasty (defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain (testGroup "shikigami-agent" [LaunchSpec.tests, CommandSpec.tests, WorkspaceSpec.tests, OneOffSpec.tests, RoutineSpec.tests])
+main = defaultMain (testGroup "shikigami-agent" [LaunchSpec.tests, CommandSpec.tests, WorkspaceSpec.tests, OneOffSpec.tests, RoutineSpec.tests, LocalSiteSpec.tests])

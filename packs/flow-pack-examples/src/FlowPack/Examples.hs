@@ -51,7 +51,8 @@ examplesPack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = []
+      conversationChannels = [],
+      workspaceSites = []
     }
 
 definition :: Text -> Text -> [DecisionSlot] -> DefaultModelRequirement -> FlowDef

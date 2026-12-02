@@ -63,6 +63,7 @@ import Shikigami.Trust.LocalOperator.Host (compatibilityPrincipal, recordGrantIn
 import Shikigami.Workspace.Launch (CapturedOutput (..), LaunchOutcome (..), LaunchRequest (..), LaunchResult (..), ProcessLauncher (..), renderLaunchRefusal, worktreeRoot)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
+import Shikigami.Workspace.Site (SiteRefusal (..), WorkspaceSite (..), isCentralSite, renderSiteRefusal, workspaceSiteText)
 import System.Directory (getCurrentDirectory)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
@@ -73,7 +74,8 @@ data LocalCommand
   = ShowApprovals
   | -- | Confirm a declaration (a routine agent's name or a path) on a
     -- repository, optionally under a chosen placement, without a run.
-    GrantDeclaration !String !(Maybe FilePath) !(Maybe WorkspacePlacement)
+    -- At a pack site the grant covers only that site (plan 122).
+    GrantDeclaration !String !(Maybe FilePath) !(Maybe WorkspacePlacement) !WorkspaceSite
   | RevokeGrant !Text
   | Ledger !LedgerOptions
   | -- | A declaration file and the repository it would run in.
@@ -112,7 +114,7 @@ runLocal command config = case command of
     store <- stateStore
     grants <- store.list >>= either (die . Text.pack . show) pure
     if null grants then putStrLn "no stored grants" else mapM_ (TextIO.putStrLn . renderGrant) grants
-  GrantDeclaration agent workspace chosen -> do
+  GrantDeclaration agent workspace chosen site -> do
     path <- resolveAgent agent
     decl <- loadAgentFile path >>= either (die . Text.pack . show) pure
     let name = agentNameText decl.name
@@ -121,17 +123,20 @@ runLocal command config = case command of
       exitSuccess
     when (not (null (requestedOverlays decl)) && isNothing decl.identity) do
       die (name <> " requests capabilities but declares no identity; add identity = Some { principal = \"principal_<name>\" }")
+    when (not (isCentralSite site) && not (null decl.tools)) (die (renderSiteRefusal DeclaredToolsOffCentralSite))
+    when (not (isCentralSite site) && isJust (codingAgentAccessOf decl.behavior)) (die (renderSiteRefusal CodingAgentOffCentralSite))
     approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
     approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (die . renderApprovalsError) pure
     selected <- selectRepository processCheckoutResolver approvals (maybe (SelectByPath ".") repositorySelector workspace) >>= either (die . renderApprovalsError) pure
-    let on = name <> " on " <> repositoryIdText selected.identity
-    case approvalFor approvals decl.name selected of
+    let on = name <> " on " <> repositoryIdText selected.identity <> (if isCentralSite site then "" else " at site " <> workspaceSiteText site)
+    -- The approvals file grants only on this host.
+    case (if isCentralSite site then approvalFor approvals decl.name selected else Nothing) of
       Just _ -> do
         TextIO.putStrLn (on <> " is granted by " <> Text.pack approvalsPath <> ", " <> placementText selected.placement <> "; edit that file to change it")
         when (maybe False (/= selected.placement) chosen) (die "an approvals-file grant takes its placement from the file's repositories entry")
       Nothing -> do
         store <- stateStore
-        existing <- store.lookup (grantDigest decl selected) >>= either (die . Text.pack . show) pure
+        existing <- store.lookup (grantDigestAt site decl selected) >>= either (die . Text.pack . show) pure
         let placement = fromMaybe (maybe selected.placement (.placement) existing) chosen
         case existing of
           Just grant
@@ -145,7 +150,7 @@ runLocal command config = case command of
                 connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local grant" config
                 verifyShikigamiMigrations connection
                 withStore (defaultConnectionSettings connection) \KirokuStore {pool} ->
-                  confirmGrant ask store (recordGrantIn (postgresRecord pool) (compatibilityPrincipal decl.name) Nothing decl.name) decl (withPlacement placement selected) >>= \case
+                  confirmGrant ask store (recordGrantIn (postgresRecord pool) (compatibilityPrincipal decl.name) Nothing decl.name) site decl (withPlacement placement selected) >>= \case
                     Left refusal -> die (renderGrantRefusal refusal)
                     Right grant -> TextIO.putStrLn ("granted " <> shortDigest grant.digest <> " " <> on <> ", " <> placementText grant.placement)
   RevokeGrant prefix -> do
@@ -181,7 +186,7 @@ runLocal command config = case command of
         approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (die . renderApprovalsError) pure
         repository <- selectRepository processCheckoutResolver approvals (maybe (SelectByPath ".") repositorySelector workspace) >>= either (die . renderApprovalsError) pure
         store <- stateStore
-        granted <- resolveGrant Unattended approvals store (\_ -> pure (Right ())) decl repository
+        granted <- resolveGrant Unattended approvals store (\_ -> pure (Right ())) CentralSite decl repository
         let status = case granted of
               Right _ -> "granted"
               Left NoStoredGrant {} -> "needs confirmation"

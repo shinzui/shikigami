@@ -102,7 +102,13 @@ resumeHandoff services session = do
                   retained <- Store.retainTransferFence access latest.revision latest.epoch (key intent "fence" (toJSON outcome)) intent.operationId outcome
                   pure case retained of
                     Left err -> Left err
-                    Right _ -> case outcome of FencedAndSettled proof -> Right (Just proof); _ -> Right Nothing
+                    Right _ -> case outcome of
+                      FencedAndSettled proof -> Right (Just proof)
+                      FenceUnresolved -> Right Nothing
+                      FenceConflict -> Right Nothing
+                      FenceUnavailable -> Right Nothing
+                      -- A partition supersedes the workspace without settling it.
+                      SupersededAcrossPartition _ -> Right Nothing
                 Right Nothing -> pure (Left SessionMissing)
                 Left err -> pure (Left err)
       case fenced of

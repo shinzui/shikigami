@@ -82,7 +82,7 @@ import Shikigami.Prelude hiding ((.=))
 import Shikigami.Repository (RepositoryId)
 import Shikigami.Repository.Evidence.Local (acquireLocalEvidence)
 import Shikigami.Repository.Evidence.Runtime (EvidenceHost (..))
-import Shikigami.Repository.Evidence.Settings (mergeEvidenceSources)
+import Shikigami.Repository.Evidence.Settings (evidencePolicyRepositories, mergeEvidenceSources)
 import Shikigami.RuntimePolicy
 import Shikigami.Sink (GrantSource)
 import Shikigami.Sink.GrantStore (withAuthority)
@@ -91,7 +91,8 @@ import Shikigami.Trigger.Schedule (CatchUpPolicy, CronSchedule, cronExpressionTe
 import Shikigami.Trigger.Scheduler qualified as Scheduler
 import Shikigami.WorkerSession.Transfer (WorkspaceProvider)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
-import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
+import Shikigami.Workspace.Settings (WorkspaceGrant (..), WorkspaceRepository (..), WorkspaceSettings (..))
+import Shikigami.Workspace.Site (SiteRefusal (..), isCentralSite, renderSiteRefusal)
 import Shikigami.Workspace.Value (workspaceLocatorPath)
 import System.Directory (findExecutable, makeAbsolute)
 import System.Exit (exitFailure)
@@ -241,6 +242,11 @@ envConversationIdleTimeout WorkerEnv {conversationIdleTimeout = timeout} = timeo
 configuredEvidenceHost :: AppConfig -> IO (Either Text (Maybe EvidenceHost))
 configuredEvidenceHost config = case config.repositoryEvidenceSettings of
   Nothing -> pure (Right Nothing)
+  -- Evidence is read from central Git objects; a repository whose
+  -- workspaces live on another site has none here (plan 122).
+  Just evidence
+    | (repository : _) <- filter (`elem` offCentral) (evidencePolicyRepositories evidence) ->
+        pure (Left ("shikigami-worker: " <> renderSiteRefusal (RepositoryEvidenceOffCentralSite repository)))
   Just evidence -> case mergeEvidenceSources sources evidence of
     Left detail -> pure (Left ("shikigami-worker: " <> detail))
     Right checked -> do
@@ -251,7 +257,8 @@ configuredEvidenceHost config = case config.repositoryEvidenceSettings of
           git <- makeAbsolute program
           pure (Right (Just (EvidenceHost checked (acquireLocalEvidence git . workspaceLocatorPath))))
   where
-    sources = [(entry.identity, entry.source) | entry <- maybe [] (.repositories) config.workspaceSettings]
+    sources = [(entry.identity, entry.source) | entry <- maybe [] (.repositories) config.workspaceSettings, entry.identity `notElem` offCentral]
+    offCentral = [grant.repository | grant <- maybe [] (.grants) config.workspaceSettings, not (isCentralSite grant.site)]
 
 agentRunDeps :: WorkerEnv -> AgentWorkflow.AgentRunDeps
 agentRunDeps env =

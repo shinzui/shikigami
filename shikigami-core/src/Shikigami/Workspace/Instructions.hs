@@ -37,6 +37,7 @@ import Shikigami.Prelude hiding ((.=))
 import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.StateRevision
 import Shikigami.Workspace.Reference (WorkspaceRef)
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..), isCentralSite)
 import Shikigami.Workspace.Value
 
 data RepositoryInstruction = RepositoryInstruction
@@ -125,17 +126,20 @@ data WorkspaceAdmission = WorkspaceAdmission
     owner :: !AgentIdentity,
     epoch :: !(StateRevision "worker-owner"),
     instructions :: !InstructionBundle,
-    filePolicy :: !(Maybe (FilePolicy))
+    filePolicy :: !(Maybe (FilePolicy)),
+    -- | Where the workspace lives; omitted when central, like 'filePolicy'
+    -- when absent, so a central snapshot keeps its identity.
+    site :: !WorkspaceSite
   }
   deriving stock (Eq, Generic)
 
 instance FromJSON WorkspaceAdmission where
-  parseJSON = Aeson.withObject "WorkspaceAdmission" \fields -> WorkspaceAdmission <$> fields .: "workspace" <*> fields .: "bindingDigest" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "assignmentId" <*> fields .: "rootId" <*> fields .: "owner" <*> fields .: "epoch" <*> fields .: "instructions" <*> fields .:? "filePolicy"
+  parseJSON = Aeson.withObject "WorkspaceAdmission" \fields -> WorkspaceAdmission <$> fields .: "workspace" <*> fields .: "bindingDigest" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "assignmentId" <*> fields .: "rootId" <*> fields .: "owner" <*> fields .: "epoch" <*> fields .: "instructions" <*> fields .:? "filePolicy" <*> (fields .:? "site" >>= maybe (pure CentralSite) pure)
 
 -- Historical admissions carry no native filesystem qualification. Omission
 -- preserves their protected snapshot identity when decoded and re-encoded.
 instance ToJSON WorkspaceAdmission where
-  toJSON value = Aeson.object (["workspace" .= value.workspace, "bindingDigest" .= value.bindingDigest, "runId" .= value.runId.unWorkflowId, "assignmentId" .= value.assignmentId, "rootId" .= value.rootId, "owner" .= value.owner, "epoch" .= value.epoch, "instructions" .= value.instructions] <> ["filePolicy" .= policy | Just policy <- [value.filePolicy]])
+  toJSON value = Aeson.object (["workspace" .= value.workspace, "bindingDigest" .= value.bindingDigest, "runId" .= value.runId.unWorkflowId, "assignmentId" .= value.assignmentId, "rootId" .= value.rootId, "owner" .= value.owner, "epoch" .= value.epoch, "instructions" .= value.instructions] <> ["filePolicy" .= policy | Just policy <- [value.filePolicy]] <> ["site" .= value.site | not (isCentralSite value.site)])
 
 nativeFilePolicy :: FilePolicy
 nativeFilePolicy = NativeFilesV1

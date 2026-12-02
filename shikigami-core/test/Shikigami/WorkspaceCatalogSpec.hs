@@ -11,6 +11,7 @@ import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.Settings
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Value
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -47,7 +48,7 @@ tests =
       testCase "operator settings reject mutable bases, ambiguous grants and unreviewed instructions" $ do
         let revision = WorkspaceRevision (workspaceCoordinate (base)) (workspaceCoordinate ("sha256:" <> Text.replicate 64 "c"))
             repository = WorkspaceRepository (repositoryId ("mori://fixture/repo")) (workspaceLocator ("/operator/repo")) [revision] (workspaceCoordinate (base)) (workspaceCoordinate ("policy-1")) [(workspaceCoordinate (""))] [(workspaceCoordinate "src")]
-            grant = WorkspaceGrant ((either (error . show) id . mkAgentName) ("worker")) (declarationCoordinate ("agent_fixture")) (repositoryId ("mori://fixture/repo")) Nothing
+            grant = WorkspaceGrant ((either (error . show) id . mkAgentName) ("worker")) (declarationCoordinate ("agent_fixture")) (repositoryId ("mori://fixture/repo")) Nothing CentralSite
             settings = WorkspaceSettings (workspaceLocator ("/private/workspaces")) [repository] [grant] Nothing
         assertBool "reviewed immutable configuration admitted" (not (isLeft (validateWorkspaceSettings settings)))
         mapM_

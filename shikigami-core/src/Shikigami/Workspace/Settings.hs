@@ -4,8 +4,9 @@
 -- paths have no public rendering and are not copied into model context.
 module Shikigami.Workspace.Settings where
 
-import Data.Aeson ((.=))
+import Data.Aeson ((.!=), (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as Bytes
 import Data.List (nub, sort)
 import Data.Map.Strict (Map)
@@ -20,6 +21,7 @@ import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.Instructions (validWorkspacePath)
 import Shikigami.Workspace.ProcessPolicy (IdentityRange, ProcessPolicy (..), processPolicyIdentity, validIdentityRange, validProcessPolicy)
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Value
 import System.FilePath (isAbsolute, normalise, splitDirectories)
 
@@ -55,7 +57,10 @@ data WorkspaceRepository = WorkspaceRepository
 data WorkspaceRevision = WorkspaceRevision {base :: !(WorkspaceCoordinate "git-object"), instructionDigest :: !(WorkspaceCoordinate "instructions-digest")}
   deriving stock (Eq, Generic)
 
-data WorkspaceGrant = WorkspaceGrant {agent :: !(AgentName), principal :: !(DeclarationCoordinate "principal"), repository :: !(RepositoryId), base :: !(Maybe (WorkspaceCoordinate "git-object"))}
+-- | One agent's grant on one repository. @site@ says where its workspaces
+-- live: absent, or @"central"@, is this host; @"<provider>:<target>"@ is a
+-- site a pack serves, such as @"machines:mac-b"@.
+data WorkspaceGrant = WorkspaceGrant {agent :: !(AgentName), principal :: !(DeclarationCoordinate "principal"), repository :: !(RepositoryId), base :: !(Maybe (WorkspaceCoordinate "git-object")), site :: !WorkspaceSite}
   deriving stock (Eq, Generic)
 
 instance FromJSON WorkspaceSettings where
@@ -67,7 +72,15 @@ instance FromJSON WorkspaceRepository where parseJSON = Aeson.genericParseJSON s
 
 instance FromJSON WorkspaceRevision where parseJSON = Aeson.genericParseJSON strictOptions
 
-instance FromJSON WorkspaceGrant where parseJSON = Aeson.genericParseJSON strictOptions
+instance FromJSON WorkspaceGrant where
+  parseJSON = Aeson.withObject "WorkspaceGrant" \fields -> do
+    unless (all (`elem` ["agent", "principal", "repository", "base", "site"]) (KeyMap.keys fields)) (fail "unknown workspace grant field")
+    WorkspaceGrant
+      <$> fields .: "agent"
+      <*> fields .: "principal"
+      <*> fields .: "repository"
+      <*> fields .:? "base"
+      <*> fields .:? "site" .!= CentralSite
 
 strictOptions :: Aeson.Options
 strictOptions = Aeson.defaultOptions {Aeson.rejectUnknownFields = True}

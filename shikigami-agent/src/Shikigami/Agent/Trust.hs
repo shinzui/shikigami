@@ -14,6 +14,8 @@ module Shikigami.Agent.Trust
     workspaceSelector,
     workspaceArgumentText,
     lightComposition,
+    LightSites (..),
+    noLightSites,
     terminalInteraction,
     withGrantHint,
     compatibilityPrincipal,
@@ -34,6 +36,7 @@ import Shikigami.Agent.Capability.OneOff (oneOffCapabilityRuntime, renderOneOffC
 import Shikigami.Agent.Capability.Workspace (renderWorkspaceError, resolveWorkspaceScope, workspaceReadDescriptor, workspaceReadProvider)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), codingAgentAccessOf, requestedOverlays)
 import Shikigami.Agent.Name (agentNameText)
+import Shikigami.App (AppEnv)
 import Shikigami.App.Config (AppConfig (..))
 import Shikigami.Authority
 import Shikigami.Capability.Catalog (CapabilityResolutionError (..), ResolutionSubject, mkCapabilityCatalog)
@@ -59,11 +62,13 @@ import Shikigami.Trust.LocalOperator.Grant
 import Shikigami.Trust.LocalOperator.Host (codingAgentLauncher, compatibilityPrincipal, gateExecutable, localRunAuthority, nothingGranted, openLocalRun, recordGrantIn, repositorySelectorText)
 import Shikigami.Trust.Runtime
 import Shikigami.Trust.Tier
+import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Launch (worktreeRootPath)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..), localWorkspaceAdapters, localWorkspaceDescriptors, localWorkspaceHost)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Local.Worktree (RunWorktree (..), releaseRunWorktree)
+import Shikigami.Workspace.Site
 import System.FilePath ((</>))
 import System.IO (hFlush, hIsTerminalDevice, stdin, stdout)
 import System.IO.Error (isEOFError)
@@ -123,20 +128,22 @@ withGrantHint hint = \case
 -- a non-local run's actions: the authority @authorization.actions.mode@
 -- selects among the composed packs' (the Kikan-En authority under the Kikan
 -- distribution, plan 135 M6), or the deny-all one when it is @disabled@.
-lightComposition :: AppConfig -> OutputRegistry -> Authority -> Interaction -> ActionRecord -> TierComposition
-lightComposition config organization organizationAuthority interaction record =
+lightComposition :: AppConfig -> LightSites -> OutputRegistry -> Authority -> Interaction -> ActionRecord -> TierComposition
+lightComposition config sites organization organizationAuthority interaction record =
   TierComposition {tier = config.trustTier, resolve}
   where
     tierLabel = trustTierLabel config.trustTier
     -- The local operator's reports go under the tier's state directory; a
     -- declaration with no outputs gets a Markdown report (EP-8 M2).
     localOutputs stateDirectory = either (error . Text.unpack) id (mkOutputRegistry [localReportAdapter (stateDirectory </> "reports")] (DefaultOutput defaultLocalReport))
-    resolve subject@RunSubject {agent = decl, run, repository} = case config.trustTier of
+    resolve subject@RunSubject {agent = decl, run, repository, site} = case config.trustTier of
       -- A declaration naming an output kind this composition does not
       -- register is refused before the run (EP-8 M2).
       LocalOperator
         | Left problems <- validateOutputs (localOutputs "/") decl.outputs -> pure (Left (CompositionFailed (Text.intercalate "; " (renderOutputLoadError <$> foldr (:) [] problems))))
         | otherwise -> resolveLocal subject
+      _
+        | not (isCentralSite site) -> pure (Left (CompositionFailed ("a workspace on site " <> workspaceSiteText site <> " needs trust.tier=local-operator")))
       _
         | Left problems <- validateOutputs organization decl.outputs -> pure (Left (CompositionFailed (Text.intercalate "; " (renderOutputLoadError <$> foldr (:) [] problems))))
       _ | not (null decl.tools) -> pure (Left (CompositionFailed (renderToolResolutionError (ToolsUnsupportedForTier (trustTierText config.trustTier)))))
@@ -164,7 +171,11 @@ lightComposition config organization organizationAuthority interaction record =
                         }
                   )
 
-    resolveLocal RunSubject {agent = decl, principal, run, repository}
+    resolveLocal RunSubject {agent = decl, principal, run, repository, site}
+      -- A workspace on another site runs only the kernel's workspace tools:
+      -- refused before anything is asked or resolved (plan 122).
+      | not (isCentralSite site), not (null decl.tools) = pure (Left (CompositionFailed (renderSiteRefusal DeclaredToolsOffCentralSite)))
+      | not (isCentralSite site), isCodingAgent decl = pure (Left (CompositionFailed (renderSiteRefusal CodingAgentOffCentralSite)))
       -- Checked before the operator is asked: capability overlays (declared
       -- tools among them) are resolved for an identity (FRIC-77).
       | not (null (requestedOverlays decl)),
@@ -182,9 +193,9 @@ lightComposition config organization organizationAuthority interaction record =
       | otherwise =
           prepareDeclaredTools decl >>= \case
             Left problem -> pure (Left (CompositionFailed (renderToolResolutionError problem)))
-            Right prepared -> resolveGranted prepared RunSubject {agent = decl, principal, run, repository}
+            Right prepared -> resolveGranted prepared RunSubject {agent = decl, principal, run, repository, site}
 
-    resolveGranted (located, servers) RunSubject {agent = decl, principal, run, repository} = do
+    resolveGranted (located, servers) RunSubject {agent = decl, principal, run, repository, site} = do
       approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
       stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
       loaded <- loadLocalApprovals processCheckoutResolver approvalsPath
@@ -197,8 +208,9 @@ lightComposition config organization organizationAuthority interaction record =
             (Left problem, _) -> pure (Left (RepositoryUnavailable problem))
             (_, Left problem) -> pure (Left (CompositionFailed (Text.pack (show problem))))
             (Right repo, Right grants) ->
-              resolveGrant interaction approvals grants (recordGrantIn record principal run decl.name) decl repo >>= \case
+              resolveGrant interaction approvals grants (recordGrantIn record principal run decl.name) site decl repo >>= \case
                 Left refusal -> pure (Left (NoGrant refusal))
+                Right grant | not (isCentralSite site) -> siteRuntime stateDirectory decl principal run grant repo site
                 Right grant -> do
                   let runAuthority = localRunAuthority record decl run grant
                       done capabilities workspace runner steps release = Right TierRuntime {tier = LocalOperator, authority = runAuthority, record, capabilities, workspace, grant = Just grant, codingAgents = runner, declaredTools = steps, outputs = localOutputs stateDirectory, release}
@@ -247,7 +259,7 @@ lightComposition config organization organizationAuthority interaction record =
                                       Right other
                                         | other.identity == repo.identity -> pure (Right local)
                                         | otherwise ->
-                                            resolveGrant interaction approvals grants (recordGrantIn record principal (Just (WorkflowId parent)) decl.name) decl other >>= \case
+                                            resolveGrant interaction approvals grants (recordGrantIn record principal (Just (WorkflowId parent)) decl.name) CentralSite decl other >>= \case
                                               Left refusal -> pure (Left (TierRefused (renderGrantRefusal refusal)))
                                               Right otherGrant ->
                                                 openLocalRun stateDirectory record decl (localRunAuthority record decl (Just (WorkflowId parent)) otherGrant) otherGrant other (WorkflowId parent) >>= \case
@@ -264,6 +276,55 @@ lightComposition config organization organizationAuthority interaction record =
                             localCapabilityRuntime (worktreeRootPath worktree.root) local (toolsIn (worktreeRootPath worktree.root)) <&> \case
                               Left problem -> Left (CompositionFailed problem)
                               Right capabilities -> done capabilities (Just (localWorkspaceHost local capabilities)) runners toolRunners (releaseRunWorktree stateDirectory runId worktree >> readIORef elsewhere >>= mapM_ (releaseRunWorktree stateDirectory runId))
+
+    -- The run's workspace lives at a pack site: the central host opens no
+    -- worktree and reads nothing of the repository. The site's host admits
+    -- and runs every workspace tool; coding agents and declared tools were
+    -- refused above.
+    siteRuntime stateDirectory decl principal run grant repo site = case (run, sites.appEnv) of
+      (Nothing, _) -> pure (Left (CompositionFailed "a workspace on another site needs a durable run; use shikigami-agent-run"))
+      (_, Nothing) -> pure (Left (CompositionFailed ("this command cannot host a workspace on site " <> workspaceSiteText site)))
+      (Just runId, Just env) -> do
+        let runAuthority = localRunAuthority record decl run grant
+            context =
+              SiteContext
+                { root = LocalOperatorRoot LocalSiteRun {runId, agent = decl.name, principal, grant, repository = repo},
+                  appEnv = env,
+                  settings = config.packSettings,
+                  authority = runAuthority,
+                  record,
+                  requested = grant.capabilities
+                }
+        selectSite sites.registrations context site <&> \case
+          Left refusal -> Left (CompositionFailed (renderSiteRefusal refusal))
+          Right Nothing -> Left (CompositionFailed "the central site has no site host")
+          Right (Just hosted) ->
+            Right
+              TierRuntime
+                { tier = LocalOperator,
+                  authority = runAuthority,
+                  record,
+                  capabilities = hosted.host.capabilities,
+                  workspace = Just hosted.host,
+                  grant = Just grant,
+                  codingAgents = fixedCodingAgentRunner (refusingCodingAgentRunner (renderSiteRefusal CodingAgentOffCentralSite)),
+                  declaredTools = noDeclaredTools,
+                  outputs = localOutputs stateDirectory,
+                  release = pure ()
+                }
+
+-- | Where a light command can place a run's workspace beyond this host.
+data LightSites = LightSites
+  { -- | The composed packs' site registrations.
+    registrations :: ![WorkspaceSiteRegistration],
+    -- | The run's application environment, through which a site provider
+    -- reaches its stores; a command without one serves only this host.
+    appEnv :: !(Maybe AppEnv)
+  }
+
+-- | Only this host.
+noLightSites :: LightSites
+noLightSites = LightSites {registrations = [], appEnv = Nothing}
 
 containedCodingAgents :: Text
 containedCodingAgents = "coding agents run only under trust.tier=local-operator until the batch qualification of ADR-40 passes"

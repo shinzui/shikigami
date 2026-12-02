@@ -10,12 +10,14 @@ module Shikigami.Trust.LocalOperator.Grant
   ( -- * Requests
     GrantRequest (..),
     requestedGrant,
+    requestedGrantAt,
     proposeBudget,
     renderGrantRequest,
 
     -- * Grants
     GrantDigest,
     grantDigest,
+    grantDigestAt,
     grantDigestText,
     shortDigest,
     GrantSource (..),
@@ -39,7 +41,7 @@ module Shikigami.Trust.LocalOperator.Grant
 where
 
 import Control.Exception (IOException, try)
-import Data.Aeson (FromJSON, ToJSON, Value, object, (.:), (.=))
+import Data.Aeson (FromJSON, ToJSON, Value, object, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LazyByteString
@@ -61,6 +63,7 @@ import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Record (RecordEntry, mkRecordEntry, mkRecordKind, recordErrorText)
 import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.Trust.LocalOperator.Approvals
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..), isCentralSite, workspaceSiteText)
 import System.Directory (XdgDirectory (XdgState), createDirectoryIfMissing, doesFileExist, getXdgDirectory, listDirectory, removeFile, renameFile)
 import System.FilePath ((</>))
 import System.Posix.Files (setFileMode)
@@ -77,14 +80,23 @@ data GrantRequest = GrantRequest
     codingAgent :: !(Maybe (Text, Text)),
     -- | Each declared CLI tool, rendered with its executable and patterns.
     tools :: ![Text],
-    budget :: !Budget
+    budget :: !Budget,
+    -- | Where the run's workspace lives; 'CentralSite' for this host.
+    site :: !WorkspaceSite
   }
   deriving stock (Eq, Show)
 
+-- | What a declaration asks for on a repository on this host.
 requestedGrant :: AgentDecl -> LocalRepository -> GrantRequest
-requestedGrant decl@AgentDecl {name, behavior, tools} repository =
+requestedGrant = requestedGrantAt CentralSite
+
+-- | What a declaration asks for on a repository whose workspace lives at
+-- the given site.
+requestedGrantAt :: WorkspaceSite -> AgentDecl -> LocalRepository -> GrantRequest
+requestedGrantAt site decl@AgentDecl {name, behavior, tools} repository =
   GrantRequest
-    { agent = name,
+    { site,
+      agent = name,
       repository,
       placement = repository.placement,
       capabilities = Set.fromList (requestedOverlays decl <> declaredToolCapabilities decl),
@@ -95,15 +107,16 @@ requestedGrant decl@AgentDecl {name, behavior, tools} repository =
 
 -- | Show and grant a caller's own bounded budget instead of 'defaultBudget'.
 proposeBudget :: Budget -> GrantRequest -> GrantRequest
-proposeBudget proposed GrantRequest {agent, repository, placement, capabilities, codingAgent, tools} = GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, budget = proposed}
+proposeBudget proposed GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, site} = GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, budget = proposed, site}
 
 renderGrantRequest :: GrantRequest -> Text
-renderGrantRequest GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, budget = Budget {modelAttempts, toolAttempts, tokens, minutes}} =
+renderGrantRequest GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, site, budget = Budget {modelAttempts, toolAttempts, tokens, minutes}} =
   Text.unlines
     ( [ "local-operator: " <> agentNameText agent <> " asks for",
         "  repository   " <> repositoryIdText repository.identity <> " (" <> Text.pack repository.source <> ")",
         "  placement    " <> placementText placement
       ]
+        <> ["  site         " <> workspaceSiteText site | not (isCentralSite site)]
         <> maybe [] (\(provider, access) -> ["  coding agent " <> provider <> " with " <> access <> " access, unattended"]) codingAgent
         <> (("  tool         " <>) <$> tools)
         <> [ "  capabilities " <> if Set.null capabilities then "none" else Text.intercalate ", " (capabilityIdText <$> Set.toList capabilities),
@@ -126,8 +139,18 @@ newtype GrantDigest = GrantDigest Text
   deriving newtype (ToJSON)
 
 grantDigest :: AgentDecl -> LocalRepository -> GrantDigest
-grantDigest decl repository =
-  GrantDigest (Text.replace ":" "-" (versionedDigest "shikigami.local-grant/1" (Aeson.toJSON decl, repositoryIdText repository.identity)))
+grantDigest = grantDigestAt CentralSite
+
+-- | The digest of a grant at a site. A central grant's digest is
+-- 'grantDigest''s; a pack site adds its text to the digested value, so a
+-- grant at one site never covers another.
+grantDigestAt :: WorkspaceSite -> AgentDecl -> LocalRepository -> GrantDigest
+grantDigestAt site decl repository =
+  GrantDigest (Text.replace ":" "-" digested)
+  where
+    digested = case site of
+      CentralSite -> versionedDigest "shikigami.local-grant/1" (Aeson.toJSON decl, repositoryIdText repository.identity)
+      PackSite _ _ -> versionedDigest "shikigami.local-grant/1" (Aeson.toJSON decl, repositoryIdText repository.identity, workspaceSiteText site)
 
 grantDigestText :: GrantDigest -> Text
 grantDigestText (GrantDigest value) = value
@@ -143,7 +166,7 @@ data GrantSource
 
 -- | A sealed grant. Read it through its views: @agent@, @repository@,
 -- @source@ (the checkout), @placement@, @capabilities@, @rules@, @budget@,
--- @grantedBy@ and @digest@.
+-- @grantedBy@, @digest@ and @site@.
 -- Positional so that only this module builds a grant; the views below are
 -- the read interface.
 data LocalGrant
@@ -157,25 +180,28 @@ data LocalGrant
       !Budget
       !GrantSource
       !GrantDigest
+      !WorkspaceSite
   deriving stock (Eq, Show)
 
-instance HasField "agent" LocalGrant AgentName where getField (LocalGrant agent _ _ _ _ _ _ _ _) = agent
+instance HasField "agent" LocalGrant AgentName where getField (LocalGrant agent _ _ _ _ _ _ _ _ _) = agent
 
-instance HasField "repository" LocalGrant RepositoryId where getField (LocalGrant _ repository _ _ _ _ _ _ _) = repository
+instance HasField "repository" LocalGrant RepositoryId where getField (LocalGrant _ repository _ _ _ _ _ _ _ _) = repository
 
-instance HasField "source" LocalGrant FilePath where getField (LocalGrant _ _ checkout _ _ _ _ _ _) = checkout
+instance HasField "source" LocalGrant FilePath where getField (LocalGrant _ _ checkout _ _ _ _ _ _ _) = checkout
 
-instance HasField "placement" LocalGrant WorkspacePlacement where getField (LocalGrant _ _ _ placement _ _ _ _ _) = placement
+instance HasField "placement" LocalGrant WorkspacePlacement where getField (LocalGrant _ _ _ placement _ _ _ _ _ _) = placement
 
-instance HasField "capabilities" LocalGrant (Set CapabilityId) where getField (LocalGrant _ _ _ _ capabilities _ _ _ _) = capabilities
+instance HasField "capabilities" LocalGrant (Set CapabilityId) where getField (LocalGrant _ _ _ _ capabilities _ _ _ _ _) = capabilities
 
-instance HasField "rules" LocalGrant [ApprovedRule] where getField (LocalGrant _ _ _ _ _ rules _ _ _) = rules
+instance HasField "rules" LocalGrant [ApprovedRule] where getField (LocalGrant _ _ _ _ _ rules _ _ _ _) = rules
 
-instance HasField "budget" LocalGrant Budget where getField (LocalGrant _ _ _ _ _ _ budget _ _) = budget
+instance HasField "budget" LocalGrant Budget where getField (LocalGrant _ _ _ _ _ _ budget _ _ _) = budget
 
-instance HasField "grantedBy" LocalGrant GrantSource where getField (LocalGrant _ _ _ _ _ _ _ grantedBy _) = grantedBy
+instance HasField "grantedBy" LocalGrant GrantSource where getField (LocalGrant _ _ _ _ _ _ _ grantedBy _ _) = grantedBy
 
-instance HasField "digest" LocalGrant GrantDigest where getField (LocalGrant _ _ _ _ _ _ _ _ digest) = digest
+instance HasField "digest" LocalGrant GrantDigest where getField (LocalGrant _ _ _ _ _ _ _ _ digest _) = digest
+
+instance HasField "site" LocalGrant WorkspaceSite where getField (LocalGrant _ _ _ _ _ _ _ _ _ site) = site
 
 -- | The @authority.granted@ record entry for a grant. It names the digest,
 -- the repository, the capabilities and the budget, never a rule's arguments.
@@ -185,23 +211,24 @@ grantEntry grant = do
   first recordErrorText (mkRecordEntry kind (storedJson grant))
 
 storedJson :: LocalGrant -> Value
-storedJson (LocalGrant grantAgent grantRepository grantCheckout grantPlacement grantCapabilities grantRules grantBudget grantSource grantDigestValue) =
-  object
-    [ "digest" .= grantDigestValue,
-      "agent" .= agentNameText grantAgent,
-      "repository" .= repositoryIdText grantRepository,
-      "checkout" .= grantCheckout,
-      "placement" .= grantPlacement,
-      "capabilities" .= (capabilityIdText <$> Set.toList grantCapabilities),
-      "rules" .= ((\rule -> ruleNameText rule.name) <$> grantRules),
-      "budget" .= grantBudget,
-      "grantedBy" .= case grantSource of
-        FromApprovalsFile -> "approvals-file" :: Text
-        ConfirmedByOperator _ -> "operator-confirmation",
-      "confirmedAt" .= case grantSource of
-        FromApprovalsFile -> Nothing
-        ConfirmedByOperator at -> Just at
-    ]
+storedJson (LocalGrant grantAgent grantRepository grantCheckout grantPlacement grantCapabilities grantRules grantBudget grantSource grantDigestValue grantSite) =
+  object $
+    ["site" .= grantSite | not (isCentralSite grantSite)]
+      <> [ "digest" .= grantDigestValue,
+           "agent" .= agentNameText grantAgent,
+           "repository" .= repositoryIdText grantRepository,
+           "checkout" .= grantCheckout,
+           "placement" .= grantPlacement,
+           "capabilities" .= (capabilityIdText <$> Set.toList grantCapabilities),
+           "rules" .= ((\rule -> ruleNameText rule.name) <$> grantRules),
+           "budget" .= grantBudget,
+           "grantedBy" .= case grantSource of
+             FromApprovalsFile -> "approvals-file" :: Text
+             ConfirmedByOperator _ -> "operator-confirmation",
+           "confirmedAt" .= case grantSource of
+             FromApprovalsFile -> Nothing
+             ConfirmedByOperator at -> Just at
+         ]
 
 data StoredGrant = StoredGrant
   { digest :: !Text,
@@ -211,7 +238,8 @@ data StoredGrant = StoredGrant
     placement :: !WorkspacePlacement,
     capabilities :: ![Text],
     budget :: !Budget,
-    confirmedAt :: !UTCTime
+    confirmedAt :: !UTCTime,
+    site :: !WorkspaceSite
   }
   deriving stock (Generic)
 
@@ -226,6 +254,7 @@ instance FromJSON StoredGrant where
       <*> value .: "capabilities"
       <*> value .: "budget"
       <*> value .: "confirmedAt"
+      <*> (value .:? "site" >>= maybe (pure CentralSite) pure)
 
 data GrantError
   = GrantStoreUnavailable !Text
@@ -292,11 +321,11 @@ openGrantStore stateDirectory = do
         Right bytes -> case Aeson.eitherDecode bytes of
           Left detail -> Left (GrantFileInvalid path (Text.pack detail))
           Right stored -> fromStored path stored
-    fromStored path StoredGrant {digest, agent, repository, checkout, placement, capabilities, budget, confirmedAt} =
+    fromStored path StoredGrant {digest, agent, repository, checkout, placement, capabilities, budget, confirmedAt, site} =
       first (GrantFileInvalid path) do
         agentName <- either Left Right (mkAgentNameText agent)
         ids <- traverse (first (Text.pack . show) . mkCapabilityId) capabilities
-        pure (LocalGrant agentName (repositoryId repository) checkout placement (Set.fromList ids) [] budget (ConfirmedByOperator confirmedAt) (GrantDigest digest))
+        pure (LocalGrant agentName (repositoryId repository) checkout placement (Set.fromList ids) [] budget (ConfirmedByOperator confirmedAt) (GrantDigest digest) site)
     mkAgentNameText = mkAgentName
 
 -- | Whether the command may ask. Only a command whose standard input and
@@ -308,7 +337,7 @@ data Interaction
 data GrantRefusal
   = -- | Nothing granted this declaration on this repository and the command
     -- could not ask.
-    NoStoredGrant !GrantDigest !RepositoryId
+    NoStoredGrant !GrantDigest !RepositoryId !WorkspaceSite
   | OperatorDeclined
   | -- | The approvals-file entry does not list these requested capabilities.
     RequestExceedsApproval !(Set CapabilityId)
@@ -317,30 +346,40 @@ data GrantRefusal
 
 renderGrantRefusal :: GrantRefusal -> Text
 renderGrantRefusal = \case
-  NoStoredGrant _ repository ->
+  NoStoredGrant _ repository site ->
     "no stored grant for this declaration on "
       <> repositoryIdText repository
+      <> atSite site
       <> "; confirm it once in a terminal with: shikigami-local grant <DECLARATION> --in "
       <> repositoryIdText repository
+      <> siteOption site
   OperatorDeclined -> "the operator declined the grant"
   RequestExceedsApproval missing -> "the declaration requests capabilities its approval does not list: " <> Text.intercalate ", " (capabilityIdText <$> Set.toList missing)
   GrantUnavailable detail -> "the grant could not be read or recorded: " <> detail
+  where
+    atSite site = if isCentralSite site then "" else " at site " <> workspaceSiteText site
+    siteOption site = if isCentralSite site then "" else " --site " <> workspaceSiteText site
 
 -- | Resolve the grant of a declaration on a repository, in order: an
 -- approvals-file entry (never prompted); a stored confirmation under the
 -- declaration's digest; a confirmation asked now when 'Interactive', which is
 -- recorded (through the supplied recorder, before it is stored) and saved; or
 -- 'NoStoredGrant'.
+--
+-- The approvals file grants only on this host: for a pack site only a stored
+-- or freshly confirmed grant at that site's digest counts, so neither a file
+-- entry nor a central confirmation ever covers a machine.
 resolveGrant ::
   Interaction ->
   LocalApprovals ->
   GrantStore ->
   (LocalGrant -> IO (Either Text ())) ->
+  WorkspaceSite ->
   AgentDecl ->
   LocalRepository ->
   IO (Either GrantRefusal LocalGrant)
-resolveGrant interaction approvals store recordGrant decl repository =
-  case approvalFor approvals request.agent repository of
+resolveGrant interaction approvals store recordGrant site decl repository =
+  case (if isCentralSite site then approvalFor approvals request.agent repository else Nothing) of
     Just approval -> do
       let missing = request.capabilities `Set.difference` approval.capabilities
       pure
@@ -352,13 +391,13 @@ resolveGrant interaction approvals store recordGrant decl repository =
         Left problem -> pure (Left (GrantUnavailable (renderGrantError problem)))
         Right (Just stored) -> pure (Right stored)
         Right Nothing -> case interaction of
-          Unattended -> pure (Left (NoStoredGrant digest repository.identity))
-          Interactive ask -> confirmGrant ask store recordGrant decl repository
+          Unattended -> pure (Left (NoStoredGrant digest repository.identity site))
+          Interactive ask -> confirmGrant ask store recordGrant site decl repository
   where
-    request = requestedGrant decl repository
-    digest = grantDigest decl repository
+    request = requestedGrantAt site decl repository
+    digest = grantDigestAt site decl repository
     fromApproval approval =
-      LocalGrant request.agent repository.identity repository.source repository.placement approval.capabilities approval.rules (maybe defaultBudget id approval.budget) FromApprovalsFile digest
+      LocalGrant request.agent repository.identity repository.source repository.placement approval.capabilities approval.rules (maybe defaultBudget id approval.budget) FromApprovalsFile digest site
 
 -- | Show what the declaration asks for on the repository, under the
 -- repository's placement, and on a yes record the grant (before it is stored)
@@ -370,21 +409,22 @@ confirmGrant ::
   (Text -> IO Bool) ->
   GrantStore ->
   (LocalGrant -> IO (Either Text ())) ->
+  WorkspaceSite ->
   AgentDecl ->
   LocalRepository ->
   IO (Either GrantRefusal LocalGrant)
-confirmGrant ask store recordGrant decl repository = do
+confirmGrant ask store recordGrant site decl repository = do
   accepted <- ask (renderGrantRequest request)
   if not accepted
     then pure (Left OperatorDeclined)
     else do
       now <- getCurrentTime
-      let grant = LocalGrant request.agent repository.identity repository.source request.placement request.capabilities [] request.budget (ConfirmedByOperator now) (grantDigest decl repository)
+      let grant = LocalGrant request.agent repository.identity repository.source request.placement request.capabilities [] request.budget (ConfirmedByOperator now) (grantDigestAt site decl repository) site
       recordGrant grant >>= \case
         Left problem -> pure (Left (GrantUnavailable problem))
         Right () -> either (Left . GrantUnavailable . renderGrantError) (const (Right grant)) <$> store.save grant
   where
-    request = requestedGrant decl repository
+    request = requestedGrantAt site decl repository
 
 renderGrantError :: GrantError -> Text
 renderGrantError = \case

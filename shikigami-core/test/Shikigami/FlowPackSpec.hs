@@ -85,7 +85,8 @@ withSetting FlowPack {name, flows, decisionPrograms, retainedCodecs, tasks} =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = []
+      conversationChannels = [],
+      workspaceSites = []
     }
 
 probePack :: Text -> [Text] -> FlowPack
@@ -104,7 +105,8 @@ probePack name flowNames =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = []
+      conversationChannels = [],
+      workspaceSites = []
     }
   where
     definition flowName =

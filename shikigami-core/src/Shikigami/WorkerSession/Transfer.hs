@@ -7,6 +7,7 @@ module Shikigami.WorkerSession.Transfer
     TransferIntent (..),
     FenceProof (..),
     FenceOutcome (..),
+    PartitionProof (..),
     OwnershipReceipt (..),
     OwnershipOutcome (..),
     WorkspaceProvider (..),
@@ -14,6 +15,7 @@ module Shikigami.WorkerSession.Transfer
     transferFingerprint,
     ownershipFingerprint,
     matchesFence,
+    matchesPartition,
     matchesOwnership,
   )
 where
@@ -29,6 +31,7 @@ import Shikigami.WorkerSession.Checkpoint (ObjectiveVersion (..))
 import Shikigami.WorkerSession.Input
 import Shikigami.WorkerSession.Types (ObjectiveRef, WorkerSessionId)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.Value (WorkspaceCoordinate)
 
 data TransferIntent = TransferIntent
   { format :: !(FormatVersion "transfer-intent"),
@@ -60,7 +63,31 @@ data FenceProof = FenceProof
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
-data FenceOutcome = FencedAndSettled !FenceProof | FenceUnresolved | FenceConflict | FenceUnavailable
+-- | 'SupersededAcrossPartition' is not a settled fence: the former writer
+-- was never proven stopped. Its successor works in a new workspace at an
+-- explicit base, and the former workspace stays frozen until its site applies
+-- the pending fence (plan 122). Every consumer that requires a settled fence
+-- treats it as unresolved.
+data FenceOutcome = FencedAndSettled !FenceProof | FenceUnresolved | FenceConflict | FenceUnavailable | SupersededAcrossPartition !PartitionProof
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+-- | The record of a transfer away from an unreachable site.
+data PartitionProof = PartitionProof
+  { format :: !(FormatVersion "workspace-partition"),
+    -- | The superseded workspace.
+    workspace :: !WorkspaceRef,
+    -- | The transfer.
+    operationId :: !OperationId,
+    fingerprint :: !(WorkerCommitment "workspace-fence"),
+    oldEpoch :: !(StateRevision "worker-owner"),
+    newEpoch :: !(StateRevision "worker-owner"),
+    -- | Names the pending fence the site applies when it returns.
+    pendingFence :: !ProviderReceipt,
+    explicitBase :: !(WorkspaceCoordinate "git-object"),
+    -- | The successor's new workspace.
+    successor :: !WorkspaceRef
+  }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
@@ -111,6 +138,19 @@ matchesFence intent proof =
     && proof.oldEpoch == intent.oldEpoch
     && proof.newEpoch == intent.newEpoch
     && providerReceiptText proof.receipt /= ""
+
+-- | The proof records this transfer, and its successor is a different
+-- workspace.
+matchesPartition :: TransferIntent -> PartitionProof -> Bool
+matchesPartition intent proof =
+  proof.format == V1
+    && proof.workspace == intent.workspace
+    && proof.operationId == intent.operationId
+    && proof.fingerprint == transferFingerprint intent
+    && proof.oldEpoch == intent.oldEpoch
+    && proof.newEpoch == intent.newEpoch
+    && providerReceiptText proof.pendingFence /= ""
+    && proof.successor /= intent.workspace
 
 matchesOwnership :: TransferIntent -> FenceProof -> OwnershipReceipt -> Bool
 matchesOwnership intent proof receipt =

@@ -34,6 +34,7 @@ import Shikigami.Trust.LocalOperator.Grant (GrantRefusal (..), GrantStore, rende
 import Shikigami.Trust.LocalOperator.Grant qualified as Grant
 import Shikigami.Trust.LocalOperator.Host (codingAgentLauncher, gateExecutable)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (doesFileExist, findExecutable, getPermissions)
 import System.Directory qualified as Directory
 import System.Exit (ExitCode (..))
@@ -204,7 +205,7 @@ grantCheck approvals store path decl selector = do
     Left problem -> pure (Check (name <> ": repository selectable") (Just (Problem (renderApprovalsError problem) "add the repository to ~/.config/shikigami/local-operator.dhall")))
     Right repository -> do
       let label = name <> ": granted on " <> repositoryIdText repository.identity
-      resolveGrant Grant.Unattended approvals store (\_ -> pure (Right ())) decl repository >>= \case
+      resolveGrant Grant.Unattended approvals store (\_ -> pure (Right ())) CentralSite decl repository >>= \case
         Right grant -> pure (Check (label <> ", " <> placementText grant.placement) Nothing)
         Left NoStoredGrant {} ->
           pure (Check label (Just (Problem "no stored grant" ("in a terminal, run: shikigami-local grant " <> Text.pack path <> " --in " <> repositoryIdText repository.identity <> " [--placement in-place]"))))

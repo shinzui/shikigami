@@ -150,6 +150,7 @@ import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Profile (retainedProcessRule)
 import Shikigami.Workspace.Provider (Replacement (..), contentDigest)
 import Shikigami.Workspace.Settings
+import Shikigami.Workspace.Site (WorkspaceSite (..))
 import Shikigami.Workspace.Supervisor (SupervisorRuntime (..), systemdSupervisorBackend, workspaceExecDescriptor)
 import Shikigami.Workspace.Transfer qualified as WorkspaceOwner
 import Shikigami.Workspace.TransferClient (workspaceTransferClient)
@@ -239,8 +240,8 @@ adaptiveCase config prefix requestedStage = withQualification config prefix \ori
       policy repo = checked (mkProcessPolicy (ProcessPolicyInput ProcessPolicyV1 q.initial.profile.policy.image q.initial.profile.policy.propertiesDigest [checked (mkCommandRule (CommandRuleInput (workspaceCoordinate "validate") (workspaceCoordinate "/bin/adaptive-check") [workspaceCoordinate repo.name] (workspaceCoordinate "") Map.empty (checked (parseProcessSeconds 5)) (checked (parseProcessOutputBytes 1024))))] [workspaceCoordinate ""] [workspaceCoordinate ""]))
       repositories = [WorkspaceRepository repo.repository (workspaceLocator repo.source) [WorkspaceRevision repo.base (bundleDigest repo.bundle)] repo.base (workspaceCoordinate "adaptive-reviewed/1") [workspaceCoordinate ""] [workspaceCoordinate ""] | repo <- repos]
       process = fromMaybe (error "native process settings") (q.config.workspaceSettings >>= (.process))
-      workspaceSettings = WorkspaceSettings q.initial.binding.storageRoot repositories [WorkspaceGrant (agent name) (declarationCoordinate ("agent_01h000000000000000" <> if "integrate-" `Text.isPrefixOf` name then "coordinator" else name)) (repositoryFor (Text.replace "integrate-" "" name)).repository Nothing | name <- fixtureWorkers <> ["integrate-producer", "integrate-consumer"]] (Just (process & #policies .~ Map.fromList [(repo.repository, policy repo) | repo <- repos]))
-  nativeHost <- right (configuredWorkspaceHostWithTransfers env store.pool directory.handle q.authorizer workspaceSettings)
+      workspaceSettings = WorkspaceSettings q.initial.binding.storageRoot repositories [WorkspaceGrant (agent name) (declarationCoordinate ("agent_01h000000000000000" <> if "integrate-" `Text.isPrefixOf` name then "coordinator" else name)) (repositoryFor (Text.replace "integrate-" "" name)).repository Nothing CentralSite | name <- fixtureWorkers <> ["integrate-producer", "integrate-consumer"]] (Just (process & #policies .~ Map.fromList [(repo.repository, policy repo) | repo <- repos]))
+  nativeHost <- right (configuredWorkspaceHostWithTransfers noWorkerSites env store.pool directory.handle q.authorizer workspaceSettings)
   when live do
     templateBytes <- Bytes.readFile "/var/lib/shikigami-workspace-fixture-code/tests/adaptive-delivery/live-skill/SKILL.md"
     createDirectoryIfMissing True (prefix </> "live-skill")
