@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-02
+
+* **Addition**: FRIC-136 records detour tooling friction with mori://shinzui/shikigami: keiro-gate fails on any unstaged edit under shikigami-core/src
+
 * **Addition**: FRIC-135 records slowdown tooling friction with mori://shinzui/shikigami: just haskell-conventions fails at HEAD on files outside the change
 
 ## 2026-12-01

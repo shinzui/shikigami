@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-02T00:04:35Z
       mode: "update"
       note: "Reconcile with ADR 0135/0136 pack and approvals decisions and fix 2026-11-30 review findings"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T02:29:14Z
+      mode: "implement"
+      note: "Implemented Milestones 1-3: pack, registry, gateway, daemon and the two-process session check"
 ---
 
 # Enroll machines and hold outbound daemon sessions with revocable identities
@@ -157,7 +162,32 @@ These were found while revising the plan on 2026-12-01 against `b3cb6342`; each 
 
 ## Outcomes & Retrospective
 
-Not started. Nothing in this plan is implemented.
+Completed 2026-12-01 in three commits (`726fca58`, `cc5e83d5`, `cd8aa59d`). A machine can now be offered, enrolled from its own process, approved, connected, superseded and revoked, against a real gateway over TLS. The two-process session check proves each step and each refusal. The daemon refuses every central credential before it starts, and no log carries a secret. Later children inherit:
+
+- the vocabulary and wire protocol (`machine-pack:protocol`);
+- the registry store;
+- `GatewayHooks`, which plan 122 fills;
+- `MachineSessionHandler`, `MachineClient` and `endSession`, which plans 120 and 121 consume. `ClientSettings.facts` is read at every `Hello`, so plan 120's reload needs no client rebuild.
+
+What differed from the plan:
+
+- The forbidden-key refusal reads the supplied configuration sources rather than the resolution report, which omits keys in unselected branches.
+- `sessions` returns a typed `SessionStop`.
+- The client exports a one-connection layer that the tests and `enroll` share.
+- The daemon's subcommand is optional, so `--check-config` stands alone.
+
+All of these are in the Decision Log. ADRs 0137 (session identity) and 0138 (no central credential) record the durable decisions.
+
+Lessons:
+
+- A two-process check is worth its 25 seconds. It is the only test that runs the TLS pin, the PEM key loading and the real exit statuses.
+- The heartbeat and revocation timings follow from the 5-second floor of `heartbeatSecondsRange`.
+
+Friction:
+
+- FRIC-135 (`just haskell-conventions` fails at HEAD on files outside the change) stays `logged`. Its findings belong to the owners of `RemoteMcpWorkflowSpec`, `Repository.Evidence` and the generated WorkerSession modules.
+- FRIC-136 (`keiro-gate` fails on any unstaged kernel edit) stays `logged`. Narrowing `keiro-scaffold`'s `git diff` to the generated paths would remove it.
+- At default parallelism the shared PostgreSQL fixture and the 100 ms judgment deadline failed again. This is a recurrence of the accepted FRIC-51, FRIC-72 and FRIC-132, and the documented `TASTY_NUM_THREADS=2` workaround passed every suite.
 
 
 ## Context and Orientation

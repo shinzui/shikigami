@@ -26,6 +26,11 @@ provenance:
       at: 2026-12-02T00:25:00Z
       mode: "update"
       note: "Apply 2026-12-01 decisions (ADR 0135/0136, real-use gate), reconcile contract and children, close pre-start gate on approved re-review"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T02:29:14Z
+      mode: "implement"
+      note: "EP-1 complete; session-check gate passed; client interface notes for EP-2 and EP-3"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -85,7 +90,7 @@ Cross-plan decisions that deserve ADRs during implementation: the daemon is a ph
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| EP-1 | Enroll machines and hold outbound daemon sessions with revocable identities | [docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md](../plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md) | None | None | In Progress |
+| EP-1 | Enroll machines and hold outbound daemon sessions with revocable identities | [docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md](../plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md) | None | None | Complete |
 | EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | Not Started |
 | EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | Not Started |
 | EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1 for M1–M2; EP-3's local-host backend milestone for M3 (real-use gate); EP-3 Complete for M4 | EP-2 (real refusals) | Not Started |
@@ -421,10 +426,11 @@ This section is the reconciled contract of 2026-12-01. It applies the three deci
 
 ## Progress
 
-2026-12-01 reconciliation at `b3cb6342`: the user answered the three open decisions of the
-2026-11-30 review (Decision Log, 2026-12-01). ADRs 0135 and 0136 record them. Integration
-Points and plans 119–123 were revised for every finding. No child has started. Cross-plan
-gates:
+2026-12-01: EP-1 is Complete (`cd8aa59d`), and the session check passes between two
+processes. EP-2 and EP-4 M1–M2 are next, as the execution order states. The reconciliation
+at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
+2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
+revised for every finding. Cross-plan gates:
 
 - [x] Pre-start reconciliation (owner: this MasterPlan, before EP-1). The decisions are
   recorded, ADRs 0135 and 0136 exist, and the contract and children are revised. The first
@@ -434,8 +440,10 @@ gates:
   - EP-3 M1 must implement and test the host's `diskBytes` check at provisioning, which the
     contract and plan 120 assign to it.
   - EP-3 M3 must confirm whether building `shikigami-machine` already brings `warp-tls` and
-    `tls-session-manager` into the Nix build through `machine-pack`.
-- [ ] Session check (EP-1 M3). A daemon in one process enrolls and authenticates to a
+    `tls-session-manager` into the Nix build through `machine-pack`. As landed in EP-1, only
+    `machine-pack:gateway` depends on them. The daemon's `machine-pack:daemon` and the main
+    library do not.
+- [x] Session check (EP-1 M3, 2026-12-01). A daemon in one process enrolls and authenticates to a
   gateway in another process over TLS. It receives a `Welcome` with an empty fence list,
   heartbeats, is revoked, and is refused on reconnection, and the registry shows each
   state.
@@ -718,6 +726,16 @@ decision 3.
   local-operator approvals file that shipped, and plan 120's local policy that
   has not. They were designed eleven days apart with no reference to each
   other.
+- (EP-1) Three changes to the daemon client's interface matter to EP-2 and EP-3:
+  - `MachineClient.sessions` returns `IO SessionStop` (revoked or unknown key), not `IO ()`.
+  - `ClientSettings.facts` is an `IO MachineFacts` read at every `Hello`. EP-2's reload
+    therefore needs only `endSession` for the next session to report the new policy revision.
+  - `MachinePack.Client` exports a one-connection layer (`withGatewayConnection`,
+    `authenticate`, `sendFrame`, `receiveFrame`) that EP-3's fixture driver can reuse.
+
+  The daemon's forbidden-key refusal reads the supplied configuration sources, because the
+  settei resolution report has no node for a key in an unselected branch. See plan 119's
+  Decision Log and ADR 0138.
 
 
 ## Decision Log
