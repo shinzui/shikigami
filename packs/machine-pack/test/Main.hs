@@ -5,6 +5,7 @@ module Main (main) where
 
 import MachinePack.AdminSpec qualified as AdminSpec
 import MachinePack.AdmissionSpec qualified as AdmissionSpec
+import MachinePack.CommandStoreSpec qualified as CommandStoreSpec
 import MachinePack.HandlerSpec qualified as HandlerSpec
 import MachinePack.LedgerSpec qualified as LedgerSpec
 import MachinePack.PackSpec qualified as PackSpec
@@ -29,6 +30,7 @@ main =
             LedgerSpec.tests,
             HandlerSpec.tests,
             StoreSpec.tests databaseFixture,
+            CommandStoreSpec.tests databaseFixture,
             AdminSpec.tests databaseFixture
           ]
       )

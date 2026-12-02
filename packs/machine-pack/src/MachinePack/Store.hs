@@ -30,10 +30,40 @@ module MachinePack.Store
     sessionIsOpenTx,
     inspectMachineTx,
     inspectMachinePageTx,
+
+    -- * Commands (plan 122)
+    CommandState (..),
+    commandStateText,
+    CommandStoreError (..),
+    commandStoreErrorName,
+    EnqueueOutcome (..),
+    enqueuedEnvelope,
+    SettleOutcome (..),
+    CommandRouting,
+    CommandView (..),
+    CommandPage,
+    mkCommandPage,
+    defaultCommandPage,
+    commandPageRows,
+    originKey,
+    requestDigest,
+    workspaceResource,
+    commandsChannel,
+    enqueueCommandTx,
+    deliverableCommandsTx,
+    markDeliveredTx,
+    settleCommandTx,
+    supersedeCommandsTx,
+    recordPendingFenceTx,
+    markFenceAppliedTx,
+    pendingFencesTx,
+    inspectCommandTx,
+    unpublishedSettlementsTx,
+    markPublishedTx,
   )
 where
 
-import Control.Monad (unless, when)
+import Control.Monad (unless, void, when)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT, runExceptT, throwE)
 import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, (.:), (.:?), (.=))
@@ -50,8 +80,14 @@ import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
 import MachinePack.Bounds (registryPageRows)
-import MachinePack.Protocol (MachineFacts (..))
+import MachinePack.Protocol
 import MachinePack.Types
+import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Execution.Identity (attemptIdText, operationIdText)
+import Shikigami.StateRevision (StateRevision)
+import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
+import Shikigami.Workspace.Process (ProcessRouting)
+import Shikigami.Workspace.Value (workspaceCoordinateText)
 
 -- Errors -----------------------------------------------------------------------
 
@@ -298,6 +334,320 @@ inspectMachinePageTx after = atomic do
   found <- rows (inspectionProjection <> " WHERE ($1->>'after') IS NULL OR m.name > $1->>'after' ORDER BY m.name LIMIT ($1->>'limit')::int") (object ["after" .= after, "limit" .= registryPageRows])
   traverse (`decodedWith` parseInspection) found
 
+-- Commands ---------------------------------------------------------------------
+
+-- | Where a relayed command stands. Nothing moves on time alone: absence is
+-- 'CommandQueued' or 'CommandDelivered'.
+--
+-- > CommandQueued     -> CommandDelivered | CommandSuperseded | CommandSettled | CommandRefused | CommandUnresolved
+-- > CommandDelivered  -> CommandDelivered (another session) | CommandSettled | CommandRefused | CommandUnresolved | CommandSuperseded
+-- > CommandUnresolved -> CommandSettled | CommandRefused   (a later retained receipt)
+--
+-- 'CommandSuperseded' keeps its state, and a late receipt is kept for
+-- accounting only. 'CommandSettled' and 'CommandRefused' are terminal.
+data CommandState
+  = CommandQueued
+  | CommandDelivered
+  | CommandSettled
+  | CommandRefused
+  | CommandUnresolved
+  | CommandSuperseded
+  deriving stock (Eq, Show, Enum, Bounded)
+
+commandStateText :: CommandState -> Text
+commandStateText = \case
+  CommandQueued -> "queued"
+  CommandDelivered -> "delivered"
+  CommandSettled -> "settled"
+  CommandRefused -> "refused"
+  CommandUnresolved -> "unresolved"
+  CommandSuperseded -> "superseded"
+
+parseCommandState :: Text -> Either Text CommandState
+parseCommandState value = case filter ((== value) . commandStateText) [minBound .. maxBound] of
+  [found] -> Right found
+  _ -> Left "unknown command state"
+
+data CommandStoreError
+  = -- | The origin already names a command with a different request.
+    CommandRequestConflict !MachineCommandId
+  | -- | 'MachineRevoked' for a revoked machine.
+    CommandRefusedFor !MachineRefusal
+  | -- | No enrolled machine has this ID.
+    CommandMachineUnknown
+  | -- | The session is not the machine's open session.
+    CommandNotDeliverable
+  | CommandUnknown
+  | -- | A receipt whose binding is not the command's, or from another machine.
+    CommandReceiptMismatch
+  | -- | A different receipt for a command that already has one; the first is kept.
+    CommandReceiptConflict
+  | -- | A row that does not decode; the transaction is condemned (ADR 0101).
+    CorruptCommandRow !Text
+  deriving stock (Eq, Show)
+
+commandStoreErrorName :: CommandStoreError -> Text
+commandStoreErrorName = \case
+  CommandRequestConflict _ -> "command-request-conflict"
+  CommandRefusedFor _ -> "command-refused"
+  CommandMachineUnknown -> "command-machine-unknown"
+  CommandNotDeliverable -> "command-not-deliverable"
+  CommandUnknown -> "command-unknown"
+  CommandReceiptMismatch -> "command-receipt-mismatch"
+  CommandReceiptConflict -> "command-receipt-conflict"
+  CorruptCommandRow _ -> "command-corrupt"
+
+data EnqueueOutcome
+  = Enqueued !CommandEnvelope
+  | -- | The stored envelope, with its original ID, deadline and issue time.
+    AlreadyEnqueued !CommandEnvelope
+  deriving stock (Eq, Show)
+
+-- | The envelope to wait on, whichever way the enqueue went.
+enqueuedEnvelope :: EnqueueOutcome -> CommandEnvelope
+enqueuedEnvelope = \case
+  Enqueued envelope -> envelope
+  AlreadyEnqueued envelope -> envelope
+
+data SettleOutcome
+  = -- | The receipt is now retained, and the command is in this state.
+    NewlySettled !CommandState
+  | -- | The same receipt again; acknowledge it again.
+    AlreadySettled
+  deriving stock (Eq, Show)
+
+-- | What publication needs for a tool command: the execution, identity,
+-- input digest and next work, as the supervisor retains them.
+type CommandRouting = ProcessRouting
+
+data CommandView = CommandView
+  { envelope :: !CommandEnvelope,
+    state :: !CommandState,
+    session :: !(Maybe MachineSessionId),
+    outcome :: !(Maybe MachineOutcome),
+    routing :: !(Maybe CommandRouting),
+    enqueuedAt :: !UTCTime,
+    deliveredAt :: !(Maybe UTCTime),
+    settledAt :: !(Maybe UTCTime),
+    publishedAt :: !(Maybe UTCTime)
+  }
+  deriving stock (Eq, Show)
+
+-- | 1 to 64 rows.
+newtype CommandPage = CommandPage Int
+  deriving stock (Eq, Show)
+
+mkCommandPage :: Int -> Either Text CommandPage
+mkCommandPage rows'
+  | rows' >= 1 && rows' <= 64 = Right (CommandPage rows')
+  | otherwise = Left "a command page holds 1 to 64 rows"
+
+defaultCommandPage :: CommandPage
+defaultCommandPage = CommandPage 16
+
+commandPageRows :: CommandPage -> Int
+commandPageRows (CommandPage rows') = rows'
+
+-- | The convergence key: the operation and attempt of a dispatch, the
+-- operation of a control command.
+originKey :: CommandOrigin -> Text
+originKey = \case
+  ToolDispatch operation attempt _ _ -> "dispatch/" <> operationIdText operation <> "/" <> attemptIdText attempt
+  SiteControl operation -> "control/" <> operationIdText operation
+
+-- | Over the binding and the operation only, so a redelivered dispatch that
+-- built a fresh envelope converges; the command ID, deadline and issue time
+-- are excluded.
+requestDigest :: CommandBinding -> MachineOperation -> Text
+requestDigest binding operation = versionedDigest "shikigami.machine-command-request/1" (object ["binding" .= bindingValue binding, "operation" .= operationValue operation])
+
+-- | The workspace a command acts on, as the fence and supersession tables key it.
+workspaceResource :: WorkspaceRef -> Text
+workspaceResource ref = workspaceCoordinateText ref.provider <> "/" <> workspaceCoordinateText ref.resource
+
+-- | @LISTEN@ on this channel: a payload is a machine ID when a command is
+-- enqueued, and @settled:<command ID>@ when one settles.
+commandsChannel :: Text
+commandsChannel = "shikigami_machine_commands"
+
+type Commands = ExceptT CommandStoreError Transaction
+
+-- | Enqueue a command, converging on its origin. A revoked machine refuses
+-- and nothing changes.
+enqueueCommandTx :: CommandEnvelope -> Maybe CommandRouting -> Transaction (Either CommandStoreError EnqueueOutcome)
+enqueueCommandTx envelope routing = atomic do
+  let binding = envelope.binding
+      args =
+        object
+          [ "command" .= envelope.commandId,
+            "machine" .= binding.machine,
+            "key" .= originKey binding.origin,
+            "digest" .= requestDigest binding envelope.operation,
+            "envelope" .= commandValue envelope,
+            "enqueuedAt" .= envelope.issuedAt,
+            "resource" .= workspaceResource binding.workspace,
+            "class" .= operationClass envelope.operation,
+            "routing" .= routing
+          ]
+  status <- row "SELECT to_jsonb(status) FROM shikigami.machines WHERE machine_id = $1->>'machine' FOR SHARE" args >>= traverse commandDecoded
+  case status of
+    Just Revoked -> throwE (CommandRefusedFor MachineRevoked)
+    Just Enrolled -> pure ()
+    _ -> throwE CommandMachineUnknown
+  inserted <-
+    row
+      "INSERT INTO shikigami.machine_commands (command_id, machine_id, origin_key, request_digest, envelope, state, enqueued_at, workspace_resource, operation_class, routing) \
+      \VALUES ($1->>'command', $1->>'machine', $1->>'key', $1->>'digest', $1->'envelope', 'queued', ($1->>'enqueuedAt')::timestamptz, $1->>'resource', $1->>'class', NULLIF($1->'routing', 'null'::jsonb)) \
+      \ON CONFLICT (origin_key) DO NOTHING RETURNING to_jsonb(true)"
+      args
+  case inserted of
+    Just _ -> do
+      notify (machineIdText binding.machine)
+      pure (Enqueued envelope)
+    Nothing -> do
+      existing <- row "SELECT jsonb_build_object('digest', request_digest, 'envelope', envelope) FROM shikigami.machine_commands WHERE origin_key = $1->>'key' FOR UPDATE" args >>= maybe (throwE (CorruptCommandRow "origin conflict without a row")) pure
+      (storedDigest, stored) <- commandDecodedWith existing (withObject "command" \fields -> (,) <$> fields .: "digest" <*> (fields .: "envelope" >>= parseCommand))
+      if storedDigest == requestDigest binding envelope.operation
+        then pure (AlreadyEnqueued stored)
+        else throwE (CommandRequestConflict stored.commandId)
+
+-- | The machine's commands that this session has not been sent, in enqueue
+-- order: queued ones, and delivered ones last sent on another session.
+-- Never a superseded one.
+deliverableCommandsTx :: MachineId -> MachineSessionId -> CommandPage -> Transaction (Either CommandStoreError [CommandEnvelope])
+deliverableCommandsTx machine session page = atomic do
+  found <-
+    rows
+      "SELECT envelope FROM shikigami.machine_commands WHERE machine_id = $1->>'machine' AND (state = 'queued' OR (state = 'delivered' AND session_id IS DISTINCT FROM $1->>'session')) \
+      \ORDER BY enqueued_at, command_id LIMIT ($1->>'limit')::int"
+      (object ["machine" .= machine, "session" .= session, "limit" .= commandPageRows page])
+  traverse (`commandDecodedWith` parseCommand) found
+
+-- | Record that a command was sent on this session. Refused unless the
+-- session is its machine's open session; a command that settled meanwhile
+-- is left as it is.
+markDeliveredTx :: MachineSessionId -> MachineCommandId -> UTCTime -> Transaction (Either CommandStoreError ())
+markDeliveredTx session command now = atomic do
+  let args = object ["session" .= session, "command" .= command, "now" .= now]
+  open <- row "SELECT to_jsonb(true) FROM shikigami.machine_commands c JOIN shikigami.machine_sessions s ON s.machine_id = c.machine_id WHERE c.command_id = $1->>'command' AND s.session_id = $1->>'session' AND s.closed_at IS NULL" args
+  unless (isJust open) (throwE CommandNotDeliverable)
+  execute "UPDATE shikigami.machine_commands SET state = 'delivered', session_id = $1->>'session', delivered_at = ($1->>'now')::timestamptz WHERE command_id = $1->>'command' AND state IN ('queued', 'delivered')" args
+
+-- | Retain a receipt from this machine. A receipt whose binding differs from
+-- the command's is refused and the row is unchanged.
+settleCommandTx :: MachineId -> ReceiptEnvelope -> UTCTime -> Transaction (Either CommandStoreError SettleOutcome)
+settleCommandTx machine receipt now = atomic do
+  let args = object ["command" .= receipt.commandId, "receipt" .= receiptValue receipt, "now" .= now, "refusal" .= refusalOf receipt.outcome]
+  found <- row "SELECT jsonb_build_object('envelope', envelope, 'state', state, 'receipt', receipt) FROM shikigami.machine_commands WHERE command_id = $1->>'command' FOR UPDATE" args >>= maybe (throwE CommandUnknown) pure
+  (stored, state, retained) <- commandDecodedWith found (withObject "command" \fields -> (,,) <$> (fields .: "envelope" >>= parseCommand) <*> (fields .: "state" >>= either (fail . Text.unpack) pure . parseCommandState) <*> (fields .:? "receipt" >>= traverse parseReceipt))
+  unless (stored.binding == receipt.binding && receipt.binding.machine == machine) (throwE CommandReceiptMismatch)
+  let same = fmap (.outcome) retained == Just receipt.outcome
+      next = case receipt.outcome of
+        RefusedByMachine _ -> CommandRefused
+        Unresolved -> CommandUnresolved
+        _ -> CommandSettled
+      settle target = do
+        execute
+          "UPDATE shikigami.machine_commands SET state = $1->>'state', receipt = $1->'receipt', refusal = NULLIF($1->'refusal', 'null'::jsonb), \
+          \settled_at = CASE WHEN $1->>'state' IN ('settled', 'refused') THEN ($1->>'now')::timestamptz ELSE NULL END WHERE command_id = $1->>'command'"
+          (withState target args)
+        when (target `elem` [CommandSettled, CommandRefused]) (notify ("settled:" <> machineCommandIdText receipt.commandId))
+        pure (NewlySettled target)
+  case state of
+    _ | same -> pure AlreadySettled
+    CommandQueued -> settle next
+    CommandDelivered -> settle next
+    CommandUnresolved -> settle next
+    CommandSuperseded
+      | isJust retained -> throwE CommandReceiptConflict
+      | otherwise -> do
+          execute "UPDATE shikigami.machine_commands SET receipt = $1->'receipt', settled_at = ($1->>'now')::timestamptz WHERE command_id = $1->>'command' AND receipt IS NULL" args
+          pure (NewlySettled CommandSuperseded)
+    CommandSettled -> throwE CommandReceiptConflict
+    CommandRefused -> throwE CommandReceiptConflict
+  where
+    refusalOf = \case
+      RefusedByMachine refusal -> Just refusal
+      _ -> Nothing
+    withState target = \case
+      Aeson.Object fields -> Aeson.Object (KeyMap.insert "state" (toJSON (commandStateText target)) fields)
+      other -> other
+
+-- | Supersede the workspace's unsettled commands below this epoch.
+supersedeCommandsTx :: WorkspaceRef -> StateRevision "worker-owner" -> Transaction (Either CommandStoreError Int)
+supersedeCommandsTx workspace epoch = atomic do
+  changed <-
+    rows
+      "UPDATE shikigami.machine_commands SET state = 'superseded' WHERE workspace_resource = $1->>'resource' AND state IN ('queued', 'delivered') \
+      \AND (envelope->'binding'->>'epoch')::bigint < ($1->>'epoch')::bigint RETURNING to_jsonb(command_id)"
+      (object ["resource" .= workspaceResource workspace, "epoch" .= epoch])
+  pure (length changed)
+
+-- | Record a fence for the machine to apply before anything else.
+recordPendingFenceTx :: MachineId -> FenceEnvelope -> UTCTime -> Transaction (Either CommandStoreError ())
+recordPendingFenceTx machine fence now = atomic do
+  execute
+    "INSERT INTO shikigami.machine_fences (workspace_resource, machine_id, fenced_below, transfer_operation_id, fence, recorded_at) \
+    \VALUES ($1->>'resource', $1->>'machine', ($1->>'below')::bigint, $1->>'transfer', $1->'fence', ($1->>'now')::timestamptz) ON CONFLICT DO NOTHING"
+    (fenceArgs machine fence now)
+
+markFenceAppliedTx :: MachineId -> FenceEnvelope -> UTCTime -> Transaction (Either CommandStoreError ())
+markFenceAppliedTx machine fence now = atomic do
+  execute
+    "UPDATE shikigami.machine_fences SET applied_at = ($1->>'now')::timestamptz WHERE workspace_resource = $1->>'resource' AND machine_id = $1->>'machine' AND fenced_below = ($1->>'below')::bigint AND applied_at IS NULL"
+    (fenceArgs machine fence now)
+
+-- | The machine's fences not yet applied, oldest first; sent in 'Welcome'.
+pendingFencesTx :: MachineId -> Transaction (Either CommandStoreError [FenceEnvelope])
+pendingFencesTx machine = atomic do
+  found <- rows "SELECT fence FROM shikigami.machine_fences WHERE machine_id = $1->>'machine' AND applied_at IS NULL ORDER BY recorded_at, workspace_resource, fenced_below" (object ["machine" .= machine])
+  traverse (`commandDecodedWith` parseFence) found
+
+inspectCommandTx :: MachineCommandId -> Transaction (Either CommandStoreError (Maybe CommandView))
+inspectCommandTx command = atomic do
+  found <-
+    row
+      "SELECT jsonb_build_object('envelope', envelope, 'state', state, 'session', session_id, 'receipt', receipt, 'routing', routing, \
+      \'enqueuedAt', enqueued_at, 'deliveredAt', delivered_at, 'settledAt', settled_at, 'publishedAt', published_at) \
+      \FROM shikigami.machine_commands WHERE command_id = $1->>'command'"
+      (object ["command" .= command])
+  traverse (`commandDecodedWith` parseView) found
+  where
+    parseView = withObject "command" \fields -> do
+      envelope <- fields .: "envelope" >>= parseCommand
+      state <- fields .: "state" >>= either (fail . Text.unpack) pure . parseCommandState
+      session <- fields .:? "session"
+      outcome <- fields .:? "receipt" >>= traverse (fmap (.outcome) . parseReceipt)
+      routing <- fields .:? "routing"
+      enqueuedAt <- fields .: "enqueuedAt"
+      deliveredAt <- fields .:? "deliveredAt"
+      settledAt <- fields .:? "settledAt"
+      publishedAt <- fields .:? "publishedAt"
+      pure CommandView {envelope, state, session, outcome, routing, enqueuedAt, deliveredAt, settledAt, publishedAt}
+
+-- | Settled, refused or late-superseded commands not yet published, oldest first.
+unpublishedSettlementsTx :: CommandPage -> Transaction (Either CommandStoreError [MachineCommandId])
+unpublishedSettlementsTx page = atomic do
+  found <- rows "SELECT to_jsonb(command_id) FROM shikigami.machine_commands WHERE published_at IS NULL AND settled_at IS NOT NULL ORDER BY settled_at, command_id LIMIT ($1->>'limit')::int" (object ["limit" .= commandPageRows page])
+  traverse commandDecoded found
+
+-- | Idempotent.
+markPublishedTx :: MachineCommandId -> UTCTime -> Transaction (Either CommandStoreError ())
+markPublishedTx command now = atomic do
+  execute "UPDATE shikigami.machine_commands SET published_at = ($1->>'now')::timestamptz WHERE command_id = $1->>'command' AND settled_at IS NOT NULL AND published_at IS NULL" (object ["command" .= command, "now" .= now])
+
+fenceArgs :: MachineId -> FenceEnvelope -> UTCTime -> Value
+fenceArgs machine fence now = object ["fence" .= fenceValue fence, "machine" .= machine, "resource" .= workspaceResource fence.workspace, "below" .= fence.fencedBelow, "transfer" .= fence.transfer, "now" .= now]
+
+notify :: Text -> Commands ()
+notify payload = void (row "SELECT '{}'::jsonb FROM (SELECT pg_notify($1->>'channel', $1->>'payload')) n" (object ["channel" .= commandsChannel, "payload" .= payload]))
+
+commandDecoded :: (FromJSON a) => Value -> Commands a
+commandDecoded value = commandDecodedWith value parseJSON
+
+commandDecodedWith :: Value -> (Value -> Parser a) -> Commands a
+commandDecodedWith value parser = either (throwE . CorruptCommandRow . Text.pack) pure (parseEither parser value)
+
 -- Row projections and decoding -----------------------------------------------------
 
 machineProjection :: Text
@@ -360,7 +710,7 @@ parseInspection = withObject "machine inspection" \fields -> do
 type Checked = ExceptT MachineStoreError Transaction
 
 -- | Run a checked transaction; every refusal condemns it.
-atomic :: Checked a -> Transaction (Either MachineStoreError a)
+atomic :: ExceptT e Transaction a -> Transaction (Either e a)
 atomic action = do
   result <- runExceptT action
   case result of
@@ -380,11 +730,11 @@ withMachine machine = \case
 decodedWith :: Value -> (Value -> Parser a) -> Checked a
 decodedWith value parser = either (throwE . MachineCorrupt . Text.pack) pure (parseEither parser value)
 
-row :: Text -> Value -> Checked (Maybe Value)
+row :: Text -> Value -> ExceptT e Transaction (Maybe Value)
 row sql value = lift (Tx.statement value (preparable sql (E.param (E.nonNullable E.jsonb)) (D.rowMaybe (D.column (D.nonNullable D.jsonb)))))
 
-rows :: Text -> Value -> Checked [Value]
+rows :: Text -> Value -> ExceptT e Transaction [Value]
 rows sql value = lift (Tx.statement value (preparable sql (E.param (E.nonNullable E.jsonb)) (D.rowList (D.column (D.nonNullable D.jsonb)))))
 
-execute :: Text -> Value -> Checked ()
+execute :: Text -> Value -> ExceptT e Transaction ()
 execute sql value = lift (Tx.statement value (preparable sql (E.param (E.nonNullable E.jsonb)) D.noResult))

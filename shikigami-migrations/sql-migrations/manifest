@@ -53,3 +53,4 @@
 0054-repository-evidence-admissions.sql
 0055-repository-evidence-reads.sql
 0056-machine-registry.sql
+0057-machine-commands.sql

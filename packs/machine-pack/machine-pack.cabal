@@ -179,6 +179,7 @@ test-suite machine-pack-test
     MachinePack.AdminSpec
     MachinePack.AdmissionSpec
     MachinePack.CommandFixture
+    MachinePack.CommandStoreSpec
     MachinePack.HandlerSpec
     MachinePack.LedgerSpec
     MachinePack.PackSpec

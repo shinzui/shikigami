@@ -182,6 +182,22 @@ column	initiative_standing_policies.principal	text not null
 column	initiative_standing_policies.revision	numeric not null
 column	initiative_standing_policies.revoked_at	timestamp with time zone
 column	initiative_standing_policies.revoked_by	text
+column	machine_commands.command_id	text not null
+column	machine_commands.delivered_at	timestamp with time zone
+column	machine_commands.enqueued_at	timestamp with time zone not null
+column	machine_commands.envelope	jsonb not null
+column	machine_commands.machine_id	text not null
+column	machine_commands.operation_class	text not null
+column	machine_commands.origin_key	text not null
+column	machine_commands.published_at	timestamp with time zone
+column	machine_commands.receipt	jsonb
+column	machine_commands.refusal	jsonb
+column	machine_commands.request_digest	text not null
+column	machine_commands.routing	jsonb
+column	machine_commands.session_id	text
+column	machine_commands.settled_at	timestamp with time zone
+column	machine_commands.state	text not null
+column	machine_commands.workspace_resource	text not null
 column	machine_enrollments.approved_at	timestamp with time zone
 column	machine_enrollments.approved_by	text
 column	machine_enrollments.claimed_at	timestamp with time zone
@@ -190,6 +206,17 @@ column	machine_enrollments.expires_at	timestamp with time zone not null
 column	machine_enrollments.machine_id	text not null
 column	machine_enrollments.name	text not null
 column	machine_enrollments.offer_id	text not null
+column	machine_fences.applied_at	timestamp with time zone
+column	machine_fences.fence	jsonb not null
+column	machine_fences.fenced_below	bigint not null
+column	machine_fences.machine_id	text not null
+column	machine_fences.recorded_at	timestamp with time zone not null
+column	machine_fences.transfer_operation_id	text not null
+column	machine_fences.workspace_resource	text not null
+column	machine_relocations.base	text not null
+column	machine_relocations.operator	text not null
+column	machine_relocations.recorded_at	timestamp with time zone not null
+column	machine_relocations.transfer_operation_id	text not null
 column	machine_sessions.close_reason	text
 column	machine_sessions.closed_at	timestamp with time zone
 column	machine_sessions.gateway_instance	text not null
@@ -759,6 +786,27 @@ constraint	initiative_standing_policies.initiative_standing_policies_policy_not_
 constraint	initiative_standing_policies.initiative_standing_policies_principal_not_null	NOT NULL principal
 constraint	initiative_standing_policies.initiative_standing_policies_revision_check	CHECK ((revision >= (0)::numeric))
 constraint	initiative_standing_policies.initiative_standing_policies_revision_not_null	NOT NULL revision
+constraint	machine_commands.machine_commands_check	CHECK (((published_at IS NULL) OR (settled_at IS NOT NULL)))
+constraint	machine_commands.machine_commands_check1	CHECK (
+CASE state
+    WHEN 'settled'::text THEN (settled_at IS NOT NULL)
+    WHEN 'refused'::text THEN (settled_at IS NOT NULL)
+    WHEN 'superseded'::text THEN true
+    ELSE (settled_at IS NULL)
+END)
+constraint	machine_commands.machine_commands_command_id_not_null	NOT NULL command_id
+constraint	machine_commands.machine_commands_enqueued_at_not_null	NOT NULL enqueued_at
+constraint	machine_commands.machine_commands_envelope_not_null	NOT NULL envelope
+constraint	machine_commands.machine_commands_machine_id_fkey	FOREIGN KEY (machine_id) REFERENCES shikigami.machines(machine_id)
+constraint	machine_commands.machine_commands_machine_id_not_null	NOT NULL machine_id
+constraint	machine_commands.machine_commands_operation_class_not_null	NOT NULL operation_class
+constraint	machine_commands.machine_commands_origin_key_key	UNIQUE (origin_key)
+constraint	machine_commands.machine_commands_origin_key_not_null	NOT NULL origin_key
+constraint	machine_commands.machine_commands_pkey	PRIMARY KEY (command_id)
+constraint	machine_commands.machine_commands_request_digest_not_null	NOT NULL request_digest
+constraint	machine_commands.machine_commands_state_check	CHECK ((state = ANY (ARRAY['queued'::text, 'delivered'::text, 'settled'::text, 'refused'::text, 'unresolved'::text, 'superseded'::text])))
+constraint	machine_commands.machine_commands_state_not_null	NOT NULL state
+constraint	machine_commands.machine_commands_workspace_resource_not_null	NOT NULL workspace_resource
 constraint	machine_enrollments.machine_enrollments_code_digest_key	UNIQUE (code_digest)
 constraint	machine_enrollments.machine_enrollments_code_digest_not_null	NOT NULL code_digest
 constraint	machine_enrollments.machine_enrollments_expires_at_not_null	NOT NULL expires_at
@@ -767,6 +815,20 @@ constraint	machine_enrollments.machine_enrollments_machine_id_not_null	NOT NULL 
 constraint	machine_enrollments.machine_enrollments_name_not_null	NOT NULL name
 constraint	machine_enrollments.machine_enrollments_offer_id_not_null	NOT NULL offer_id
 constraint	machine_enrollments.machine_enrollments_pkey	PRIMARY KEY (offer_id)
+constraint	machine_fences.machine_fences_fence_not_null	NOT NULL fence
+constraint	machine_fences.machine_fences_fenced_below_not_null	NOT NULL fenced_below
+constraint	machine_fences.machine_fences_machine_id_fkey	FOREIGN KEY (machine_id) REFERENCES shikigami.machines(machine_id)
+constraint	machine_fences.machine_fences_machine_id_not_null	NOT NULL machine_id
+constraint	machine_fences.machine_fences_recorded_at_not_null	NOT NULL recorded_at
+constraint	machine_fences.machine_fences_transfer_operation_id_not_null	NOT NULL transfer_operation_id
+constraint	machine_fences.machine_fences_workspace_resource_fenced_below_key	UNIQUE (workspace_resource, fenced_below)
+constraint	machine_fences.machine_fences_workspace_resource_not_null	NOT NULL workspace_resource
+constraint	machine_relocations.machine_relocations_base_check	CHECK ((base ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text))
+constraint	machine_relocations.machine_relocations_base_not_null	NOT NULL base
+constraint	machine_relocations.machine_relocations_operator_not_null	NOT NULL operator
+constraint	machine_relocations.machine_relocations_pkey	PRIMARY KEY (transfer_operation_id)
+constraint	machine_relocations.machine_relocations_recorded_at_not_null	NOT NULL recorded_at
+constraint	machine_relocations.machine_relocations_transfer_operation_id_not_null	NOT NULL transfer_operation_id
 constraint	machine_sessions.machine_sessions_check	CHECK (((closed_at IS NULL) = (close_reason IS NULL)))
 constraint	machine_sessions.machine_sessions_close_reason_check	CHECK ((close_reason = ANY (ARRAY['superseded'::text, 'revoked'::text, 'heartbeat-missed'::text, 'daemon-closed'::text, 'gateway-stopping'::text])))
 constraint	machine_sessions.machine_sessions_gateway_instance_not_null	NOT NULL gateway_instance
@@ -1279,8 +1341,15 @@ index	initiative_proposals_pkey	CREATE UNIQUE INDEX initiative_proposals_pkey ON
 index	initiative_proposals_window	CREATE INDEX initiative_proposals_window ON shikigami.initiative_proposals USING btree (observer, proposed_at)
 index	initiative_standing_policies_pkey	CREATE UNIQUE INDEX initiative_standing_policies_pkey ON shikigami.initiative_standing_policies USING btree (policy_id)
 index	initiative_standing_policies_principal	CREATE INDEX initiative_standing_policies_principal ON shikigami.initiative_standing_policies USING btree (principal, expires_at)
+index	machine_commands_deliverable	CREATE INDEX machine_commands_deliverable ON shikigami.machine_commands USING btree (machine_id, enqueued_at) WHERE (state = ANY (ARRAY['queued'::text, 'delivered'::text]))
+index	machine_commands_origin_key_key	CREATE UNIQUE INDEX machine_commands_origin_key_key ON shikigami.machine_commands USING btree (origin_key)
+index	machine_commands_pkey	CREATE UNIQUE INDEX machine_commands_pkey ON shikigami.machine_commands USING btree (command_id)
+index	machine_commands_unpublished	CREATE INDEX machine_commands_unpublished ON shikigami.machine_commands USING btree (settled_at) WHERE (published_at IS NULL)
 index	machine_enrollments_code_digest_key	CREATE UNIQUE INDEX machine_enrollments_code_digest_key ON shikigami.machine_enrollments USING btree (code_digest)
 index	machine_enrollments_pkey	CREATE UNIQUE INDEX machine_enrollments_pkey ON shikigami.machine_enrollments USING btree (offer_id)
+index	machine_fences_pending	CREATE INDEX machine_fences_pending ON shikigami.machine_fences USING btree (machine_id) WHERE (applied_at IS NULL)
+index	machine_fences_workspace_resource_fenced_below_key	CREATE UNIQUE INDEX machine_fences_workspace_resource_fenced_below_key ON shikigami.machine_fences USING btree (workspace_resource, fenced_below)
+index	machine_relocations_pkey	CREATE UNIQUE INDEX machine_relocations_pkey ON shikigami.machine_relocations USING btree (transfer_operation_id)
 index	machine_sessions_by_machine	CREATE INDEX machine_sessions_by_machine ON shikigami.machine_sessions USING btree (machine_id, opened_at DESC)
 index	machine_sessions_one_open	CREATE UNIQUE INDEX machine_sessions_one_open ON shikigami.machine_sessions USING btree (machine_id) WHERE (closed_at IS NULL)
 index	machine_sessions_pkey	CREATE UNIQUE INDEX machine_sessions_pkey ON shikigami.machine_sessions USING btree (session_id)
@@ -1420,7 +1489,10 @@ table	initiative_candidates	kind=r
 table	initiative_observers	kind=r
 table	initiative_proposals	kind=r
 table	initiative_standing_policies	kind=r
+table	machine_commands	kind=r
 table	machine_enrollments	kind=r
+table	machine_fences	kind=r
+table	machine_relocations	kind=r
 table	machine_sessions	kind=r
 table	machines	kind=r
 table	mandate_cycles	kind=r

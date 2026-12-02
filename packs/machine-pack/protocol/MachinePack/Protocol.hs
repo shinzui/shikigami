@@ -67,6 +67,22 @@ module MachinePack.Protocol
     -- * Fences
     FenceEnvelope (..),
 
+    -- * Stored values
+
+    -- | The exact JSON a frame carries, for the central command store
+    -- (plan 122), so a stored envelope is the one a machine receives.
+    bindingValue,
+    commandValue,
+    parseCommand,
+    operationValue,
+    operationTag,
+    receiptValue,
+    parseReceipt,
+    outcomeValue,
+    parseOutcome,
+    fenceValue,
+    parseFence,
+
     -- * Encoding
     FramePhase (..),
     FrameError (..),

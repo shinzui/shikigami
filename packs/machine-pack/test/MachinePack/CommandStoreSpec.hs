@@ -1,0 +1,197 @@
+{-# LANGUAGE DataKinds #-}
+
+-- | The relayed command store on PostgreSQL (plan 122, Milestone 2):
+-- convergence on the origin, delivery per session, settlement of receipts,
+-- supersession, publication bookkeeping, revocation and fences.
+module MachinePack.CommandStoreSpec (tests) where
+
+import Crypto.PubKey.Ed25519 qualified as Ed25519
+import Data.Time (UTCTime, addUTCTime)
+import MachinePack.CommandFixture (Fixture (..), newFixture, revisionAt)
+import MachinePack.Protocol
+import MachinePack.Registry
+import MachinePack.Store
+import MachinePack.Types
+import Shikigami.App (AppEnv)
+import Shikigami.Execution.AssignmentKey (parseAssignmentKey)
+import Shikigami.Execution.Identity (AttemptId, newAttemptId)
+import Shikigami.Migrations.TestSupport (DatabaseFixture)
+import Shikigami.Repository (repositoryId)
+import Shikigami.StateRevision (StateRevision)
+import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.Value (workspaceCoordinate)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+
+tests :: DatabaseFixture -> TestTree
+tests fixture =
+  testGroup
+    "machine commands"
+    [ testCase "an enqueue converges on its origin, and another request under it conflicts" $ withMachine fixture \env machine _ -> do
+        f <- newFixture
+        first' <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        expectStored env (enqueueCommandTx first' Nothing) >>= (@?= Enqueued first')
+        -- A redelivered dispatch builds a fresh envelope: new ID, later issue.
+        fresh <- newMachineCommandId
+        let again = first' {commandId = fresh, issuedAt = at 5, deadline = at 905} :: CommandEnvelope
+        expectStored env (enqueueCommandTx again Nothing) >>= (@?= AlreadyEnqueued first')
+        let other = again {operation = GitDiff f.captured} :: CommandEnvelope
+        transact env (enqueueCommandTx other Nothing) >>= (@?= Left (CommandRequestConflict first'.commandId)),
+      testCase "a command is delivered once per session, redelivered on a new one, and never on a closed one" $ withMachine fixture \env machine secret -> do
+        f <- newFixture
+        command <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        _ <- expectStored env (enqueueCommandTx command Nothing)
+        one <- openSession env machine secret 10
+        expectStored env (deliverableCommandsTx machine one defaultCommandPage) >>= (@?= [command])
+        expectStored env (markDeliveredTx one command.commandId (at 11))
+        expectStored env (deliverableCommandsTx machine one defaultCommandPage) >>= (@?= [])
+        two <- openSession env machine secret 20
+        expectStored env (deliverableCommandsTx machine two defaultCommandPage) >>= (@?= [command])
+        transact env (markDeliveredTx one command.commandId (at 21)) >>= (@?= Left CommandNotDeliverable)
+        expectStored env (markDeliveredTx two command.commandId (at 22))
+        Just view <- expectStored env (inspectCommandTx command.commandId)
+        (view.state, view.session, view.deliveredAt) @?= (CommandDelivered, Just two, Just (at 22)),
+      testCase "a receipt settles once, the same one is acknowledged again, and a different or foreign one is refused" $ withMachine fixture \env machine _ -> do
+        f <- newFixture
+        command <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        _ <- expectStored env (enqueueCommandTx command Nothing)
+        let observed = GitObserved f.commitC [] Nothing
+            receipt = ReceiptEnvelope {commandId = command.commandId, binding = command.binding, outcome = observed}
+        transact env (settleCommandTx machine ReceiptEnvelope {commandId = command.commandId, binding = withEpoch (revisionAt 4) command.binding, outcome = observed} (at 30)) >>= (@?= Left CommandReceiptMismatch)
+        transact env (settleCommandTx f.elsewhere receipt (at 30)) >>= (@?= Left CommandReceiptMismatch)
+        expectStored env (settleCommandTx machine receipt (at 30)) >>= (@?= NewlySettled CommandSettled)
+        expectStored env (settleCommandTx machine receipt (at 31)) >>= (@?= AlreadySettled)
+        transact env (settleCommandTx machine ReceiptEnvelope {commandId = command.commandId, binding = command.binding, outcome = GitObserved f.commitD [] Nothing} (at 32)) >>= (@?= Left CommandReceiptConflict)
+        Just view <- expectStored env (inspectCommandTx command.commandId)
+        (view.state, view.outcome, view.settledAt) @?= (CommandSettled, Just observed, Just (at 30)),
+      testCase "an unresolved receipt settles later, a refusal is terminal, and both are published once" $ withMachine fixture \env machine _ -> do
+        f <- newFixture
+        uncertain <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        refused <- envelopeFor f machine f.second (revisionAt 3) GitStatus 0
+        _ <- expectStored env (enqueueCommandTx uncertain Nothing)
+        _ <- expectStored env (enqueueCommandTx refused Nothing)
+        let receiptOf command outcome = ReceiptEnvelope {commandId = command.commandId, binding = command.binding, outcome}
+        expectStored env (settleCommandTx machine (receiptOf uncertain Unresolved) (at 30)) >>= (@?= NewlySettled CommandUnresolved)
+        expectStored env (unpublishedSettlementsTx defaultCommandPage) >>= (@?= [])
+        expectStored env (settleCommandTx machine (receiptOf uncertain (GitObserved f.commitC [] Nothing)) (at 40)) >>= (@?= NewlySettled CommandSettled)
+        expectStored env (settleCommandTx machine (receiptOf refused (RefusedByMachine StaleEpoch)) (at 41)) >>= (@?= NewlySettled CommandRefused)
+        expectStored env (unpublishedSettlementsTx defaultCommandPage) >>= (@?= [uncertain.commandId, refused.commandId])
+        expectStored env (markPublishedTx uncertain.commandId (at 50))
+        expectStored env (markPublishedTx uncertain.commandId (at 51))
+        expectStored env (unpublishedSettlementsTx defaultCommandPage) >>= (@?= [refused.commandId])
+        Just view <- expectStored env (inspectCommandTx uncertain.commandId)
+        view.publishedAt @?= Just (at 50),
+      testCase "supersession leaves later epochs, and a late receipt is kept for accounting" $ withMachine fixture \env machine secret -> do
+        f <- newFixture
+        old <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        current <- envelopeFor f machine f.first (revisionAt 4) (GitDiff f.captured) 1
+        elsewhere <- envelopeFor f machine f.second (revisionAt 3) GitStatus 2
+        mapM_ (\command -> expectStored env (enqueueCommandTx command Nothing)) [old, current, elsewhere]
+        expectStored env (supersedeCommandsTx f.first (revisionAt 4)) >>= (@?= 1)
+        session <- openSession env machine secret 10
+        expectStored env (deliverableCommandsTx machine session defaultCommandPage) >>= (@?= [current, elsewhere])
+        let late = ReceiptEnvelope {commandId = old.commandId, binding = old.binding, outcome = GitObserved f.commitC [] Nothing}
+        expectStored env (settleCommandTx machine late (at 30)) >>= (@?= NewlySettled CommandSuperseded)
+        expectStored env (settleCommandTx machine late (at 31)) >>= (@?= AlreadySettled)
+        Just view <- expectStored env (inspectCommandTx old.commandId)
+        view.state @?= CommandSuperseded
+        expectStored env (unpublishedSettlementsTx defaultCommandPage) >>= (@?= [old.commandId]),
+      testCase "a revoked machine refuses new commands and retries, and its rows stay readable" $ withMachine fixture \env machine _ -> do
+        f <- newFixture
+        command <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        _ <- expectStored env (enqueueCommandTx command Nothing)
+        let receipt = ReceiptEnvelope {commandId = command.commandId, binding = command.binding, outcome = Unresolved}
+        _ <- expectStored env (settleCommandTx machine receipt (at 30))
+        Just (record, _) <- inspectByMachine env machine
+        _ <- expectStored env (revokeMachineTx record.name (at 40))
+        transact env (enqueueCommandTx command Nothing) >>= (@?= Left (CommandRefusedFor MachineRevoked))
+        fresh <- envelopeFor f machine f.second (revisionAt 3) GitStatus 1
+        transact env (enqueueCommandTx fresh Nothing) >>= (@?= Left (CommandRefusedFor MachineRevoked))
+        Just view <- expectStored env (inspectCommandTx command.commandId)
+        view.state @?= CommandUnresolved
+        unknown <- newMachineId
+        transact env (enqueueCommandTx CommandEnvelope {commandId = fresh.commandId, binding = onMachine unknown fresh.binding, operation = fresh.operation, deadline = fresh.deadline, issuedAt = fresh.issuedAt} Nothing) >>= (@?= Left CommandMachineUnknown),
+      testCase "a pending fence is listed until it is applied, and recording it again converges" $ withMachine fixture \env machine _ -> do
+        f <- newFixture
+        let fence = FenceEnvelope {workspace = f.first, fencedBelow = revisionAt 4, transfer = f.transferT}
+        expectStored env (recordPendingFenceTx machine fence (at 10))
+        expectStored env (recordPendingFenceTx machine fence (at 11))
+        expectStored env (pendingFencesTx machine) >>= (@?= [fence])
+        expectStored env (markFenceAppliedTx machine fence (at 20))
+        expectStored env (pendingFencesTx machine) >>= (@?= []),
+      testCase "the origin key and request digest ignore the envelope's ID and times" do
+        f <- newFixture
+        machine <- newMachineId
+        command <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        attempt <- newAttemptId
+        let retried = (command.binding {origin = withAttempt attempt command.binding.origin} :: CommandBinding)
+        assertBool "a new attempt is a new origin" (originKey retried.origin /= originKey command.binding.origin)
+        requestDigest command.binding command.operation @?= requestDigest command.binding command.operation
+        assertBool "the operation is digested" (requestDigest command.binding GitStatus /= requestDigest command.binding (GitDiff f.captured))
+        mkCommandPage 0 @?= Left "a command page holds 1 to 64 rows"
+        commandPageRows <$> mkCommandPage 64 @?= Right 64
+        mkCommandPage 65 @?= Left "a command page holds 1 to 64 rows"
+    ]
+
+withEpoch :: StateRevision "worker-owner" -> CommandBinding -> CommandBinding
+withEpoch epoch b = CommandBinding {machine = b.machine, workspace = b.workspace, bindingDigest = b.bindingDigest, repository = b.repository, base = b.base, assignment = b.assignment, principal = b.principal, owner = b.owner, epoch, origin = b.origin}
+
+onMachine :: MachineId -> CommandBinding -> CommandBinding
+onMachine machine b = CommandBinding {machine, workspace = b.workspace, bindingDigest = b.bindingDigest, repository = b.repository, base = b.base, assignment = b.assignment, principal = b.principal, owner = b.owner, epoch = b.epoch, origin = b.origin}
+
+-- | The same dispatch by another attempt.
+withAttempt :: AttemptId -> CommandOrigin -> CommandOrigin
+withAttempt attempt = \case
+  ToolDispatch operation _ owner generation -> ToolDispatch operation attempt owner generation
+  SiteControl operation -> SiteControl operation
+
+-- | An enrolled machine with its key.
+withMachine :: DatabaseFixture -> (AppEnv -> MachineId -> Ed25519.SecretKey -> IO a) -> IO a
+withMachine fixture use = withRegistry fixture \env -> do
+  (record, secret) <- approveFixture env "relay-a"
+  use env record.machine secret
+
+openSession :: AppEnv -> MachineId -> Ed25519.SecretKey -> Int -> IO MachineSessionId
+openSession env machine secret seconds = do
+  session <- newMachineSessionId
+  instance' <- gatewayInstance "central" <$> newMachineSessionId
+  expectStored env (recordSessionOpenedTx session machine (machinePublicKeyFrom secret) facts instance' (at seconds)) >>= \case
+    SessionOpened _ _ -> pure session
+    other -> assertFailure ("session refused: " <> show other)
+
+inspectByMachine :: AppEnv -> MachineId -> IO (Maybe (MachineRecord, ConnectionState))
+inspectByMachine env machine = do
+  page <- expectStored env (inspectMachinePageTx Nothing)
+  pure case filter (\(record, _) -> record.machine == machine) page of
+    [found] -> Just found
+    _ -> Nothing
+
+-- | A Git status dispatched by a fresh attempt; @offset@ orders the
+-- enqueue times.
+envelopeFor :: Fixture -> MachineId -> WorkspaceRef -> StateRevision "worker-owner" -> MachineOperation -> Int -> IO CommandEnvelope
+envelopeFor f machine workspace epoch operation offset = do
+  commandId <- newMachineCommandId
+  attempt <- newAttemptId
+  pure
+    CommandEnvelope
+      { commandId,
+        binding =
+          CommandBinding
+            { machine,
+              workspace,
+              bindingDigest = workspaceCoordinate "sha256:binding",
+              repository = repositoryId "mori://fixture/repo",
+              base = Just f.commitC,
+              assignment = either (error . show) id (parseAssignmentKey "assignment-1"),
+              principal = f.agent,
+              owner = f.identity,
+              epoch,
+              origin = withAttempt attempt (f.dispatch (revisionAt 1))
+            },
+        operation,
+        deadline = addUTCTime 900 (issued offset),
+        issuedAt = issued offset
+      }
+  where
+    issued :: Int -> UTCTime
+    issued = at
