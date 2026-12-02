@@ -55,7 +55,7 @@ import Shikigami.Trust.LocalOperator.Grant (LocalGrant)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), mkInstructionBundle)
 import Shikigami.Workspace.Launch
-import Shikigami.Workspace.Local.Steps (ReplaceResult (..), checkedPath, instructionFilesAt, readWorktreeFile, renderPathRefusal, replaceWorktreeFile)
+import Shikigami.Workspace.Local.Steps (ReplaceResult (..), checkedPath, instructionFilesAt, readWorktreeFile, renderPathRefusal, replaceWorktreeFile, worktreeDiff)
 import Shikigami.Workspace.Local.Worktree
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
@@ -220,8 +220,8 @@ gitTool local runId worktree name input = case name of
     headCommit <- gitIn root ["rev-parse", "HEAD"]
     pure (object <$> sequence [("status" .=) <$> status, ("head" .=) <$> headCommit, Right ("branch" .= worktree.branch)])
   "diff" -> observe "diff" do
-    diff <- gitIn root ["diff", "HEAD"]
-    pure ((\d -> object ["diff" .= Text.take 32768 d, "truncated" .= (Text.length d > 32768)]) <$> diff)
+    diff <- worktreeDiff noGitOptions root 32768
+    pure ((\(bytes, truncated) -> object ["diff" .= Text.Encoding.decodeUtf8Lenient bytes, "truncated" .= truncated]) <$> diff)
   "commit" -> case parseEither (Aeson.withObject "commit" \o -> (,) <$> o .: "message" <*> o .: "expectedParent") input of
     Left problem -> pure (Left (Text.pack problem))
     Right (message :: Text, expectedParent :: Text) ->

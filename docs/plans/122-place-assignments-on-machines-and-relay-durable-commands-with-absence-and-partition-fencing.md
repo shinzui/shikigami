@@ -53,7 +53,7 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 
 - [x] Milestone 1: The kernel workspace-site port exists. `Shikigami.Workspace.Site` defines `WorkspaceSite`; grants, bindings and admission snapshots carry a site additively; a golden test proves a default-site binding's JSON and digest are byte-identical to today's; `FlowPack.workspaceSites` exists; `Shikigami.Workspace.ConfiguredHost` and `Shikigami.Agent.Trust` resolve a non-central site through the composed registrations and refuse the six listed cases before anything is reserved; `FenceOutcome` has `SupersededAcrossPartition` and every consumer handles it; `just api-baseline` passes after reviewed re-pins. Done 2026-12-01. The worker refuses a selected pack site until Milestone 4, and both inspection cases in `shikigami-workers-test` fail at HEAD as well (FRIC-137).
 - [x] Milestone 2: The relay check passes. The command, fence and relocation tables exist; `enqueueCommandTx` converges on the origin key by a request digest; the site host provisions through `Provision` and builds the admission from the `Provisioned` commit and instruction bundle before any other command; the gateway redelivers every unsettled command on each new session, wakes on `LISTEN` with the stated fallbacks, and acknowledges receipts it has recorded; `MachinePack.Site` and `MachinePack.Relay` run local-operator edits, reads and Git operations against an in-process fake daemon; late receipts settle through a function extracted from the workers' `publishProcessReceipt`, `publishFileReceipt` and `publishGitReceipt`. The MasterPlan's relay check is checked off. Done 2026-12-01. The command store landed with `CommandStoreSpec` (8 cases). `MachinePack.Site`, `MachinePack.Relay` and the shared `Shikigami.Workspace.Publication` landed with `MachinePack.RelaySpec` (12 cases), and the pack suite passes (107 cases). Publication into a real uncertain attempt through `dispatchedToolRouting` has no test yet; the Milestone 3 real-use gate is its first end-to-end run (Decision Log).
-- [ ] Milestone 3: Real-use gate. On the operator's Mac, `shikigami-machine-agent-run` (added to `packs/machine-distribution`) under the local-operator tier, with a confirmed grant for the site `machines:mac-b`, runs a real declared agent that edits a file and commits on a second real Mac running `shikigami-machine` with the local-host backend; the commit exists only on that Mac; every command is settled and the action record shows each decision.
+- [ ] Milestone 3: Real-use gate. On the operator's Mac, `shikigami-machine-agent-run` (added to `packs/machine-distribution`) under the local-operator tier, with a confirmed grant for the site `machines:mac-b`, runs a real declared agent that edits a file and commits on a second real Mac running `shikigami-machine` with the local-host backend; the commit exists only on that Mac; every command is settled and the action record shows each decision. Rehearsed 2026-12-01 on one Mac, with loopback standing in for the two machines and a scripted OpenAI-compatible endpoint standing in for the model; the shell's OpenAI key was refused with HTTP 401. `shikigami-machine-agent-run` exists. The rehearsal found five defects, each fixed with a test in the code's owning plan (Surprises & Discoveries). After the fixes, all five evidence items hold; Artifacts and Notes records them. The gate itself, two real Macs and a real model, remains the operator's action.
 - [ ] Milestone 4: Supervised placement and partition. `shikigami-machine-worker` (added to `packs/machine-distribution`) places a grant's workspace on a machine through `ConfiguredHost`, reserving through the workspace stores; a transfer during a partition starts the successor in a new workspace on an explicit approved base and returns `SupersededAcrossPartition`; pending fences in `Welcome` are applied before anything else; late receipts settle only the former attempt; revocation refuses new commands and retries while unresolved ones stay inspectable. The Nix attributes `shikigami-machine-gateway`, `shikigami-machine-worker` and `shikigami-machine-admin` build for `aarch64-linux`, and the `--machine-relay` mode passes in Linux Apple containers. The initiative ADR is written and EP-2's ADR gains the central half of the unqualified-platform refusal.
 
 
@@ -66,6 +66,11 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 - Under full parallel load, `shikigami-core-test` loses 17 to 23 `TypeSafeDecisionSpec` cases to "decision provider attempt timed out", and the Postgres-backed suites time out the same way. On one thread core passes all 859 and core's Postgres suite all 564; this is FRIC-72 and FRIC-130. Both `shikigami-workers` inspection cases hang before the listener starts, also on HEAD `8be60b56` with this change stashed (FRIC-137). Evidence: runs of 2026-12-01.
 - The `shikigami-workspace-prototype` executable in `tests/workspace/prototype/Adaptive.hs` does not compile at HEAD: its positional `AgentRunDeps` construction predates fields added since. This milestone updated its `configuredWorkspaceHostWithTransfers` call but left the rest. `cabal build all` therefore fails only on that executable (FRIC-138).
 - A listener thread that wrapped `waitForNotifications` in `try @SomeException` also caught the `AsyncCancelled` that `withAsync` sends, so the listener reconnected forever and the first relay run hung until its timeout. The listeners in `MachinePack.Relay` and `MachinePack.Site` now rethrow any `SomeAsyncException`. Evidence: the first `RelaySpec` run of 2026-12-01.
+- The Milestone 3 rehearsal's first run failed with `UnsupportedReplay` right after provisioning. The execution snapshot decoder in `shikigami-core/src/Shikigami/Execution/Transcript.hs` admitted only the two kernel workspace providers, so a machine admission (provider `shikigami.machines/1`) could be written but never read back. It now admits, at a pack site, any provider bounded like a resource, and still only the kernel's two at the central site. `ExecutionTranscriptSpec`'s workspace-admission case checks both. Owner: Milestone 1 (the site carried by `WorkspaceAdmission`). Evidence: rehearsal of 2026-12-01.
+- Every daemon session ended after 30 to 60 seconds and reconnected. The gateway's default heartbeat (30 seconds) equals Warp's idle timeout, and Warp counts only traffic it sees. With a 5-second heartbeat, which every test used, replies kept the connection alive, so no test noticed. The gateway now pauses Warp's timeout once a session is authenticated; before that, Warp's timeout and the handshake deadline apply, and after it two unanswered heartbeats end the session. `machine-distribution-test` gained a case with a 70-second heartbeat that fails at 30 seconds without the fix. The daemon also now logs `machine.daemon.session.ended` with the reason. Owner: plan 119 (EP-1). Evidence: rehearsal of 2026-12-01; the fixed daemon then held one session for seven minutes.
+- `diff` showed nothing for a file the run had created, because `git diff HEAD` leaves out untracked paths. The central local host had the same gap. `worktreeDiff` (`shikigami-core/local-host/Shikigami/Workspace/Local/Steps.hs`) now records untracked, unignored paths as intended additions in the worktree's own index first. The central adapter calls it too, which also gives it `--no-ext-diff --no-textconv`. `worktreeStatus` sorts its paths, because Git lists untracked ones last. Owner: plan 121 (EP-3) Milestone 1. Tests: `MachineHost`'s Git case and `local host`'s commit case.
+- Evidence item 4 asks that each machine record entry name its command. `machine.command.settled` named only the capability, tool and outcome, and a machine refusal wrote no entry at all. Both now carry the command id. A refusal writes `machine.command.refused` with the refusal's kind. A commit's entry names the commit, and the site also writes the generic `commit.created` kind with the site. Owner: Milestone 2 (`MachinePack.Site`). Test: `RelaySpec`'s new record case, which also checks that no entry names a path.
+- Evidence item 1 asks that the run's final lines name the commit and the site. For a machine site, `reportLocalRun` printed the central checkout's path and no commit, because it read only the kinds the central host records. It now prints `repository … at site <site>` for a pack's site, and prints a `commit.created` entry that carries a site with that site. Owner: this milestone.
 
 ## Decision Log
 
@@ -174,6 +179,18 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 
 - Decision: The relay check (`MachinePack.RelaySpec`, 12 cases) drives `relayHooks` with an in-process fake daemon rather than over TLS. The fake keeps a ledger, resends unacknowledged receipts on each new session, and can lose a command frame or an acknowledgement. The check covers publication only at its boundary: a settled receipt without an execution is refused and stays unpublished, and a control command is recorded once after a central restart. Publication into a real uncertain attempt is first exercised end to end at the Milestone 3 real-use gate.
   Rationale: The session's transport is already proven by EP-1's session check. Execution fixtures that create an uncertain attempt live in `shikigami-workers`' test suite, and copying them into the pack would be a second fixture model. The real-use gate exercises the same path on a real run.
+  Date: 2026-12-01
+
+- Decision: Rehearse the real-use gate on one Mac before handing it to the operator. Loopback stands in for the two machines, separate checkouts (`central`, and its clone `machine-b`) for the two repositories, and a disposable PostgreSQL cluster for the operator's database. A scripted OpenAI-compatible endpoint, selected with `behavior.base_url`, stands in for the model. The rehearsal does not check the milestone off.
+  Rationale: The gate is the first real use, and a defect found by the operator costs a second session across two machines. A scripted model makes each tool call, refusal and convergence deterministic. The shell's OpenAI key was refused, which only the operator can fix.
+  Date: 2026-12-01
+
+- Decision: The kernel's run summary does not read the machine pack's record kinds. The pack writes the generic `commit.created` kind, with a `site` field in place of a branch, and the summary prints the grant's site for a pack's site.
+  Rationale: ADR 0129 keeps the kernel from depending on a pack. The machine's run branch is chosen on the machine and never reaches the central runtime, so the site names where the commit is.
+  Date: 2026-12-01
+
+- Decision: The gateway pauses Warp's idle timeout only after a session is authenticated, not for every WebSocket request. Warp resumes its timer when the application responds, so the pause is made inside the session.
+  Rationale: Before authentication, nothing else bounds a slow client but the handshake deadline. Keeping Warp's timer until then keeps that protection. After it, heartbeats are the liveness check.
   Date: 2026-12-01
 
 ## Outcomes & Retrospective
@@ -724,11 +741,12 @@ in  A.Agent::{
 EOF
 shikigami-local grant ~/shikigami-real-use/machine-editor.dhall --in mori://shinzui/<repo> --site machines:mac-b
 shikigami-machine-agent-run --set trust.tier=local-operator \
+  --set behavior.provider=openai --set behavior.model=gpt-5.4-mini \
   --agent ~/shikigami-real-use/machine-editor.dhall --workspace mori://shinzui/<repo> --site machines:mac-b \
   --payload '{"task":"Append the line `real-use gate 2026` to NOTES.md (create it if missing) and commit with the message `docs: real-use gate`."}'
 ```
 
-The confirmation shows the same request as a central grant plus a `site machines:mac-b` line. Running the same `shikigami-machine-agent-run` command with `--no-confirm` and without the `shikigami-local grant` step must refuse before any model call with a message naming the site. That shows a central grant does not cover the machine.
+`behavior.provider` defaults to the stub, which edits nothing. Name a real provider: OpenAI as shown, with `OPENAI_API_KEY` set in `mac-a`'s shell, or `anthropic` with `ANTHROPIC_API_KEY` and an Anthropic model. `shikigami-local grant` asks for confirmation on a terminal, so run it interactively. The confirmation shows the same request as a central grant plus a `site machines:mac-b` line. Running the same `shikigami-machine-agent-run` command with `--no-confirm` and without the `shikigami-local grant` step must refuse before any model call with a message naming the site. That shows a central grant does not cover the machine.
 
 Observable evidence, recorded in this plan's Artifacts when the gate passes:
 
@@ -914,6 +932,22 @@ A machine that never reconnects leaves its fence pending and its commands `Super
 ## Artifacts and Notes
 
 (Record the Milestone 3 evidence and the Milestone 4 native case list here when they pass.)
+
+Milestone 3 rehearsal, one Mac, 2026-12-01. This is not the gate's evidence. The scripted session made, in order: a create of `NOTES.md`; a replace with a stale digest, answered "the file changed since it was read; read it again"; a diff showing the new file; a status; a commit; a second commit, answered "nothing changed; there is nothing to commit"; and a read of `../../../etc/hosts`, refused centrally before any command. The run's final lines:
+
+```text
+local-operator: repository mori://rehearsal/notes at site machines:rehearsal-b
+local-operator: commit cb7c59f at site machines:rehearsal-b
+local-operator: record 7 approved, 0 refused — shikigami-local ledger --run 7198d88e-de5b-55e0-b3c0-0159d2f29470
+```
+
+1. On the machine's checkout, the run branch `shikigami/machine-editor/<key>` holds the commit with the subject `docs: real-use gate`. Its `NOTES.md` is `real-use gate 2026`, and its trailers are `Shikigami-Operation`, `Shikigami-Agent` and `Shikigami-Machine`. `machine.provisioned` names `2fd0cd2`, the machine's `HEAD`.
+2. `git -C central cat-file -e <commit>` exits 1.
+3. The run's seven rows (one provision, two edit, four Git) are all `settled`. The provision settled 128 ms after it was enqueued, before the first edit was enqueued.
+4. The ledger has one `authority.decided` entry per relayed tool call, each followed by `machine.command.settled` naming its command and outcome, plus `machine.provisioned` and `commit.created`. No entry names file content.
+5. The daemon logged seven `machine.command.admitted` and seven `machine.host.receipt_retained`. After a restart it logged `machine.host.recovered` and `machine.host.resent`, both with count 0.
+
+Without a site grant, the same run with `--site machines:rehearsal-c` refused before any model call: "no stored grant for this declaration on mori://rehearsal/notes at site machines:rehearsal-c; confirm it once in a terminal with: shikigami-local grant <DECLARATION> --in mori://rehearsal/notes --site machines:rehearsal-c".
 
 
 ## Interfaces and Dependencies

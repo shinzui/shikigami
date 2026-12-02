@@ -53,6 +53,7 @@ import Shikigami.Prelude hiding (Options, (.=))
 import Shikigami.StateRevision
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), instructionPrompt)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Value (workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool.Output qualified as Tool
 
@@ -307,8 +308,15 @@ instance FromJSON ExecutionSnapshot where
     forM_ snapshot.workspace \admission -> do
       unless (admission.runId == snapshot.runId && admission.assignmentId == snapshot.selection.assignmentId && Just admission.rootId == snapshot.selection.rootId && admission.owner == snapshot.identity) (fail "workspace differs from its accepted execution")
       -- @shikigami.workspace.local/1@ is the local-operator host (ADR-124); its
-      -- admissions carry the LocalHostFilesV1 policy and no other.
-      unless (admission.workspace.provider `elem` [workspaceCoordinate "shikigami.workspace/1", workspaceCoordinate "shikigami.workspace.local/1"] && not (Text.null (workspaceCoordinateText admission.workspace.resource)) && Text.length (workspaceCoordinateText admission.workspace.resource) <= 128 && Text.length (workspaceCoordinateText admission.bindingDigest) == 71 && "sha256:" `Text.isPrefixOf` workspaceCoordinateText admission.bindingDigest) (fail "unsupported workspace binding")
+      -- admissions carry the LocalHostFilesV1 policy and no other. A site a
+      -- pack serves names its own provider (plan 122), bounded like a
+      -- resource; the central site admits only the two kernel providers.
+      let centralProviders = [workspaceCoordinate "shikigami.workspace/1", workspaceCoordinate "shikigami.workspace.local/1"]
+          providerText = workspaceCoordinateText admission.workspace.provider
+          providerAdmitted = case admission.site of
+            CentralSite -> admission.workspace.provider `elem` centralProviders
+            PackSite _ _ -> not (Text.null providerText) && Text.length providerText <= 128
+      unless (providerAdmitted && not (Text.null (workspaceCoordinateText admission.workspace.resource)) && Text.length (workspaceCoordinateText admission.workspace.resource) <= 128 && Text.length (workspaceCoordinateText admission.bindingDigest) == 71 && "sha256:" `Text.isPrefixOf` workspaceCoordinateText admission.bindingDigest) (fail "unsupported workspace binding")
       unless (maybe False (instructionPrompt admission.instructions `Text.isSuffixOf`) snapshot.initialContext.systemPrompt) (fail "workspace instructions are absent from fixed context")
     forM_ snapshot.objectiveScope \scope -> unless (ObjectiveScope.matchesExecution scope snapshot.runId snapshot.identity snapshot.sessionId snapshot.selection.rootId snapshot.selection.permittedAliases snapshot.selection.assignmentId) (fail "objective scope differs from its accepted execution")
     pure snapshot

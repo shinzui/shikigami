@@ -432,8 +432,10 @@ approvals file (ADR 0139). EP-4 M1 is done: the kernel workspace-site port exist
 central binding keeps its bytes and digest, and both roots refuse an unserved site before
 anything is reserved. EP-4 M2 is done: the relay check passes against an in-process fake daemon. EP-3 M1 is
 done: the daemon executes admitted provisioning, reads, edits and Git in private worktrees,
-retaining each receipt before sending it. The EP-4 M3 real-use gate is next, as the
-execution order states. The reconciliation
+retaining each receipt before sending it. The EP-4 M3 real-use gate was rehearsed on one
+Mac. Loopback stood in for the second Mac, and a scripted endpoint for the model. The
+rehearsal found five defects across plans 119, 121 and 122, and each is fixed with a test.
+The gate itself, run on two real Macs with a real model, is the operator's next action. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
 2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
 revised for every finding. Cross-plan gates:
@@ -757,8 +759,7 @@ decision 3.
   exclusive lock on the state directory's ledger. Any fixture that starts a daemon,
   including EP-4's and EP-5's, must write such a file and give each daemon its own state
   directory. A second `run` on one directory exits 13.
-
-
+- The EP-4 M3 rehearsal of 2026-12-01 was the first run of the whole path, and every defect it found sat at a seam between plans that each child's own tests had covered. A pack site's admission could be written but not read back (plan 122 M1 against the kernel decoder). The gateway's default heartbeat equalled Warp's idle timeout, which no test used (plan 119). Diffs left out new files on both hosts (plan 121 and the central local host). Record entries lacked command ids, and the run summary knew only the central kinds (plan 122). Plan 122's Surprises & Discoveries holds the details. The real-use gate should stay ahead of the partition matrix.
 
 ## Decision Log
 

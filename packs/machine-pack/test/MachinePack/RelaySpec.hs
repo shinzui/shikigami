@@ -19,6 +19,7 @@ import Control.Monad (forever, unless, void, when)
 import Crypto.PubKey.Ed25519 qualified as Ed25519
 import Data.Aeson (object, (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -54,6 +55,7 @@ import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (StateRevision, initialRevision, parseRevision)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
+import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
 import Shikigami.Workspace.Instructions (InstructionBundle, mkInstructionBundle)
 import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
 import Shikigami.Workspace.Site (WorkspaceSite (..), parseSiteTarget)
@@ -96,6 +98,30 @@ tests fixture =
         result @?= Right (object ["path" .= ("notes.md" :: Text), "contentDigest" .= ("sha256:written" :: Text)])
         readTVarIO fake.calls >>= (@?= 2)
         expectStored h.env (unpublishedSettlementsTx defaultCommandPage) >>= \rows -> length rows @?= 2,
+      testCase "the record names each command, a commit's id and a machine refusal, never a path" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f \envelope -> \case
+          GitCommit request -> GitCommitted GitCandidate {parent = request.expectedParent, tree = workspaceCoordinate "tree-1", result = workspaceCoordinate "commit-1", paths = [workspaceCoordinate "notes.md"]}
+          ReadFile _ _ -> RefusedByMachine PathUnavailable
+          operation -> cannedAnswer h.f envelope operation
+        (_, _) <- connect h fake
+        (machineRun, binding, events) <- provisionedRunRecorded h "run-record"
+        committed <- freshOrigin h.f
+        _ <- relayCall machineRun binding committed "workspace.git" "commit" (object ["message" .= ("docs: notes" :: Text), "expectedParent" .= h.f.commitC])
+        missing <- freshOrigin h.f
+        relayCall machineRun binding missing "workspace.read" "read" (object ["path" .= ("secret-name.md" :: Text)])
+          >>= (@?= Left "the path names no readable file in the workspace, names .git, or passes through a symbolic link")
+        ids <- map fst <$> allRows h.env
+        entries <- map (\event -> recordEntry event.entry) <$> events
+        map (recordKindText . fst) entries @?= ["machine.provisioned", "machine.command.settled", "commit.created", "machine.command.refused"]
+        let fieldOf name value = case value of
+              Aeson.Object fields -> KeyMap.lookup name fields
+              _ -> Nothing
+            commands = [command | (_, value) <- entries, Just (Aeson.String command) <- [fieldOf "command" value]]
+        commands @?= map machineCommandIdText ids
+        map (fieldOf "commit" . snd) entries @?= [Just (Aeson.toJSON h.f.commitC), Just (Aeson.String "commit-1"), Just (Aeson.String "commit-1"), Nothing]
+        fieldOf "site" (snd (entries !! 2)) @?= Just (Aeson.String "machines:relay-a")
+        fieldOf "refusal" (snd (last entries)) @?= Just (Aeson.String "path-unavailable")
+        assertBool "no entry names a path" (not (any (Text.isInfixOf "secret-name" . Text.Encoding.decodeUtf8 . Lazy.toStrict . Aeson.encode . snd) entries)),
       testCase "a redelivered dispatch converges on its first command, and another request under its origin conflicts" $ withRelay fixture True \h -> do
         fake <- newFake h.f
         (_, _) <- connect h fake
@@ -290,8 +316,12 @@ runOf h run = do
 
 -- | A provisioned run and the binding its tool commands carry.
 provisionedRun :: Harness -> Text -> IO (MachineRun, SiteBinding)
-provisionedRun h run = do
-  (machineRun, _) <- runOf h run
+provisionedRun h run = (\(machineRun, binding, _) -> (machineRun, binding)) <$> provisionedRunRecorded h run
+
+-- | A provisioned run and its action record.
+provisionedRunRecorded :: Harness -> Text -> IO (MachineRun, SiteBinding, IO [RecordEvent])
+provisionedRunRecorded h run = do
+  (machineRun, events) <- runOf h run
   provisioned <- provisionWorkspace machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
   pure
     ( machineRun,
@@ -305,7 +335,8 @@ provisionedRun h run = do
           principal = h.f.agent,
           owner = h.f.identity,
           epoch = initialRevision
-        }
+        },
+      events
     )
 
 -- | A dispatch of the fixture's tool by a fresh attempt.

@@ -147,13 +147,18 @@ tests =
       hostCase "status, diff, and a commit a new attempt converges on" \setup -> withDaemon setup \h -> do
         (commit, _) <- provisioned h setup.first (selector "main")
         _ <- run h setup.first (Just commit) (dispatchOf h) (ReplaceFile Replacement {path = workspaceCoordinate "notes.md", expected = Just (contentDigest "second\n"), content = "third\n"})
-        run h setup.first (Just commit) (dispatchOf h) GitStatus
-          >>= (@?= GitObserved commit [workspaceCoordinate "notes.md"] Nothing)
+        -- A new file is part of the status, the diff and the commit.
+        _ <- run h setup.first (Just commit) (dispatchOf h) (ReplaceFile Replacement {path = workspaceCoordinate "added.md", expected = Nothing, content = "fresh\n"})
+        let both = [workspaceCoordinate "added.md", workspaceCoordinate "notes.md"]
+        run h setup.first (Just commit) (dispatchOf h) GitStatus >>= \case
+          GitObserved head' changed Nothing -> (head', workspaceCoordinateText <$> changed) @?= (commit, workspaceCoordinateText <$> both)
+          other -> assertFailure ("not a status: " <> show (outcomeName other))
         diff <- run h setup.first (Just commit) (dispatchOf h) (GitDiff (captured 32768))
         case diff of
           GitObserved head' changed (Just content) -> do
-            (head', changed) @?= (commit, [workspaceCoordinate "notes.md"])
+            (head', changed) @?= (commit, both)
             assertBool "the diff shows the edit" ("+third" `ByteString.isInfixOf` boundedContentBytes content)
+            assertBool "the diff shows the new file" ("+fresh" `ByteString.isInfixOf` boundedContentBytes content)
           _ -> assertFailure "not a diff"
         let request = GitCommit GitCommitRequest {expectedParent = commit, message = workspaceCoordinate "Edit the notes"}
         committed <- run h setup.first (Just commit) (dispatchOf h) request
@@ -163,7 +168,7 @@ tests =
         let worktree = worktreeOf setup setup.first
         candidate.parent @?= commit
         git worktree ["rev-parse", workspaceCoordinateText candidate.result <> "^{tree}"] >>= (@?= workspaceCoordinateText candidate.tree)
-        candidate.paths @?= [workspaceCoordinate "notes.md"]
+        candidate.paths @?= both
         message <- git worktree ["log", "-1", "--format=%B"]
         assertBool "the commit carries its operation and machine" ("Shikigami-Operation: op-1" `Text.isInfixOf` message && "Shikigami-Machine: " `Text.isInfixOf` message)
         -- A new attempt of the same operation finds the commit.

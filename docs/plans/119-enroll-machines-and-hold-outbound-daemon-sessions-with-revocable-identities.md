@@ -76,6 +76,7 @@ These were found while revising the plan on 2026-12-01 against `b3cb6342`; each 
 
 - (Milestone 3) The settei resolution report omits keys in unselected configuration branches. Under the daemon role, `ANTHROPIC_API_KEY` set in the environment resolved as `credentials.providers.anthropic.api_key = <not selected>` (`--explain-config`), so a check over `reportOf result` saw no supplied key. The refusal reads the sources instead (Decision Log).
 - (Milestone 3) `tls` 2.4.4 accepts `Network.Socket.Socket` as a backend directly (`HasBackend Socket`), and `websockets` 0.13.0.0 bounds both a frame and a whole message (`connectionFramePayloadSizeLimit`, `connectionMessageDataSizeLimit`), so both are set to `frameBytes` on the gateway and the client.
+- Found by plan 122's real-use rehearsal (2026-12-01): with the default 30-second heartbeat, every session ended after 30 to 60 seconds, because Warp closes a connection that it has seen no traffic on for its idle timeout. The session check used a 5-second heartbeat, whose replies kept the connection alive. The gateway now pauses Warp's timeout once a session is authenticated; two unanswered heartbeats still end it. A `machine-distribution-test` case with a 70-second heartbeat fails at 30 seconds without the fix. The daemon now also logs `machine.daemon.session.ended` with the reason a session ended.
 
 ## Decision Log
 

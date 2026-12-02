@@ -38,7 +38,7 @@ import Control.Monad (forM)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
-import Data.List (isSuffixOf)
+import Data.List (isSuffixOf, sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
@@ -226,7 +226,9 @@ worktreeStatus options root =
       gitBounded options root ["status", "--porcelain=v1", "-z", "--untracked-files=all"] (4 * 1048576) >>= \case
         Left problem -> pure (Left problem)
         Right (_, True) -> pure (Left "the status exceeds its bound")
-        Right (bytes, False) -> pure (Right StatusView {head = head', changed = paths (Text.Encoding.decodeUtf8Lenient <$> filter (not . ByteString.null) (ByteString.split 0 bytes))})
+        -- In path order: Git lists untracked paths after tracked ones, and a
+        -- diff records new files as intended additions.
+        Right (bytes, False) -> pure (Right StatusView {head = head', changed = sort (paths (Text.Encoding.decodeUtf8Lenient <$> filter (not . ByteString.null) (ByteString.split 0 bytes)))})
   where
     paths = \case
       entry : rest
@@ -236,8 +238,14 @@ worktreeStatus options root =
 
 -- | The diff of the worktree against @HEAD@, at most @limit@ bytes; 'True'
 -- when it was cut. No external diff program or text conversion runs.
+-- | The worktree against @HEAD@, new files included: untracked paths that
+-- are not ignored are first recorded as intended additions in the
+-- worktree's own index, which a commit stages fully anyway.
 worktreeDiff :: GitOptions -> FilePath -> Int -> IO (Either Text (ByteString, Bool))
-worktreeDiff options root = gitBounded options root ["diff", "--no-ext-diff", "--no-textconv", "HEAD"]
+worktreeDiff options root limit =
+  gitWith options root ["add", "--all", "--intent-to-add"] >>= \case
+    Left problem -> pure (Left problem)
+    Right _ -> gitBounded options root ["diff", "--no-ext-diff", "--no-textconv", "HEAD"] limit
 
 data CommitRequest = CommitRequest
   { expectedParent :: !Text,

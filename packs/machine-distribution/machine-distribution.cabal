@@ -7,8 +7,9 @@ description:
   machine pack to a role's entry point (MasterPlan 21, ADR 0135):
   shikigami-machine-admin is the admin command with the machine verbs,
   shikigami-machine-gateway holds enrolled machines' sessions, and
-  shikigami-machine is the daemon on each machine. Later plans add an
-  agent-run and a worker.
+  shikigami-machine is the daemon on each machine, and
+  shikigami-machine-agent-run runs a local-operator agent whose workspace
+  is on an enrolled machine. A later plan adds a worker.
   See docs/operations/machines.md.
 
 license: BSD-3-Clause
@@ -42,6 +43,15 @@ executable shikigami-machine-gateway
     machine-pack:gateway,
     shikigami-core,
     shikigami-workers,
+
+executable shikigami-machine-agent-run
+  import: common
+  hs-source-dirs: app/agent-run
+  main-is: Main.hs
+  build-depends:
+    base,
+    machine-pack,
+    shikigami-agent,
 
 -- The daemon links neither shikigami-workers nor shikigami-server.
 executable shikigami-machine

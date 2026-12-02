@@ -143,7 +143,7 @@ runGateway extension config = do
       let serve = do
             let warp = Warp.setHost (fromString (Text.unpack settings.bind)) (Warp.setPort settings.port Warp.defaultSettings)
                 options = WS.defaultConnectionOptions {WS.connectionMessageDataSizeLimit = WS.SizeLimit (fromIntegral frameBytes), WS.connectionFramePayloadSizeLimit = WS.SizeLimit (fromIntegral frameBytes)}
-                application = websocketsOr options (sessionApp logger env hooks settings fingerprint instance' state) \_ respond -> respond (responseLBS status404 [] "")
+                application request = websocketsOr options (sessionApp logger env hooks settings fingerprint instance' state (Warp.pauseTimeout request)) (\_ respond -> respond (responseLBS status404 [] "")) request
             runTLS (tlsSettings settings.certificate settings.privateKey) warp application
       serveProbesWith logger config.httpHost (Config.healthPortFor MachineGatewayRole config) kiroku.pool registry (race_ serve background)
         `finally` stopSessions logger env state
@@ -178,8 +178,13 @@ stopSessions logger env state = do
 
 -- One connection -------------------------------------------------------------------
 
-sessionApp :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> WS.ServerApp
-sessionApp logger env hooks settings fingerprint instance' state pending
+-- | One upgraded connection. @pauseIdle@ stops Warp's idle timeout, which
+-- closes a connection quiet for 30 seconds and so would end every session
+-- whose heartbeat interval is not shorter. It is called once the session is
+-- authenticated; from then two unanswered heartbeats end it. Before that,
+-- Warp's timeout and 'handshakeSeconds' both apply.
+sessionApp :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> IO () -> WS.ServerApp
+sessionApp logger env hooks settings fingerprint instance' state pauseIdle pending
   | WS.requestPath (WS.pendingRequest pending) /= machineRoute = WS.rejectRequest pending "unknown path"
   | otherwise = do
       admitted <- atomically do
@@ -190,10 +195,10 @@ sessionApp logger env hooks settings fingerprint instance' state pending
       connection <- WS.acceptRequest pending
       if not admitted
         then refuseConnection logger connection NotAccepted "capacity"
-        else (handshake logger env hooks settings fingerprint instance' state connection) `finally` atomically (modifyTVar' state.connections (subtract 1))
+        else (handshake logger env hooks settings fingerprint instance' state pauseIdle connection) `finally` atomically (modifyTVar' state.connections (subtract 1))
 
-handshake :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> WS.Connection -> IO ()
-handshake logger env hooks settings fingerprint instance' state connection = do
+handshake :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> IO () -> WS.Connection -> IO ()
+handshake logger env hooks settings fingerprint instance' state pauseIdle connection = do
   hello <- receiveWithin BeforeAuthentication
   case hello of
     Just (Hello frame) -> do
@@ -239,6 +244,7 @@ handshake logger env hooks settings fingerprint instance' state connection = do
         case admission of
           Right (SessionOpened opened superseded) -> do
             Log.logInfo logger "machine.gateway.session.opened" ["machine" .= machine, "session" .= opened, "superseded" .= superseded]
+            pauseIdle
             serveSession logger env hooks settings state connection machine opened
           Right SessionKeyUnknown -> refuseConnection logger connection SessionUnknownKey "unknown-key"
           Right (SessionAwaiting id') -> refuseConnection logger connection (SessionPendingApproval id') "pending-approval"

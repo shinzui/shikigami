@@ -183,23 +183,28 @@ oneSession settings handler queue closeCurrent =
         atomically (writeTVar closeCurrent (Just (void (trySync (WS.sendClose connection ("end" :: Text))))))
         Log.logInfo settings.logger "machine.daemon.session.opened" ["machine" .= settings.machine, "session" .= welcome.session]
         let silence = 3 * heartbeatSecondsNumber welcome.heartbeatSeconds
-        ended <- race (receiving connection send silence) (sending send)
+        finished <- race (receiving connection send silence) (sending send)
         Log.logInfo settings.logger "machine.daemon.session.closed" ["machine" .= settings.machine, "session" .= welcome.session]
-        pure (either id id ended)
+        pure (either id id finished)
       Right other -> pure (EndedBeforeWelcome ("unexpected " <> frameTag other))
   where
     receiving connection send silence = do
       received <- timeout (silence * 1000000) (trySync (receiveFrame Authenticated connection))
       case received of
-        Nothing -> pure EndedAfterWelcome
-        Just (Left _) -> pure EndedAfterWelcome
+        Nothing -> ended "silence"
+        Just (Left problem) -> ended ("receive-failed: " <> Text.pack (takeWhile (/= '\n') (displayException problem)))
         Just (Right frame) -> case frame of
           Right (Heartbeat sequence') -> send (Heartbeat sequence') >> receiving connection send silence
           Right (Command envelope) -> handler.onCommand envelope >> receiving connection send silence
           Right (Ack command) -> handler.onAck command >> receiving connection send silence
           Right (Fence fence) -> handler.onFence fence >> send (FenceApplied fence) >> receiving connection send silence
           Right (SessionRefused refusal) -> pure (EndedRefused refusal)
-          _ -> pure EndedAfterWelcome
+          Right other -> ended ("unexpected-frame: " <> frameTag other)
+          Left _ -> ended "frame-invalid"
+    -- Why a session ended, never a frame's content.
+    ended reason = do
+      Log.logInfo settings.logger "machine.daemon.session.ended" ["machine" .= settings.machine, "reason" .= Text.take 160 reason]
+      pure EndedAfterWelcome
     sending send = forever do
       receipt <- atomically (peekTBQueue queue)
       send (Receipt receipt)

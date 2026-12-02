@@ -284,14 +284,14 @@ provisionWorkspace machineRun assignment owner = case parseBaseSelector machineR
             }
     relayed machineRun site (provisioningOperation workspace) (Provision selector) >>= \case
       Left problem -> pure (Left problem)
-      Right (CommandSettledWith (Provisioned commit instructions))
+      Right (CommandSettledWith command (Provisioned commit instructions))
         | bundleRepository instructions /= repository || bundleBase instructions /= commit -> pure (Left "the machine's instruction bundle does not match its provisioned commit")
         | otherwise -> do
-            note machineRun "machine.provisioned" (object ["machine" .= machineRun.machine.name, "workspace" .= workspaceResource workspace, "commit" .= commit])
+            note machineRun "machine.provisioned" (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource workspace, "commit" .= commit])
             let bindingDigest = workspaceCoordinate (versionedDigest "shikigami.machine-binding/1" (object ["site" .= workspaceSiteText machineRun.site, "repository" .= repositoryIdText repository, "commit" .= commit, "workspace" .= workspaceResource workspace, "run" .= machineRun.runId.unWorkflowId]))
             pure (Right ProvisionedWorkspace {workspace, commit, instructions, bindingDigest})
-      Right (CommandSettledWith outcome) -> pure (Left ("machine " <> name <> " answered provisioning with " <> outcomeKind outcome))
-      Right (CommandRefusedWith refusal) -> pure (Left ("machine " <> name <> " refused to provision: " <> refusalKind refusal))
+      Right (CommandSettledWith _ outcome) -> pure (Left ("machine " <> name <> " answered provisioning with " <> outcomeKind outcome))
+      Right (CommandRefusedWith _ refusal) -> pure (Left ("machine " <> name <> " refused to provision: " <> refusalKind refusal))
       Right (CommandPending _) -> pure (Left ("machine " <> name <> " did not provision in time"))
 
 -- | One workspace per run, machine and repository, found again when the
@@ -306,15 +306,16 @@ relayed machineRun site origin operation = do
   now <- getCurrentTime
   transact machineRun.env (enqueueCommandTx (commandFor site origin operation now machineRun.relay.commandSeconds commandId) Nothing) >>= \case
     Left _ -> pure (Left "the command store is unavailable")
-    Right (Left (CommandRefusedFor refusal)) -> pure (Right (CommandRefusedWith refusal))
+    Right (Left (CommandRefusedFor refusal)) -> pure (Right (CommandRefusedWith Nothing refusal))
     Right (Left problem) -> pure (Left ("the command was refused: " <> commandStoreErrorName problem))
     Right (Right enqueued) -> Right <$> awaitCommand machineRun.env machineRun.relay (enqueuedEnvelope enqueued).commandId
 
 -- Waiting --------------------------------------------------------------------------
 
 data CommandWait
-  = CommandSettledWith !MachineOutcome
-  | CommandRefusedWith !MachineRefusal
+  = CommandSettledWith !MachineCommandId !MachineOutcome
+  | -- | No command when the store refused it before it was queued.
+    CommandRefusedWith !(Maybe MachineCommandId) !MachineRefusal
   | -- | Unresolved on the machine, superseded, or not settled in time.
     CommandPending !MachineCommandId
 
@@ -361,8 +362,8 @@ awaitCommand env relay command = do
   bracket (try @SomeException listener >>= either (\problem -> maybe (pure Nothing) (\(async' :: SomeAsyncException) -> throwIO async') (fromException problem)) pure) release (const loop)
   where
     terminal found = case (found.state, found.outcome) of
-      (CommandSettled, Just outcome) -> Just (CommandSettledWith outcome)
-      (CommandRefused, Just (RefusedByMachine refusal)) -> Just (CommandRefusedWith refusal)
+      (CommandSettled, Just outcome) -> Just (CommandSettledWith command outcome)
+      (CommandRefused, Just (RefusedByMachine refusal)) -> Just (CommandRefusedWith (Just command) refusal)
       (CommandUnresolved, _) -> Just (CommandPending command)
       (CommandSuperseded, _) -> Just (CommandPending command)
       _ -> Nothing
@@ -437,11 +438,24 @@ relayCall machineRun site origin capability name input = case toolOperation capa
       Right () ->
         relayed machineRun site origin operation >>= \case
           Left problem -> pure (Left problem)
-          Right (CommandRefusedWith PathUnavailable) -> pure (Left "the path names no readable file in the workspace, names .git, or passes through a symbolic link")
-          Right (CommandRefusedWith refusal) -> pure (Left ("the machine refused: " <> refusalKind refusal))
+          Right (CommandRefusedWith command refusal) -> do
+            note machineRun "machine.command.refused" (object ["machine" .= machineRun.machine.name, "command" .= command, "capability" .= capability, "tool" .= name, "refusal" .= refusalKind refusal])
+            pure . Left $ case refusal of
+              PathUnavailable -> "the path names no readable file in the workspace, names .git, or passes through a symbolic link"
+              _ -> "the machine refused: " <> refusalKind refusal
           Right (CommandPending command) -> throwIO (MachineCommandPending command)
-          Right (CommandSettledWith outcome) -> do
-            note machineRun "machine.command.settled" (object ["machine" .= machineRun.machine.name, "capability" .= capability, "tool" .= name, "outcome" .= outcomeKind outcome])
+          Right (CommandSettledWith command outcome) -> do
+            -- The command and its outcome's kind, and a commit's id; never
+            -- a path or content.
+            let committed = case outcome of
+                  GitCommitted candidate -> ["commit" .= candidate.result]
+                  _ -> []
+            note machineRun "machine.command.settled" (object (["machine" .= machineRun.machine.name, "command" .= command, "capability" .= capability, "tool" .= name, "outcome" .= outcomeKind outcome] <> committed))
+            -- The kind every host records for a commit; the run's summary
+            -- names it with the site.
+            case outcome of
+              GitCommitted candidate -> note machineRun "commit.created" (object ["site" .= workspaceSiteText machineRun.site, "parent" .= candidate.parent, "commit" .= candidate.result, "repository" .= repositoryIdText site.repository])
+              _ -> pure ()
             pure (answer outcome)
   where
     authorize = case invokeToolAction capability machineRevision name of

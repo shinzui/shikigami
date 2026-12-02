@@ -97,13 +97,17 @@ tests =
           ["../outside", "/etc/passwd", ".git/config", "a/../../b"]
         createSymbolicLink "/tmp" (worktreeRootPath worktree.root </> "linked")
         replace "linked/escape.txt" "" "x" >>= assertBool "a symbolic link is refused" . isLeft',
-      testCase "commit refuses a stale parent and records the run in its trailers" $ withRepository \repo state -> do
+      testCase "a diff shows a new file; commit refuses a stale parent and records the run in its trailers" $ withRepository \repo state -> do
         local <- fixtureWorkspace repo state
         Right worktree <- openRunWorktree state agent (WorkflowId "run-a") (localRepo repo SeparateWorktree)
         let git' tool input = gitTool local (WorkflowId "run-a") worktree tool input
         Right _ <- editTool local (WorkflowId "run-a") worktree "replace" (object ["path" .= ("README.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)])
         Right status <- git' "status" (object [])
         Just (String parent) <- pure (field "head" status)
+        -- A new file is in the diff.
+        Right diff <- git' "diff" (object [])
+        Just (String shown) <- pure (field "diff" diff)
+        assertBool "the diff shows the new file" ("+hello" `Text.isInfixOf` shown)
         stale <- git' "commit" (object ["message" .= ("docs: add readme" :: Text), "expectedParent" .= ("0000000" :: Text)])
         assertBool "a stale parent is refused" (isLeft' stale)
         Right committed <- git' "commit" (object ["message" .= ("docs: add readme" :: Text), "expectedParent" .= parent])

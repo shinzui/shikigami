@@ -134,6 +134,7 @@ import Shikigami.StateRevision qualified as Generation
 import Shikigami.Trigger.Enqueue (addressedRunJob, enqueueRunJobTx, ensureRunQueue, runQueueName)
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.Site (parseWorkspaceSite)
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Value
 import Shikumi.Tool (mkDynTool)
@@ -203,7 +204,13 @@ tests fixture =
           assertBool "scope and exact bodies in actual request" (maybe False (\prompt -> all (`Text.isInfixOf` prompt) ["PRIVATE_ROOT_POLICY", "PRIVATE_NESTED_POLICY", "src/AGENTS.md", "Parent and operator restrictions remain authoritative"]) frozen.initialContext.systemPrompt)
           metadata <- inspect env snapshot.executionId
           assertBool "instruction bodies stay out of public metadata" (not ("PRIVATE_ROOT_POLICY" `Text.isInfixOf` Text.pack (show (Aeson.encode metadata))))
-          validateSnapshot (frozen & #initialContext . #systemPrompt .~ Just "lost policy") @?= Left UnsupportedReplay,
+          validateSnapshot (frozen & #initialContext . #systemPrompt .~ Just "lost policy") @?= Left UnsupportedReplay
+          -- A pack site names its own provider; the central site admits only
+          -- the kernel's two.
+          machines <- either (assertFailure . show) pure (parseWorkspaceSite "machines:mac-b")
+          let onMachine site = WorkspaceAdmission (WorkspaceRef (workspaceCoordinate "shikigami.machines/1") (workspaceCoordinate "run-fixture")) admission.bindingDigest admission.runId admission.assignmentId admission.rootId admission.owner admission.epoch admission.instructions admission.filePolicy site
+          validateSnapshot (frozen & #workspace .~ Just (onMachine machines)) @?= Right ()
+          validateSnapshot (frozen & #workspace .~ Just (onMachine CentralSite)) @?= Left UnsupportedReplay,
       testCase "workspace fixed policy must fit before the model or menu is acquired" $
         withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
           (executor, observed, _) <- driverRuntime env False

@@ -503,12 +503,15 @@ reportLocalRun pool tierRuntime job = case tierRuntime.grant of
   Nothing -> pure ()
   Just grant -> do
     let runId = runJobWorkflowId job
-    TIO.putStrLn ("local-operator: repository " <> repositoryIdText grant.repository <> " (" <> Text.pack grant.source <> ")")
+    -- A pack's site works in its own checkout, not the central one.
+    TIO.putStrLn $ case grant.site of
+      CentralSite -> "local-operator: repository " <> repositoryIdText grant.repository <> " (" <> Text.pack grant.source <> ")"
+      site -> "local-operator: repository " <> repositoryIdText grant.repository <> " at site " <> workspaceSiteText site
     events <- readRecord pool RecordQuery {run = Just runId, kinds = KindPrefix "authority.decided", limit = maxLimit}
     commits <- readRecord pool RecordQuery {run = Just runId, kinds = KindPrefix "commit.created", limit = maxLimit}
     opened <- readRecord pool RecordQuery {run = Just runId, kinds = KindPrefix "workspace.opened", limit = maxLimit}
     mapM_ (\event -> TIO.putStrLn ("local-operator: worktree " <> field "root" event <> " on " <> field "branch" event <> " from " <> Text.take 7 (field "base" event))) (either (const []) id opened)
-    mapM_ (\event -> TIO.putStrLn ("local-operator: commit " <> Text.take 7 (field "commit" event) <> " on " <> field "branch" event)) (either (const []) id commits)
+    mapM_ (\event -> TIO.putStrLn ("local-operator: commit " <> Text.take 7 (field "commit" event) <> maybe (" on " <> field "branch" event) (" at site " <>) (optional "site" event))) (either (const []) id commits)
     case events of
       Left problem -> TIO.putStrLn ("local-operator: record unavailable: " <> recordErrorText problem)
       Right decided -> do
@@ -529,6 +532,9 @@ reportLocalRun pool tierRuntime job = case tierRuntime.grant of
     field name RecordEvent {entry} = case snd (recordEntry entry) of
       Aeson.Object fields | Just (Aeson.String value) <- KeyMap.lookup name fields -> value
       _ -> "?"
+    optional name RecordEvent {entry} = case snd (recordEntry entry) of
+      Aeson.Object fields | Just (Aeson.String value) <- KeyMap.lookup name fields -> Just value
+      _ -> Nothing
 
 renderRunResult :: AgentDecl -> AgentRunResult -> IO ()
 renderRunResult decl result = do

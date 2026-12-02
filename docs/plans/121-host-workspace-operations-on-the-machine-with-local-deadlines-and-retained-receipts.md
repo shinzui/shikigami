@@ -66,6 +66,7 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
 
 - 2026-12-01, while implementing Milestone 1. Hooks, the file-system monitor, signing, external diff programs and text conversion are all disabled per invocation. A filter driver configured in the source repository (`filter.<name>.clean` and `.smudge`, for example Git LFS) still runs during `git worktree add` and `git add`, because it can only be turned off by name. That is a program the operator installed and configured, not one the central runtime names. It is recorded here, not prevented.
 - 2026-12-01, same work. The ledger owns `<state>/workspaces/` and decodes every file there at start, so a worktree directory under it would make recovery refuse to start. The host keeps its worktrees and instruction digests under `<state>/host/`.
+- Found by plan 122's real-use rehearsal (2026-12-01): `worktreeDiff` ran `git diff HEAD`, which leaves out untracked paths, so a diff showed nothing for a file the run had created. The central local host had the same gap. `worktreeDiff` now records untracked, unignored paths as intended additions in the worktree's own index before diffing, and the central adapter calls it. `worktreeStatus` sorts its paths, because Git lists untracked ones after tracked ones. Tests: `MachineHost`'s Git case and `local host`'s commit case.
 
 ## Decision Log
 

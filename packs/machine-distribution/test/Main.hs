@@ -62,6 +62,7 @@ sessionCheck fixture =
     [ testCase "the daemon refuses each forbidden family, and the gateway its missing key" configurationRefusals,
       testCase "enrollment, sessions, refusals, supersession and revocation between processes" (lifecycle fixture),
       testCase "a gateway at its session ceiling refuses another machine" (sessionCeiling fixture),
+      testCase "an authenticated session outlives the server's idle timeout" (longSession fixture),
       testCase "the daemon refuses a file without a machine section and reloads its policy" (policyReload fixture)
     ]
 
@@ -310,6 +311,25 @@ sessionCeiling fixture = withShikigamiFreshDatabase fixture \connection -> withS
       refused <- withGatewayConnection target \c -> authenticate c target.fingerprint secretTwo (ReturningMachine machineTwo (machinePublicKeyFrom secretTwo) facts) Nothing
       refused @?= Right (SessionRefused NotAccepted)
 
+-- | Warp closes a connection with no activity for 30 to 60 seconds. A
+-- session whose heartbeat is longer than that, quiet until its first
+-- heartbeat, must still be open to receive and answer it.
+longSession :: DatabaseFixture -> IO ()
+longSession fixture = withShikigamiFreshDatabase fixture \connection -> withSystemTempDirectory "machines" \temporary -> do
+  registry <- registryFor connection
+  withGatewayEvery 70 connection temporary 4 \gateway -> do
+    let target = gateway.target
+    (name, machine, secret) <- approvedMachine registry "long-session"
+    withGatewayConnection target \held -> do
+      session <-
+        authenticate held target.fingerprint secret (ReturningMachine machine (machinePublicKeyFrom secret) facts) Nothing >>= \case
+          Right (Welcome welcome) -> pure welcome.session
+          other -> assertFailure ("expected a welcome, got " <> show other)
+      receiveFrame Authenticated held >>= \case
+        Right (Heartbeat sequence') -> sendFrame Authenticated held (Heartbeat sequence')
+        other -> assertFailure ("expected a heartbeat, got " <> show other)
+      connectedSession registry name >>= (@?= Just session)
+
 -- Processes ---------------------------------------------------------------------
 
 data Gateway = Gateway {target :: !GatewayTarget, output :: !(IORef [Text])}
@@ -349,13 +369,17 @@ daemonEnvironment temporary target state = do
          ]
 
 withGateway :: Text -> FilePath -> Int -> (Gateway -> IO a) -> IO a
-withGateway connection temporary sessions use = do
+withGateway = withGatewayEvery 5
+
+-- | A gateway that sends a heartbeat every so many seconds.
+withGatewayEvery :: Int -> Text -> FilePath -> Int -> (Gateway -> IO a) -> IO a
+withGatewayEvery heartbeat connection temporary sessions use = do
   port <- freePort
   health <- freePort
   certificate <- makeAbsolute ("test" </> "fixtures" </> "gateway.crt")
   key <- makeAbsolute ("test" </> "fixtures" </> "gateway.key")
   pin <- fixturePin
-  let settings = object ["bind" .= ("127.0.0.1" :: Text), "port" .= port, "certificate" .= certificate, "privateKey" .= key, "heartbeatSeconds" .= (5 :: Int), "maxSessions" .= sessions]
+  let settings = object ["bind" .= ("127.0.0.1" :: Text), "port" .= port, "certificate" .= certificate, "privateKey" .= key, "heartbeatSeconds" .= heartbeat, "maxSessions" .= sessions]
   base <- baseEnvironment temporary
   let environment =
         base
