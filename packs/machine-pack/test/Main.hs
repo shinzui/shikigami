@@ -1,19 +1,26 @@
--- | The machine pack's own tests: the shared vocabulary, the wire protocol
--- and the pack value with its settings.
+-- | The machine pack's own tests: the shared vocabulary, the wire protocol,
+-- the pack value with its settings, and the registry and its admin verb on
+-- PostgreSQL.
 module Main (main) where
 
+import MachinePack.AdminSpec qualified as AdminSpec
 import MachinePack.PackSpec qualified as PackSpec
 import MachinePack.ProtocolSpec qualified as ProtocolSpec
+import MachinePack.StoreSpec qualified as StoreSpec
 import MachinePack.TypesSpec qualified as TypesSpec
+import Shikigami.Migrations.TestSupport (withShikigamiMigratedSuite)
 import Test.Tasty (defaultMain, testGroup)
 
 main :: IO ()
 main =
-  defaultMain
-    ( testGroup
-        "machine-pack"
-        [ TypesSpec.tests,
-          ProtocolSpec.tests,
-          PackSpec.tests
-        ]
-    )
+  withShikigamiMigratedSuite \databaseFixture ->
+    defaultMain
+      ( testGroup
+          "machine-pack"
+          [ TypesSpec.tests,
+            ProtocolSpec.tests,
+            PackSpec.tests,
+            StoreSpec.tests databaseFixture,
+            AdminSpec.tests databaseFixture
+          ]
+      )

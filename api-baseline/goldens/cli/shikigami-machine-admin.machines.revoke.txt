@@ -1,0 +1,7 @@
+Usage: shikigami-machine-admin machines revoke NAME [--json]
+
+  Revoke a machine; revocation is terminal
+
+Available options:
+  --json                   Print one JSON object
+  -h,--help                Show this help text

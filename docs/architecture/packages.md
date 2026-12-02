@@ -175,7 +175,9 @@ first pair.
 [ADR 0130](../adr/0130-use-case-subsystems-leave-the-kernel-by-recorded-disposition.md)
 records which subsystems left the core and which stayed. Router, recurring mandates and the
 adaptive-delivery coordinator are kernel; the watchdog, unrequested-work proposals, practice
-review and the teaching flows are the four packs in the table below.
+review and the teaching flows are four of the packs in the table below. The machine pack
+([ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md))
+is a new capability, not a subsystem that left the core.
 
 | Pack | Flows | Setting | Tables it owns |
 | --- | --- | --- | --- |
@@ -183,6 +185,7 @@ review and the teaching flows are the four packs in the table below.
 | `flow-pack-practice-review` | `architecture-practice-router`, `opentelemetry-practice-review` | `practice_review.attention_recipients` | `shikigami.practice_review_attention`, `shikigami.practice_review_attention_reviews` (migration `0012`), `shikigami.practice_review_identities` (`0032`) |
 | `flow-pack-initiative` | `propose-work` | `initiatives` | `shikigami.initiative_candidates`, `shikigami.initiative_proposals` and the other tables of migrations `0043` and `0044` |
 | `flow-pack-watchdog` | `watchdog-sweep` | `watchdog` | the `shikigami.watchdog_*` tables |
+| `machine-pack` | none (role code: the machine gateway and daemon, MasterPlan 21) | `machines.gateway`, `machines.daemon` | `shikigami.machines`, `shikigami.machine_enrollments`, `shikigami.machine_sessions` (migration `0056`) |
 
 A pack's tables stay in `shikigami-migrations/sql-migrations/`: migrations are one ordered,
 locked chain for one schema, and this table records which pack reads and writes each.

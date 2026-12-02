@@ -68,16 +68,24 @@ library
   hs-source-dirs: src
   exposed-modules:
     MachinePack
+    MachinePack.Admin
     MachinePack.Setting
+    MachinePack.Store
 
   build-depends:
     aeson,
     base,
+    bytestring,
     filepath,
+    hasql,
+    hasql-transaction,
     machine-pack:protocol,
+    optparse-applicative,
     shikigami-core:flow-sdk,
     shikigami-core:pack-sdk,
     text,
+    time,
+    transformers,
 
 test-suite machine-pack-test
   import: common
@@ -85,8 +93,11 @@ test-suite machine-pack-test
   hs-source-dirs: test
   main-is: Main.hs
   other-modules:
+    MachinePack.AdminSpec
     MachinePack.PackSpec
     MachinePack.ProtocolSpec
+    MachinePack.Registry
+    MachinePack.StoreSpec
     MachinePack.TypesSpec
 
   ghc-options:
@@ -96,12 +107,17 @@ test-suite machine-pack-test
 
   build-depends:
     aeson,
+    async,
     base,
     bytestring,
     crypton,
+    hasql-transaction,
+    kiroku-store,
     machine-pack,
     machine-pack:protocol,
+    optparse-applicative,
     shikigami-core,
+    shikigami-migrations:test-support,
     tasty,
     tasty-hunit,
     text,

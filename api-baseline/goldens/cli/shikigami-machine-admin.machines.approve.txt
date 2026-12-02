@@ -1,0 +1,10 @@
+Usage: shikigami-machine-admin machines approve 
+         NAME --fingerprint HEX --operator LABEL [--json]
+
+  Approve a machine whose key fingerprint you compared with its owner
+
+Available options:
+  --fingerprint HEX        The key fingerprint the machine printed
+  --operator LABEL         Who approves
+  --json                   Print one JSON object
+  -h,--help                Show this help text

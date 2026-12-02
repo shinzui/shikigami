@@ -1,0 +1,13 @@
+Usage: shikigami-machine-admin machines COMMAND
+
+  Offer, approve and revoke enrolled machines
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  offer                    Create a one-time enrollment offer and print its code
+                           once
+  approve                  Approve a machine whose key fingerprint you compared
+                           with its owner
+  revoke                   Revoke a machine; revocation is terminal

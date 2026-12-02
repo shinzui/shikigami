@@ -1,0 +1,117 @@
+-- | The @machines@ admin verb (plan 119, Milestone 2): offer, approve and
+-- revoke enrolled machines. It is written against 'AdminContext' and names
+-- no process configuration, so any distribution composing the pack mounts
+-- it (ADR 0129).
+module MachinePack.Admin
+  ( machinesVerb,
+    MachinesCommand (..),
+    OfferRequest (..),
+    runMachinesCommand,
+    offerView,
+  )
+where
+
+import Data.Aeson (Value, object, (.=))
+import Data.Aeson qualified as Aeson
+import Data.ByteString.Lazy.Char8 qualified as Lazy
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as Text.IO
+import Data.Time (UTCTime, addUTCTime, getCurrentTime)
+import MachinePack.Bounds (offerMinutesRange)
+import MachinePack.Store
+import MachinePack.Types
+import Options.Applicative
+import Shikigami.Pack.Sdk (AdminContext (..), AdminVerb (..), Transaction, runTransaction)
+import System.Exit (ExitCode (..), exitWith)
+import System.IO (stderr)
+import Text.Read (readMaybe)
+
+data OfferRequest = OfferRequest {name :: !MachineName, minutes :: !Int}
+  deriving stock (Eq, Show)
+
+data MachinesCommand
+  = Offer !OfferRequest !Bool
+  | Approve !MachineName !KeyFingerprint !OperatorLabel !Bool
+  | Revoke !MachineName !Bool
+  deriving stock (Eq, Show)
+
+machinesVerb :: AdminVerb
+machinesVerb =
+  AdminVerb
+    { name = "machines",
+      parser = info ((\command' context -> runMachinesCommand context command') <$> machinesParser <**> helper) (progDesc "Offer, approve and revoke enrolled machines")
+    }
+
+machinesParser :: Parser MachinesCommand
+machinesParser =
+  subparser
+    ( command "offer" (info (offerParser <**> helper) (progDesc "Create a one-time enrollment offer and print its code once"))
+        <> command "approve" (info (approveParser <**> helper) (progDesc "Approve a machine whose key fingerprint you compared with its owner"))
+        <> command "revoke" (info (revokeParser <**> helper) (progDesc "Revoke a machine; revocation is terminal"))
+    )
+  where
+    offerParser =
+      (\name' minutes json -> Offer OfferRequest {name = name', minutes} json)
+        <$> option (checked parseMachineName) (long "name" <> metavar "NAME" <> help "The machine's name: 1 to 64 of a-z, 0-9 and -")
+        <*> option expiresReader (long "expires-minutes" <> value 15 <> showDefault <> metavar "MINUTES" <> help "How long the code is valid")
+        <*> jsonSwitch
+    approveParser =
+      Approve
+        <$> argument (checked parseMachineName) (metavar "NAME")
+        <*> option (checked parseKeyFingerprint) (long "fingerprint" <> metavar "HEX" <> help "The key fingerprint the machine printed")
+        <*> option (checked parseOperatorLabel) (long "operator" <> metavar "LABEL" <> help "Who approves")
+        <*> jsonSwitch
+    revokeParser = Revoke <$> argument (checked parseMachineName) (metavar "NAME") <*> jsonSwitch
+    jsonSwitch = switch (long "json" <> help "Print one JSON object")
+    checked parse = eitherReader (either (Left . Text.unpack) Right . parse . Text.pack)
+    expiresReader = eitherReader \raw -> case readMaybe raw of
+      Just n | n >= fst offerMinutesRange && n <= snd offerMinutesRange -> Right n
+      _ -> Left ("expires-minutes must be in " <> show (fst offerMinutesRange) <> ".." <> show (snd offerMinutesRange))
+
+runMachinesCommand :: AdminContext -> MachinesCommand -> IO ()
+runMachinesCommand context = \case
+  Offer request json -> do
+    machine <- newMachineId
+    offer <- newEnrollmentOfferId
+    code <- generateEnrollmentCode
+    now <- getCurrentTime
+    let expiresAt = addUTCTime (fromIntegral (request.minutes * 60)) now
+    record <- store context (offerEnrollmentTx machine offer request.name (enrollmentCodeDigest code) now expiresAt)
+    -- The only place the code is ever printed.
+    emit json (offerView record code) ("offered " <> machineNameText record.name <> ": code " <> revealEnrollmentCode code <> " (offer " <> enrollmentOfferIdText record.offer <> ", expires " <> Text.pack (show expiresAt) <> ")")
+  Approve name fingerprint operator json -> do
+    now <- getCurrentTime
+    record <- store context (approveMachineTx name fingerprint operator now)
+    emit json (Aeson.toJSON record) ("approved " <> machineNameText record.name)
+  Revoke name json -> do
+    now <- getCurrentTime
+    record <- store context (revokeMachineTx name now)
+    emit json (Aeson.toJSON record) ("revoked " <> machineNameText record.name)
+
+-- | The offer as printed: the code appears here and nowhere else.
+offerView :: OfferRecord -> EnrollmentCode -> Value
+offerView record code =
+  object
+    [ "machine" .= record.name,
+      "machineId" .= record.machine,
+      "offerId" .= record.offer,
+      "code" .= revealEnrollmentCode code,
+      "expiresAt" .= (record.expiresAt :: UTCTime)
+    ]
+
+store :: AdminContext -> Transaction (Either MachineStoreError a) -> IO a
+store AdminContext {runStore} transaction = do
+  result <- runStore (runTransaction transaction)
+  case result of
+    Left _ -> failWith 1 "the machine registry is unavailable"
+    Right (Left err) -> failWith 2 ("machines: " <> machineStoreErrorName err)
+    Right (Right found) -> pure found
+
+emit :: Bool -> Value -> Text -> IO ()
+emit json document line
+  | json = Lazy.putStrLn (Aeson.encode document)
+  | otherwise = Text.IO.putStrLn line
+
+failWith :: Int -> Text -> IO a
+failWith code message = Text.IO.hPutStrLn stderr message >> exitWith (ExitFailure code)

@@ -112,7 +112,13 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.CliHelp
             { executable = "shikigami-machine-admin"
-            , verbs = [ [] : List Text ]
+            , verbs =
+              [ [] : List Text
+              , [ "machines" ]
+              , [ "machines", "offer" ]
+              , [ "machines", "approve" ]
+              , [ "machines", "revoke" ]
+              ]
             , goldens = "api-baseline/goldens/cli"
             }
       , freeze = S.Freeze.Declaration

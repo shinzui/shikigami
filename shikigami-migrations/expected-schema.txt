@@ -182,6 +182,30 @@ column	initiative_standing_policies.principal	text not null
 column	initiative_standing_policies.revision	numeric not null
 column	initiative_standing_policies.revoked_at	timestamp with time zone
 column	initiative_standing_policies.revoked_by	text
+column	machine_enrollments.approved_at	timestamp with time zone
+column	machine_enrollments.approved_by	text
+column	machine_enrollments.claimed_at	timestamp with time zone
+column	machine_enrollments.code_digest	text not null
+column	machine_enrollments.expires_at	timestamp with time zone not null
+column	machine_enrollments.machine_id	text not null
+column	machine_enrollments.name	text not null
+column	machine_enrollments.offer_id	text not null
+column	machine_sessions.close_reason	text
+column	machine_sessions.closed_at	timestamp with time zone
+column	machine_sessions.gateway_instance	text not null
+column	machine_sessions.machine_id	text not null
+column	machine_sessions.opened_at	timestamp with time zone not null
+column	machine_sessions.session_id	text not null
+column	machines.containment	jsonb
+column	machines.enrolled_at	timestamp with time zone
+column	machines.key_fingerprint	text
+column	machines.machine_id	text not null
+column	machines.name	text not null
+column	machines.platform	text
+column	machines.policy_revision	text
+column	machines.public_key	bytea
+column	machines.revoked_at	timestamp with time zone
+column	machines.status	text not null
 column	mandate_cycles.cycle	bigint not null
 column	mandate_cycles.mandate_id	text not null
 column	mandate_cycles.state	jsonb not null
@@ -735,6 +759,32 @@ constraint	initiative_standing_policies.initiative_standing_policies_policy_not_
 constraint	initiative_standing_policies.initiative_standing_policies_principal_not_null	NOT NULL principal
 constraint	initiative_standing_policies.initiative_standing_policies_revision_check	CHECK ((revision >= (0)::numeric))
 constraint	initiative_standing_policies.initiative_standing_policies_revision_not_null	NOT NULL revision
+constraint	machine_enrollments.machine_enrollments_code_digest_key	UNIQUE (code_digest)
+constraint	machine_enrollments.machine_enrollments_code_digest_not_null	NOT NULL code_digest
+constraint	machine_enrollments.machine_enrollments_expires_at_not_null	NOT NULL expires_at
+constraint	machine_enrollments.machine_enrollments_machine_id_fkey	FOREIGN KEY (machine_id) REFERENCES shikigami.machines(machine_id)
+constraint	machine_enrollments.machine_enrollments_machine_id_not_null	NOT NULL machine_id
+constraint	machine_enrollments.machine_enrollments_name_not_null	NOT NULL name
+constraint	machine_enrollments.machine_enrollments_offer_id_not_null	NOT NULL offer_id
+constraint	machine_enrollments.machine_enrollments_pkey	PRIMARY KEY (offer_id)
+constraint	machine_sessions.machine_sessions_check	CHECK (((closed_at IS NULL) = (close_reason IS NULL)))
+constraint	machine_sessions.machine_sessions_close_reason_check	CHECK ((close_reason = ANY (ARRAY['superseded'::text, 'revoked'::text, 'heartbeat-missed'::text, 'daemon-closed'::text, 'gateway-stopping'::text])))
+constraint	machine_sessions.machine_sessions_gateway_instance_not_null	NOT NULL gateway_instance
+constraint	machine_sessions.machine_sessions_machine_id_fkey	FOREIGN KEY (machine_id) REFERENCES shikigami.machines(machine_id)
+constraint	machine_sessions.machine_sessions_machine_id_not_null	NOT NULL machine_id
+constraint	machine_sessions.machine_sessions_opened_at_not_null	NOT NULL opened_at
+constraint	machine_sessions.machine_sessions_pkey	PRIMARY KEY (session_id)
+constraint	machine_sessions.machine_sessions_session_id_not_null	NOT NULL session_id
+constraint	machines.machines_check	CHECK (((key_fingerprint IS NULL) = (public_key IS NULL)))
+constraint	machines.machines_key_fingerprint_key	UNIQUE (key_fingerprint)
+constraint	machines.machines_machine_id_not_null	NOT NULL machine_id
+constraint	machines.machines_name_check	CHECK (((length(name) >= 1) AND (length(name) <= 64)))
+constraint	machines.machines_name_key	UNIQUE (name)
+constraint	machines.machines_name_not_null	NOT NULL name
+constraint	machines.machines_pkey	PRIMARY KEY (machine_id)
+constraint	machines.machines_public_key_check	CHECK (((public_key IS NULL) OR (octet_length(public_key) = 32)))
+constraint	machines.machines_status_check	CHECK ((status = ANY (ARRAY['offered'::text, 'awaiting-approval'::text, 'enrolled'::text, 'revoked'::text])))
+constraint	machines.machines_status_not_null	NOT NULL status
 constraint	mandate_cycles.mandate_cycles_cycle_check	CHECK ((cycle > 0))
 constraint	mandate_cycles.mandate_cycles_cycle_not_null	NOT NULL cycle
 constraint	mandate_cycles.mandate_cycles_mandate_id_fkey	FOREIGN KEY (mandate_id) REFERENCES shikigami.mandates(mandate_id)
@@ -1229,6 +1279,14 @@ index	initiative_proposals_pkey	CREATE UNIQUE INDEX initiative_proposals_pkey ON
 index	initiative_proposals_window	CREATE INDEX initiative_proposals_window ON shikigami.initiative_proposals USING btree (observer, proposed_at)
 index	initiative_standing_policies_pkey	CREATE UNIQUE INDEX initiative_standing_policies_pkey ON shikigami.initiative_standing_policies USING btree (policy_id)
 index	initiative_standing_policies_principal	CREATE INDEX initiative_standing_policies_principal ON shikigami.initiative_standing_policies USING btree (principal, expires_at)
+index	machine_enrollments_code_digest_key	CREATE UNIQUE INDEX machine_enrollments_code_digest_key ON shikigami.machine_enrollments USING btree (code_digest)
+index	machine_enrollments_pkey	CREATE UNIQUE INDEX machine_enrollments_pkey ON shikigami.machine_enrollments USING btree (offer_id)
+index	machine_sessions_by_machine	CREATE INDEX machine_sessions_by_machine ON shikigami.machine_sessions USING btree (machine_id, opened_at DESC)
+index	machine_sessions_one_open	CREATE UNIQUE INDEX machine_sessions_one_open ON shikigami.machine_sessions USING btree (machine_id) WHERE (closed_at IS NULL)
+index	machine_sessions_pkey	CREATE UNIQUE INDEX machine_sessions_pkey ON shikigami.machine_sessions USING btree (session_id)
+index	machines_key_fingerprint_key	CREATE UNIQUE INDEX machines_key_fingerprint_key ON shikigami.machines USING btree (key_fingerprint)
+index	machines_name_key	CREATE UNIQUE INDEX machines_name_key ON shikigami.machines USING btree (name)
+index	machines_pkey	CREATE UNIQUE INDEX machines_pkey ON shikigami.machines USING btree (machine_id)
 index	mandate_cycles_pkey	CREATE UNIQUE INDEX mandate_cycles_pkey ON shikigami.mandate_cycles USING btree (mandate_id, cycle)
 index	mandate_receipts_pkey	CREATE UNIQUE INDEX mandate_receipts_pkey ON shikigami.mandate_receipts USING btree (mandate_id, operation_key)
 index	mandates_objective	CREATE INDEX mandates_objective ON shikigami.mandates USING btree (objective_id, mandate_id)
@@ -1362,6 +1420,9 @@ table	initiative_candidates	kind=r
 table	initiative_observers	kind=r
 table	initiative_proposals	kind=r
 table	initiative_standing_policies	kind=r
+table	machine_enrollments	kind=r
+table	machine_sessions	kind=r
+table	machines	kind=r
 table	mandate_cycles	kind=r
 table	mandate_receipts	kind=r
 table	mandates	kind=r

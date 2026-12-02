@@ -1,0 +1,11 @@
+Usage: shikigami-machine-admin machines offer 
+         --name NAME [--expires-minutes MINUTES] [--json]
+
+  Create a one-time enrollment offer and print its code once
+
+Available options:
+  --name NAME              The machine's name: 1 to 64 of a-z, 0-9 and -
+  --expires-minutes MINUTES
+                           How long the code is valid (default: 15)
+  --json                   Print one JSON object
+  -h,--help                Show this help text
