@@ -149,6 +149,28 @@ Kikan module ([ADR-131](../adr/0131-one-kernel-is-composed-two-ways-and-kikan-se
 `kikan-shikigami flows` lists it under `packs:` with what it contributes; the stock
 `shikigami flows` does not list it.
 
+`packs/machine-pack` is the *machine pack* (MasterPlan 21,
+[ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md)).
+It has four libraries:
+
+- Its main library (the settings, the registry store and the `machines` admin verb) is
+  held to the SDK rule like any pack library.
+- `machine-pack:protocol` holds the shared vocabulary and wire protocol. It is SDK-only
+  too, and the boundary check holds every sublibrary the main library reaches to the
+  same rule.
+- `machine-pack:gateway` is the gateway role. It links `shikigami-workers` for probes,
+  telemetry and the observed store, and serves TLS through `warp-tls`.
+- `machine-pack:daemon` is the daemon's identity, session client and role. It links
+  `shikigami-core` and the pack only, never `shikigami-workers` or `shikigami-server`,
+  because the daemon holds no central credential
+  ([ADR 0138](../adr/0138-the-machine-daemon-is-a-thin-executor-that-holds-no-central-credential.md)).
+
+The main library depends on neither role sublibrary. `packs/machine-distribution` holds
+the executables: `shikigami-machine-admin`, `shikigami-machine-gateway` and
+`shikigami-machine`. Its `machine-distribution-test` runs the gateway and the daemon as
+separate processes. The Kikan distribution also composes `machinePack` into its pack
+list. See [enrolled machines](../operations/machines.md).
+
 A pack contributes these through its one `FlowPack` value: `flows`, with decision
 programs and tasks; `settings`, the configuration keys it owns; `triggers`, its say over
 stream intake and scheduled ticks for the agents that run its flows; `adminVerbs`, its

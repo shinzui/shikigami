@@ -1,0 +1,26 @@
+Usage: shikigami-machine [COMMAND] [--config PATH] [--set KEY=VALUE] 
+                         [--explain-config | --explain-config-json | 
+                           --check-config | --describe-config | 
+                           --describe-config-json] [--version]
+
+  Enroll this machine with a Shikigami gateway and hold its session
+
+Configuration
+  --config PATH            Read configuration from PATH
+  --set KEY=VALUE          Override one configuration key
+
+Diagnostics
+  --explain-config         Explain the resolved configuration as text
+  --explain-config-json    Explain the resolved configuration as JSON
+  --check-config           Validate configuration and exit
+  --describe-config        Print the static configuration schema
+  --describe-config-json   Print the static configuration schema as JSON
+
+Available options:
+  -h,--help                Show this help text
+  --version                Show version
+
+Available commands:
+  enroll                   Claim an enrollment offer; the code is read from
+                           standard input
+  run                      Hold this machine's session with the gateway

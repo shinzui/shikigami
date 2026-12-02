@@ -710,3 +710,23 @@ in the companion archive. The four added runtime packages are
 `hasql-dynamic-statements` 0.5.1.1, and `hasql-implicits` 0.2.0.3. Existing package
 versions and immutable repository selections are unchanged. This refresh does not
 claim a cold Nix rebuild or close the separate automatic-disposition owner API gate.
+
+## Machine gateway TLS — 2026-12-01
+
+[Plan 119](plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md)
+adds two packages that are new to the solve. Both are pinned in `cabal.project`:
+
+- `warp-tls` 3.4.14 (upstream tag `warp-tls-3.4.14` in `yesodweb/wai`)
+- `tls-session-manager` 0.1.1 (upstream tag `tls-session-manager-0.1.1` in
+  `haskell-tls/hs-tls`), which `warp-tls` requires
+
+Hackage has newer releases: `warp-tls` 3.4.19 and `tls-session-manager` 0.1.4.
+`warp-tls` 3.4.15 and later need `network` 3.2.10 or later (3.4.19 needs 3.2.12), so
+the solver keeps 3.4.14 rather than move the frozen `network` 3.2.9.0 for every package. `tls` 2.4.4,
+`crypton-x509` 1.9.1 and `websockets` 0.13.0.0 were already in the solve and are
+unchanged.
+
+Both packages enter only the machine pack's `gateway` sublibrary. Packs are not in
+`nix/qualification/cohort.json`, which exports the closure of the seven stock packages
+(`tools/qualification/export-cohort.py`), so the cohort export does not change.
+

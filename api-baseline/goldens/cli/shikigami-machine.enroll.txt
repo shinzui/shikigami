@@ -1,0 +1,7 @@
+Usage: shikigami-machine enroll --offer OFFER_ID
+
+  Claim an enrollment offer; the code is read from standard input
+
+Available options:
+  --offer OFFER_ID         The offer id printed by `machines offer`
+  -h,--help                Show this help text

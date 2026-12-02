@@ -1,0 +1,6 @@
+Usage: shikigami-machine run 
+
+  Hold this machine's session with the gateway
+
+Available options:
+  -h,--help                Show this help text

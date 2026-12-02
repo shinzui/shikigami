@@ -653,6 +653,8 @@ requirementTests =
         mapM_
           (\role -> fmap renderKey (missingRequirements role defaultAppConfig) @?= ["database.connection_string"])
           [ServerRole, WorkerRole, SchedulerRole, StreamConsumerRole, EventConsumerRole, AgentRunRole, MigrateRole],
+      testCase "the machine gateway also requires its pack's key" $
+        fmap renderKey (missingRequirements MachineGatewayRole defaultAppConfig) @?= ["database.connection_string", "machines.gateway"],
       testCase "roles that open no database require nothing" $
         mapM_
           (\role -> missingRequirements role defaultAppConfig @?= [])
@@ -694,16 +696,17 @@ requirementTests =
         fmap portNumber (defaultHealthPort SchedulerRole) @?= Just 8092
         fmap portNumber (defaultHealthPort StreamConsumerRole) @?= Just 8093
         fmap portNumber (defaultHealthPort EventConsumerRole) @?= Just 8094
+        fmap portNumber (defaultHealthPort MachineGatewayRole) @?= Just 8095
         let assigned = [portNumber port | role <- [minBound .. maxBound], Just port <- [defaultHealthPort role]]
         -- Distinctness is the property that matters; the numbers above are just
         -- which distinct ones. @nub@ is not imported, so compare against the
         -- sorted list with adjacent duplicates dropped.
-        sort assigned @?= [8091, 8092, 8093, 8094]
+        sort assigned @?= [8091, 8092, 8093, 8094, 8095]
         dedupe (sort assigned) @?= sort assigned,
       testCase "roles with no listener of their own get no probe port" $
         mapM_
           (\role -> fmap portNumber (defaultHealthPort role) @?= Nothing)
-          [ServerRole, AdminRole, RunBehaviorRole, AgentRunRole, LocalRole, MigrateRole, WorkspaceSupervisorRole],
+          [ServerRole, AdminRole, RunBehaviorRole, AgentRunRole, LocalRole, MigrateRole, WorkspaceSupervisorRole, MachineDaemonRole],
       testCase "an unset health.port leaves each role on its own default" $
         fmap portNumber (healthPortFor WorkerRole defaultAppConfig) @?= Just 8091,
       testCase "a configured health.port overrides the role default" do
@@ -713,8 +716,75 @@ requirementTests =
       -- kafka.broker on the scheduler: one declaration serves every binary.
       testCase "a configured health.port does not give a listener to a role without one" do
         config <- resolveOrFail (optionsWith [] []) [] [("SHIKIGAMI_HEALTH_PORT", "9100")]
-        fmap portNumber (healthPortFor ServerRole config) @?= Nothing
+        fmap portNumber (healthPortFor ServerRole config) @?= Nothing,
+      testCase "a required pack key is missing until a composed pack supplies it" do
+        let missing = daemonRun NoDiagnostic [] []
+        missing.exitCode @?= resolutionExitCode
+        assertBool (Text.unpack missing.standardError) ("shikigami-machine: machines.daemon is required" `Text.isInfixOf` missing.standardError)
+        let supplied = daemonRun NoDiagnostic [daemonDocument] []
+        assertBool (Text.unpack supplied.standardError) (hasConfig supplied),
+      testCase "the daemon refuses each forbidden family from the environment, under --check-config too" $
+        mapM_
+          ( \(variable, value, key) -> do
+              let run = daemonRun CheckConfig [daemonDocument, (variable, value)] []
+              run.exitCode @?= resolutionExitCode
+              assertBool (Text.unpack run.standardError) ((key <> " (from " <> variable <> ") is forbidden") `Text.isInfixOf` run.standardError)
+              assertBool "the value never appears" (not (value `Text.isInfixOf` run.standardError))
+          )
+          [ ("PG_CONNECTION_STRING", "postgresql://central/planted", "database.connection_string"),
+            ("SHIKIGAMI_KAFKA_BROKER", "broker.planted:9092", "kafka.broker"),
+            ("ANTHROPIC_API_KEY", "sk-planted", "credentials.providers.anthropic.api_key")
+          ],
+      testCase "the daemon refuses a forbidden key from a configuration file" do
+        let run = daemonRun NoDiagnostic [daemonDocument] [yaml "machine.yaml" "database:\n  connection_string: postgresql://central/planted\n"]
+        run.exitCode @?= resolutionExitCode
+        assertBool (Text.unpack run.standardError) ("database.connection_string is forbidden" `Text.isInfixOf` run.standardError),
+      testCase "a forbidden key left at its default is not supplied" do
+        let run = daemonRun NoDiagnostic [daemonDocument] []
+        assertBool (Text.unpack run.standardError) (hasConfig run)
+        roleForbidsKey MachineDaemonRole kafkaDeadLetterQueueKey @?= True
+        roleForbidsKey WorkerRole databaseConnectionStringKey @?= False,
+      testCase "the daemon's forbidden environment is exactly the eleven variables" $
+        sort (roleForbiddenEnvironment MachineDaemonRole)
+          @?= sort
+            [ "PG_CONNECTION_STRING",
+              "SHIKIGAMI_KAFKA_BROKER",
+              "SHIKIGAMI_KAFKA_ACTIVITY_TOPIC",
+              "SHIKIGAMI_KAFKA_EVENTS_TOPIC",
+              "SHIKIGAMI_KAFKA_STREAM_GROUP",
+              "SHIKIGAMI_KAFKA_EVENTS_GROUP",
+              "SHIKIGAMI_KAFKA_INCLUDE_AGENT_ACTORS",
+              "SHIKIGAMI_KAFKA_DEAD_LETTER_QUEUE",
+              "ANTHROPIC_API_KEY",
+              "OPENAI_API_KEY",
+              "TYPESAFE_API_KEY"
+            ]
     ]
+  where
+    daemonDocument = ("SHIKIGAMI_MACHINES_DAEMON", "{\"stateDirectory\":\"/var/lib/machine\"}")
+    daemonRun mode environment files =
+      appConfigRunWith
+        [daemonProbeSetting]
+        MachineDaemonRole
+        (optionsWith [] []) {diagnosticMode = mode}
+        (Right files)
+        (environmentSource (either (error . Text.unpack) id (environmentBindingsWith [daemonProbeSetting])) (snapshot environment))
+
+-- | The machine pack's daemon setting as the kernel sees it: a JSON key the
+-- daemon role requires. The pack's own validation is tested in the pack.
+daemonProbeSetting :: PackSetting
+daemonProbeSetting =
+  PackSetting
+    { key = "machines.daemon",
+      environment = "SHIKIGAMI_MACHINES_DAEMON",
+      description = "The machine daemon",
+      expectation = "a JSON object",
+      shape = JsonSetting,
+      whenAbsent = Nothing,
+      validate = \case
+        Aeson.Object _ -> Right ()
+        _ -> Left "not an object"
+    }
 
 -- | Drop adjacent duplicates from a sorted list.
 dedupe :: (Eq a) => [a] -> [a]

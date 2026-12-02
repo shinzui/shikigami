@@ -88,11 +88,16 @@ module Shikigami.App.Config
     roleBinary,
     roleRequiredKeys,
     missingRequirements,
+    roleForbidsKey,
+    roleForbiddenEnvironment,
+    kernelEnvironmentName,
     defaultHealthPort,
     healthPortFor,
 
     -- * Stable keys
     databaseConnectionStringKey,
+    machinesGatewaySettingKey,
+    machinesDaemonSettingKey,
     agentsDirectoryKey,
     agentsStrictKey,
     directoryModeKey,
@@ -194,7 +199,7 @@ import Shikigami.Inspection.Settings (InspectionSettings (..))
 import Shikigami.Objective.Tracker.Config (TrackerSettings, defaultTrackerSettings)
 import Shikigami.Objective.Types (ObjectiveSettings, defaultObjectiveSettings)
 import Shikigami.Output (DefaultOutputChoice (..), parseDefaultOutputChoice, renderDefaultOutputChoice)
-import Shikigami.Pack.Setting (PackSetting (..), PackSettings, SettingDefault (..), SettingShape (..), noPackSettings, packSettingsWithSecrets)
+import Shikigami.Pack.Setting (PackSetting (..), PackSettings, SettingDefault (..), SettingShape (..), noPackSettings, packSettingValue, packSettingsWithSecrets)
 import Shikigami.Repository.Evidence.Settings (EvidenceSettings)
 import Shikigami.RuntimePolicy
 import Shikigami.Trigger.Schedule (CatchUpPolicy (..))
@@ -1378,6 +1383,15 @@ repositoryEvidenceKey = stableKey "repository_evidence"
 workspaceSupervisorKey :: Key
 workspaceSupervisorKey = stableKey "workspace.supervisor"
 
+-- | The machine pack's settings (ADR 0135). The kernel names the key text
+-- only, as it names the Kikan consumers' binaries; the pack declares and
+-- validates the settings.
+machinesGatewaySettingKey :: Key
+machinesGatewaySettingKey = stableKey "machines.gateway"
+
+machinesDaemonSettingKey :: Key
+machinesDaemonSettingKey = stableKey "machines.daemon"
+
 behaviorDecisionModelsKey :: Key
 behaviorDecisionModelsKey = stableKey "behavior.decisionModels"
 
@@ -1541,6 +1555,11 @@ data Role
   | SchedulerRole
   | StreamConsumerRole
   | EventConsumerRole
+  | -- | The machine pack's gateway (MasterPlan 21).
+    MachineGatewayRole
+  | -- | The machine pack's daemon, which runs on an enrolled machine and holds
+    -- no central credential (MasterPlan 21).
+    MachineDaemonRole
   | RunBehaviorRole
   | AgentRunRole
   | LocalRole
@@ -1557,6 +1576,8 @@ roleBinary = \case
   SchedulerRole -> "shikigami-scheduler"
   StreamConsumerRole -> "kikan-shikigami-consume-stream"
   EventConsumerRole -> "kikan-shikigami-consume-events"
+  MachineGatewayRole -> "shikigami-machine-gateway"
+  MachineDaemonRole -> "shikigami-machine"
   RunBehaviorRole -> "shikigami-run-behavior"
   AgentRunRole -> "shikigami-agent-run"
   LocalRole -> "shikigami-local"
@@ -1578,6 +1599,8 @@ defaultHealthPort = \case
   SchedulerRole -> Just (Port 8092)
   StreamConsumerRole -> Just (Port 8093)
   EventConsumerRole -> Just (Port 8094)
+  MachineGatewayRole -> Just (Port 8095)
+  MachineDaemonRole -> Nothing
   ServerRole -> Nothing
   AdminRole -> Nothing
   RunBehaviorRole -> Nothing
@@ -1618,6 +1641,8 @@ roleRequiredKeys = \case
   SchedulerRole -> [databaseConnectionStringKey]
   StreamConsumerRole -> [databaseConnectionStringKey]
   EventConsumerRole -> [databaseConnectionStringKey]
+  MachineGatewayRole -> [databaseConnectionStringKey, machinesGatewaySettingKey]
+  MachineDaemonRole -> [machinesDaemonSettingKey]
   AgentRunRole -> [databaseConnectionStringKey]
   MigrateRole -> [databaseConnectionStringKey]
   AdminRole -> []
@@ -1639,7 +1664,37 @@ missingRequirements role config =
     satisfied key
       | key == databaseConnectionStringKey = maybe False (not . Text.null . revealSecretText) ((.databaseUrl) config)
       | key == workspaceSupervisorKey = isJust config.workspaceSupervisorSettings
-      | otherwise = True
+      -- A pack's key is satisfied exactly when a composed pack supplied it.
+      | otherwise = isJust (packSettingValue (renderKey key) config.packSettings)
+
+-- | Keys a role refuses to be given at all.
+--
+-- The machine daemon runs on a machine central does not control and holds no
+-- central credential (MasterPlan 21): it refuses the database connection
+-- string, every Kafka key and every model-provider credential. The test is a
+-- prefix test on the rendered key, so a key added later under @kafka.@ or
+-- @credentials.providers.@ is refused without an edit here.
+roleForbidsKey :: Role -> Key -> Bool
+roleForbidsKey role key = case role of
+  MachineDaemonRole ->
+    key == databaseConnectionStringKey
+      || "kafka." `Text.isPrefixOf` rendered
+      || "credentials.providers." `Text.isPrefixOf` rendered
+  _ -> False
+  where
+    rendered = renderKey key
+
+-- | The kernel environment variable bound to a key, if any.
+kernelEnvironmentName :: Key -> Maybe Text
+kernelEnvironmentName key = case [name | entry <- kernelEnvironmentBindings, bindingKey entry == key, let EnvName name = bindingName entry] of
+  (name : _) -> Just name
+  [] -> Nothing
+
+-- | The kernel environment variables bound to a key the role forbids, which
+-- a launcher must remove from the role's environment.
+roleForbiddenEnvironment :: Role -> [Text]
+roleForbiddenEnvironment role =
+  [name | entry <- kernelEnvironmentBindings, roleForbidsKey role (bindingKey entry), let EnvName name = bindingName entry]
 
 -- | Inbound authentication; credentials retain SecretText's opaque rendering.
 data HttpAuthSettings = AuthDisabled | AuthBearer {token :: !SecretText, caller :: !(DeclarationCoordinate "api-caller")}

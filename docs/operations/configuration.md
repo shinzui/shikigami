@@ -320,6 +320,8 @@ host and a shared default would leave three of them unable to bind. Each role ha
 | `shikigami-scheduler` | `8092` |
 | `kikan-shikigami-consume-stream` | `8093` |
 | `kikan-shikigami-consume-events` | `8094` |
+| `shikigami-machine-gateway` | `8095` |
+| `shikigami-machine` | none — the machine daemon serves no probes |
 | `shikigami-server` | none — probes are served on `http.port` |
 
 Setting `health.port` overrides the role default. Because one declaration serves every

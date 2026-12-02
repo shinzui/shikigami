@@ -289,7 +289,7 @@ haskell-conventions:
 
 # Check every registered public surface against its pinned baseline
 # (docs/architecture/api-baseline.md). Build the checked executables first:
-# cabal build api-baseline shikigami shikigami-agent-run shikigami-machine-admin shikigami-core
+# cabal build api-baseline shikigami shikigami-agent-run shikigami-machine-admin shikigami-machine shikigami-core
 api-baseline *args:
     cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}
 

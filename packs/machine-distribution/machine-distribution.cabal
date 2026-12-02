@@ -5,8 +5,10 @@ synopsis: Shikigami executables composed with the machine pack
 description:
   A distribution holds executables and no library. Each main passes the
   machine pack to a role's entry point (MasterPlan 21, ADR 0135):
-  shikigami-machine-admin is the admin command with the machine verbs.
-  Later plans add the gateway, the daemon, an agent-run and a worker.
+  shikigami-machine-admin is the admin command with the machine verbs,
+  shikigami-machine-gateway holds enrolled machines' sessions, and
+  shikigami-machine is the daemon on each machine. Later plans add an
+  agent-run and a worker.
   See docs/operations/machines.md.
 
 license: BSD-3-Clause
@@ -29,3 +31,71 @@ executable shikigami-machine-admin
     base,
     machine-pack,
     shikigami-server,
+
+executable shikigami-machine-gateway
+  import: common
+  hs-source-dirs: app/gateway
+  main-is: Main.hs
+  build-depends:
+    base,
+    machine-pack,
+    machine-pack:gateway,
+    shikigami-core,
+    shikigami-workers,
+
+-- The daemon links neither shikigami-workers nor shikigami-server.
+executable shikigami-machine
+  import: common
+  hs-source-dirs: app/machine
+  main-is: Main.hs
+  build-depends:
+    base,
+    machine-pack,
+    machine-pack:daemon,
+    shikigami-core,
+
+-- The session check: the gateway and the daemon as separate processes.
+test-suite machine-distribution-test
+  import: common
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  default-extensions:
+    BlockArguments
+    DuplicateRecordFields
+    LambdaCase
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  build-tool-depends:
+    machine-distribution:shikigami-machine,
+    machine-distribution:shikigami-machine-gateway,
+
+  build-depends:
+    aeson,
+    async,
+    base,
+    base64-bytestring,
+    bytestring,
+    crypton,
+    crypton-x509,
+    crypton-x509-store,
+    directory,
+    filepath,
+    hasql-transaction,
+    kiroku-store,
+    machine-pack,
+    machine-pack:daemon,
+    machine-pack:protocol,
+    network,
+    process,
+    ram,
+    shikigami-core,
+    shikigami-migrations:test-support,
+    tasty,
+    tasty-hunit,
+    temporary,
+    text,
+    time,
+    websockets,

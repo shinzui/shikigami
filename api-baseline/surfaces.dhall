@@ -124,6 +124,22 @@ in  [ { name = "agent-declaration"
       , freeze = S.Freeze.Declaration
       , enforcement = S.Enforcement.Enforce
       }
+    , { name = "cli-shikigami-machine"
+      , owner = "docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md"
+      , -- Provisional: the machine daemon (MasterPlan 21). Later child plans
+      -- add its approvals and workspace operations.
+      stability = S.Stability.Provisional
+      , rule =
+          "An option or command that existed keeps its name and meaning; new ones may be added."
+      , check =
+          S.Check.CliHelp
+            { executable = "shikigami-machine"
+            , verbs = [ [] : List Text, [ "enroll" ], [ "run" ] ]
+            , goldens = "api-baseline/goldens/cli"
+            }
+      , freeze = S.Freeze.Declaration
+      , enforcement = S.Enforcement.Enforce
+      }
     , { name = "cli-shikigami-agent-run"
       , owner = baselinePlan
       , -- Provisional at the declaration baseline: the one-off command is still settling

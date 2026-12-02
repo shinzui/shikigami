@@ -87,6 +87,81 @@ library
     time,
     transformers,
 
+-- The machine gateway's role code (plan 119, Milestone 3; plan 122 adds the
+-- relay). It links the kernel and the worker package; the main library never
+-- depends on it, so kernel-fitness leaves it unchecked.
+library gateway
+  import: common
+  visibility: public
+  hs-source-dirs: gateway
+  exposed-modules: MachinePack.Gateway
+  build-depends:
+    aeson,
+    async,
+    base,
+    bytestring,
+    containers,
+    crypton,
+    crypton-x509,
+    crypton-x509-store,
+    hasql-transaction,
+    http-types,
+    kiroku-store,
+    machine-pack,
+    machine-pack:protocol,
+    optparse-applicative,
+    settei,
+    shikigami-core,
+    shikigami-core:inspection,
+    shikigami-migrations,
+    shikigami-workers,
+    stm,
+    text,
+    time,
+    unix,
+    wai,
+    wai-websockets,
+    warp,
+    warp-tls ^>=3.4.14,
+    websockets,
+
+-- The machine daemon's identity, session client and role (plan 119,
+-- Milestone 3; plans 120 and 121 add the policy, ledger and host). It holds no
+-- central credential and must not depend on shikigami-workers; the main
+-- library never depends on it.
+library daemon
+  import: common
+  visibility: public
+  hs-source-dirs: daemon
+  exposed-modules:
+    MachinePack.Client
+    MachinePack.Daemon
+    MachinePack.Identity
+
+  build-depends:
+    aeson,
+    async,
+    base,
+    bytestring,
+    crypton,
+    crypton-x509,
+    crypton-x509-validation,
+    directory,
+    filepath,
+    machine-pack,
+    machine-pack:protocol,
+    network,
+    optparse-applicative,
+    ram,
+    random,
+    settei,
+    shikigami-core,
+    stm,
+    text,
+    tls,
+    unix,
+    websockets,
+
 test-suite machine-pack-test
   import: common
   type: exitcode-stdio-1.0

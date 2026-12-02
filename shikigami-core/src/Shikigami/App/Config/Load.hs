@@ -297,6 +297,7 @@ appConfigRunWith settings role options fileSources environment =
               Right config | Left refusal <- validateTrackerSettings config.trackerSettings -> failed resolutionExitCode refusal
               Right config -> case missingRequirements role config of
                 missing@(_ : _) -> failed resolutionExitCode (renderMissing role missing)
+                [] | forbidden@(_ : _) <- suppliedForbiddenKeys role (files <> [environment] <> (.namedSources) options <> cliSources "arguments" ((.overrides) options)) -> failed resolutionExitCode (renderForbidden role forbidden)
                 [] -> case resolutionDiagnostic ((.diagnosticMode) options) result of
                   Just output -> succeeded output warnings
                   Nothing -> (succeeded "" warnings & #resolved .~ Just config)
@@ -334,6 +335,34 @@ explainOnFailure options result = case (.diagnosticMode) options of
   ExplainText -> renderResolutionText (reportOf result)
   ExplainJson -> renderResolutionJson (reportOf result) <> "\n"
   _ -> ""
+
+-- | The keys a role forbids that a file, the environment or the command line
+-- supplied, with the environment variable when one did. A default never
+-- counts as supplied. The sources are read directly, so a key is refused even
+-- when its configuration branch was not selected and resolution never read it.
+suppliedForbiddenKeys :: Role -> [Source] -> [(Key, Maybe Text)]
+suppliedForbiddenKeys role sources =
+  [ (key, variable)
+  | supplier <- sources,
+    supplied (sourceKind supplier),
+    (key, _) <- sourceLeaves supplier,
+    roleForbidsKey role key,
+    let variable = case sourceKind supplier of
+          EnvironmentSource -> kernelEnvironmentName key
+          _ -> Nothing
+  ]
+  where
+    supplied = \case
+      BuiltInSource -> False
+      DerivedSource -> False
+      _ -> True
+
+renderForbidden :: Role -> [(Key, Maybe Text)] -> Text
+renderForbidden role forbidden =
+  Text.unlines
+    [ roleBinary role <> ": " <> renderKey key <> maybe "" (\name -> " (from " <> name <> ")") variable <> " is forbidden for this process: it holds no central credential; remove it from its configuration and environment"
+    | (key, variable) <- forbidden
+    ]
 
 renderMissing :: Role -> [Key] -> Text
 renderMissing role missing =
