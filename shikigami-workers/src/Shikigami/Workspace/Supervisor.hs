@@ -68,6 +68,8 @@ import Shikigami.Workspace.Process
 import Shikigami.Workspace.ProcessStore qualified as Processes
 import Shikigami.Workspace.Protocol (SupervisorError (..), SupervisorRequest (..))
 import Shikigami.Workspace.Provider (workspaceProcessAction, workspaceTransferredProcessAction)
+import Shikigami.Workspace.Publication (PublicationError (..), ToolRouting (..), publishToolResult)
+import Shikigami.Workspace.Publication qualified as Publication
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Store qualified as Workspaces
 import Shikigami.Workspace.Systemd qualified as Systemd
@@ -378,39 +380,31 @@ publishProcessReceipt runtime operationId = protect do
     Just result -> do
       routing <- maybe (abort SupervisorUnresolved) pure record.routing
       unless (validProcessRouting routing && record.bindingDigest == workspaceBindingDigest binding) (abort SupervisorUnresolved)
-      metadata <- execute runtime (Execution.inspectExecution routing.executionId) >>= maybe (abort SupervisorUnresolved) pure
-      let (state, retained, _) = metadata
-      operation <- execute runtime (Execution.inspectOperation operationId) >>= maybe (abort SupervisorUnresolved) pure
-      let key = operationId
-          context = OperationContext routing.executionId operationId key operation.fingerprint operation.specification.scopeDigest
-      unless (routing.identity == retained.identity && retained.rootId == Just binding.request.rootId && operation.executionId == routing.executionId && operation.specification.kind == ToolOperation && operation.specification.name == workspaceExecBinding.name && operation.specification.scopeDigest `elem` map toolScopeDigest [workspaceExecBinding, transferredWorkspaceExecBinding] && operation.specification.recovery == UncertainEffect && operation.input.digest == routing.inputDigest && record.fingerprint == processFingerprint binding record.instructionDigest context record.command) (abort SupervisorUnresolved)
-      actual <- execute runtime (Execution.inspectExecutionAttempt record.attemptId) >>= maybe (abort SupervisorUnresolved) pure
-      unless (actual.executionId == routing.executionId && actual.operationId == operationId && actual.owner == Just record.claimOwner && actual.generation == record.generation && isNothing actual.call) (abort SupervisorUnresolved)
-      let reference = Attempt.JobReference V1 routing.executionId operationId record.attemptId
-          claim = Attempt.AttemptClaim reference record.claimOwner record.generation
-          outcome = either (\err -> ToolReturned [TextBlock (renderToolError err)] ToolFailed) (RichToolReturned . captureToolOutput) result
-          receipt = Attempt.AttemptResult outcome routing.next Nothing
-          acknowledged = execute runtime (Execution.publishExecutionWake reference) >> pure ProcessReceiptAcknowledged
-      case actual.phase of
-        Attempt.DispatchStarted -> do
-          now <- getCurrentTime
-          if maybe False (now >=) actual.expiresAt
-            then do
-              _ <- execute runtime (Execution.markExpiredExecutionAttemptUncertain routing.identity state.revision reference)
-              publishProcessReceipt runtime operationId >>= either abort pure
-            else pure AwaitingExecutionExpiry
-        Attempt.AttemptUncertain -> do
-          _ <- execute runtime (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt)
-          (changed, _, _) <- execute runtime (Execution.inspectExecution routing.executionId) >>= maybe (abort SupervisorUnresolved) pure
-          _ <- execute runtime (Execution.reconcileExecutionControlAttempt routing.identity routing.executionId changed.revision record.attemptId)
-          acknowledged
-        Attempt.AttemptSuperseded -> do
-          _ <- execute runtime (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt)
-          acknowledged
-        Attempt.AttemptCommitted -> do
-          _ <- execute runtime (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt)
-          acknowledged
-        _ -> abort SupervisorUnresolved
+      let outcome = either (\err -> ToolReturned [TextBlock (renderToolError err)] ToolFailed) (RichToolReturned . captureToolOutput) result
+      published <-
+        publishToolResult
+          runtime.appEnv
+          ToolRouting
+            { executionId = routing.executionId,
+              identity = routing.identity,
+              inputDigest = routing.inputDigest,
+              next = routing.next,
+              rootId = binding.request.rootId,
+              operationId,
+              attemptId = record.attemptId,
+              claimOwner = record.claimOwner,
+              generation = record.generation,
+              accepts = \specification -> specification.name == workspaceExecBinding.name && specification.scopeDigest `elem` map toolScopeDigest [workspaceExecBinding, transferredWorkspaceExecBinding] && specification.recovery == UncertainEffect,
+              matchesContext = \context -> record.fingerprint == processFingerprint binding record.instructionDigest context record.command
+            }
+          outcome
+      case published of
+        Right Publication.AwaitingExecutionExpiry -> pure AwaitingExecutionExpiry
+        Right _ -> pure ProcessReceiptAcknowledged
+        Left PublicationUnavailable -> abort SupervisorUnavailable
+        Left (PublicationRefused err) | err `elem` [ExecutionStorageUnavailable, ProjectionUnavailable] -> abort SupervisorUnavailable
+        Left (PublicationRefused _) -> abort SupervisorRefused
+        Left PublicationUnresolved -> abort SupervisorUnresolved
 
 processDirectory :: WorkspaceBinding -> ProcessRecord -> FilePath
 processDirectory binding record = workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding </> Text.unpack ("process-" <> Text.drop 7 (versionedDigest "shikigami.workspace-process-directory/1" (toJSON (record.operationId, record.fingerprint))))

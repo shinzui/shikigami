@@ -77,6 +77,7 @@ library
     Shikigami.Workspace.ProcessProvider
     Shikigami.Workspace.Profile
     Shikigami.Workspace.Provision
+    Shikigami.Workspace.Publication
     Shikigami.Workspace.Rpc
     Shikigami.Workspace.Service
     Shikigami.Workspace.Supervisor

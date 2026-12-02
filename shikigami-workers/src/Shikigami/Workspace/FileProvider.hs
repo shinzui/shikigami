@@ -63,6 +63,7 @@ import Shikigami.Workspace.Process (ProcessRouting (..), ProcessRoutingFormat (.
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Profile (retainedFileProfile)
 import Shikigami.Workspace.Provider
+import Shikigami.Workspace.Publication (Publication (..), PublicationError (..), ToolRouting (..), publishToolResult)
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.TransferStore qualified as Transfers
 import Shikigami.Workspace.Types
@@ -480,9 +481,6 @@ protectRecovery work = catch (catch (Right <$> work) (\(FileRecoveryAbort err) -
 recoveryTx :: AppEnv -> Transaction a -> IO a
 recoveryTx env work = runAppIO env (runTransaction work) >>= either (const (recoveryAbort FileEffectUnavailable)) pure
 
-recoveryExecution :: AppEnv -> Eff AppEffects (Either ExecutionError a) -> IO a
-recoveryExecution env work = runAppIO env work >>= either (const (recoveryAbort FileEffectUnavailable)) (either (const (recoveryAbort FileEffectUnresolved)) pure)
-
 -- Factual recovery never calls the authorizer, reads protected model payloads,
 -- or performs a repository write. It shares the same lock as every writer.
 reconcileFileEffect :: AppEnv -> OperationId -> IO (Either FileEffectError FileReceipt)
@@ -537,32 +535,29 @@ publishFileReceipt env operationId = protectRecovery do
     Right completed -> do
       let routing = registration.routing
           original = registration.receipt
-          key = operationId
-      (state, retained, _) <- recoveryExecution env (Execution.inspectExecution routing.executionId) >>= maybe (recoveryAbort FileEffectUnresolved) pure
-      operation <- recoveryExecution env (Execution.inspectOperation operationId) >>= maybe (recoveryAbort FileEffectUnresolved) pure
+          outcome = if completed.state == EditRefused then ToolReturned [TextBlock (renderToolError (ToolRunFailed "replace" "workspace operation refused"))] ToolFailed else RichToolReturned (captureToolOutput (textToolOutput (Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode completed)))))
+      unless (validProcessRouting routing) (recoveryAbort FileEffectUnresolved)
       -- Match the executor's immutable specification and original claim before
       -- publishing any outcome. No caller-supplied continuation is accepted.
-      unless (validProcessRouting routing && routing.identity == retained.identity && retained.rootId == Just binding.request.rootId && registration.operation == OperationContext routing.executionId operationId key operation.fingerprint operation.specification.scopeDigest && operation.executionId == routing.executionId && operation.specification.kind == ToolOperation && operation.specification.name == executionCoordinate "overlay__workspace-edit__replace" && operation.specification.recovery == IdempotentEffect && operation.input.digest == routing.inputDigest) (recoveryAbort FileEffectUnresolved)
-      actual <- recoveryExecution env (Execution.inspectExecutionAttempt original.attemptId) >>= maybe (recoveryAbort FileEffectUnresolved) pure
-      unless (actual.executionId == routing.executionId && actual.operationId == operationId && actual.owner == Just registration.claimOwner && actual.generation == original.generation && isNothing actual.call) (recoveryAbort FileEffectUnresolved)
-      let reference = Attempt.JobReference V1 routing.executionId operationId original.attemptId
-          claim = Attempt.AttemptClaim reference registration.claimOwner original.generation
-          outcome = if completed.state == EditRefused then ToolReturned [TextBlock (renderToolError (ToolRunFailed "replace" "workspace operation refused"))] ToolFailed else RichToolReturned (captureToolOutput (textToolOutput (Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode completed)))))
-          receipt = Attempt.AttemptResult outcome routing.next Nothing
-          acknowledge = recoveryExecution env (Execution.publishExecutionWake reference) >> pure FileReceiptAcknowledged
-      case actual.phase of
-        Attempt.DispatchStarted -> do
-          now <- getCurrentTime
-          if maybe False (now >=) actual.expiresAt
-            then do
-              _ <- recoveryExecution env (Execution.markExpiredExecutionAttemptUncertain routing.identity state.revision reference)
-              publishFileReceipt env operationId >>= either recoveryAbort pure
-            else pure AwaitingFileExecutionExpiry
-        Attempt.AttemptUncertain -> do
-          _ <- recoveryExecution env (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt)
-          (changed, _, _) <- recoveryExecution env (Execution.inspectExecution routing.executionId) >>= maybe (recoveryAbort FileEffectUnresolved) pure
-          _ <- recoveryExecution env (Execution.reconcileExecutionControlAttempt routing.identity routing.executionId changed.revision original.attemptId)
-          acknowledge
-        Attempt.AttemptSuperseded -> recoveryExecution env (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt) >> acknowledge
-        Attempt.AttemptCommitted -> recoveryExecution env (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt) >> acknowledge
-        _ -> recoveryAbort FileEffectUnresolved
+      published <-
+        publishToolResult
+          env
+          ToolRouting
+            { executionId = routing.executionId,
+              identity = routing.identity,
+              inputDigest = routing.inputDigest,
+              next = routing.next,
+              rootId = binding.request.rootId,
+              operationId,
+              attemptId = original.attemptId,
+              claimOwner = registration.claimOwner,
+              generation = original.generation,
+              accepts = \specification -> specification.name == executionCoordinate "overlay__workspace-edit__replace" && specification.recovery == IdempotentEffect,
+              matchesContext = (== registration.operation)
+            }
+          outcome
+      case published of
+        Right AwaitingExecutionExpiry -> pure AwaitingFileExecutionExpiry
+        Right _ -> pure FileReceiptAcknowledged
+        Left PublicationUnavailable -> recoveryAbort FileEffectUnavailable
+        Left _ -> recoveryAbort FileEffectUnresolved

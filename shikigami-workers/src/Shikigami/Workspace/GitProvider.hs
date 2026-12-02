@@ -70,6 +70,7 @@ import Shikigami.Workspace.Integration qualified as Integration
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Profile (retainedFileProfile)
 import Shikigami.Workspace.Provider
+import Shikigami.Workspace.Publication (Publication (..), PublicationError (..), ToolRouting (..), publishToolResult)
 import Shikigami.Workspace.Store qualified as Workspaces
 import Shikigami.Workspace.Systemd qualified as Systemd
 import Shikigami.Workspace.TransferStore qualified as Transfers
@@ -402,36 +403,34 @@ publishGitReceipt env operationId = protect do
     Nothing -> pure AwaitingGitReceipt
     Just result -> do
       let routing = record.routing
-      (state, retained, _) <- execute env (Execution.inspectExecution routing.executionId) >>= maybe (abort FileEffectUnresolved) pure
-      operation <- execute env (Execution.inspectOperation operationId) >>= maybe (abort FileEffectUnresolved) pure
-      expected <- case filter (\tool -> operation.specification.scopeDigest == toolScopeDigest tool) [gitBinding "commit", transferredGitBinding "commit"] of
-        [tool] -> pure tool
-        _ -> abort FileEffectUnresolved
-      let key = operationId
-      unless (routing.identity == retained.identity && retained.rootId == Just binding.request.rootId && record.operation == OperationContext routing.executionId operationId key operation.fingerprint operation.specification.scopeDigest && operation.executionId == routing.executionId && operation.specification.kind == ToolOperation && operation.specification.name == expected.name && operation.specification.recovery == expected.recovery && operation.specification.scopeDigest == toolScopeDigest expected && operation.input.digest == routing.inputDigest) (abort FileEffectUnresolved)
-      actual <- execute env (Execution.inspectExecutionAttempt record.attemptId) >>= maybe (abort FileEffectUnresolved) pure
-      unless (actual.executionId == routing.executionId && actual.operationId == operationId && actual.owner == Just record.claimOwner && actual.generation == record.generation && isNothing actual.call) (abort FileEffectUnresolved)
-      let reference = Attempt.JobReference V1 routing.executionId operationId record.attemptId
-          claim = Attempt.AttemptClaim reference record.claimOwner record.generation
           outcome = either (\err -> ToolReturned [TextBlock (renderToolError err)] ToolFailed) (RichToolReturned . captureToolOutput) result
-          receipt = Attempt.AttemptResult outcome routing.next Nothing
-          acknowledge = execute env (Execution.publishExecutionWake reference) >> pure GitReceiptAcknowledged
-      case actual.phase of
-        Attempt.DispatchStarted -> do
-          now <- getCurrentTime
-          if maybe False (now >=) actual.expiresAt
-            then do
-              _ <- execute env (Execution.markExpiredExecutionAttemptUncertain routing.identity state.revision reference)
-              publishGitReceipt env operationId >>= either abort pure
-            else pure AwaitingGitExecutionExpiry
-        Attempt.AttemptUncertain -> do
-          _ <- execute env (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt)
-          (changed, _, _) <- execute env (Execution.inspectExecution routing.executionId) >>= maybe (abort FileEffectUnresolved) pure
-          _ <- execute env (Execution.reconcileExecutionControlAttempt routing.identity routing.executionId changed.revision record.attemptId)
-          acknowledge
-        Attempt.AttemptSuperseded -> execute env (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt) >> acknowledge
-        Attempt.AttemptCommitted -> execute env (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt) >> acknowledge
-        _ -> abort FileEffectUnresolved
+          -- The commit tool is the one whose scope the operation carries.
+          accepts specification = case filter (\tool -> specification.scopeDigest == toolScopeDigest tool) [gitBinding "commit", transferredGitBinding "commit"] of
+            [tool] -> specification.name == tool.name && specification.recovery == tool.recovery
+            _ -> False
+      published <-
+        publishToolResult
+          env
+          ToolRouting
+            { executionId = routing.executionId,
+              identity = routing.identity,
+              inputDigest = routing.inputDigest,
+              next = routing.next,
+              rootId = binding.request.rootId,
+              operationId,
+              attemptId = record.attemptId,
+              claimOwner = record.claimOwner,
+              generation = record.generation,
+              accepts,
+              matchesContext = (== record.operation)
+            }
+          outcome
+      case published of
+        Right AwaitingExecutionExpiry -> pure AwaitingGitExecutionExpiry
+        Right _ -> pure GitReceiptAcknowledged
+        Left PublicationUnavailable -> abort FileEffectUnavailable
+        Left (PublicationRefused _) -> abort FileEffectRefused
+        Left PublicationUnresolved -> abort FileEffectUnresolved
 
 gitToolResult :: WorkspaceBinding -> GitRecord -> Maybe (Either ToolError ToolOutput)
 gitToolResult binding record = case record.phase of
