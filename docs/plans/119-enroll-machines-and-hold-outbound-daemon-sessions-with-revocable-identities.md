@@ -28,6 +28,11 @@ provenance:
       at: 2026-12-02T02:29:14Z
       mode: "implement"
       note: "Implemented Milestones 1-3: pack, registry, gateway, daemon and the two-process session check"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T06:47:58Z
+      mode: "implement"
+      note: "Gateway idle-timeout defect from the EP-4 real-use rehearsal fixed and noted"
 ---
 
 # Enroll machines and hold outbound daemon sessions with revocable identities
