@@ -12,12 +12,14 @@ module MachinePack.Gateway
     runGateway,
     GatewayHooks (..),
     noGatewayHooks,
+    GatewayExtension,
+    noGatewayExtension,
     machineRoute,
   )
 where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (race)
+import Control.Concurrent.Async (race, race_)
 import Control.Concurrent.MVar (newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVar, readTVarIO, writeTVar)
 import Control.Exception (SomeException, finally, try)
@@ -72,7 +74,7 @@ data GatewayHooks = GatewayHooks
   { -- | Sent in 'Welcome'.
     pendingFences :: !(MachineId -> IO [FenceEnvelope]),
     -- | @Just@ the command to acknowledge.
-    onReceipt :: !(MachineSessionId -> ReceiptEnvelope -> IO (Maybe MachineCommandId)),
+    onReceipt :: !(MachineId -> MachineSessionId -> ReceiptEnvelope -> IO (Maybe MachineCommandId)),
     onFenceApplied :: !(MachineSessionId -> FenceEnvelope -> IO ()),
     -- | After 'FenceApplied' for every 'Welcome' fence, with the session's
     -- sender. Plan 122 starts command delivery here.
@@ -84,17 +86,25 @@ noGatewayHooks :: GatewayHooks
 noGatewayHooks =
   GatewayHooks
     { pendingFences = const (pure []),
-      onReceipt = \_ _ -> pure Nothing,
+      onReceipt = \_ _ _ -> pure Nothing,
       onFenceApplied = \_ _ -> pure (),
       onSessionStarted = \_ _ _ -> pure ()
     }
+
+-- | What a later plan adds to a gateway once its store is open: the session
+-- hooks, and work that runs beside the sessions for as long as they are
+-- served. The relay (plan 122) is one.
+type GatewayExtension = Log.Logger -> AppEnv -> AppConfig -> IO (GatewayHooks, IO ())
+
+noGatewayExtension :: GatewayExtension
+noGatewayExtension _ _ _ = pure (noGatewayHooks, pure ())
 
 -- | The one WebSocket path the gateway serves.
 machineRoute :: ByteString
 machineRoute = "/machines/v1"
 
-machineGatewayRoleInfo :: [FlowPack] -> RoleInfo
-machineGatewayRoleInfo packs =
+machineGatewayRoleInfo :: GatewayExtension -> [FlowPack] -> RoleInfo
+machineGatewayRoleInfo extension packs =
   RoleInfo
     { binaryName = "shikigami-machine-gateway",
       role = MachineGatewayRole,
@@ -103,14 +113,15 @@ machineGatewayRoleInfo packs =
         withConfigOptions
           "shikigami-machine-gateway"
           "Hold the authenticated sessions of enrolled machines over TLS"
-          (pure (runGateway noGatewayHooks))
+          (pure (runGateway extension))
           (pure [] :: Parser [Source])
     }
 
 -- | Serve until stopped. Every open session is closed with
--- 'ClosedGatewayStopping' on the way out.
-runGateway :: GatewayHooks -> AppConfig -> IO ()
-runGateway hooks config = do
+-- 'ClosedGatewayStopping' on the way out. The extension's background work
+-- runs beside the sessions; if it ends, the gateway stops.
+runGateway :: GatewayExtension -> AppConfig -> IO ()
+runGateway extension config = do
   logger <- Log.newStderrLogger Log.Info
   settings <- case gatewaySettingsFrom config.packSettings of
     Just found -> pure found
@@ -125,6 +136,7 @@ runGateway hooks config = do
     withObservedStore tracer connectionSettings \kiroku _ -> do
       registerRuntimeCatalog kiroku
       let env = AppEnv connectionSettings tracer Nothing (Just kiroku)
+      (hooks, background) <- extension logger env config
       state <- newGatewayState
       registry <- newHeartbeatsWithStaleness []
       Log.logInfo logger "machine.gateway.started" ["port" .= settings.port, "instance" .= gatewayInstanceText instance']
@@ -133,7 +145,7 @@ runGateway hooks config = do
                 options = WS.defaultConnectionOptions {WS.connectionMessageDataSizeLimit = WS.SizeLimit (fromIntegral frameBytes), WS.connectionFramePayloadSizeLimit = WS.SizeLimit (fromIntegral frameBytes)}
                 application = websocketsOr options (sessionApp logger env hooks settings fingerprint instance' state) \_ respond -> respond (responseLBS status404 [] "")
             runTLS (tlsSettings settings.certificate settings.privateKey) warp application
-      serveProbesWith logger config.httpHost (Config.healthPortFor MachineGatewayRole config) kiroku.pool registry serve
+      serveProbesWith logger config.httpHost (Config.healthPortFor MachineGatewayRole config) kiroku.pool registry (race_ serve background)
         `finally` stopSessions logger env state
 
 -- | The SHA-256 of the leaf certificate's DER bytes.
@@ -267,7 +279,7 @@ serveSession logger env hooks settings state connection machine session = do
         case decodeFrame Authenticated (Lazy.toStrict bytes) of
           Right (Heartbeat (HeartbeatSequence n)) -> atomicModifyIORef' answered (\current -> (max current (fromIntegral n), ()))
           Right (Receipt envelope) -> do
-            acknowledged <- hooks.onReceipt session envelope
+            acknowledged <- hooks.onReceipt machine session envelope
             forM_ acknowledged (deliver . Ack)
           Right (FenceApplied fence) -> do
             hooks.onFenceApplied session fence

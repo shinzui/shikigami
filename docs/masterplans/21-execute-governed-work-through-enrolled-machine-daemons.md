@@ -430,8 +430,8 @@ This section is the reconciled contract of 2026-12-01. It applies the three deci
 between two processes, and an enrolled daemon admits, refuses and retains commands under its
 approvals file (ADR 0139). EP-4 M1 is done: the kernel workspace-site port exists, a
 central binding keeps its bytes and digest, and both roots refuse an unserved site before
-anything is reserved. EP-4 M2 (the relay check) is next, then EP-3's local-host backend, as
-the execution order states. The reconciliation
+anything is reserved. EP-4 M2 is done: the relay check passes against an in-process fake daemon. EP-3's
+local-host backend is next, then the EP-4 M3 real-use gate, as the execution order states. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
 2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
 revised for every finding. Cross-plan gates:
@@ -451,10 +451,13 @@ revised for every finding. Cross-plan gates:
   gateway in another process over TLS. It receives a `Welcome` with an empty fence list,
   heartbeats, is revoked, and is refused on reconnection, and the registry shows each
   state.
-- [ ] Relay check (EP-4 M2). A remote edit adapter enqueues a bound command, and an
+- [x] Relay check (EP-4 M2, 2026-12-01). A remote edit adapter enqueues a bound command, and an
   in-process fake daemon returns a receipt. The execution settles once through
   `recordIndependentToolReceipt`, and a redelivered dispatch, with a fresh envelope,
-  converges on the same command.
+  converges on the same command. `MachinePack.RelaySpec` (12 cases) proves the command,
+  delivery, receipt and wake half. Publication through the shared `publishToolResult` is
+  proven only at its boundary there. Its first end-to-end run into a real uncertain attempt
+  is the real-use gate below (plan 122, Decision Log).
 - [ ] Real-use gate (EP-4 M3). A real declared agent, run by `shikigami-agent-run` under
   the local-operator tier, completes an edit and a commit on a second real machine through
   the daemon.

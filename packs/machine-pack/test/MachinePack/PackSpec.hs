@@ -1,9 +1,10 @@
--- | The pack value: it composes beside the builtin pack and owns the two
--- machine settings, each validated strictly.
+-- | The pack value: it composes beside the builtin pack, owns the machine
+-- and relay settings, each validated strictly, and registers the
+-- @machines@ workspace site.
 module MachinePack.PackSpec (tests) where
 
 import Control.Monad (forM_)
-import Data.Aeson (Value, decode)
+import Data.Aeson (Value (String), decode)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (isLeft, isRight)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -14,6 +15,7 @@ import MachinePack.Setting
 import Shikigami.Flow.Builtin (builtinPack)
 import Shikigami.Flow.Pack
 import Shikigami.Pack.Setting (packSettingsFromList)
+import Shikigami.Workspace.Site (WorkspaceSiteRegistration (..), siteProviderText)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -27,9 +29,26 @@ tests =
         case composeFlowRegistry [builtinPack, machinePack, machinePack] of
           Left errors -> assertBool "the duplicate is named" (DuplicatePackName machinePack.name `elem` NonEmpty.toList errors)
           Right _ -> assertFailure "a pack composed twice must be refused",
-      testCase "the pack declares its two keys and their variables" do
+      testCase "the pack declares its six keys and their variables, and the machines site" do
         [(setting.key, setting.environment) | setting <- machinePack.settings]
-          @?= [(machinesGatewayKey, "SHIKIGAMI_MACHINES_GATEWAY"), (machinesDaemonKey, "SHIKIGAMI_MACHINES_DAEMON")],
+          @?= [ (machinesGatewayKey, "SHIKIGAMI_MACHINES_GATEWAY"),
+                (machinesDaemonKey, "SHIKIGAMI_MACHINES_DAEMON"),
+                ("machines.relay.wait_seconds", "SHIKIGAMI_MACHINES_RELAY_WAIT_SECONDS"),
+                ("machines.relay.command_seconds", "SHIKIGAMI_MACHINES_RELAY_COMMAND_SECONDS"),
+                ("machines.relay.gateway_fallback_seconds", "SHIKIGAMI_MACHINES_RELAY_GATEWAY_FALLBACK_SECONDS"),
+                ("machines.relay.adapter_fallback_seconds", "SHIKIGAMI_MACHINES_RELAY_ADAPTER_FALLBACK_SECONDS")
+              ]
+        [siteProviderText registration.provider | registration <- machinePack.workspaceSites] @?= ["machines"],
+      testCase "the relay settings default to the contract and refuse a faster fallback" do
+        relaySettingsFrom (packSettingsFromList []) @?= defaultRelaySettings
+        let configured = relaySettingsFrom (packSettingsFromList [("machines.relay.wait_seconds", String "30"), ("machines.relay.gateway_fallback_seconds", String "10")])
+        (configured.waitSeconds, configured.gatewayFallbackSeconds, configured.adapterFallbackSeconds) @?= (30, 10, 2)
+        forM_ [(key, value) | setting <- relaySettings, let { key = setting.key }, value <- ["0", "86401", "fast", ""]] \(key, value) ->
+          case [setting | setting <- relaySettings, setting.key == key] of
+            [setting] -> assertBool (show (key, value)) (isLeft (setting.validate (String value)))
+            _ -> assertFailure "one setting per key"
+        forM_ [(setting, value) | setting <- relaySettings, value <- ["4"], setting.key == "machines.relay.gateway_fallback_seconds"] \(setting, value) ->
+          assertBool "the gateway never polls faster than every 5 seconds" (isLeft (setting.validate (String value))),
       testCase "a gateway object validates, with defaults" do
         let value = json "{\"certificate\":\"/etc/shikigami/gateway.pem\",\"privateKey\":\"/etc/shikigami/gateway.key\"}"
         assertBool "valid" (isRight (gatewaySetting.validate value))

@@ -15,12 +15,15 @@ module Shikigami.Workspace.Publication
     Publication (..),
     PublicationError (..),
     publishToolResult,
+    DispatchedTool (..),
+    dispatchedToolRouting,
   )
 where
 
 import Control.Exception (Exception, catch, throwIO)
 import Control.Monad (unless)
 import Data.Maybe (isNothing)
+import Data.Text (Text)
 import Data.Time (getCurrentTime)
 import Effectful (Eff)
 import Shikigami.Agent.Principal (AgentIdentity)
@@ -78,6 +81,52 @@ newtype PublicationAbort = PublicationAbort PublicationError
 
 instance Exception PublicationAbort
 
+-- | A dispatched attempt whose provider retained no routing: the machine
+-- relay keeps only the command's origin.
+data DispatchedTool = DispatchedTool
+  { operationId :: !OperationId,
+    attemptId :: !AttemptId,
+    claimOwner :: !ClaimOwner,
+    generation :: !(StateRevision "execution-attempt"),
+    -- | Whether the operation is a tool this provider serves.
+    accepts :: !(OperationSpec -> Bool)
+  }
+
+-- | Derive the routing from the executor's own record: the operation names
+-- its execution, the execution its identity and root, and the model response
+-- the tool answered decides what comes next. Reading that response needs
+-- the identity's replay authority, which the caller supplies. The tool's
+-- input is returned too, so the caller can answer in the tool's own shape.
+dispatchedToolRouting :: AppEnv -> (AgentIdentity -> IO (Either Text ())) -> DispatchedTool -> IO (Either PublicationError (ToolRouting, ToolOperationInput))
+dispatchedToolRouting env replayAuthority dispatched = catch (Right <$> derive) \(PublicationAbort err) -> pure (Left err)
+  where
+    derive = do
+      operation <- run env (Execution.inspectOperation dispatched.operationId) >>= maybe (abort PublicationUnresolved) pure
+      (_, retained, _) <- run env (Execution.inspectExecution operation.executionId) >>= maybe (abort PublicationUnresolved) pure
+      root <- maybe (abort PublicationUnresolved) pure retained.rootId
+      permit <- run env (Execution.authorizeReplay operation.executionId retained.identity (replayAuthority retained.identity))
+      tool <- run env (Execution.readReplayPayload @ToolOperationInput permit "operation-input" operation.input)
+      answered <- run env (Execution.readReplayPayload @OperationOutcome permit "operation-outcome" tool.response)
+      next <- case answered of
+        ModelReturned assistant _ -> pure (toolContinuation tool assistant)
+        _ -> abort PublicationUnresolved
+      pure
+        ( ToolRouting
+            { executionId = operation.executionId,
+              identity = retained.identity,
+              inputDigest = operation.input.digest,
+              next,
+              rootId = root,
+              operationId = dispatched.operationId,
+              attemptId = dispatched.attemptId,
+              claimOwner = dispatched.claimOwner,
+              generation = dispatched.generation,
+              accepts = dispatched.accepts,
+              matchesContext = const True
+            },
+          tool
+        )
+
 -- | Check the routing against the execution, the operation and the actual
 -- attempt, then publish the outcome by the attempt's phase. An expired
 -- dispatched attempt is first marked uncertain.
@@ -121,10 +170,14 @@ publishToolResult env routing outcome = catch (Right <$> publish) \(PublicationA
         Attempt.AttemptCommitted -> execute (Execution.recordIndependentToolReceipt routing.identity state.revision claim receipt) >> wake >> pure AccountingOnly
         _ -> abort PublicationUnresolved
     execute :: Eff AppEffects (Either ExecutionError a) -> IO a
-    execute action =
-      runAppIO env action >>= \case
-        Left _ -> abort PublicationUnavailable
-        Right (Left err) -> abort (PublicationRefused err)
-        Right (Right value) -> pure value
-    abort :: PublicationError -> IO a
-    abort = throwIO . PublicationAbort
+    execute = run env
+
+run :: AppEnv -> Eff AppEffects (Either ExecutionError a) -> IO a
+run env action =
+  runAppIO env action >>= \case
+    Left _ -> abort PublicationUnavailable
+    Right (Left err) -> abort (PublicationRefused err)
+    Right (Right value) -> pure value
+
+abort :: PublicationError -> IO a
+abort = throwIO . PublicationAbort

@@ -4,8 +4,9 @@ module Main (main) where
 
 import MachinePack (machinePack)
 import MachinePack.Gateway (machineGatewayRoleInfo)
+import MachinePack.Relay (relayExtension)
 import Shikigami.App.Role (runRole)
 import Shikigami.Workers.Shutdown (withGracefulShutdown)
 
 main :: IO ()
-main = withGracefulShutdown (runRole (machineGatewayRoleInfo [machinePack]))
+main = withGracefulShutdown (runRole (machineGatewayRoleInfo relayExtension [machinePack]))

@@ -11,6 +11,7 @@ import MachinePack.LedgerSpec qualified as LedgerSpec
 import MachinePack.PackSpec qualified as PackSpec
 import MachinePack.PolicySpec qualified as PolicySpec
 import MachinePack.ProtocolSpec qualified as ProtocolSpec
+import MachinePack.RelaySpec qualified as RelaySpec
 import MachinePack.StoreSpec qualified as StoreSpec
 import MachinePack.TypesSpec qualified as TypesSpec
 import Shikigami.Migrations.TestSupport (withShikigamiMigratedSuite)
@@ -31,6 +32,7 @@ main =
             HandlerSpec.tests,
             StoreSpec.tests databaseFixture,
             CommandStoreSpec.tests databaseFixture,
+            RelaySpec.tests databaseFixture,
             AdminSpec.tests databaseFixture
           ]
       )

@@ -70,19 +70,28 @@ library
     MachinePack
     MachinePack.Admin
     MachinePack.Setting
+    MachinePack.Site
     MachinePack.Store
 
   build-depends:
     aeson,
+    async,
     base,
     bytestring,
+    containers,
+    effectful-core,
     filepath,
     hasql,
+    hasql-notifications,
     hasql-transaction,
+    keiro,
+    kiroku-store,
     machine-pack:protocol,
     optparse-applicative,
     shikigami-core:flow-sdk,
     shikigami-core:pack-sdk,
+    shikumi,
+    shikumi-tools,
     text,
     time,
     transformers,
@@ -94,7 +103,10 @@ library gateway
   import: common
   visibility: public
   hs-source-dirs: gateway
-  exposed-modules: MachinePack.Gateway
+  exposed-modules:
+    MachinePack.Gateway
+    MachinePack.Relay
+
   build-depends:
     aeson,
     async,
@@ -104,6 +116,8 @@ library gateway
     crypton,
     crypton-x509,
     crypton-x509-store,
+    hasql,
+    hasql-notifications,
     hasql-transaction,
     http-types,
     kiroku-store,
@@ -115,6 +129,8 @@ library gateway
     shikigami-core:inspection,
     shikigami-migrations,
     shikigami-workers,
+    shikumi,
+    shikumi-tools,
     stm,
     text,
     time,
@@ -187,6 +203,7 @@ test-suite machine-pack-test
     MachinePack.PolicySpec
     MachinePack.ProtocolSpec
     MachinePack.Registry
+    MachinePack.RelaySpec
     MachinePack.StoreSpec
     MachinePack.TypesSpec
 
@@ -205,10 +222,13 @@ test-suite machine-pack-test
     crypton,
     directory,
     filepath,
+    hasql,
     hasql-transaction,
+    keiro,
     kiroku-store,
     machine-pack,
     machine-pack:daemon,
+    machine-pack:gateway,
     machine-pack:protocol,
     optparse-applicative,
     process,

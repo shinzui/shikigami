@@ -9,6 +9,7 @@
 module Shikigami.Capability.Provider
   ( CapabilityRuntime (..),
     emptyCapabilityRuntime,
+    durableCapabilityRuntime,
     CapabilityScope (..),
     CapabilityRun (..),
     capabilityRunText,
@@ -482,6 +483,25 @@ data DurableAdapter = DurableAdapter
     contracts :: ![DurableToolContract],
     prepare :: !(ExecutionSnapshot -> DispatchContext -> ExecutionCoordinate "tool-name" -> IO (Either ExecutionError SomeTool))
   }
+
+-- | A runtime of exactly these durable adapters: the catalog holds their
+-- descriptors, nothing else is installed, and only they are authorized. A
+-- site host (plan 122) serves every workspace tool this way; the run's
+-- authority still decides each call.
+durableCapabilityRuntime :: [DurableAdapter] -> Either Text CapabilityRuntime
+durableCapabilityRuntime adapters = do
+  let descriptors = (.descriptor) <$> adapters
+  catalog <- either (Left . Text.pack . show) Right (mkCapabilityCatalog descriptors)
+  providers <- either (Left . Text.pack . show) Right (installDurableAdapters adapters emptyCapabilityProviderRegistry)
+  Right
+    CapabilityRuntime
+      { catalog,
+        providers,
+        authorize = \_ descriptor ->
+          if descriptor `elem` descriptors
+            then Right ()
+            else Left CapabilityAuthorizationDenied {capability = descriptor.capability, reason = "only the site's durable adapters are installed"}
+      }
 
 -- | Explicit operator installation, separate from generic overlay factories.
 -- The key includes the descriptor digest; duplicate immutable revisions refuse.

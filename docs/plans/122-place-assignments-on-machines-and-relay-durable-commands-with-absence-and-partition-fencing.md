@@ -52,7 +52,7 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 ## Progress
 
 - [x] Milestone 1: The kernel workspace-site port exists. `Shikigami.Workspace.Site` defines `WorkspaceSite`; grants, bindings and admission snapshots carry a site additively; a golden test proves a default-site binding's JSON and digest are byte-identical to today's; `FlowPack.workspaceSites` exists; `Shikigami.Workspace.ConfiguredHost` and `Shikigami.Agent.Trust` resolve a non-central site through the composed registrations and refuse the six listed cases before anything is reserved; `FenceOutcome` has `SupersededAcrossPartition` and every consumer handles it; `just api-baseline` passes after reviewed re-pins. Done 2026-12-01. The worker refuses a selected pack site until Milestone 4, and both inspection cases in `shikigami-workers-test` fail at HEAD as well (FRIC-137).
-- [ ] Milestone 2: The relay check passes. The command, fence and relocation tables exist; `enqueueCommandTx` converges on the origin key by a request digest; the site host provisions through `Provision` and builds the admission from the `Provisioned` commit and instruction bundle before any other command; the gateway redelivers every unsettled command on each new session, wakes on `LISTEN` with the stated fallbacks, and acknowledges receipts it has recorded; `MachinePack.Site` and `MachinePack.Relay` run local-operator edits, reads and Git operations against an in-process fake daemon; late receipts settle through a function extracted from the workers' `publishProcessReceipt`, `publishFileReceipt` and `publishGitReceipt`. The MasterPlan's relay check is checked off. In progress: the command, fence and relocation tables and the command store landed with `CommandStoreSpec` (8 cases).
+- [x] Milestone 2: The relay check passes. The command, fence and relocation tables exist; `enqueueCommandTx` converges on the origin key by a request digest; the site host provisions through `Provision` and builds the admission from the `Provisioned` commit and instruction bundle before any other command; the gateway redelivers every unsettled command on each new session, wakes on `LISTEN` with the stated fallbacks, and acknowledges receipts it has recorded; `MachinePack.Site` and `MachinePack.Relay` run local-operator edits, reads and Git operations against an in-process fake daemon; late receipts settle through a function extracted from the workers' `publishProcessReceipt`, `publishFileReceipt` and `publishGitReceipt`. The MasterPlan's relay check is checked off. Done 2026-12-01. The command store landed with `CommandStoreSpec` (8 cases). `MachinePack.Site`, `MachinePack.Relay` and the shared `Shikigami.Workspace.Publication` landed with `MachinePack.RelaySpec` (12 cases), and the pack suite passes (107 cases). Publication into a real uncertain attempt through `dispatchedToolRouting` has no test yet; the Milestone 3 real-use gate is its first end-to-end run (Decision Log).
 - [ ] Milestone 3: Real-use gate. On the operator's Mac, `shikigami-machine-agent-run` (added to `packs/machine-distribution`) under the local-operator tier, with a confirmed grant for the site `machines:mac-b`, runs a real declared agent that edits a file and commits on a second real Mac running `shikigami-machine` with the local-host backend; the commit exists only on that Mac; every command is settled and the action record shows each decision.
 - [ ] Milestone 4: Supervised placement and partition. `shikigami-machine-worker` (added to `packs/machine-distribution`) places a grant's workspace on a machine through `ConfiguredHost`, reserving through the workspace stores; a transfer during a partition starts the successor in a new workspace on an explicit approved base and returns `SupersededAcrossPartition`; pending fences in `Welcome` are applied before anything else; late receipts settle only the former attempt; revocation refuses new commands and retries while unresolved ones stay inspectable. The Nix attributes `shikigami-machine-gateway`, `shikigami-machine-worker` and `shikigami-machine-admin` build for `aarch64-linux`, and the `--machine-relay` mode passes in Linux Apple containers. The initiative ADR is written and EP-2's ADR gains the central half of the unqualified-platform refusal.
 
@@ -65,6 +65,7 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 - `publishProcessReceipt` takes a `SupervisorRuntime` and reconciles the supervisor's own process record before it publishes. `publishFileReceipt` and `publishGitReceipt` read registered rows that the local-operator tier never writes. Their shared attempt-phase logic therefore has to be extracted before the relay can reuse it (Milestone 2).
 - Under full parallel load, `shikigami-core-test` loses 17 to 23 `TypeSafeDecisionSpec` cases to "decision provider attempt timed out", and the Postgres-backed suites time out the same way. On one thread core passes all 859 and core's Postgres suite all 564; this is FRIC-72 and FRIC-130. Both `shikigami-workers` inspection cases hang before the listener starts, also on HEAD `8be60b56` with this change stashed (FRIC-137). Evidence: runs of 2026-12-01.
 - The `shikigami-workspace-prototype` executable in `tests/workspace/prototype/Adaptive.hs` does not compile at HEAD: its positional `AgentRunDeps` construction predates fields added since. This milestone updated its `configuredWorkspaceHostWithTransfers` call but left the rest. `cabal build all` therefore fails only on that executable (FRIC-138).
+- A listener thread that wrapped `waitForNotifications` in `try @SomeException` also caught the `AsyncCancelled` that `withAsync` sends, so the listener reconnected forever and the first relay run hung until its timeout. The listeners in `MachinePack.Relay` and `MachinePack.Site` now rethrow any `SomeAsyncException`. Evidence: the first `RelaySpec` run of 2026-12-01.
 
 ## Decision Log
 
@@ -141,6 +142,38 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 
 - Decision: `MachinePack.Protocol` exports the JSON codecs that frames already use (`commandValue`, `parseCommand`, `receiptValue`, `parseReceipt`, `fenceValue`, `parseFence`, and the binding, operation and outcome codecs). The store keeps exactly the JSON a machine receives.
   Rationale: A second codec would be a second vocabulary, which plan 119 forbids.
+  Date: 2026-12-01
+
+- Decision: The pack SDK facade gains what a site's main library needs to build its own capability runtime: `durableCapabilityRuntime` (new in `Shikigami.Capability.Provider`), the capability descriptor, tool descriptor, operation class, id and revision names, `RecoveryClass`, `ToolInvoiceCost`, `OperationContext`, `SkillAssignment`, `ExecutionSelection`, and the action-record names (`ActionRecord`, `RecordEvent`, `RecordEntry`, `TierLabel`, `mkRecordEntry`, `mkRecordKind`, `mkTierLabel`). The `pack-sdk` baseline is re-pinned.
+  Rationale: `KernelBoundarySpec` limits `machine-pack`'s main library to the SDK surfaces, and without these names no pack can build a `SiteHost`.
+  Date: 2026-12-01
+
+- Decision: Tool commands are enqueued with routing `Nothing`. `MachinePack.Relay.publishMachineReceipt` derives the routing at publication through a new `Shikigami.Workspace.Publication.dispatchedToolRouting`. That function inspects the operation and execution, authorizes replay, reads the tool input and the model's response, and computes the continuation. It then calls the shared `publishToolResult`.
+  Rationale: The routing's continuation needs a replay of the model's response, which only kernel internals in `shikigami-workers` can perform. The gateway sublibrary may use them, but the site in the main library may not.
+  Date: 2026-12-01
+
+- Decision: The gateway's replay authority is `identityLifecycleAdmission disabledDirectoryHandle`. It admits the compatibility identities that local-operator runs carry and refuses verified ones until a directory-backed gateway exists (Milestone 4).
+  Rationale: Milestones 2 and 3 serve only the local-operator tier, and a gateway must not admit what it cannot verify.
+  Date: 2026-12-01
+
+- Decision: `runGateway` takes a `GatewayExtension` (`Logger -> AppEnv -> AppConfig -> IO (GatewayHooks, IO ())`) instead of hooks. The relay supplies its hooks and a background action, which the gateway races with its server. `onReceipt` also receives the session's `MachineId`.
+  Rationale: `MachinePack.Relay` imports `MachinePack.Gateway`, so the gateway cannot name the relay. The hooks also need the gateway's `AppEnv`, which exists only inside `runGateway`. The store refuses a receipt from another machine only when it knows the session's machine.
+  Date: 2026-12-01
+
+- Decision: A run's machine workspace is derived, not minted. Its resource is `run-` followed by 32 hex characters of a versioned digest of run, machine and repository. Its provisioning operation id is derived the same way.
+  Rationale: Provisioning the same run again, after a central restart, converges on its first command and the same workspace without a central row to remember it.
+  Date: 2026-12-01
+
+- Decision: Until Milestone 4, `machineSiteHost` refuses a worker root. A new `admitMachine` refuses, before any row exists, a target that is not an enrolled machine. It also refuses `workspace.exec`, with a profile-specific message when the machine has no process containment profile.
+  Rationale: Supervised placement is Milestone 4's work. Process tools are not relayed in this delivery, so admitting them would mislead.
+  Date: 2026-12-01
+
+- Decision: The relay's four bounds are `TextSetting`s holding whole seconds, each with a contract default and validated range: `machines.relay.wait_seconds` (1..3600, 120), `command_seconds` (1..86400, 900), `gateway_fallback_seconds` (5..60, 5) and `adapter_fallback_seconds` (2..60, 2).
+  Rationale: The lower bounds of the two fallbacks are the contract's ceiling on polling. A text setting gives each bound its own key and environment variable.
+  Date: 2026-12-01
+
+- Decision: The relay check (`MachinePack.RelaySpec`, 12 cases) drives `relayHooks` with an in-process fake daemon rather than over TLS. The fake keeps a ledger, resends unacknowledged receipts on each new session, and can lose a command frame or an acknowledgement. The check covers publication only at its boundary: a settled receipt without an execution is refused and stays unpublished, and a control command is recorded once after a central restart. Publication into a real uncertain attempt is first exercised end to end at the Milestone 3 real-use gate.
+  Rationale: The session's transport is already proven by EP-1's session check. Execution fixtures that create an uncertain attempt live in `shikigami-workers`' test suite, and copying them into the pack would be a second fixture model. The real-use gate exercises the same path on a real run.
   Date: 2026-12-01
 
 ## Outcomes & Retrospective

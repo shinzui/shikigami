@@ -1,0 +1,584 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE MultiWayIf #-}
+
+-- | The @machines@ workspace site (plan 122, Milestone 2): a run's workspace
+-- on an enrolled machine.
+--
+-- A grant at @machines:<name>@ selects this registration. In the
+-- local-operator root its host provisions the workspace on the machine
+-- before it admits anything, then serves @workspace.read@,
+-- @workspace.edit@ and @workspace.git@ at revision @machine-1@ by relaying
+-- each call as a durable command. The central host opens no worktree and
+-- reads nothing of the repository.
+--
+-- Every tool asks the run's authority before it writes a command row
+-- (ADR 0036), waits for the machine's receipt, and reports a refusal by its
+-- kind only. A receipt that does not arrive in time leaves the command
+-- queued and throws, so the executor keeps the attempt uncertain until the
+-- gateway publishes the receipt.
+module MachinePack.Site
+  ( -- * The registration
+    machinesProvider,
+    machinesSite,
+    machineSiteHost,
+    admitMachine,
+    machineWorkspaceProvider,
+    machineRevision,
+
+    -- * One run's site
+    MachineRun (..),
+    ProvisionedWorkspace (..),
+    provisionWorkspace,
+    relayCall,
+
+    -- * Envelopes
+    SiteBinding (..),
+    commandFor,
+    provisioningOperation,
+
+    -- * Waiting for a receipt
+    CommandWait (..),
+    awaitCommand,
+    MachineCommandPending (..),
+
+    -- * Answers, shared with the relay's publication
+    toolOperation,
+    outcomeKind,
+    refusalKind,
+  )
+where
+
+import Control.Concurrent.Async (async, cancel)
+import Control.Concurrent.MVar (newEmptyMVar, takeMVar, tryPutMVar)
+import Control.Exception (Exception, SomeAsyncException, SomeException, bracket, fromException, throwIO, try)
+import Control.Monad (void, when)
+import Data.Aeson (Value (..), object, (.:), (.=))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (parseEither)
+import Data.Bifunctor (first)
+import Data.ByteString qualified as ByteString
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
+import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
+import Effectful.Dispatch.Static (unsafeEff_)
+import Hasql.Connection qualified as Connection
+import Hasql.Connection.Settings qualified as Connection.Settings
+import Hasql.Notifications (listen, toPgIdentifier, waitForNotifications)
+import Keiro.Workflow (WorkflowId (..))
+import Kiroku.Store.Connection (ConnectionSettingsM (..))
+import MachinePack.Protocol
+import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
+import MachinePack.Store
+import MachinePack.Types
+import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
+import Shikigami.Agent.Name (AgentName)
+import Shikigami.Agent.Principal (AgentIdentity)
+import Shikigami.App (AppEnv (..), runAppIO)
+import Shikigami.Authority (Authority, Principal, invokeToolAction)
+import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Execution.AssignmentKey (AssignmentKey)
+import Shikigami.Execution.Coordinate (ExecutionCoordinate, executionCoordinate, executionCoordinateText)
+import Shikigami.Execution.Identity (operationIdWithPrefix)
+import Shikigami.Execution.Transcript (ExecutionSnapshot (..))
+import Shikigami.Pack.Sdk
+import Shikigami.Repository (RepositoryId, repositoryIdText)
+import Shikigami.StateRevision (StateRevision, initialRevision)
+import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
+import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
+import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleRepository, validWorkspacePath)
+import Shikigami.Workspace.Provider (FileReceipt (..), Replacement (..))
+import Shikigami.Workspace.Site
+import Shikigami.Workspace.Value (CapturedBytes, FilePolicy (LocalHostFilesV1), OutputTruncation (..), WorkspaceCoordinate, parseCapturedBytes, workspaceCoordinate, workspaceCoordinateText)
+import Shikumi.Tool (SomeTool, ToolError (..), mkDynTool)
+import Shikumi.Tool.Output (textToolOutput)
+import System.Timeout (timeout)
+
+machinesProvider :: SiteProvider
+machinesProvider = either (error . show) id (parseSiteProvider "machines")
+
+-- | The workspace provider coordinate of every machine-site workspace.
+machineWorkspaceProvider :: Text
+machineWorkspaceProvider = "shikigami.machines/1"
+
+machineRevision :: Text
+machineRevision = "machine-1"
+
+machinesSite :: WorkspaceSiteRegistration
+machinesSite = WorkspaceSiteRegistration {provider = machinesProvider, hostFor = machineSiteHost}
+
+-- Envelopes ---------------------------------------------------------------------
+
+-- | What every command of one workspace shares.
+data SiteBinding = SiteBinding
+  { machine :: !MachineId,
+    workspace :: !WorkspaceRef,
+    bindingDigest :: !(WorkspaceCoordinate "binding-digest"),
+    repository :: !RepositoryId,
+    base :: !(Maybe (WorkspaceCoordinate "git-object")),
+    assignment :: !AssignmentKey,
+    principal :: !AgentName,
+    owner :: !AgentIdentity,
+    epoch :: !(StateRevision "worker-owner")
+  }
+
+-- | The envelope of one operation; its deadline is @commandSeconds@ after
+-- it is issued.
+commandFor :: SiteBinding -> CommandOrigin -> MachineOperation -> UTCTime -> NominalDiffTime -> MachineCommandId -> CommandEnvelope
+commandFor site origin operation issuedAt commandSeconds commandId =
+  CommandEnvelope
+    { commandId,
+      binding =
+        CommandBinding
+          { machine = site.machine,
+            workspace = site.workspace,
+            bindingDigest = site.bindingDigest,
+            repository = site.repository,
+            base = site.base,
+            assignment = site.assignment,
+            principal = site.principal,
+            owner = site.owner,
+            epoch = site.epoch,
+            origin
+          },
+      operation,
+      deadline = addUTCTime commandSeconds issuedAt,
+      issuedAt
+    }
+
+-- | The control operation that provisions a workspace: one per workspace,
+-- so a retried provisioning converges on its origin.
+provisioningOperation :: WorkspaceRef -> CommandOrigin
+provisioningOperation workspace = SiteControl (operationIdWithPrefix ('m' :| "achine-provision-") (workspaceResource workspace))
+
+-- The host -----------------------------------------------------------------------
+
+-- | What the site's tools act for in one local-operator run.
+data MachineRun = MachineRun
+  { env :: !AppEnv,
+    relay :: !RelaySettings,
+    -- | The run's authority, asked before every command row.
+    authority :: !Authority,
+    principal :: !Principal,
+    record :: !ActionRecord,
+    runId :: !WorkflowId,
+    agent :: !AgentName,
+    repository :: !RepositoryId,
+    -- | The approvals entry's base text, which the machine resolves.
+    base :: !Text,
+    machine :: !MachineRecord,
+    site :: !WorkspaceSite
+  }
+
+-- | A workspace the machine provisioned: the commit it resolved, the
+-- instruction bundle at that commit, and the digest every later command of
+-- the workspace carries.
+data ProvisionedWorkspace = ProvisionedWorkspace
+  { workspace :: !WorkspaceRef,
+    commit :: !(WorkspaceCoordinate "git-object"),
+    instructions :: !InstructionBundle,
+    bindingDigest :: !(WorkspaceCoordinate "binding-digest")
+  }
+
+-- | The host that provisions and relays, once 'admitMachine' admits the
+-- target.
+machineSiteHost :: SiteContext -> SiteTarget -> IO (Either Text SiteHost)
+machineSiteHost context target = case context.root of
+  WorkerRoot _ -> pure (Left "a machine site serves worker runs from plan 122's Milestone 4")
+  LocalOperatorRoot run ->
+    admitMachine context.appEnv context.requested target >>= \case
+      Left problem -> pure (Left problem)
+      Right record -> do
+        let machineRun =
+              MachineRun
+                { env = context.appEnv,
+                  relay = relaySettingsFrom context.settings,
+                  authority = context.authority,
+                  principal = run.principal,
+                  record = context.record,
+                  runId = run.runId,
+                  agent = run.agent,
+                  repository = run.repository.identity,
+                  base = run.repository.base,
+                  machine = record,
+                  site = PackSite machinesProvider target
+                }
+            adapters = machineAdapters machineRun
+        pure case durableCapabilityRuntime adapters of
+          Left problem -> Left problem
+          Right capabilities -> Right SiteHost {host = WorkspaceHost {capabilities, load = provision machineRun}, adapters, transfers = Nothing}
+
+-- | Refuse, before any row exists, a target that is not an enrolled
+-- machine, and process tools, which this delivery does not relay.
+admitMachine :: AppEnv -> Set.Set CapabilityId -> SiteTarget -> IO (Either Text MachineRecord)
+admitMachine env requested target = case parseMachineName (siteTargetText target) of
+  Left _ -> pure (Left "the site target is not a machine name")
+  Right name ->
+    transact env (inspectMachineTx name) >>= \case
+      Right (Right (Just (record, _)))
+        | record.status /= Enrolled -> pure (Left (notEnrolled name))
+        | requestsProcesses && record.containment `elem` [Nothing, Just NoProcessProfile] -> pure (Left ("machine " <> machineNameText name <> " has no process containment profile, so workspace.exec cannot run there"))
+        | requestsProcesses -> pure (Left "workspace.exec is not offered on a machine site in this delivery")
+        | otherwise -> pure (Right record)
+      Right (Right Nothing) -> pure (Left (notEnrolled name))
+      _ -> pure (Left "the machine registry is unavailable")
+  where
+    requestsProcesses = either (const False) (`Set.member` requested) (mkCapabilityId "workspace.exec")
+    notEnrolled name = "machine " <> machineNameText name <> " is not enrolled"
+
+-- | Provision the run's workspace on the machine and admit it. Nothing is
+-- admitted until the machine has resolved the base and returned the
+-- instruction bundle at that commit.
+provision :: MachineRun -> SkillAssignment -> IO (Either ExecutionError WorkspaceAdmission)
+provision machineRun assignment = case assignment.selection.rootId of
+  Nothing -> refused "a machine workspace needs a resource root"
+  Just rootId
+    | assignment.runId /= machineRun.runId -> refused "the assignment is not this run's"
+    | otherwise ->
+        provisionWorkspace machineRun assignment.selection.assignmentId assignment.identity >>= \case
+          Left problem -> refused problem
+          Right provisioned ->
+            pure
+              ( Right
+                  WorkspaceAdmission
+                    { workspace = provisioned.workspace,
+                      bindingDigest = provisioned.bindingDigest,
+                      runId = assignment.runId,
+                      assignmentId = assignment.selection.assignmentId,
+                      rootId,
+                      owner = assignment.identity,
+                      epoch = initialRevision,
+                      instructions = provisioned.instructions,
+                      filePolicy = Just LocalHostFilesV1,
+                      site = machineRun.site
+                    }
+              )
+  where
+    refused = pure . Left . ExecutionPolicyRefused
+
+-- | Enqueue the workspace's 'Provision' and wait for the machine to resolve
+-- the base. A refusal names its kind; a machine that does not answer in time
+-- leaves the command queued, to converge when the run is admitted again.
+provisionWorkspace :: MachineRun -> AssignmentKey -> AgentIdentity -> IO (Either Text ProvisionedWorkspace)
+provisionWorkspace machineRun assignment owner = case parseBaseSelector machineRun.base of
+  Left _ -> pure (Left "the approvals entry's base is not a base selector")
+  Right selector -> do
+    let repository = machineRun.repository
+        name = machineNameText machineRun.machine.name
+        workspace = WorkspaceRef (workspaceCoordinate machineWorkspaceProvider) (workspaceCoordinate (runSuffix machineRun.runId machineRun.machine.name repository))
+        site =
+          SiteBinding
+            { machine = machineRun.machine.machine,
+              workspace,
+              bindingDigest = workspaceCoordinate (versionedDigest "shikigami.machine-provision/1" (object ["site" .= workspaceSiteText machineRun.site, "workspace" .= workspaceResource workspace, "repository" .= repositoryIdText repository, "selector" .= baseSelectorText selector, "owner" .= owner])),
+              repository,
+              base = Nothing,
+              assignment,
+              principal = machineRun.agent,
+              owner,
+              epoch = initialRevision
+            }
+    relayed machineRun site (provisioningOperation workspace) (Provision selector) >>= \case
+      Left problem -> pure (Left problem)
+      Right (CommandSettledWith (Provisioned commit instructions))
+        | bundleRepository instructions /= repository || bundleBase instructions /= commit -> pure (Left "the machine's instruction bundle does not match its provisioned commit")
+        | otherwise -> do
+            note machineRun "machine.provisioned" (object ["machine" .= machineRun.machine.name, "workspace" .= workspaceResource workspace, "commit" .= commit])
+            let bindingDigest = workspaceCoordinate (versionedDigest "shikigami.machine-binding/1" (object ["site" .= workspaceSiteText machineRun.site, "repository" .= repositoryIdText repository, "commit" .= commit, "workspace" .= workspaceResource workspace, "run" .= machineRun.runId.unWorkflowId]))
+            pure (Right ProvisionedWorkspace {workspace, commit, instructions, bindingDigest})
+      Right (CommandSettledWith outcome) -> pure (Left ("machine " <> name <> " answered provisioning with " <> outcomeKind outcome))
+      Right (CommandRefusedWith refusal) -> pure (Left ("machine " <> name <> " refused to provision: " <> refusalKind refusal))
+      Right (CommandPending _) -> pure (Left ("machine " <> name <> " did not provision in time"))
+
+-- | One workspace per run, machine and repository, found again when the
+-- run resumes.
+runSuffix :: WorkflowId -> MachineName -> RepositoryId -> Text
+runSuffix runId name repository = "run-" <> Text.take 32 (Text.drop 7 (versionedDigest "shikigami.machine-workspace/1" (object ["run" .= runId.unWorkflowId, "machine" .= name, "repository" .= repositoryIdText repository])))
+
+-- | Enqueue the operation, converging on its origin, and wait for it.
+relayed :: MachineRun -> SiteBinding -> CommandOrigin -> MachineOperation -> IO (Either Text CommandWait)
+relayed machineRun site origin operation = do
+  commandId <- newMachineCommandId
+  now <- getCurrentTime
+  transact machineRun.env (enqueueCommandTx (commandFor site origin operation now machineRun.relay.commandSeconds commandId) Nothing) >>= \case
+    Left _ -> pure (Left "the command store is unavailable")
+    Right (Left (CommandRefusedFor refusal)) -> pure (Right (CommandRefusedWith refusal))
+    Right (Left problem) -> pure (Left ("the command was refused: " <> commandStoreErrorName problem))
+    Right (Right enqueued) -> Right <$> awaitCommand machineRun.env machineRun.relay (enqueuedEnvelope enqueued).commandId
+
+-- Waiting --------------------------------------------------------------------------
+
+data CommandWait
+  = CommandSettledWith !MachineOutcome
+  | CommandRefusedWith !MachineRefusal
+  | -- | Unresolved on the machine, superseded, or not settled in time.
+    CommandPending !MachineCommandId
+
+-- | Thrown by a tool whose command did not settle, so the executor keeps the
+-- attempt's uncertain effect until the receipt is published.
+newtype MachineCommandPending = MachineCommandPending MachineCommandId
+  deriving stock (Show)
+
+instance Exception MachineCommandPending
+
+-- | Wait up to @waitSeconds@ for the command to settle, be refused or be
+-- reported unresolved. A settlement notification wakes the wait at once;
+-- without one the row is read again every @adapterFallbackSeconds@.
+awaitCommand :: AppEnv -> RelaySettings -> MachineCommandId -> IO CommandWait
+awaitCommand env relay command = do
+  until' <- addUTCTime relay.waitSeconds <$> getCurrentTime
+  wake <- newEmptyMVar
+  let settledPayload = Text.Encoding.encodeUtf8 ("settled:" <> machineCommandIdText command)
+      -- Without a listening connection the wait still re-reads the row.
+      listener = do
+        acquired <- Connection.acquire (Connection.Settings.connectionString env.connectionSettings.connString)
+        case acquired of
+          Left _ -> pure Nothing
+          Right connection ->
+            try @SomeException (listen connection (toPgIdentifier commandsChannel)) >>= \case
+              Left problem | Just (_ :: SomeAsyncException) <- fromException problem -> Connection.release connection >> throwIO problem
+              Left _ -> Connection.release connection >> pure Nothing
+              Right () -> Just . (connection,) <$> async (waitForNotifications (\_ payload -> when (payload == settledPayload) (void (tryPutMVar wake ()))) connection)
+      release = \case
+        Nothing -> pure ()
+        Just (connection, thread) -> cancel thread >> Connection.release connection
+      loop = do
+        view <- transactCommand env (inspectCommandTx command)
+        case view of
+          Just found | Just outcome <- terminal found -> pure outcome
+          _ -> do
+            now <- getCurrentTime
+            if now >= until'
+              then pure (CommandPending command)
+              else do
+                let pause = min relay.adapterFallbackSeconds (diffUTCTime until' now)
+                _ <- timeout (ceiling (pause * 1000000)) (takeMVar wake)
+                loop
+  bracket (try @SomeException listener >>= either (\problem -> maybe (pure Nothing) (\(async' :: SomeAsyncException) -> throwIO async') (fromException problem)) pure) release (const loop)
+  where
+    terminal found = case (found.state, found.outcome) of
+      (CommandSettled, Just outcome) -> Just (CommandSettledWith outcome)
+      (CommandRefused, Just (RefusedByMachine refusal)) -> Just (CommandRefusedWith refusal)
+      (CommandUnresolved, _) -> Just (CommandPending command)
+      (CommandSuperseded, _) -> Just (CommandPending command)
+      _ -> Nothing
+
+-- Adapters ---------------------------------------------------------------------------
+
+machineAdapters :: MachineRun -> [DurableAdapter]
+machineAdapters machineRun =
+  [ adapter "workspace.read" [("read", Observation), ("glob", Observation)] [readContract, globContract],
+    adapter "workspace.edit" [("read", Observation), ("replace", IdempotentMutation)] [readContract, replaceContract],
+    adapter "workspace.git" [("status", Observation), ("diff", Observation), ("commit", IdempotentMutation)] [statusContract, diffContract, commitContract]
+  ]
+  where
+    adapter capability tools contracts =
+      let descriptor' = CapabilityDescriptor (must (mkCapabilityId capability)) (must (mkCapabilityRevision machineRevision)) [CapabilityToolDescriptor (executionCoordinate name) class' | (name, class') <- tools]
+       in DurableAdapter descriptor' contracts (prepare machineRun capability contracts)
+    readContract = contract "read" "Read a UTF-8 file of the run's workspace on the machine (at most 256 KiB). Returns its content and contentDigest." (schema ["path"]) RepeatableObservation
+    globContract = contract "glob" "List the files of the run's workspace on the machine that match a pattern: * within one path segment, ** across segments, ? one character." (schema ["pattern"]) RepeatableObservation
+    replaceContract = contract "replace" "Write a file of the run's workspace on the machine. Give the contentDigest read before (empty for a new file); replaying the same content succeeds." (schema ["path", "expected", "content"]) IdempotentEffect
+    statusContract = contract "status" "Show the HEAD of the run's workspace on the machine and its changed paths." (schema []) RepeatableObservation
+    diffContract = contract "diff" "Show the diff of the run's workspace on the machine (at most 32 KiB)." (schema []) RepeatableObservation
+    commitContract = contract "commit" "Commit every change in the run's workspace on the machine with a message. expectedParent must be the HEAD that status reported." (schema ["message", "expectedParent"]) UncertainEffect
+    contract name description schema' recovery = DurableToolContract (executionCoordinate name) description schema' recovery NoInvoiceCost
+    schema fields =
+      object
+        [ "type" .= ("object" :: Text),
+          "properties" .= object [Key.fromText field .= object ["type" .= ("string" :: Text)] | field <- fields],
+          "required" .= fields,
+          "additionalProperties" .= False
+        ]
+
+-- | Refuse a snapshot this site did not admit, then build the named tool.
+prepare :: MachineRun -> Text -> [DurableToolContract] -> ExecutionSnapshot -> DispatchContext -> ExecutionCoordinate "tool-name" -> IO (Either ExecutionError SomeTool)
+prepare machineRun capability contracts snapshot dispatch requested = case snapshot.workspace of
+  Just admitted
+    | admitted.site == machineRun.site,
+      workspaceCoordinateText admitted.workspace.provider == machineWorkspaceProvider,
+      admitted.filePolicy == Just LocalHostFilesV1 -> case [c | c <- contracts, c.name == requested] of
+        [] -> pure (Left (ExecutionPolicyRefused "unknown machine workspace tool"))
+        DurableToolContract {description, schema} : _ -> do
+          let name = executionCoordinateText requested
+              site =
+                SiteBinding
+                  { machine = machineRun.machine.machine,
+                    workspace = admitted.workspace,
+                    bindingDigest = admitted.bindingDigest,
+                    repository = bundleRepository admitted.instructions,
+                    base = Just (bundleBase admitted.instructions),
+                    assignment = admitted.assignmentId,
+                    principal = machineRun.agent,
+                    owner = admitted.owner,
+                    epoch = admitted.epoch
+                  }
+              origin = ToolDispatch dispatch.operation.operationId dispatch.attemptId dispatch.owner dispatch.generation
+          pure
+            ( Right
+                ( mkDynTool name description schema \input -> unsafeEff_ do
+                    result <- relayCall machineRun site origin capability name input
+                    pure (either (Left . ToolRunFailed name) (Right . textToolOutput . Text.Encoding.decodeUtf8 . ByteString.toStrict . Aeson.encode) result)
+                )
+            )
+  _ -> pure (Left (ExecutionPolicyRefused "the snapshot was not admitted by this machine site"))
+
+-- | One tool call: authorize, relay, wait, and answer from the receipt. A
+-- command that does not settle in time throws 'MachineCommandPending'.
+relayCall :: MachineRun -> SiteBinding -> CommandOrigin -> Text -> Text -> Value -> IO (Either Text Value)
+relayCall machineRun site origin capability name input = case toolOperation capability name input of
+  Left problem -> pure (Left problem)
+  Right (operation, answer) ->
+    authorize >>= \case
+      Left problem -> pure (Left problem)
+      Right () ->
+        relayed machineRun site origin operation >>= \case
+          Left problem -> pure (Left problem)
+          Right (CommandRefusedWith refusal) -> pure (Left ("the machine refused: " <> refusalKind refusal))
+          Right (CommandPending command) -> throwIO (MachineCommandPending command)
+          Right (CommandSettledWith outcome) -> do
+            note machineRun "machine.command.settled" (object ["machine" .= machineRun.machine.name, "capability" .= capability, "tool" .= name, "outcome" .= outcomeKind outcome])
+            pure (answer outcome)
+  where
+    authorize = case invokeToolAction capability machineRevision name of
+      Left problem -> pure (Left problem)
+      Right action -> first (const ("the operator did not grant " <> capability <> " " <> name)) . fmap (const ()) <$> machineRun.authority.decide machineRun.principal action
+
+-- | The operation a tool call sends, and how its receipt answers the model.
+-- The gateway answers a late receipt through the same function.
+toolOperation :: Text -> Text -> Value -> Either Text (MachineOperation, MachineOutcome -> Either Text Value)
+toolOperation capability name input = case (capability, name) of
+  (_, "read") -> do
+    path <- pathIn input
+    pure
+      ( ReadFile (workspaceCoordinate path) (bytes 262144),
+        \case
+          FileRead digest content truncation -> case Text.Encoding.decodeUtf8' (boundedContentBytes content) of
+            Left _ -> Left "the file is not UTF-8 text"
+            Right text
+              | truncation == OutputTruncated -> Left "the file is larger than 256 KiB"
+              | otherwise -> Right (object ["path" .= path, "content" .= text, "contentDigest" .= digest])
+          other -> unexpected other
+      )
+  ("workspace.read", "glob") -> do
+    pattern' <- field "pattern"
+    pure
+      ( ListFiles (workspaceCoordinate (literalPrefix pattern')) (bytes 65536),
+        \case
+          FilesListed paths truncation -> Right (object ["pattern" .= pattern', "paths" .= filter (globMatches pattern') (workspaceCoordinateText <$> paths), "truncated" .= (truncation == OutputTruncated)])
+          other -> unexpected other
+      )
+  ("workspace.edit", "replace") -> do
+    path <- pathIn input
+    expected <- field "expected"
+    content <- field "content"
+    when (ByteString.length (Text.Encoding.encodeUtf8 content) > 262144) (Left "the content is larger than 256 KiB")
+    pure
+      ( ReplaceFile Replacement {path = workspaceCoordinate path, expected = if Text.null expected then Nothing else Just (workspaceCoordinate expected), content},
+        \case
+          FileReplaced receipt -> Right (object ["path" .= path, "contentDigest" .= receipt.result])
+          other -> unexpected other
+      )
+  ("workspace.git", "status") ->
+    pure
+      ( GitStatus,
+        \case
+          GitObserved head' changed _ -> Right (object ["head" .= head', "changed" .= changed])
+          other -> unexpected other
+      )
+  ("workspace.git", "diff") ->
+    pure
+      ( GitDiff (bytes 32768),
+        \case
+          GitObserved head' changed diff -> Right (object ["head" .= head', "changed" .= changed, "diff" .= maybe "" (Text.Encoding.decodeUtf8Lenient . boundedContentBytes) diff])
+          other -> unexpected other
+      )
+  ("workspace.git", "commit") -> do
+    message <- field "message"
+    expectedParent <- field "expectedParent"
+    when (Text.null (Text.strip message)) (Left "the commit message is empty")
+    pure
+      ( GitCommit GitCommitRequest {expectedParent = workspaceCoordinate expectedParent, message = workspaceCoordinate (Text.strip message)},
+        \case
+          GitCommitted candidate -> Right (object ["commit" .= candidate.result, "parent" .= candidate.parent, "paths" .= candidate.paths])
+          other -> unexpected other
+      )
+  _ -> Left "unknown tool"
+  where
+    field key = first Text.pack (parseEither (Aeson.withObject "input" (.: Key.fromText key)) input)
+    unexpected outcome = Left ("the machine answered with an unexpected receipt: " <> outcomeKind outcome)
+    bytes :: Integer -> CapturedBytes
+    bytes = either (error . show) id . parseCapturedBytes
+
+-- | A model-supplied relative path: a workspace path naming no @.git@.
+pathIn :: Value -> Either Text Text
+pathIn input = do
+  raw <- first Text.pack (parseEither (Aeson.withObject "path" (.: "path")) input)
+  if
+    | not (validWorkspacePath raw) -> Left "the path must be a relative workspace path"
+    | ".git" `elem` Text.splitOn "/" raw -> Left "the path may not name .git"
+    | otherwise -> Right raw
+
+-- | The directories before a pattern's first wildcard: what the machine
+-- lists, which the central filter then narrows.
+literalPrefix :: Text -> Text
+literalPrefix pattern' = Text.intercalate "/" (takeWhile (not . Text.any (`elem` ("*?[" :: String))) (initOrEmpty (Text.splitOn "/" pattern')))
+  where
+    initOrEmpty parts = if null parts then [] else take (length parts - 1) parts
+
+-- | @*@ within one segment, @**@ across segments, @?@ one character.
+globMatches :: Text -> Text -> Bool
+globMatches pattern' path = segments (Text.splitOn "/" pattern') (Text.splitOn "/" path)
+  where
+    segments ("**" : rest) names = segments rest names || maybe False (segments ("**" : rest) . snd) (uncons' names)
+    segments (p : rest) (n : names) = segment (Text.unpack p) (Text.unpack n) && segments rest names
+    segments [] [] = True
+    segments _ _ = False
+    segment ('*' : ps) cs = segment ps cs || (not (null cs) && segment ('*' : ps) (drop 1 cs))
+    segment ('?' : ps) (_ : cs) = segment ps cs
+    segment (p : ps) (c : cs) = p == c && segment ps cs
+    segment [] [] = True
+    segment _ _ = False
+    uncons' = \case
+      [] -> Nothing
+      x : xs -> Just (x, xs)
+
+-- Records and names ------------------------------------------------------------------
+
+-- | Append an effect this site performed. It names the machine, never file
+-- content; one that cannot be appended is not retried.
+note :: MachineRun -> Text -> Value -> IO ()
+note machineRun kind payload = do
+  at <- getCurrentTime
+  case (mkRecordKind kind, mkTierLabel "local-operator") of
+    (Right kind', Right tier) -> case mkRecordEntry kind' payload of
+      Right entry -> void (machineRun.record.append RecordEvent {at, run = Just machineRun.runId, principal = declarationCoordinateText machineRun.principal, tier, agent = Just machineRun.agent, entry})
+      Left _ -> pure ()
+    _ -> pure ()
+
+-- | The wire tag of an outcome, which names no content.
+outcomeKind :: MachineOutcome -> Text
+outcomeKind outcome = case outcomeValue outcome of
+  Object fields | Just (String kind) <- KeyMap.lookup "kind" fields -> kind
+  _ -> "unknown"
+
+-- | The wire tag of a refusal.
+refusalKind :: MachineRefusal -> Text
+refusalKind refusal = case Aeson.toJSON refusal of
+  Object fields | Just (String kind) <- KeyMap.lookup "kind" fields -> kind
+  _ -> "unknown"
+
+-- Stores --------------------------------------------------------------------------------
+
+transact :: AppEnv -> Transaction (Either e a) -> IO (Either Text (Either e a))
+transact env transaction = first (const "store unavailable") <$> runAppIO env (runTransaction transaction)
+
+-- | A read that cannot be made reads as nothing yet; the wait goes on.
+transactCommand :: AppEnv -> Transaction (Either CommandStoreError (Maybe a)) -> IO (Maybe a)
+transactCommand env transaction = either (const Nothing) (either (const Nothing) id) <$> transact env transaction
+
+must :: (Show e) => Either e a -> a
+must = either (error . show) id

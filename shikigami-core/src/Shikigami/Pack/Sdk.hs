@@ -62,8 +62,31 @@ module Shikigami.Pack.Sdk
     DurableAdapter (..),
     DurableToolContract (..),
     DispatchContext (..),
+    OperationContext (..),
     ExecutionSnapshot,
     ExecutionError (..),
+    SkillAssignment (..),
+    ExecutionSelection (..),
+    durableCapabilityRuntime,
+    CapabilityDescriptor (..),
+    CapabilityToolDescriptor (..),
+    CapabilityOperationClass (..),
+    CapabilityId,
+    CapabilityRevision,
+    mkCapabilityId,
+    mkCapabilityRevision,
+    capabilityIdText,
+    RecoveryClass (..),
+    ToolInvoiceCost (..),
+
+    -- * The action record
+    ActionRecord (..),
+    RecordEvent (..),
+    RecordEntry,
+    TierLabel,
+    mkRecordEntry,
+    mkRecordKind,
+    mkTierLabel,
 
     -- * Logging
     Logger,
@@ -82,10 +105,15 @@ import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Error (StoreError)
 import Kiroku.Store.Transaction (runTransaction, runTransactionNoRetry)
 import Shikigami.App (AppEffects)
-import Shikigami.Capability.Provider (CapabilityRuntime (..), DurableAdapter (..), DurableToolContract (..))
-import Shikigami.Execution.Runner (DispatchContext (..))
+import Shikigami.Capability.Overlay (CapabilityDescriptor (..), CapabilityId, CapabilityOperationClass (..), CapabilityRevision, CapabilityToolDescriptor (..), capabilityIdText, mkCapabilityId, mkCapabilityRevision)
+import Shikigami.Capability.Provider (CapabilityRuntime (..), DurableAdapter (..), DurableToolContract (..), durableCapabilityRuntime)
+import Shikigami.Execution.Policy.Types (RecoveryClass (..), ToolInvoiceCost (..))
+import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
+import Shikigami.Execution.Selection (ExecutionSelection (..))
+import Shikigami.Execution.Start (SkillAssignment (..))
 import Shikigami.Execution.Transcript (ExecutionError (..), ExecutionSnapshot)
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowRunContext (..), PackGauge (..), PackMetrics (..), PackSetting (..), PackSettings, RunModel (..), ScheduleCandidate (..), ScheduleHook (..), ScheduledAllowance (..), SettingDefault (..), SettingShape (..), StreamCandidate (..), StreamDisposition (..), StreamEvaluation (..), StreamHook (..), StreamSkip (..), packSettingText, packSettingValue)
 import Shikigami.Log (Logger, logDebug, logError, logInfo, logWarn)
 import Shikigami.Pack.Setting (PackSecret, packSettingSecret, revealPackSecret)
+import Shikigami.Record (ActionRecord (..), RecordEntry, RecordEvent (..), TierLabel, mkRecordEntry, mkRecordKind, mkTierLabel)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))

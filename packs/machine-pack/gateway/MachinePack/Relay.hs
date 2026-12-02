@@ -1,0 +1,314 @@
+{-# LANGUAGE DataKinds #-}
+
+-- | The gateway's relay (plan 122, Milestone 2): delivery of queued
+-- commands, settlement of receipts, and publication of settled receipts to
+-- the executions that dispatched them.
+--
+-- Each gateway instance holds one @LISTEN shikigami_machine_commands@
+-- connection. A notification naming a machine wakes that machine's delivery;
+-- a @settled:@ notification wakes publication. Without notifications each
+-- loop looks again every @gateway_fallback_seconds@ and never faster. Log
+-- events carry the machine name or id and the command id only.
+module MachinePack.Relay
+  ( relayExtension,
+    Relay,
+    newRelay,
+    relayHooks,
+    runRelay,
+    runListener,
+    runPublication,
+    deliveryQueries,
+    RelayPublication (..),
+    RelayError (..),
+    publishMachineReceipt,
+  )
+where
+
+import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent.Async (concurrently_)
+import Control.Concurrent.STM (TMVar, TVar, atomically, modifyTVar', newEmptyTMVarIO, newTVarIO, readTVar, readTVarIO, takeTMVar, tryPutTMVar)
+import Control.Exception (SomeAsyncException, SomeException, bracket, finally, fromException, throwIO, try)
+import Control.Monad (forM_, forever, unless, void, when)
+import Data.Aeson ((.=))
+import Data.Aeson qualified as Aeson
+import Data.ByteString qualified as ByteString
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust, isNothing)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
+import Data.Time (NominalDiffTime, getCurrentTime)
+import Hasql.Connection qualified as Connection
+import Hasql.Connection.Settings qualified as Connection.Settings
+import Hasql.Notifications (listen, toPgIdentifier, waitForNotifications)
+import Hasql.Transaction (Transaction)
+import Kiroku.Store.Connection (ConnectionSettingsM (..))
+import Kiroku.Store.Transaction (runTransaction)
+import MachinePack.Gateway (GatewayExtension, GatewayHooks (..))
+import MachinePack.Protocol
+import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
+import MachinePack.Site (machineRevision, refusalKind, toolOperation)
+import MachinePack.Store
+import MachinePack.Types
+import Shikigami.Agent.Principal (AgentIdentity)
+import Shikigami.App (AppEnv (..), runAppIO)
+import Shikigami.App.Config (AppConfig (..))
+import Shikigami.Directory (disabledDirectoryHandle, identityLifecycleAdmission)
+import Shikigami.Execution.Coordinate (ToolResultState (..), executionCoordinate, executionCoordinateText)
+import Shikigami.Execution.Transcript (OperationOutcome (..), ReplayBlock (..), ToolBinding (..), ToolInvocation (..), ToolOperationInput (..), captureToolOutput)
+import Shikigami.Log qualified as Log
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..))
+import Shikigami.Workspace.Publication (DispatchedTool (..), Publication (..), PublicationError, dispatchedToolRouting, publishToolResult)
+import Shikumi.Tool (ToolError (..), renderToolError)
+import Shikumi.Tool.Output (textToolOutput)
+import System.Timeout (timeout)
+
+data Relay = Relay
+  { logger :: !Log.Logger,
+    env :: !AppEnv,
+    settings :: !RelaySettings,
+    -- | Whether the dispatching identity may still be replayed; publication
+    -- reads the model response the tool answered.
+    replayAuthority :: !(AgentIdentity -> IO (Either Text ())),
+    -- | The delivery wake of each connected session.
+    sessions :: !(TVar (Map.Map MachineId (Map.Map MachineSessionId (TMVar ())))),
+    publication :: !(TMVar ()),
+    queries :: !(TVar Int)
+  }
+
+-- | The relay a gateway runs: its hooks, and the listener and publication
+-- beside the sessions. The gateway holds no agent directory, so a late
+-- receipt is published for an identity the disabled directory admits: a
+-- local-operator run's compatibility identity.
+relayExtension :: GatewayExtension
+relayExtension logger env config = do
+  relay <- newRelay logger env (relaySettingsFrom config.packSettings) (identityLifecycleAdmission disabledDirectoryHandle)
+  pure (relayHooks relay, runRelay relay)
+
+newRelay :: Log.Logger -> AppEnv -> RelaySettings -> (AgentIdentity -> IO (Either Text ())) -> IO Relay
+newRelay logger env settings replayAuthority = Relay logger env settings replayAuthority <$> newTVarIO Map.empty <*> newEmptyTMVarIO <*> newTVarIO 0
+
+-- | How many delivery queries this relay has run, for the wake bounds.
+deliveryQueries :: Relay -> IO Int
+deliveryQueries relay = readTVarIO relay.queries
+
+-- | Fences in 'Welcome', receipts settled and acknowledged, and a delivery
+-- loop per session once its fences are applied.
+relayHooks :: Relay -> GatewayHooks
+relayHooks relay =
+  GatewayHooks
+    { pendingFences = \machine -> either (const []) id <$> commands relay (pendingFencesTx machine),
+      onReceipt = receive relay,
+      onFenceApplied = \_ _ -> pure (),
+      onSessionStarted = \machine session deliver -> void (forkIO (deliver' machine session deliver))
+    }
+  where
+    deliver' machine session deliver =
+      try @SomeException (deliveryLoop relay machine session deliver) >>= \case
+        Left problem -> Log.logInfo relay.logger "machine.relay.delivery.stopped" ["machine" .= machine, "session" .= session, "reason" .= Text.take 128 (Text.pack (show problem))]
+        Right () -> pure ()
+
+-- | The listener and publication, until cancelled.
+runRelay :: Relay -> IO ()
+runRelay relay = concurrently_ (runListener relay) (runPublication relay)
+
+-- Delivery ---------------------------------------------------------------------------
+
+-- | Send this session what it has not been sent, in enqueue order, until the
+-- session closes. A full page is followed at once by the next.
+deliveryLoop :: Relay -> MachineId -> MachineSessionId -> (MachineFrame -> IO ()) -> IO ()
+deliveryLoop relay machine session deliver = do
+  wake <- newEmptyTMVarIO
+  let register = atomically (modifyTVar' relay.sessions (Map.insertWith Map.union machine (Map.singleton session wake)))
+      unregister = atomically (modifyTVar' relay.sessions (Map.update (nonEmpty . Map.delete session) machine))
+      nonEmpty found = if Map.null found then Nothing else Just found
+      loop = do
+        open <- store relay (sessionIsOpenTx session)
+        case open of
+          Right Nothing -> do
+            atomically (modifyTVar' relay.queries (+ 1))
+            page <- either (const []) id <$> commands relay (deliverableCommandsTx machine session defaultCommandPage)
+            forM_ page \envelope -> do
+              deliver (Command envelope)
+              now <- getCurrentTime
+              marked <- commands relay (markDeliveredTx session envelope.commandId now)
+              case marked of
+                Right () -> Log.logInfo relay.logger "machine.relay.delivered" ["machine" .= machine, "command" .= envelope.commandId]
+                Left problem -> Log.logWarn relay.logger "machine.relay.delivery.unmarked" ["machine" .= machine, "command" .= envelope.commandId, "error" .= problem]
+            unless (length page == commandPageRows defaultCommandPage) (void (waitFor relay.settings.gatewayFallbackSeconds wake))
+            loop
+          _ -> pure ()
+  bracket register (const unregister) (const loop)
+
+-- Receipts ---------------------------------------------------------------------------
+
+-- | Settle a receipt and acknowledge it after the settlement commits. A
+-- partition outcome only the central runtime constructs, and a receipt the
+-- store refuses, are not acknowledged, so the daemon keeps them.
+receive :: Relay -> MachineId -> MachineSessionId -> ReceiptEnvelope -> IO (Maybe MachineCommandId)
+receive relay machine _ envelope = case envelope.outcome of
+  Fenced (SupersededAcrossPartition _) -> do
+    Log.logWarn relay.logger "machine.relay.forged_partition" ["machine" .= machine, "command" .= envelope.commandId]
+    pure Nothing
+  _ -> do
+    now <- getCurrentTime
+    commands relay (settleCommandTx machine envelope now) >>= \case
+      Right (NewlySettled state) -> do
+        Log.logInfo relay.logger "machine.relay.settled" ["machine" .= machine, "command" .= envelope.commandId, "state" .= commandStateText state]
+        when (state /= CommandUnresolved) (void (atomically (tryPutTMVar relay.publication ())))
+        pure (Just envelope.commandId)
+      Right AlreadySettled -> pure (Just envelope.commandId)
+      Left problem -> do
+        Log.logWarn relay.logger "machine.relay.refused" ["machine" .= machine, "command" .= envelope.commandId, "error" .= problem]
+        pure Nothing
+
+-- Publication ---------------------------------------------------------------------------
+
+data RelayPublication
+  = -- | A tool command's receipt reached its execution, or waits for the
+    -- dispatched attempt to expire.
+    ToolPublished !Publication
+  | -- | A control command has no execution attempt; it is only marked.
+    ControlRecorded
+  | -- | Not settled yet, so there is nothing to publish.
+    NotSettled
+  | AlreadyPublished
+  deriving stock (Eq, Show)
+
+data RelayError
+  = RelayCommandUnknown
+  | RelayStoreUnavailable
+  | -- | The command's receipt does not answer a machine-site tool.
+    RelayUnanswerable
+  | RelayPublicationFailed !PublicationError
+  deriving stock (Eq, Show)
+
+-- | Publish one settled command's receipt once: a tool command's through
+-- 'publishToolResult', after which it is marked published.
+publishMachineReceipt :: AppEnv -> (AgentIdentity -> IO (Either Text ())) -> MachineCommandId -> IO (Either RelayError RelayPublication)
+publishMachineReceipt env replayAuthority command =
+  runAppIO env (runTransaction (inspectCommandTx command)) >>= \case
+    Left _ -> pure (Left RelayStoreUnavailable)
+    Right (Left _) -> pure (Left RelayStoreUnavailable)
+    Right (Right Nothing) -> pure (Left RelayCommandUnknown)
+    Right (Right (Just view))
+      | isNothing view.settledAt -> pure (Right NotSettled)
+      | isJust view.publishedAt -> pure (Right AlreadyPublished)
+      | otherwise -> case (view.envelope.binding.origin, view.outcome) of
+          (SiteControl _, _) -> marked ControlRecorded
+          (_, Nothing) -> pure (Left RelayUnanswerable)
+          (ToolDispatch operationId attemptId claimOwner generation, Just outcome) ->
+            dispatchedToolRouting env replayAuthority DispatchedTool {operationId, attemptId, claimOwner, generation, accepts = const True} >>= \case
+              Left problem -> pure (Left (RelayPublicationFailed problem))
+              Right (routing, tool) -> case answer tool outcome of
+                Nothing -> pure (Left RelayUnanswerable)
+                Just result ->
+                  publishToolResult env routing result >>= \case
+                    Left problem -> pure (Left (RelayPublicationFailed problem))
+                    Right AwaitingExecutionExpiry -> pure (Right (ToolPublished AwaitingExecutionExpiry))
+                    Right published -> marked (ToolPublished published)
+  where
+    marked result = do
+      now <- getCurrentTime
+      runAppIO env (runTransaction (markPublishedTx command now)) >>= \case
+        Right (Right ()) -> pure (Right result)
+        _ -> pure (Left RelayStoreUnavailable)
+
+-- | The tool result a machine-site tool returns for this receipt: the same
+-- JSON shape, or the same failure, the waiting tool would have returned.
+answer :: ToolOperationInput -> MachineOutcome -> Maybe OperationOutcome
+answer tool outcome = do
+  (capability, logical) <- machineTool (executionCoordinateText tool.binding.name)
+  if tool.binding.revision /= executionCoordinate (capability <> ":" <> machineRevision)
+    then Nothing
+    else case outcome of
+      RefusedByMachine refusal -> Just (failed logical ("the machine refused: " <> refusalKind refusal))
+      Unresolved -> Nothing
+      _ -> case toolOperation capability logical tool.invocation.arguments of
+        Left problem -> Just (failed logical problem)
+        Right (_, respond) -> Just case respond outcome of
+          Left problem -> failed logical problem
+          Right value -> RichToolReturned (captureToolOutput (textToolOutput (Text.Encoding.decodeUtf8 (ByteString.toStrict (Aeson.encode value)))))
+  where
+    failed logical problem = ToolReturned [TextBlock (renderToolError (ToolRunFailed logical problem))] ToolFailed
+
+-- | The capability and logical tool of a machine-site tool's model-facing name.
+machineTool :: Text -> Maybe (Text, Text)
+machineTool name = case Text.splitOn "__" name of
+  ["overlay", "workspace-read", logical] | logical `elem` ["read", "glob"] -> Just ("workspace.read", logical)
+  ["overlay", "workspace-edit", logical] | logical `elem` ["read", "replace"] -> Just ("workspace.edit", logical)
+  ["overlay", "workspace-git", logical] | logical `elem` ["status", "diff", "commit"] -> Just ("workspace.git", logical)
+  _ -> Nothing
+
+-- | Publish every settled, unpublished command, page by page, on each
+-- settlement notification and at least every @gateway_fallback_seconds@.
+runPublication :: Relay -> IO ()
+runPublication relay = forever do
+  page <- either (const []) id <$> commands relay (unpublishedSettlementsTx defaultCommandPage)
+  waiting <- fmap or . traverse publishOne $ page
+  unless (length page == commandPageRows defaultCommandPage && not waiting) (void (waitFor relay.settings.gatewayFallbackSeconds relay.publication))
+  where
+    publishOne command =
+      publishMachineReceipt relay.env relay.replayAuthority command >>= \case
+        Right (ToolPublished AwaitingExecutionExpiry) -> pure True
+        Right published -> do
+          Log.logInfo relay.logger "machine.relay.published" ["command" .= command, "publication" .= Text.pack (show published)]
+          pure False
+        Left problem -> do
+          Log.logWarn relay.logger "machine.relay.publication.failed" ["command" .= command, "error" .= Text.take 128 (Text.pack (show problem))]
+          pure True
+
+-- Notifications ---------------------------------------------------------------------------
+
+-- | Hold the instance's listening connection, waking delivery and
+-- publication, and reconnect after every @gateway_fallback_seconds@ when it
+-- is lost. The loops do not depend on it.
+runListener :: Relay -> IO ()
+runListener relay = forever do
+  acquired <- Connection.acquire (Connection.Settings.connectionString relay.env.connectionSettings.connString)
+  case acquired of
+    Left _ -> Log.logWarn relay.logger "machine.relay.listener.unavailable" []
+    Right connection ->
+      ( do
+          listen connection (toPgIdentifier commandsChannel)
+          synchronously (waitForNotifications (\_ payload -> notified (Text.Encoding.decodeUtf8Lenient payload)) connection)
+      )
+        `finally` Connection.release connection
+  threadDelay (micro relay.settings.gatewayFallbackSeconds)
+  where
+    notified payload
+      | "settled:" `Text.isPrefixOf` payload = void (atomically (tryPutTMVar relay.publication ()))
+      | otherwise = atomically do
+          connected <- readTVar relay.sessions
+          forM_ (Map.toList connected) \(machine, sessions) ->
+            when (machineIdText machine == payload) (forM_ sessions \wake -> void (tryPutTMVar wake ()))
+
+-- Helpers ---------------------------------------------------------------------------------
+
+-- | Run an action and drop a failure of its own, but never a cancellation:
+-- a cancelled listener must stop.
+synchronously :: IO () -> IO ()
+synchronously action =
+  try action >>= \case
+    Left problem | Just (_ :: SomeAsyncException) <- fromException problem -> throwIO problem
+    _ -> pure ()
+
+waitFor :: NominalDiffTime -> TMVar () -> IO (Maybe ())
+waitFor seconds wake = timeout (micro seconds) (atomically (takeTMVar wake))
+
+micro :: NominalDiffTime -> Int
+micro seconds = ceiling (seconds * 1000000)
+
+-- | A command store call, its refusal named.
+commands :: Relay -> Transaction (Either CommandStoreError a) -> IO (Either Text a)
+commands relay transaction =
+  runAppIO relay.env (runTransaction transaction) >>= \case
+    Left _ -> pure (Left "store-unavailable")
+    Right (Left problem) -> pure (Left (commandStoreErrorName problem))
+    Right (Right value) -> pure (Right value)
+
+store :: Relay -> Transaction (Either MachineStoreError a) -> IO (Either MachineStoreError a)
+store relay transaction =
+  runAppIO relay.env (runTransaction transaction) >>= \case
+    Left err -> pure (Left (MachineCorrupt ("store unavailable: " <> Text.pack (show err))))
+    Right value -> pure value

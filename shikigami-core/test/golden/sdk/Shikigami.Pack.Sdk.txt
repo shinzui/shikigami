@@ -1,27 +1,39 @@
+ActionRecord (..)
 AdminContext (..)
 AdminVerb (..)
 AppEffects
+CapabilityDescriptor (..)
+CapabilityId
+CapabilityOperationClass (..)
+CapabilityRevision
 CapabilityRuntime (..)
+CapabilityToolDescriptor (..)
 DispatchContext (..)
 DurableAdapter (..)
 DurableToolContract (..)
 Error
 ExecutionError (..)
+ExecutionSelection (..)
 ExecutionSnapshot
 FlowRunContext (..)
 IOE
 Logger
+OperationContext (..)
 PackGauge (..)
 PackMetrics (..)
 PackSecret
 PackSetting (..)
 PackSettings
+RecordEntry
+RecordEvent (..)
+RecoveryClass (..)
 RunModel (..)
 ScheduleCandidate (..)
 ScheduleHook (..)
 ScheduledAllowance (..)
 SettingDefault (..)
 SettingShape (..)
+SkillAssignment (..)
 Store
 StoreError
 StreamCandidate (..)
@@ -29,14 +41,23 @@ StreamDisposition (..)
 StreamEvaluation (..)
 StreamHook (..)
 StreamSkip (..)
+TierLabel
+ToolInvoiceCost (..)
 Transaction
 WorkspaceHost (..)
+capabilityIdText
+durableCapabilityRuntime
 interpret
 liftIO
 logDebug
 logError
 logInfo
 logWarn
+mkCapabilityId
+mkCapabilityRevision
+mkRecordEntry
+mkRecordKind
+mkTierLabel
 packSettingSecret
 packSettingText
 packSettingValue

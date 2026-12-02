@@ -1,5 +1,7 @@
--- | The machine pack's two settings (plan 119). Both are JSON values decoded
--- strictly; an executable composed with the pack accepts the keys and any
+-- | The machine pack's settings: the gateway's and the daemon's (plan 119),
+-- and the relay's four bounds (plan 122).
+--
+-- The first two are JSON values decoded strictly; an executable composed with the pack accepts the keys and any
 -- other executable refuses them as unknown. The gateway role requires
 -- @machines.gateway@ and the daemon role requires @machines.daemon@
 -- ('Shikigami.App.Config.roleRequiredKeys').
@@ -12,19 +14,27 @@ module MachinePack.Setting
     DaemonSettings (..),
     gatewaySettingsFrom,
     daemonSettingsFrom,
+
+    -- * The relay (plan 122)
+    RelaySettings (..),
+    relaySettings,
+    relaySettingsFrom,
+    defaultRelaySettings,
   )
 where
 
 import Control.Monad (unless, when)
-import Data.Aeson (FromJSON (..), Result (..), fromJSON, withObject, (.!=), (.:), (.:?))
+import Data.Aeson (FromJSON (..), Result (..), Value (..), fromJSON, withObject, (.!=), (.:), (.:?))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (NominalDiffTime)
 import MachinePack.Bounds (maxSessionsRange)
 import MachinePack.Protocol (HeartbeatSeconds, parseHeartbeatSeconds)
 import MachinePack.Types (CertificateFingerprint)
-import Shikigami.Pack.Sdk (PackSetting (..), PackSettings, SettingShape (..), packSettingValue)
+import Shikigami.Pack.Sdk (PackSetting (..), PackSettings, SettingDefault (..), SettingShape (..), packSettingText, packSettingValue)
 import System.FilePath (isAbsolute)
+import Text.Read (readMaybe)
 
 machinesGatewayKey :: Text
 machinesGatewayKey = "machines.gateway"
@@ -130,4 +140,75 @@ gatewaySettingsFrom settings = case fromJSON <$> packSettingValue machinesGatewa
 daemonSettingsFrom :: PackSettings -> Maybe DaemonSettings
 daemonSettingsFrom settings = case fromJSON <$> packSettingValue machinesDaemonKey settings of
   Just (Success configured) -> Just configured
+  _ -> Nothing
+
+-- | How long the relay waits, and how often its loops look again when no
+-- notification arrives. Each is bounded so that no loop polls faster than
+-- the contract allows.
+data RelaySettings = RelaySettings
+  { -- | 1..3600, default 120: how long a remote tool, or provisioning,
+    -- waits for a receipt.
+    waitSeconds :: !NominalDiffTime,
+    -- | 1..86400, default 900: a command's deadline after it is issued.
+    commandSeconds :: !NominalDiffTime,
+    -- | 5..60, default 5: the gateway's delivery and publication fallback.
+    gatewayFallbackSeconds :: !NominalDiffTime,
+    -- | 2..60, default 2: a waiting tool's fallback re-read.
+    adapterFallbackSeconds :: !NominalDiffTime
+  }
+  deriving stock (Eq, Show)
+
+defaultRelaySettings :: RelaySettings
+defaultRelaySettings = RelaySettings {waitSeconds = 120, commandSeconds = 900, gatewayFallbackSeconds = 5, adapterFallbackSeconds = 2}
+
+-- | One bounded whole number of seconds.
+data RelayBound = RelayBound
+  { key :: !Text,
+    environment :: !Text,
+    description :: !Text,
+    low :: !Int,
+    high :: !Int,
+    fallback :: !Int
+  }
+
+waitBound, commandBound, gatewayFallbackBound, adapterFallbackBound :: RelayBound
+waitBound = RelayBound "machines.relay.wait_seconds" "SHIKIGAMI_MACHINES_RELAY_WAIT_SECONDS" "How long a remote workspace tool, or provisioning, waits for a machine's receipt" 1 3600 120
+commandBound = RelayBound "machines.relay.command_seconds" "SHIKIGAMI_MACHINES_RELAY_COMMAND_SECONDS" "A machine command's deadline after it is issued" 1 86400 900
+gatewayFallbackBound = RelayBound "machines.relay.gateway_fallback_seconds" "SHIKIGAMI_MACHINES_RELAY_GATEWAY_FALLBACK_SECONDS" "How often the gateway delivers and publishes when no notification arrives" 5 60 5
+adapterFallbackBound = RelayBound "machines.relay.adapter_fallback_seconds" "SHIKIGAMI_MACHINES_RELAY_ADAPTER_FALLBACK_SECONDS" "How often a waiting remote tool re-reads its command when no notification arrives" 2 60 2
+
+-- | The four @machines.relay.*@ settings.
+relaySettings :: [PackSetting]
+relaySettings = setting <$> [waitBound, commandBound, gatewayFallbackBound, adapterFallbackBound]
+  where
+    setting bound =
+      PackSetting
+        { key = bound.key,
+          environment = bound.environment,
+          description = bound.description,
+          expectation = range bound,
+          shape = TextSetting,
+          whenAbsent = Just SettingDefault {rule = "default", reason = "the relay's contract default", value = String (Text.pack (show bound.fallback))},
+          validate = \case
+            String text | Just _ <- boundedSeconds bound text -> Right ()
+            _ -> Left ("not " <> range bound)
+        }
+    range bound = "whole seconds from " <> Text.pack (show bound.low) <> " to " <> Text.pack (show bound.high)
+
+-- | Each value was validated at start; an absent or unreadable one keeps
+-- its default.
+relaySettingsFrom :: PackSettings -> RelaySettings
+relaySettingsFrom settings =
+  RelaySettings
+    { waitSeconds = seconds waitBound,
+      commandSeconds = seconds commandBound,
+      gatewayFallbackSeconds = seconds gatewayFallbackBound,
+      adapterFallbackSeconds = seconds adapterFallbackBound
+    }
+  where
+    seconds bound = fromIntegral (maybe bound.fallback id (packSettingText bound.key settings >>= boundedSeconds bound))
+
+boundedSeconds :: RelayBound -> Text -> Maybe Int
+boundedSeconds bound text = case readMaybe (Text.unpack (Text.strip text)) of
+  Just value | value >= bound.low && value <= bound.high -> Just value
   _ -> Nothing
