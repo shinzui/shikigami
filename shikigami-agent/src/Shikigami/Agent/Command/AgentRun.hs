@@ -34,7 +34,9 @@ import Shikigami.Agent.Approval qualified as Approval
 import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), listPendingApprovals, localInboxDirectory, localInboxNotifier)
 import Shikigami.Agent.Approval.Workflow (approvalWorkflow, approvalWorkflowName)
 import Shikigami.Agent.Approval.Workflow qualified as ApprovalWorkflow
+import Shikigami.Agent.CliSession (RunProvider (..), openRunProvider)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (CoordinatingSkill, Skill), IdentityDecl (..))
+import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Loader (AgentLoadEntry (..), AgentLoadReport (..), loadAgentFile)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Agent.Payload (readPayloadArgument)
@@ -75,7 +77,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Output.Registration (AdapterContext (..), OutputRegistration, buildOutputRegistry)
-import Shikigami.Record (KindFilter (..), RecordEvent (..), RecordQuery (..), mkRecordLimit, observedRecord, postgresRecord, readRecord, recordEntry, recordErrorText)
+import Shikigami.Record (ActionRecord (..), KindFilter (..), RecordEvent (..), RecordQuery (..), mkRecordEntry, mkRecordKind, mkRecordLimit, mkTierLabel, observedRecord, postgresRecord, readRecord, recordEntry, recordErrorText)
 import Shikigami.Repository (repositoryIdText)
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Sink (GrantSource (DbGrants))
@@ -84,7 +86,7 @@ import Shikigami.Trigger.Enqueue (ensureRunQueue)
 import Shikigami.Trust.LocalOperator.Approvals (Budget (..))
 import Shikigami.Trust.LocalOperator.Grant (Interaction, defaultStateDirectory)
 import Shikigami.Trust.Runtime (RunSubject (..), TierComposition (..), TierRuntime (..), renderTierRefusal)
-import Shikigami.Trust.Tier (TrustTier (LocalOperator))
+import Shikigami.Trust.Tier (TrustTier (LocalOperator), trustTierText)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Site (WorkspaceSite (..), WorkspaceSiteRegistration, isCentralSite, workspaceSiteText)
 import System.Directory (makeAbsolute)
@@ -225,8 +227,9 @@ runDurableAgent flows outputRegistrations authorities sites logger store@KirokuS
             repository = workspaceArgumentText <$> given
           }
       unrooted = maybe fresh id journaled
-      refuseRun failure = do
-        let detail = renderTierRefusal failure
+      refuseRun failure = refuseProvider (renderTierRefusal failure)
+      refuseProvider :: Text -> IO a
+      refuseProvider detail = do
         when json (renderMachineResult (runJobWorkflowId unrooted) "refused" (Aeson.object ["reason" .= detail]))
         dieAgentRun detail
       record = observedRecord logger Nothing (postgresRecord pool)
@@ -238,6 +241,17 @@ runDurableAgent flows outputRegistrations authorities sites logger store@KirokuS
             repository = workspaceSelector <$> named,
             site
           }
+  -- A vendor CLI as the model opens its session bridge before any
+  -- reservation, and only under the local operator (plan 144).
+  stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
+  let noteRun kind payload = do
+        at <- getCurrentTime
+        case (mkRecordKind kind, mkTierLabel (trustTierText config.trustTier)) of
+          (Right kind', Right tier) -> case mkRecordEntry kind' payload of
+            Right entry -> void (record.append RecordEvent {at, run = Just (runJobWorkflowId unrooted), principal = declarationCoordinateText subject.principal, tier, agent = Just decl.name, entry})
+            Left _ -> pure ()
+          _ -> pure ()
+  runProvider <- openRunProvider logger config.trustTier noteRun config.behaviorProvider >>= either (\detail -> refuseProvider detail) pure
   -- Outside the local tier a run's outputs are enqueued through the adapters
   -- the composed packs register, for a worker's publisher (plan 135, M3).
   let httpLimits =
@@ -271,7 +285,6 @@ runDurableAgent flows outputRegistrations authorities sites logger store@KirokuS
     _ -> pure unrooted
   -- Under the local operator, an output that needs approval asks through the
   -- local inbox (EP-8 M2).
-  stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
   let localTier = config.trustTier == LocalOperator
       approvalPolicy
         | localTier = Approval.ApprovalPolicySnapshot {requireFor = Set.fromList (rights (mkOutputKind <$> config.approvalRequiredOutputs)), channel = Approval.localInboxChannel, deadline = config.localOperatorApprovalDeadline}
@@ -332,6 +345,7 @@ runDurableAgent flows outputRegistrations authorities sites logger store@KirokuS
           | otherwise -> do
               renderRunResult decl result
               reportLocalRun pool tierRuntime job
+              runProvider.summary >>= mapM_ TIO.putStrLn
               reportOutputs appEnv job
         Right Suspended -> do
           Log.logInfo logger "execution.durable.accepted" ["workflowId" .= (runJobWorkflowId job).unWorkflowId]
@@ -366,7 +380,7 @@ runDurableAgent flows outputRegistrations authorities sites logger store@KirokuS
                 TIO.putStrLn ("Run " <> (runJobWorkflowId job).unWorkflowId <> " waits for approval:")
                 mapM_ (\pendingAsk -> TIO.putStrLn ("  shikigami-local approvals resolve " <> pendingAsk.reviewId <> "    # " <> pendingAsk.prompt)) pendingAsks
                 TIO.putStrLn ("then: shikigami-agent-run --agent <the same declaration> --resume " <> (runJobWorkflowId job).unWorkflowId)
-  (`finally` tierRuntime.release) do
+  (`finally` tierRuntime.release) . (`finally` runProvider.release) $ do
     initial <- runParent
     case initial of
       -- The parent awaits a child (a coding-agent step or an approval): this

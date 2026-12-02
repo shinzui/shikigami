@@ -39,6 +39,7 @@ library
   exposed-modules:
     Shikigami.Agent.Capability.OneOff
     Shikigami.Agent.Capability.Workspace
+    Shikigami.Agent.CliSession
     Shikigami.Agent.Command
     Shikigami.Agent.Command.AgentRun
     Shikigami.Agent.Command.Doctor

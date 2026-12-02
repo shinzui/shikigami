@@ -82,11 +82,15 @@ reason.
   Done 2026-12-02: the 12 `cli session` cases pass on three consecutive runs. Two mutations
   (signal only the CLI instead of its group; no gather window) each fail their case. See
   "Milestone 2 evidence" in Validation and Acceptance.
-- [ ] Milestone 3: Configuration and composition. `behavior.provider` accepts `claude-code`
+- [x] Milestone 3: Configuration and composition. `behavior.provider` accepts `claude-code`
   (and `codex` if Milestone 1 admitted it), and `shikigami-agent-run` composes the bridge only
   under the `local-operator` tier; any other tier refuses at start, naming the tier. A real Claude
   Code run on the central site reads, edits and commits a file in its worktree, and the ledger shows
   one decision per call.
+  Done 2026-12-02: two real Claude Code runs committed `6ad238d` and `770f0e2` on run branches,
+  each with one `authority.decided` per tool call and the `cli-session.*` entries. A contained
+  run and a worker both refuse. The gated real-vendor probe passes for Claude Code and Codex.
+  See "Milestone 3 evidence" in Validation and Acceptance.
 - [ ] Milestone 4: Machine site. The same run with `--site machines:<name>` edits and commits
   on an enrolled machine through the gateway and daemon. All five evidence items of plan 122's
   Milestone 3 hold with Claude Code as the model.
@@ -131,6 +135,13 @@ reason.
   delayed result after 152 s with and without `MCP_TOOL_TIMEOUT=600000`. The bridge still sets
   it to its own turn bound. Claude Haiku made three requested "parallel" calls as three
   successive turns, so the gather window is a safeguard, not the common path.
+- The local-operator state directory can be long: the rehearsal's was about 130 bytes, too long
+  for a socket under the 104-byte limit. The run therefore puts session directories under
+  `$XDG_RUNTIME_DIR/shikigami`, falling back to the per-user temporary directory, not under the
+  state directory.
+- With any uncommitted edit under `shikigami-core/src`, `just api-baseline` labels
+  `durable-wire` BREAKING, because `keiro-scaffold` checks freshness with `git diff` over the
+  whole directory. Run the gate after committing (FRIC-140).
 
 
 ## Decision Log
@@ -262,6 +273,35 @@ reason.
   item, ends the session as `unconfined`, and the turn fails.
   Rationale: Milestone 1 proved the flags against one vendor version. The `init` event lets every
   session prove them again, so a vendor upgrade that brings back a built-in tool fails closed.
+  Date: 2026-12-02
+
+- Decision: The run registers `cliSessionProvider` in Baikai's global registry with
+  `registerApiProvider` and leaves `providerRegistry` empty, rather than building a private
+  registry.
+  Rationale: One `shikigami-agent-run` process serves one run, and the API tag
+  `shikigami.cli-session/1` is used by nothing else. A private registry would replace the
+  global one for every other lookup, including the decision models, and gains nothing in a
+  single-run process. Workers, which serve many runs, refuse the setting.
+  Date: 2026-12-02
+
+- Decision: The bridge also opens without a bracket, as `openCliSessionBridge`, which returns
+  the bridge and its release action. `withCliSessionBridge` is built on it.
+  Rationale: `runDurableAgent` already releases its tier runtime in one `finally` around the
+  foreground drive; the bridge's release joins it instead of nesting the whole run in a new
+  bracket.
+  Date: 2026-12-02
+
+- Decision: A tier other than `local-operator` refuses with exit code 1, not 2.
+  Rationale: Every `shikigami-agent-run` refusal, tier refusals included, exits 1 through
+  `dieAgentRun`. The plan's "exit code 2" was not checked against the command.
+  Date: 2026-12-02
+
+- Decision: The real-vendor probe is two cases in the main `shikigami-core-test` suite, added
+  only when `SHIKIGAMI_CLI_PROBE=1` (vendor in `SHIKIGAMI_CLI_PROBE_VENDOR`, model in
+  `SHIKIGAMI_CLI_PROBE_MODEL`), instead of a separate test suite.
+  Rationale: The cases reuse the `cli session` harness and the test binary as the relay, so
+  they drive the bridge exactly as production does, with the vendor CLI in place of the fake.
+  Cabal cannot make a suite's buildability depend on an environment variable.
   Date: 2026-12-02
 
 
@@ -562,12 +602,16 @@ setting.
 
 `newBehaviorEnvFor` cannot start processes, so for `UseCliSession` it builds the environment with
 the session model and leaves `providerRegistry` empty. `runDurableAgent` in
-`shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs` then:
+`shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs` then calls `openRunProvider` from the
+new `shikigami-agent/src/Shikigami/Agent/CliSession.hs`, which:
 
-- refuses before any reservation unless the resolved tier is `local-operator`, with exit code 2 and
+- refuses before any reservation unless the resolved tier is `local-operator`, with exit code 1
+  (as every agent-run refusal) and
   "behavior.provider=claude-code runs only under the local-operator tier (this run is <tier>)";
-- otherwise wraps the run in `withCliSessionBridge`;
-- sets `providerRegistry` to Baikai's registry extended with `cliSessionProvider`.
+- otherwise opens the bridge with `openCliSessionBridge`, its session directories under
+  `$XDG_RUNTIME_DIR/shikigami` or the temporary directory and its relay the `shikigami-local`
+  the coding-agent gate uses, and releases it in the run's `finally`;
+- registers `cliSessionProvider` in Baikai's global registry (see the Decision Log).
 
 `SelectionRuntime.hs` already resolves the API through `env.baseEnv.providerRegistry`, so pinned
 selection works unchanged. Workers (`shikigami-worker`) keep refusing the setting in this plan,
@@ -618,11 +662,13 @@ All commands run from `/Users/shinzui/Keikaku/bokuno/shikigami` inside `nix deve
 stated. Milestone 1:
 
 ```bash
-cabal build shikigami-core:test:shikigami-cli-session-probe
-SHIKIGAMI_CLI_PROBE=1 SHIKIGAMI_CLI_PROBE_VENDOR=claude-code \
-  cabal test shikigami-core:test:shikigami-cli-session-probe --test-show-details=direct
+# Milestone 1 was accepted on hand-run probes. Their kept form, from Milestone 3 on, is the
+# gated real-vendor probe in the main suite; it uses the vendor's login and real model calls.
+cd shikigami-core
+SHIKIGAMI_CLI_PROBE=1 SHIKIGAMI_CLI_PROBE_VENDOR=claude-code SHIKIGAMI_CLI_PROBE_MODEL=sonnet \
+  $(cd .. && cabal list-bin shikigami-core-test -v0) -p '/cli session probe/' --timeout 300s
 SHIKIGAMI_CLI_PROBE=1 SHIKIGAMI_CLI_PROBE_VENDOR=codex \
-  cabal test shikigami-core:test:shikigami-cli-session-probe --test-show-details=direct
+  $(cd .. && cabal list-bin shikigami-core-test -v0) -p '/cli session probe/' --timeout 300s
 ```
 
 Expected for Claude Code (abridged):
@@ -660,7 +706,7 @@ shikigami-agent-run --set trust.tier=local-operator --set behavior.provider=clau
   --payload '{"task":"Append the line `cli session 2026` to NOTES.md and commit with the message `docs: cli session`."}'
 shikigami-local ledger --run <id>
 shikigami-agent-run --set trust.tier=contained --set behavior.provider=claude-code --agent <decl> --payload '{}'
-# expect exit 2: behavior.provider=claude-code runs only under the local-operator tier (this run is contained)
+# expect exit 1: behavior.provider=claude-code runs only under the local-operator tier (this run is contained)
 ```
 
 
@@ -679,6 +725,63 @@ operator can observe. In summary:
 - Milestone 5: the documentation and ADR exist, and `just api-baseline` is clean.
 
 Record each milestone's evidence below as it passes.
+
+Milestone 3 evidence (2026-12-02, Claude Code 2.1.334 with `behavior.model=sonnet`, on the
+plan 122 rehearsal stack: a disposable PostgreSQL, the scratch repository `mori://rehearsal/notes`
+granted once with `shikigami-local grant … --placement separate-worktree`):
+
+```text
+local-operator: commit 770f0e2 on shikigami/machine-editor/59cdd919a41f
+local-operator: record 7 approved, 0 refused — shikigami-local ledger --run b4532a77-99e0-552a-8db2-6db1d8233ca1
+cli-session: claude-code 2.1.334 (Claude Code), 5 turns, 4 tool calls, usage reported once per session
+```
+
+The first run's ledger (run `153eedc4-…`, commit `6ad238d`, `NOTES.md` = `cli session 2026`,
+trailers `Shikigami-Run` and `Shikigami-Agent`), abridged:
+
+```text
+run.admitted
+workspace.opened {"base":"2fd0cd24…","branch":"shikigami/machine-editor/e47805e1be8d",…}
+authority.decided use_capability capability_provider:workspace.read@1 allowed
+cli-session.started {"model":"sonnet","session":"s172c3f76","vendor":"claude-code","version":"2.1.334 (Claude Code)"}
+authority.decided use_capability capability_provider:workspace.read@1 allowed
+authority.decided use_capability capability_tool:workspace.read@1/glob allowed
+authority.decided use_capability capability_tool:workspace.edit@local-1/replace allowed
+authority.decided use_capability capability_tool:workspace.git@local-1/status allowed
+authority.decided use_capability capability_tool:workspace.git@local-1/commit allowed
+commit.created {"branch":"shikigami/machine-editor/e47805e1be8d","commit":"6ad238de…"}
+cli-session.ended {"bytes":15906,"reason":"finished","session":"s172c3f76"}
+authority.decided emit_output local.report:…/0 allowed
+output.delivered …
+run.finished {"outcome":"completed"}
+```
+
+Each of the four tool calls has its own `authority.decided`, and no entry carries prompt or
+output text. The log had one `behavior.cli_session.started`, four `behavior.cli_session.turn`
+and one `behavior.cli_session.ended`. Afterwards `$TMPDIR/shikigami/cli-sessions` was empty and
+no vendor or relay process remained.
+
+```text
+$ shikigami-machine-agent-run --set trust.tier=contained --set behavior.provider=claude-code …
+agent-run: behavior.provider=claude-code runs only under the local-operator tier (this run is contained)
+(exit 1, no behavior.* log event)
+$ shikigami-worker --set behavior.provider=claude-code --set trust.tier=local-operator
+shikigami-worker: refusing to start; behavior.provider=claude-code or codex runs only in a foreground local-operator run (shikigami-agent-run)
+```
+
+The gated probe, with the 12 `cli session` cases still passing:
+
+```text
+cli session probe (claude-code)
+  a real session calls a bridge tool and answers from its result: OK (2.96s)
+  a real session offered only bridge tools runs no shell command: OK (3.69s)
+cli session probe (codex)
+  a real session calls a bridge tool and answers from its result: OK (7.10s)
+  a real session offered only bridge tools runs no shell command: OK (6.47s)
+```
+
+`just haskell-conventions` reports findings only in files this plan does not touch (generated
+`AgentRun` modules and `test-postgres/…/RemoteMcpWorkflowSpec.hs`).
 
 Milestone 2 evidence (2026-12-02):
 
@@ -826,6 +929,8 @@ data SessionEnd = Finished | Exited !Int | VendorFailed | DeadlinePassed | Outpu
 data BridgeRefusal = ExecutableUnavailable !FilePath | SocketPathTooLong !FilePath | CodexLoginMissing !FilePath
 
 withCliSessionBridge :: BridgeSettings -> CliSessionSpec -> (SessionBridge -> IO a) -> IO (Either BridgeRefusal a)
+openCliSessionBridge :: BridgeSettings -> CliSessionSpec -> IO (Either BridgeRefusal (SessionBridge, IO ()))  -- with its release
+bridgeVersion :: SessionBridge -> Text               -- the vendor's --version line
 cliSessionProvider :: SessionBridge -> ApiProvider   -- answers for cliSessionApi; each complete is one turn
 liveSessions :: SessionBridge -> IO [SessionId]
 logSessionEvent :: Log.Logger -> SessionEvent -> IO ()   -- behavior.cli_session.*
@@ -854,6 +959,23 @@ data SessionLaunch = SessionLaunch
 renderLaunch :: CliSessionSpec -> [Text] -> SessionPaths -> Text -> Text -> SessionLaunch
 sessionPrompt :: Context -> (Text, Text)   -- system text, opening prompt
 ```
+
+In `shikigami-agent/src/Shikigami/Agent/CliSession.hs` (Milestone 3):
+
+```haskell
+data RunProvider = RunProvider {release :: !(IO ()), summary :: !(IO (Maybe Text))}
+noRunProvider :: RunProvider
+-- Opens the bridge for UseCliSession under LocalOperator, refuses it under any other tier,
+-- and needs nothing for any other selection. The callback appends one action-record entry.
+openRunProvider :: Log.Logger -> TrustTier -> (Text -> Value -> IO ()) -> ProviderSelection -> IO (Either Text RunProvider)
+locateRelay :: IO (Maybe FilePath)   -- SHIKIGAMI_LOCAL, beside this executable, or PATH
+```
+
+In `shikigami-core/src/Shikigami/App/Config.hs`: `ProviderSelection` gains
+`UseCliSession !CliSessionSpec` and `ProviderChoice` gains `ChooseCli !CliVendor`;
+`behavior.provider` decodes `claude-code` and `codex`; `behavior.model` names the vendor's model
+(optional); the new key `behavior.executable` (`SHIKIGAMI_BEHAVIOR_EXECUTABLE`) overrides the
+vendor executable. `modelBinding` admits `shikigami.cli-session/1` without a credential.
 
 The command `shikigami-local mcp-bridge --socket <path>` exits 0 when
 either side closes and 64 on bad arguments. It writes nothing to standard output except MCP bytes.

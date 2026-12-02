@@ -34,6 +34,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Attestation.Resolve (ResolvedProfile, ResolvedProfileView (..), resolvedProfileView)
+import Shikigami.Behavior.CliSession (cliSessionApi)
 import Shikigami.Behavior.Compatibility (validateResponseOptions)
 import Shikigami.Behavior.Provider.Call (ProviderCall (..), providerCallFor, validateProfileCall)
 import Shikigami.Decision.Contract
@@ -70,8 +71,10 @@ modelBinding alias suppliedVersion suppliedBindingId suppliedBindingVersion mode
     capture = either (const (refuse "model descriptor identities must be nonempty")) Right . parseModelRegistration
     admit version bindingId bindingVersion
       | Options.apiKey options /= Nothing = refuse "model options must not carry a credential"
-      | Model.api model `notElem` [AnthropicMessages, OpenAIChatCompletions, OpenAIResponses, TypeSafeSystemOne, Custom "stub"] = refuse "decision model requires an admitted HTTP or stub API"
-      | Model.api model /= Custom "stub", maybe True (Text.null . revealCredential) credential = refuse "decision credential binding is unavailable"
+      | Model.api model `notElem` [AnthropicMessages, OpenAIChatCompletions, OpenAIResponses, TypeSafeSystemOne, Custom "stub", cliSessionApi] = refuse "decision model requires an admitted HTTP, stub or CLI session API"
+      -- A CLI session (plan 144) uses the vendor's own login. Its model is
+      -- not in Baikai's catalog, so only the process default can name it.
+      | Model.api model `notElem` [Custom "stub", cliSessionApi], maybe True (Text.null . revealCredential) credential = refuse "decision credential binding is unavailable"
       | Left _ <- validateResponseOptions model options = refuse "decision response options are incompatible"
       | otherwise =
           let call = providerCallFor model options

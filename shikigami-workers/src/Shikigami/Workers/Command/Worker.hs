@@ -100,6 +100,11 @@ runWorkerCmdWith packs resumeBudget config = do
   logger <- Log.newStderrLogger Log.Info
   flows <- composeFlowRegistryOrExit logger "shikigami-worker" (builtinPack : packs)
   either Exit.die pure (workerTierAdmission config)
+  -- A vendor CLI as the model needs the session bridge, which only a
+  -- foreground local-operator run composes (plan 144).
+  case config.behaviorProvider of
+    Config.UseCliSession _ -> Exit.die "shikigami-worker: refusing to start; behavior.provider=claude-code or codex runs only in a foreground local-operator run (shikigami-agent-run)"
+    _ -> pure ()
   connStr <- Config.revealSecretText <$> requireDatabaseUrl "shikigami-worker" config
   verifyShikigamiMigrations connStr
   withRunTelemetry "shikigami.worker" \tr keiroMetrics shikigamiMetrics -> do

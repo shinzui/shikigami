@@ -30,6 +30,8 @@ module Shikigami.Behavior.CliSession.Bridge
     renderBridgeRefusal,
     SessionBridge,
     withCliSessionBridge,
+    openCliSessionBridge,
+    bridgeVersion,
     cliSessionProvider,
     liveSessions,
   )
@@ -62,7 +64,7 @@ import Baikai.Stream (liftCompleteToStream)
 import Baikai.Tool (Tool)
 import Baikai.Usage (Usage (..), zeroUsage)
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (Async, async, cancel, withAsync)
+import Control.Concurrent.Async (Async, async, cancel)
 import Control.Concurrent.STM
 import Control.Exception (IOException, SomeException, bracket, finally, mask_, try)
 import Control.Lens ((&), (.~))
@@ -229,11 +231,20 @@ data Signal
   | Stopped !SessionEnd
 
 -- | Check the vendor CLI, run the action with a bridge, then end every
--- session it started. The bridge's directory is removed on release; one left
--- by a process that died is removed, and its sessions' process groups
--- killed, at the next start.
+-- session it started.
 withCliSessionBridge :: BridgeSettings -> CliSessionSpec -> (SessionBridge -> IO a) -> IO (Either BridgeRefusal a)
-withCliSessionBridge settings spec action = do
+withCliSessionBridge settings spec action =
+  bracket
+    (openCliSessionBridge settings spec)
+    (either (\_ -> pure ()) snd)
+    (either (pure . Left) (fmap Right . action . fst))
+
+-- | Check the vendor CLI and open a bridge, with the action that releases
+-- it: it ends every live session and removes the bridge's directory. A
+-- directory left by a process that died is removed, and its sessions'
+-- process groups killed, at the next open.
+openCliSessionBridge :: BridgeSettings -> CliSessionSpec -> IO (Either BridgeRefusal (SessionBridge, IO ()))
+openCliSessionBridge settings spec = do
   let sessionsRoot = settings.stateDirectory </> "cli-sessions"
   createDirectoryIfMissing True sessionsRoot
   sweepAbandoned sessionsRoot
@@ -252,18 +263,23 @@ withCliSessionBridge settings spec action = do
       | length longestSocket > 100 -> pure (Left (SocketPathTooLong longestSocket))
       | Nothing <- version -> pure (Left (ExecutableUnavailable spec.executable))
       | not loginPresent -> pure (Left (CodexLoginMissing (codexAuth </> "auth.json")))
-      | Just found <- version -> do
+      | Just found <- version -> mask_ do
           createDirectory root
           setFileMode root 0o700
           writeFile (root </> "pid") (show self)
           sessions <- newTVarIO Map.empty
           let bridge = SessionBridge {settings, spec, root, version = found, codexAuth = codexAuth </> "auth.json", sessions}
-          Right
-            <$> withAsync (reaper bridge) \_ ->
-              action bridge `finally` do
+          sweeping <- async (reaper bridge)
+          let release = do
+                cancel sweeping
                 held <- readTVarIO sessions
                 mapM_ (\session -> endSession bridge session Released) (Map.elems held)
                 removePathForcibly root
+          pure (Right (bridge, release))
+
+-- | The vendor's version line, as the bridge found it at open.
+bridgeVersion :: SessionBridge -> Text
+bridgeVersion bridge = bridge.version
 
 -- | The live sessions, for a test or a status line.
 liveSessions :: SessionBridge -> IO [SessionId]

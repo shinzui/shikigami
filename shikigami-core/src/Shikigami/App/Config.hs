@@ -149,6 +149,7 @@ import Baikai.Options qualified as Options
 import Baikai.Speed (Speed (..))
 import Baikai.ThinkingLevel (ThinkingLevel, parseThinkingLevel, renderThinkingLevel)
 import Baikai.Tool (ToolChoice (..))
+import Control.Applicative ((<|>))
 import Control.Lens ((&), (.~))
 import Data.Aeson ((.:), (.:?))
 import Data.Aeson qualified as Aeson
@@ -188,6 +189,7 @@ import Shikigami.Agent.Decl
   )
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Authority (OutputKind)
+import Shikigami.Behavior.CliSession (CliSessionSpec (..), CliVendor (..), cliSessionSpec, cliVendorText)
 import Shikigami.Behavior.StubProvider (stubModel)
 import Shikigami.Decision.Contract (DecisionFailure, ModelAlias, modelAliasText)
 import Shikigami.Decision.ModelCatalog qualified as Decision
@@ -312,13 +314,16 @@ data ProviderSelection
     UseAnthropic !Model !SecretText
   | -- | A configured HTTP response, with an opaque matching credential.
     UseHttp !Model !Options.Options !SecretText
+  | -- | A vendor CLI (Claude Code or Codex) as the model, under its own login
+    -- (plan 144). Only a process that composes the session bridge can run it.
+    UseCliSession !CliSessionSpec
   deriving stock (Generic, Eq)
 
 -- | Which provider was asked for, before the branch's settings are resolved.
 --
 -- Private: it exists only as the scrutinee of the conditional declaration, and
 -- the resolved answer callers care about is 'ProviderSelection'.
-data ProviderChoice = ChooseStub | ChooseAnthropic | ChooseOpenAI | ChooseResponses
+data ProviderChoice = ChooseStub | ChooseAnthropic | ChooseOpenAI | ChooseResponses | ChooseCli !CliVendor
   deriving stock (Generic, Eq, Show)
 
 renderProviderChoice :: ProviderChoice -> Text
@@ -327,6 +332,7 @@ renderProviderChoice = \case
   ChooseAnthropic -> "anthropic"
   ChooseOpenAI -> "openai"
   ChooseResponses -> "openai-responses"
+  ChooseCli vendor -> cliVendorText vendor
 
 -- | Which authority decides protected actions under the deployment tiers.
 -- @disabled@ fails every protected action closed. Any other value names an
@@ -576,7 +582,18 @@ behaviorProviderConfig =
     <$> branch ChooseAnthropic AnthropicMessages "anthropic" anthropicApiKeySetting
     <*> branch ChooseOpenAI OpenAIChatCompletions "openai" openaiApiKeySetting
     <*> branch ChooseResponses OpenAIResponses "openai" openaiApiKeySetting
+    <*> cliBranch ClaudeCode
+    <*> cliBranch Codex
   where
+    -- A CLI session needs no credential: the vendor uses its own login.
+    cliBranch vendor =
+      whenEq
+        selection
+        (ChooseCli vendor)
+        ( (\model executable -> UseCliSession ((cliSessionSpec vendor model) {executable = fromMaybe (cliSessionSpec vendor model).executable executable}))
+            <$> optional cliModelSetting
+            <*> optional cliExecutableSetting
+        )
     selection = withDefault behaviorProviderSetting (constant "stub-provider" "No model is called until an operator asks for one" ChooseStub)
     branch choice apiTag vendor credential =
       whenEq
@@ -590,10 +607,7 @@ behaviorProviderConfig =
        in if Model.api selected == AnthropicMessages && options == Options.emptyOptions
             then UseAnthropic selected credential
             else UseHttp selected options credential
-    choose (Just provider) _ _ = provider
-    choose _ (Just provider) _ = provider
-    choose _ _ (Just provider) = provider
-    choose _ _ _ = UseStub
+    choose anthropic openai responses claude codex = fromMaybe UseStub (anthropic <|> openai <|> responses <|> claude <|> codex)
 
 -- | Finite metadata, decoded with the same generated per-API catalogs as the
 -- response selection. Credentials remain separate secret Settei settings.
@@ -1211,14 +1225,38 @@ behaviorProviderSetting :: Setting ProviderChoice
 behaviorProviderSetting =
   publicSettingWithRenderer
     behaviorProviderKey
-    "Response provider: stub, anthropic, openai or openai-responses; batch CLI requires enforced deadlines, bounded output and descendant confinement"
+    "Response provider: stub, anthropic, openai, openai-responses, claude-code or codex (a vendor CLI under its own login, local-operator only); batch CLI requires enforced deadlines, bounded output and descendant confinement"
     ( decoder \key raw -> do
         choice <- runDecoder textDecoder key raw
         if choice `elem` ["claude-cli", "codex-cli"]
           then Left (decodeFailure key "a batch adapter with enforced deadlines, bounded retained output and descendant confinement; CLI response promotion is blocked")
-          else runDecoder (enumDecoder [("stub", ChooseStub), ("anthropic", ChooseAnthropic), ("openai", ChooseOpenAI), ("openai-responses", ChooseResponses)]) key raw
+          else runDecoder (enumDecoder [("stub", ChooseStub), ("anthropic", ChooseAnthropic), ("openai", ChooseOpenAI), ("openai-responses", ChooseResponses), ("claude-code", ChooseCli ClaudeCode), ("codex", ChooseCli Codex)]) key raw
     )
     renderProviderChoice
+
+-- | The vendor CLI's model name, passed to it as it is; the vendor rejects
+-- one it does not know at the session's start.
+cliModelSetting :: Setting Text
+cliModelSetting =
+  publicSettingWithRenderer
+    behaviorModelKey
+    "The vendor CLI's model name (its default when unset)"
+    ( decoder \key raw -> do
+        name <- runDecoder textDecoder key raw
+        if Text.null name || Text.length name > 128 || Text.any (\c -> c == ' ' || c == '\n' || c == '\t') name
+          then Left (decodeFailure key "a model name of 1 to 128 characters without spaces")
+          else Right name
+    )
+    id
+
+-- | The vendor CLI's executable, @claude@ or @codex@ on @PATH@ when unset.
+cliExecutableSetting :: Setting FilePath
+cliExecutableSetting =
+  publicSettingWithRenderer
+    behaviorExecutableKey
+    "The vendor CLI executable for behavior.provider=claude-code or codex"
+    (Text.unpack <$> textDecoder)
+    Text.pack
 
 -- | Decoded against baikai's catalog, so an unknown id is rejected at
 -- resolution with the accepted ids in the message rather than by Anthropic on
@@ -1371,6 +1409,9 @@ conversationIdleTimeoutSecondsKey = stableKey "conversation.idle_timeout_seconds
 behaviorProviderKey :: Key
 behaviorProviderKey = stableKey "behavior.provider"
 
+behaviorExecutableKey :: Key
+behaviorExecutableKey = stableKey "behavior.executable"
+
 behaviorHarnessKey :: Key
 behaviorHarnessKey = stableKey "behavior.harness"
 
@@ -1509,6 +1550,7 @@ kernelEnvironmentBindings =
     binding (EnvName "SHIKIGAMI_REPOSITORY_EVIDENCE") repositoryEvidenceKey,
     binding (EnvName "SHIKIGAMI_WORKSPACE_SUPERVISOR") workspaceSupervisorKey,
     binding (EnvName "SHIKIGAMI_BEHAVIOR_MODEL") behaviorModelKey,
+    binding (EnvName "SHIKIGAMI_BEHAVIOR_EXECUTABLE") behaviorExecutableKey,
     binding (EnvName "ANTHROPIC_API_KEY") anthropicApiKeyKey,
     binding (EnvName "OPENAI_API_KEY") openaiApiKeyKey,
     binding (EnvName "TYPESAFE_API_KEY") typesafeApiKeyKey,

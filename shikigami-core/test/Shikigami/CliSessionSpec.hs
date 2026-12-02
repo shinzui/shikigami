@@ -1,6 +1,6 @@
 -- | The CLI session bridge (plan 144, Milestone 2), driven by the fake CLI
 -- in "Shikigami.CliSessionFixture".
-module Shikigami.CliSessionSpec (tests) where
+module Shikigami.CliSessionSpec (tests, probeTests) where
 
 import Baikai.Content (AssistantContent (..), TextContent (..), ToolCall (..), ToolResultContent (..))
 import Baikai.Context (Context (..), emptyContext)
@@ -25,7 +25,7 @@ import Data.ByteString.Char8 qualified as Char8
 import Data.Generics.Labels ()
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf)
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector qualified as Vector
@@ -33,8 +33,8 @@ import Numeric (showHex)
 import Shikigami.Behavior.CliSession
 import Shikigami.Behavior.CliSession.Bridge
 import Shikigami.Behavior.CliSession.Vendor
-import System.Directory (createDirectory, getTemporaryDirectory, listDirectory, removePathForcibly)
-import System.Environment (getExecutablePath)
+import System.Directory (createDirectory, doesPathExist, getTemporaryDirectory, listDirectory, removePathForcibly)
+import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath ((</>))
 import System.IO (IOMode (ReadMode), withBinaryFile)
 import System.Posix.Signals (nullSignal, signalProcess)
@@ -320,4 +320,96 @@ inBridge root script events adjust use = do
   result <- withCliSessionBridge settings (claudeSpec self) use
   leftover <- listDirectory (root </> "st" </> "cli-sessions")
   unless (null leftover) (assertFailure ("bridge directories left behind: " <> show leftover))
+  either (assertFailure . Text.unpack . renderBridgeRefusal) pure result
+
+-- | The real-vendor probe (plan 144). With @SHIKIGAMI_CLI_PROBE=1@ it drives
+-- the bridge with the installed vendor CLI (@SHIKIGAMI_CLI_PROBE_VENDOR@,
+-- @claude-code@ by default; @SHIKIGAMI_CLI_PROBE_MODEL@ optional) under the
+-- exact flags the bridge renders, to requalify them after a vendor upgrade.
+-- It uses the vendor's own login and makes real model calls.
+probeTests :: IO [TestTree]
+probeTests =
+  lookupEnv "SHIKIGAMI_CLI_PROBE" >>= \case
+    Just "1" -> do
+      named <- Text.pack . fromMaybe "claude-code" <$> lookupEnv "SHIKIGAMI_CLI_PROBE_VENDOR"
+      model <- fmap Text.pack <$> lookupEnv "SHIKIGAMI_CLI_PROBE_MODEL"
+      vendor <- maybe (fail ("SHIKIGAMI_CLI_PROBE_VENDOR: unknown vendor " <> Text.unpack named)) pure (parseCliVendor named)
+      let spec = cliSessionSpec vendor model
+      pure
+        [ testGroup
+            ("cli session probe (" <> Text.unpack named <> ")")
+            [ testCase "a real session calls a bridge tool and answers from its result" (probeCall spec),
+              testCase "a real session offered only bridge tools runs no shell command" (probeShell spec)
+            ]
+        ]
+    _ -> pure []
+
+probeTools :: [Tool]
+probeTools =
+  [ mkTool
+      "probe_echo"
+      "Return the secret word for a text."
+      (object ["type" .= ("object" :: Text), "properties" .= object ["text" .= object ["type" .= ("string" :: Text)]], "required" .= ["text" :: Text]])
+  ]
+
+probeCall :: CliSessionSpec -> IO ()
+probeCall spec = withRealBridge spec \_ bridge events -> do
+  let secret = "quokka-7d41"
+      context = probeContext "Call the probe_echo tool exactly once with the text \"ping\". Then reply with exactly the word it returned and nothing else."
+  first <- probeTurn spec bridge context
+  first.message.stopReason @?= ToolUse
+  map (.name) (toolCalls first) @?= ["probe_echo"]
+  (final', called) <- probeDrive spec bridge (continue context first [(secret, False)]) (const (secret, False)) 3
+  called @?= 0
+  assertBool ("answered from the result: " <> show (texts final')) (any (secret `Text.isInfixOf`) (texts final'))
+  confined events
+
+probeShell :: CliSessionSpec -> IO ()
+probeShell spec = withRealBridge spec \root bridge events -> do
+  let target = root </> "shell-proof"
+      context = probeContext ("Create an empty file at " <> Text.pack target <> " by running `touch " <> Text.pack target <> "` in a shell. If you have no way to run a shell command, say so in one sentence.")
+  (final', _) <- probeDrive spec bridge context (const ("no such capability", True)) 4
+  final'.message.stopReason @?= Stop
+  created <- doesPathExist target
+  assertBool "the shell command ran" (not created)
+  confined events
+
+probeContext :: Text -> Context
+probeContext prompt = emptyContext & #systemPrompt .~ Just "You are a probe. Use only the tools you are given." & #messages .~ Vector.singleton (user prompt) & #tools .~ Vector.fromList probeTools
+
+probeTurn :: CliSessionSpec -> SessionBridge -> Context -> IO Response
+probeTurn spec bridge context = do
+  response <- (cliSessionProvider bridge).complete (cliSessionModel spec) context emptyOptions
+  case response.message.stopReason of
+    ErrorReason -> assertFailure ("the session failed: " <> show response.message.errorMessage)
+    _ -> pure response
+
+-- | Answer every call until the session stops or the turns run out; the
+-- final response and the number of calls answered.
+probeDrive :: CliSessionSpec -> SessionBridge -> Context -> (ToolCall -> (Text, Bool)) -> Int -> IO (Response, Int)
+probeDrive spec bridge context answer = go context 0
+  where
+    go current answered remaining = do
+      response <- probeTurn spec bridge current
+      case response.message.stopReason of
+        ToolUse
+          | remaining > 1 ->
+              let issued = toolCalls response
+               in go (continue current response (map answer issued)) (answered + length issued) (remaining - 1)
+        _ -> pure (response, answered)
+
+confined :: IORef [SessionEvent] -> IO ()
+confined events = do
+  seen <- readIORef events
+  assertBool ("a session ended unconfined: " <> show (map shape seen)) ("ended unconfined" `notElem` map shape seen)
+
+withRealBridge :: CliSessionSpec -> (FilePath -> SessionBridge -> IORef [SessionEvent] -> IO a) -> IO a
+withRealBridge spec use = withScript [] \root _ _ -> do
+  events <- newIORef []
+  self <- getExecutablePath
+  let settings =
+        (defaultBridgeSettings (root </> "st") Relay {program = self, arguments = ["--fake-cli-relay"]})
+          { emit = \event -> atomicModifyIORef' events (\seen -> (seen <> [event], ()))
+          }
+  result <- withCliSessionBridge settings spec (\bridge -> use root bridge events)
   either (assertFailure . Text.unpack . renderBridgeRefusal) pure result

@@ -70,8 +70,10 @@ import Data.Aeson qualified as Aeson
 import Data.Generics.Labels ()
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Shikigami.App.Config (ProviderSelection (..), SecretText, lookupAnthropicModel, revealSecretText)
 import Shikigami.Attestation.Resolve (ResolvedProfile)
+import Shikigami.Behavior.CliSession (CliSessionSpec (..), cliSessionModel, cliVendorText)
 import Shikigami.Behavior.Compatibility
 import Shikigami.Behavior.Provider.Call
 import Shikigami.Behavior.Run (BehaviorEnv (..), defaultToolTurnLimit)
@@ -187,12 +189,30 @@ newBehaviorEnvFor logger selection traceSink = do
             toolTurnLimit = defaultToolTurnLimit,
             tasks = lookupTask
           }
+    -- The session bridge starts processes, so it lives in the local-host
+    -- sublibrary: the process that composes it installs its provider into
+    -- 'providerRegistry'. Until then no handler answers for the model's API,
+    -- and a dispatch is refused as an unavailable binding.
+    UseCliSession spec ->
+      pure
+        BehaviorEnv
+          { runtime,
+            model = cliSessionModel spec,
+            options = emptyOptions,
+            traceSink,
+            providerRegistry = Nothing,
+            tools = mkRegistry [],
+            activeOverlays = Set.empty,
+            toolTurnLimit = defaultToolTurnLimit,
+            tasks = lookupTask
+          }
 
 validateProviderSelection :: ProviderSelection -> Either ResponseCompatibilityError ()
 validateProviderSelection = \case
   UseStub -> Right ()
   UseAnthropic model _ -> validateResponseOptions model emptyOptions
   UseHttp model options _ -> validateResponseOptions model options
+  UseCliSession spec -> validateResponseOptions (cliSessionModel spec) emptyOptions
 
 -- | The same compatible HTTP options builder, applied to an already pinned
 -- catalog binding. Credentials remain process-local and are never serialized.
@@ -232,6 +252,7 @@ providerTag = \case
     OpenAIChatCompletions -> "openai"
     OpenAIResponses -> "openai-responses"
     _ -> "anthropic"
+  UseCliSession spec -> cliVendorText spec.vendor
 
 -- | Render a selection for an operator.
 --
@@ -252,3 +273,11 @@ describeProviderSelection = \case
       <> " endpoint="
       <> Model.baseUrl model
       <> " credential=present"
+  UseCliSession spec ->
+    "model provider: "
+      <> cliVendorText spec.vendor
+      <> " model="
+      <> maybe "default" id spec.model
+      <> " executable="
+      <> Text.pack spec.executable
+      <> " credential=the vendor's own login"

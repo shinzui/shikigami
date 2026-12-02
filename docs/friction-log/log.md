@@ -2,6 +2,9 @@
 
 ## 2026-12-02
 
+* **Addition**: FRIC-140 records detour tooling friction with mori://shinzui/shikigami: api-baseline reports durable-wire BREAKING for any uncommitted source edit
+
+
 * **Addition**: FRIC-139 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-core: The full shikigami-core unit suite fails 18 load-sensitive cases
 
 
