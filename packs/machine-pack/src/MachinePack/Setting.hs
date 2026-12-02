@@ -69,7 +69,8 @@ instance FromJSON GatewaySettings where
 data DaemonSettings = DaemonSettings
   { -- | Absolute; mode 0700.
     stateDirectory :: !FilePath,
-    -- | The local-operator approvals file; read by plan 120, unused here.
+    -- | The local-operator approvals file; the default is
+    -- @$XDG_CONFIG_HOME/shikigami/local-operator.dhall@.
     approvals :: !(Maybe FilePath),
     gatewayHost :: !Text,
     gatewayPort :: !Int,

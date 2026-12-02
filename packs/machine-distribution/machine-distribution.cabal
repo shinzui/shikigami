@@ -98,4 +98,5 @@ test-suite machine-distribution-test
     temporary,
     text,
     time,
+    unix,
     websockets,

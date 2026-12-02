@@ -24,3 +24,4 @@ Available commands:
   enroll                   Claim an enrollment offer; the code is read from
                            standard input
   run                      Hold this machine's session with the gateway
+  reload                   Load the approvals file again in the running daemon

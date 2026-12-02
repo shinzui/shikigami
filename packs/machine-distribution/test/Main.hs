@@ -40,12 +40,13 @@ import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.App.Config (Role (MachineDaemonRole), roleForbiddenEnvironment)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase, withShikigamiMigratedSuite)
-import System.Directory (makeAbsolute)
+import System.Directory (copyFile, createDirectory, doesFileExist, makeAbsolute)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO (Handle, hClose, hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Posix.Files (setFileMode)
 import System.Process
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, defaultMain, testGroup)
@@ -60,7 +61,8 @@ sessionCheck fixture =
     "session check"
     [ testCase "the daemon refuses each forbidden family, and the gateway its missing key" configurationRefusals,
       testCase "enrollment, sessions, refusals, supersession and revocation between processes" (lifecycle fixture),
-      testCase "a gateway at its session ceiling refuses another machine" (sessionCeiling fixture)
+      testCase "a gateway at its session ceiling refuses another machine" (sessionCeiling fixture),
+      testCase "the daemon refuses a file without a machine section and reloads its policy" (policyReload fixture)
     ]
 
 -- Configuration -----------------------------------------------------------------
@@ -187,8 +189,17 @@ lifecycle fixture = withShikigamiFreshDatabase fixture \connection -> withSystem
       -- Heartbeats kept the daemon's session open past three intervals.
       waitUntil (addUTCTime 17 opened)
       connectedSession registry nameA >>= (@?= Just sessionA)
-      -- A second `run` with the same identity supersedes the first.
-      withDaemon daemon \second -> do
+      -- A second `run` on the same state directory meets the held ledger.
+      (busy, _, busyErr) <- readCreateProcessWithExitCode (proc "shikigami-machine" ["run"]) {env = Just daemon} ""
+      busy @?= ExitFailure 13
+      assertBool busyErr ("holds this state directory's ledger" `isInfixOf` busyErr)
+      -- The same identity copied to another state directory supersedes the first.
+      let copied = temporary </> "state-a-copy"
+      createDirectory copied
+      setFileMode copied 0o700
+      forM_ ["key", "identity.json"] \file -> copyFile (state </> file) (copied </> file)
+      daemonCopy <- daemonEnvironment temporary target copied
+      withDaemon daemonCopy \second -> do
         _ <- eventually 15 (findLine first "machine.daemon.session.superseded")
         stop first
         closeReason registry sessionA >>= (@?= Just ClosedSuperseded)
@@ -225,6 +236,63 @@ lifecycle fixture = withShikigamiFreshDatabase fixture \connection -> withSystem
     forM_ (written <> certificateLines) \secret ->
       assertBool ("a secret reached a log: " <> take 8 (Text.unpack secret)) (not (any (secret `Text.isInfixOf`) logged))
 
+-- The policy --------------------------------------------------------------------
+
+-- | Write an approvals file with a machine section and the given ceilings.
+writeApprovals :: FilePath -> String -> IO ()
+writeApprovals path ceilings = do
+  schema <- makeAbsolute (".." </> ".." </> "schema" </> "LocalOperator.dhall")
+  writeFile path ("let L = " <> schema <> " in L.Approvals::{ machine = Some L.Machine::{ containment = L.Containment.NoProcessTools, ceilings = " <> ceilings <> " } }\n")
+
+policyReload :: DatabaseFixture -> IO ()
+policyReload fixture = withShikigamiFreshDatabase fixture \connection -> withSystemTempDirectory "machines" \temporary -> do
+  registry <- registryFor connection
+  withGateway connection temporary 16 \gateway -> do
+    (name, offerId, code) <- offer registry "reloading"
+    let state = temporary </> "state"
+        approvals = temporary </> "local-operator.dhall"
+    daemon <- daemonEnvironment temporary gateway.target state
+    (enrolled, out, _) <-
+      readCreateProcessWithExitCode
+        (proc "shikigami-machine" ["enroll", "--offer", Text.unpack (enrollmentOfferIdText offerId)]) {env = Just daemon}
+        (Text.unpack (revealEnrollmentCode code) <> "\n")
+    enrolled @?= ExitSuccess
+    approve registry name =<< either (assertFailure . Text.unpack) pure (parseKeyFingerprint (Text.strip (Text.pack out)))
+    -- With no running daemon there is nothing to reload.
+    (alone, _, aloneErr) <- readCreateProcessWithExitCode (proc "shikigami-machine" ["reload"]) {env = Just daemon} ""
+    alone @?= ExitFailure 3
+    assertBool aloneErr ("no running daemon" `isInfixOf` aloneErr)
+    -- A file without a machine section is refused before any session.
+    schema <- makeAbsolute (".." </> ".." </> "schema" </> "LocalOperator.dhall")
+    writeFile approvals ("let L = " <> schema <> " in L.Approvals.default\n")
+    (bare, _, bareErr) <- readCreateProcessWithExitCode (proc "shikigami-machine" ["run"]) {env = Just daemon} ""
+    bare @?= ExitFailure 2
+    lines bareErr @?= ["shikigami-machine: the approvals file has no machine section; add one (docs/user/local-operator.md, \"Serving a machine\")"]
+    writeApprovals approvals "L.Ceilings.default"
+    withDaemon daemon \running -> do
+      _ <- eventually 30 (connectedSession registry name)
+      before <- eventually 15 (readRevision state)
+      _ <- eventually 15 (findLine running "machine.policy.loaded")
+      -- A changed ceiling is a new revision, reported by the daemon.
+      writeApprovals approvals "L.Ceilings::{ concurrentCommands = 3 }"
+      (reloaded, printed, _) <- readCreateProcessWithExitCode (proc "shikigami-machine" ["reload", "--json"]) {env = Just daemon} ""
+      reloaded @?= ExitSuccess
+      after <- eventually 15 (readRevision state)
+      assertBool "the revision changed" (after /= before)
+      Aeson.decodeStrict (Text.Encoding.encodeUtf8 (Text.pack printed)) @?= Just (object ["revision" .= after])
+      _ <- eventually 15 (findLine running "machine.policy.reloaded")
+      -- A broken file is refused and the revision stays.
+      writeFile approvals "this is not dhall\n"
+      (broken, _, _) <- readCreateProcessWithExitCode (proc "shikigami-machine" ["reload"]) {env = Just daemon} ""
+      broken @?= ExitFailure 2
+      readRevision state >>= (@?= Just after)
+      logged <- readIORef running.output
+      assertBool "no log line names the approvals file" (not (any (Text.pack approvals `Text.isInfixOf`) logged))
+  where
+    readRevision state = do
+      read' <- try @IOException (readFile (state </> "policy-revision"))
+      pure (either (const Nothing) (Just . Text.strip . Text.pack) read')
+
 -- The ceiling -------------------------------------------------------------------
 
 sessionCeiling :: DatabaseFixture -> IO ()
@@ -256,15 +324,22 @@ baseEnvironment temporary = do
   inherited <- getEnvironment
   pure ([("HOME", temporary), ("LANG", "C.UTF-8")] <> maybe [] (\path -> [("PATH", path)]) (lookup "PATH" inherited))
 
+-- | The daemon's environment, with an approvals file at
+-- @<temporary>/local-operator.dhall@ that hosts nothing and runs no process
+-- tools; it is written unless it exists.
 daemonEnvironment :: FilePath -> GatewayTarget -> FilePath -> IO [(String, String)]
 daemonEnvironment temporary target state = do
   base <- baseEnvironment temporary
+  let approvals = temporary </> "local-operator.dhall"
+  exists <- doesFileExist approvals
+  when (not exists) (writeApprovals approvals "L.Ceilings.default")
   pure $
     base
       <> [ ( "SHIKIGAMI_MACHINES_DAEMON",
              encodeString
                ( object
                    [ "stateDirectory" .= state,
+                     "approvals" .= approvals,
                      "gatewayHost" .= target.host,
                      "gatewayPort" .= target.port,
                      "gatewayFingerprint" .= target.fingerprint

@@ -3,8 +3,13 @@
 --
 -- The daemon holds no central credential: its role refuses the database
 -- connection string, every @kafka.*@ key and every
--- @credentials.providers.*@ key before it starts (ADR 0138). In this
--- delivery it performs no workspace operation and refuses every command.
+-- @credentials.providers.*@ key before it starts (ADR 0138).
+--
+-- @run@ loads the local policy, the approvals file's @machine@ section
+-- (ADR 0136), opens the ledger and admits or refuses each command against
+-- it (plan 120). Execution belongs to plan 121; until it lands, admitted
+-- commands wait in the executor queue. @reload@ asks the running daemon to
+-- load the approvals file again.
 module MachinePack.Daemon
   ( machineDaemonRoleInfo,
     DaemonCommand (..),
@@ -12,20 +17,33 @@ module MachinePack.Daemon
     revokedExitCode,
     unknownKeyExitCode,
     enrollmentExitCode,
+    ledgerExitCode,
   )
 where
 
-import Control.Concurrent (myThreadId, throwTo)
-import Control.Exception (AsyncException (UserInterrupt), catch, throwIO)
+import Control.Concurrent (myThreadId, threadDelay, throwTo)
+import Control.Concurrent.MVar (newMVar)
+import Control.Concurrent.STM (newTBQueueIO)
+import Control.Exception (AsyncException (UserInterrupt), Exception, catch, throwIO, try)
 import Data.Aeson ((.=))
+import Data.Aeson qualified as Aeson
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as Lazy
+import Data.IORef (newIORef, readIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as Text.IO
+import GHC.IO.Handle.Lock (LockMode (..), hTryLock)
 import MachinePack.Client
+import MachinePack.Durable (publishFile)
+import MachinePack.Handler
 import MachinePack.Identity
+import MachinePack.Ledger (LedgerError (..), closeLedger, openLedger, renderLedgerError)
+import MachinePack.Policy (MachinePolicy, PolicyError (..), containmentProfile, loadMachinePolicy, policyRevision, renderPolicyError)
 import MachinePack.Protocol (MachineFacts (..), SessionRefusal (..))
 import MachinePack.Setting (DaemonSettings (..), daemonSettingsFrom)
-import MachinePack.Types
+import MachinePack.Types hiding (policyRevision)
 import Options.Applicative
 import Settei.Source (Source)
 import Shikigami.App.Config (AppConfig (..), Role (MachineDaemonRole))
@@ -33,16 +51,25 @@ import Shikigami.App.Config.Load (usageExitCode, withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..))
 import Shikigami.Flow.Pack (FlowPack (..))
 import Shikigami.Log qualified as Log
+import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
+import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
+import System.Directory (doesFileExist)
 import System.Exit (ExitCode (..), exitWith)
-import System.IO (hPutStrLn, hSetEcho, stderr, stdin)
+import System.FilePath ((</>))
+import System.IO (IOMode (..), hPutStrLn, hSetEcho, stderr, stdin, withFile)
 import System.Info qualified as Info
-import System.Posix.Signals (Handler (Catch), installHandler, sigTERM)
+import System.Posix.Process (getProcessID)
+import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigTERM, signalProcess)
+import Text.Read (readMaybe)
 
 data DaemonCommand
   = -- | Claim the offer with the code read from standard input.
     Enroll !EnrollmentOfferId
   | -- | Hold sessions until revoked, unknown or interrupted.
     Run
+  | -- | Ask the running daemon to load the approvals file again; @--json@
+    -- prints the new revision as JSON.
+    Reload !Bool
   deriving stock (Eq, Show)
 
 -- | The gateway answered that the machine is revoked.
@@ -56,6 +83,24 @@ unknownKeyExitCode = 11
 -- | Enrollment was answered with anything but a pending approval.
 enrollmentExitCode :: Int
 enrollmentExitCode = 12
+
+-- | The ledger is corrupt, held by another daemon, or cannot be written.
+ledgerExitCode :: Int
+ledgerExitCode = 13
+
+-- | The approvals file is refused: no machine section, or invalid.
+policyExitCode :: Int
+policyExitCode = 2
+
+-- | @reload@ found no running daemon, or it did not take the new policy.
+reloadExitCode :: Int
+reloadExitCode = 3
+
+-- | Raised in the main thread when a handler meets a ledger error.
+newtype LedgerFailure = LedgerFailure LedgerError
+  deriving stock (Show)
+
+instance Exception LedgerFailure
 
 machineDaemonRoleInfo :: [FlowPack] -> RoleInfo
 machineDaemonRoleInfo packs =
@@ -76,6 +121,7 @@ commandParser =
   hsubparser
     ( command "enroll" (info (Enroll <$> offerOption) (progDesc "Claim an enrollment offer; the code is read from standard input"))
         <> command "run" (info (pure Run) (progDesc "Hold this machine's session with the gateway"))
+        <> command "reload" (info (Reload <$> switch (long "json" <> help "Print the new revision as JSON")) (progDesc "Load the approvals file again in the running daemon"))
     )
   where
     offerOption = option (eitherReader (either (Left . Text.unpack) Right . parseEnrollmentOfferId . Text.pack)) (long "offer" <> metavar "OFFER_ID" <> help "The offer id printed by `machines offer`")
@@ -83,7 +129,7 @@ commandParser =
 -- | Reached only without a diagnostic flag: @--check-config@ alone needs no
 -- command, but acting does.
 missingCommand :: AppConfig -> IO ()
-missingCommand _ = refuse usageExitCode "a command is required: enroll or run"
+missingCommand _ = refuse usageExitCode "a command is required: enroll, run or reload"
 
 runDaemonCommand :: DaemonCommand -> AppConfig -> IO ()
 runDaemonCommand daemonCommand config = do
@@ -93,6 +139,7 @@ runDaemonCommand daemonCommand config = do
   case daemonCommand of
     Enroll offer -> enroll logger settings target offer
     Run -> run logger settings target
+    Reload json -> reload settings json
 
 enroll :: Log.Logger -> DaemonSettings -> GatewayTarget -> EnrollmentOfferId -> IO ()
 enroll logger settings target offer = do
@@ -100,7 +147,7 @@ enroll logger settings target offer = do
   code <- either (refuse enrollmentExitCode . ("the enrollment code is malformed: " <>)) pure . parseEnrollmentCode . Text.strip =<< Text.IO.getLine
   identity <- either (refuse 4 . identityErrorText) pure =<< createIdentity settings.stateDirectory offer settings.gatewayFingerprint
   Text.IO.putStrLn (keyFingerprintText (keyFingerprint (identityPublicKey identity)))
-  answer <- enrollMachine target identity.secret offer code (localFacts Nothing)
+  answer <- enrollMachine target identity.secret offer code (localFacts NoProcessProfile Nothing)
   case answer of
     Right (SessionPendingApproval machine) -> do
       _ <- either (refuse 4 . identityErrorText) pure =<< recordEnrolledMachine settings.stateDirectory identity machine
@@ -117,21 +164,136 @@ run logger settings target = do
   if identity.gatewayFingerprint /= settings.gatewayFingerprint
     then refuse 4 "machines.daemon.gatewayFingerprint differs from the one pinned at enrollment; re-enroll to trust another gateway"
     else pure ()
-  client <- newMachineClient ClientSettings {target, secret = identity.secret, machine, facts = pure (localFacts Nothing), logger} refusingHandler
+  approvals <- approvalsPath settings
+  initial <- either (refuse policyExitCode . renderPolicyError) pure =<< loadMachinePolicy processCheckoutResolver approvals
+  (ledger, _) <-
+    openLedger settings.stateDirectory >>= \case
+      Right opened -> pure opened
+      Left problem -> do
+        logLedgerError logger problem
+        refuse ledgerExitCode (renderLedgerError problem)
+  pid <- getProcessID
+  publishFile settings.stateDirectory "daemon.pid" (Text.Encoding.encodeUtf8 (Text.pack (show pid)))
+  recordRevision settings initial
+  Log.logInfo logger "machine.policy.loaded" ["revision" .= policyRevision initial]
+  current <- newIORef initial
+  lock <- newMVar ()
+  queue <- newTBQueueIO (fromIntegral admittedQueueCapacity)
   main' <- myThreadId
+  let env client =
+        HandlerEnv
+          { policy = current,
+            self = machine,
+            ledger,
+            lock,
+            admitted = queue,
+            sendReceipt = client.sendReceipt,
+            fatal = throwTo main' . LedgerFailure,
+            logger
+          }
+      facts = do
+        policy <- readIORef current
+        pure (localFacts (containmentProfile policy) (Just (policyRevision policy)))
+  client <- newMachineClient ClientSettings {target, secret = identity.secret, machine, facts, logger} (machineHandler . env)
   _ <- installHandler sigTERM (Catch (throwTo main' UserInterrupt)) Nothing
+  _ <- installHandler sigHUP (Catch (reloadRunning logger settings approvals (env client) client)) Nothing
   Log.logInfo logger "machine.daemon.started" ["machine" .= machine]
   stopped <-
-    (Just <$> client.sessions) `catch` \case
-      UserInterrupt -> pure Nothing
-      other -> throwIO other
+    (Right <$> client.sessions)
+      `catch` ( \case
+                  UserInterrupt -> pure (Left Nothing)
+                  other -> throwIO other
+              )
+      `catch` (\(LedgerFailure problem) -> pure (Left (Just problem)))
+  closeLedger ledger
   case stopped of
-    Nothing -> Log.logInfo logger "machine.daemon.stopped" ["machine" .= machine]
-    Just StoppedRevoked -> refuse revokedExitCode "the gateway answered that this machine is revoked"
-    Just StoppedUnknownKey -> refuse unknownKeyExitCode "the gateway knows no machine with this key"
+    Left Nothing -> Log.logInfo logger "machine.daemon.stopped" ["machine" .= machine]
+    Left (Just problem) -> do
+      logLedgerError logger problem
+      refuse ledgerExitCode (renderLedgerError problem)
+    Right StoppedRevoked -> refuse revokedExitCode "the gateway answered that this machine is revoked"
+    Right StoppedUnknownKey -> refuse unknownKeyExitCode "the gateway knows no machine with this key"
 
-localFacts :: Maybe PolicyRevision -> MachineFacts
-localFacts policy = MachineFacts {platform, containment = NoProcessProfile, policy}
+-- | The SIGHUP handler: load the approvals file again. A refused file keeps
+-- the old policy. A new policy is swapped under the handler's lock, then the
+-- session ends so the next Hello carries the new facts.
+reloadRunning :: Log.Logger -> DaemonSettings -> FilePath -> HandlerEnv -> MachineClient -> IO ()
+reloadRunning logger settings approvals env client = do
+  previous <- readIORef env.policy
+  loadMachinePolicy processCheckoutResolver approvals >>= \case
+    Left problem ->
+      Log.logWarn logger "machine.policy.reload-refused" ["revision" .= policyRevision previous, "reason" .= policyErrorKind problem]
+    Right next -> do
+      reloadPolicy env next
+      recordRevision settings next
+      Log.logInfo logger "machine.policy.reloaded" ["previous" .= policyRevision previous, "revision" .= policyRevision next]
+      endSession client
+  where
+    policyErrorKind = \case
+      NoMachineSection -> "no-machine-section" :: Text
+      ApprovalsInvalid _ -> "approvals-invalid"
+
+-- | @reload@: check the file here, then signal the daemon that holds this
+-- state directory's ledger and wait for it to report the new revision.
+reload :: DaemonSettings -> Bool -> IO ()
+reload settings json = do
+  approvals <- approvalsPath settings
+  next <- either (refuse policyExitCode . renderPolicyError) pure =<< loadMachinePolicy processCheckoutResolver approvals
+  let state = settings.stateDirectory
+      noDaemon :: IO a
+      noDaemon = refuse reloadExitCode ("no running daemon for " <> Text.pack state)
+  pidText <- try (ByteString.readFile (state </> "daemon.pid"))
+  pid <- case pidText of
+    Right bytes | Just pid <- readMaybe (Text.unpack (Text.Encoding.decodeUtf8Lenient bytes)) -> pure pid
+    Right _ -> noDaemon
+    Left (_ :: IOError) -> noDaemon
+  held <- lockHeld (state </> "ledger.lock")
+  if held then pure () else noDaemon
+  signalProcess sigHUP pid
+  let expected = policyRevisionText (policyRevision next)
+      wait :: Int -> IO Bool
+      wait 0 = pure False
+      wait remaining = do
+        recorded <- try @IOError (ByteString.readFile (state </> "policy-revision"))
+        case recorded of
+          Right bytes | Text.Encoding.decodeUtf8Lenient bytes == expected -> pure True
+          _ -> threadDelay 100000 >> wait (remaining - 1)
+  reloaded <- wait 100
+  if reloaded
+    then
+      if json
+        then ByteString.putStr (Lazy.toStrict (Aeson.encode (Aeson.object ["revision" .= expected])) <> "\n")
+        else Text.IO.putStrLn ("reloaded " <> expected)
+    else refuse reloadExitCode "the daemon did not report the new policy within 10 seconds; see its log for machine.policy.reload-refused"
+  where
+    -- The daemon holds the lock while it runs; taking it here means none does.
+    lockHeld path = do
+      exists <- doesFileExist path
+      if not exists
+        then pure False
+        else withFile path ReadWriteMode \handle -> not <$> hTryLock handle ExclusiveLock
+
+approvalsPath :: DaemonSettings -> IO FilePath
+approvalsPath settings = maybe defaultApprovalsPath pure settings.approvals
+
+recordRevision :: DaemonSettings -> MachinePolicy -> IO ()
+recordRevision settings policy =
+  publishFile settings.stateDirectory "policy-revision" (Text.Encoding.encodeUtf8 (policyRevisionText (policyRevision policy)))
+
+logLedgerError :: Log.Logger -> LedgerError -> IO ()
+logLedgerError logger = \case
+  LedgerCorrupt path -> Log.logError logger "machine.ledger.corrupt" ["path" .= path]
+  problem -> Log.logError logger "machine.ledger.error" ["kind" .= kind problem]
+  where
+    kind = \case
+      LedgerCorrupt _ -> "corrupt" :: Text
+      LedgerBusy -> "busy"
+      LedgerUnavailable _ -> "unavailable"
+      LedgerFull -> "full"
+      LedgerRecordTooLarge -> "record-too-large"
+
+localFacts :: ContainmentProfile -> Maybe PolicyRevision -> MachineFacts
+localFacts containment policy = MachineFacts {platform, containment, policy}
   where
     platform = case Info.os of
       "linux" -> LinuxPlatform

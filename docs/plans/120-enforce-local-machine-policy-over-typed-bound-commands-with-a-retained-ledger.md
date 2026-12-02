@@ -64,7 +64,7 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 - [x] Milestone 1 (2026-12-01): the approvals file has an optional `machine` section. `schema/LocalOperator.dhall` and `Shikigami.Trust.LocalOperator.Approvals` decode and validate it, and `Approvals.default` sets it to `None`. Every existing corpus file still loads, a new corpus file with a `machine` section loads, the `local-operator-file` surface is re-pinned, and the kernel's approvals cases pass.
 - [x] Milestone 2 (2026-12-01): in `machine-pack:daemon`, `MachinePack.Policy` builds a `MachinePolicy` from the approvals file and refuses a file with no `machine` section. `MachinePack.Admission` implements `admitCommand` with the contract's ten checks in order, including the provisioned-commit checks and the retried-fence exception. The enumerated cases and QuickCheck properties (totality, refusal precedence, narrowing monotonicity, soundness) pass in `machine-pack-test`.
 - [x] Milestone 3 (2026-12-01): `MachinePack.Ledger` retains fences, provisioned commits, admitted envelopes, receipts and acknowledgements with fsync and atomic rename, within the 2 MiB record bound. Recovery after a kill, refusal of a corrupt record, fence raising, provisioned-commit recording and acknowledgement pruning pass.
-- [ ] Milestone 4: `MachinePack.Handler` replaces EP-1's refuse-all handler in the daemon. Duplicate and redelivered commands converge through the ledger, fences are recorded before the next frame, and admitted commands are queued for EP-3's executor without executing. `shikigami-machine reload` changes the policy revision of a running daemon. The daemon refuses an approvals file with no `machine` section. The initiative ADR exists, and every check in Concrete Steps passes.
+- [x] Milestone 4 (2026-12-01): `MachinePack.Handler` replaces EP-1's refuse-all handler in the daemon. Duplicate and redelivered commands converge through the ledger, fences are recorded before the next frame, and admitted commands are queued for EP-3's executor without executing. `shikigami-machine reload` changes the policy revision of a running daemon. The daemon refuses an approvals file with no `machine` section. The initiative ADR exists, and every check in Concrete Steps passes.
 
 
 ## Surprises & Discoveries
@@ -75,6 +75,7 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 
 
 - 2026-12-01: `cabal test --test-options` splits its argument on spaces, so a tasty pattern such as `/machine policy/ || /machine admission/` cannot be passed through it. Run the binary from `cabal list-bin machine-pack-test` inside `packs/machine-pack` instead. A mutation that let a work operation through at the concurrency ceiling was caught by the enumerated case and by the refusal-precedence and soundness properties.
+- 2026-12-01: the first handler run refused nearly every command, because the shared fixture envelopes carry the fixture clock (2026-12-01 10:00 UTC) while the handler reads the real clock, so their deadlines had passed. The handler cases stamp each envelope with the current time and a deadline an hour later. The distribution's supersession step also failed at first: a copied state directory made with `createDirectory` has the process umask's mode, which the daemon refuses; the test sets mode 0700.
 
 ## Decision Log
 
@@ -141,6 +142,14 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 
 - Decision: `openLedger` takes an exclusive `flock` on `ledger.lock` through a close-on-exec descriptor, and retries contention every 20 ms for one second before answering `LedgerBusy`. A second open in the same process meets GHC's own file lock, which is treated as contention.
   Rationale: Close-on-exec keeps a spawned Git or tool process from holding the lock after its exec, but a child between fork and exec still holds the descriptor for a moment. Concurrent tests showed it: a reopen right after a close was refused in about one case in three, and always succeeded within one 2 ms retry. EP-3's executor spawns processes, so a daemon restarting during a spawn would otherwise refuse to start.
+  Date: 2026-12-01
+
+- Decision: A ledger write that fails inside the handler, other than `LedgerFull` at admission, is fatal. `HandlerEnv.fatal` throws `LedgerFailure` to the daemon's main thread, which ends the session, closes the ledger, logs `machine.ledger.error` and exits 13. Exit status 13 also answers a ledger that cannot be opened at start: corrupt, held by another daemon (`LedgerBusy`) or unwritable.
+  Rationale: A daemon that keeps admitting after it could not record a decision would answer a redelivery differently from the first delivery, which breaks convergence. Exiting lets a supervisor restart it against the retained records. A full ledger is the one expected condition, and it has a refusal of its own (`CeilingExceeded ConcurrentCommands`) that is sent without being recorded.
+  Date: 2026-12-01
+
+- Decision: `run` refuses an approvals file without a `machine` section before it opens the ledger, so the distribution's existing session check now writes a `NoProcessTools` file for its daemons. Its supersession step copies the identity to a second state directory, because a second `run` on the same directory now exits 13 on the held ledger, and the test asserts that too.
+  Rationale: Two daemons sharing one state directory would share one ledger, which the lock now forbids. Supersession is about one identity held in two places, which a copied state directory still exercises.
   Date: 2026-12-01
 
 ## Outcomes & Retrospective

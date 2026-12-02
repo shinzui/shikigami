@@ -138,6 +138,7 @@ library daemon
     MachinePack.Client
     MachinePack.Daemon
     MachinePack.Durable
+    MachinePack.Handler
     MachinePack.Identity
     MachinePack.Ledger
     MachinePack.Policy
@@ -161,6 +162,7 @@ library daemon
     random,
     settei,
     shikigami-core,
+    shikigami-core:local-host,
     stm,
     text,
     time,
@@ -177,6 +179,7 @@ test-suite machine-pack-test
     MachinePack.AdminSpec
     MachinePack.AdmissionSpec
     MachinePack.CommandFixture
+    MachinePack.HandlerSpec
     MachinePack.LedgerSpec
     MachinePack.PackSpec
     MachinePack.PolicyFixture
@@ -210,6 +213,7 @@ test-suite machine-pack-test
     process,
     shikigami-core,
     shikigami-migrations:test-support,
+    stm,
     tasty,
     tasty-hunit,
     text,

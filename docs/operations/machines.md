@@ -8,13 +8,16 @@ machine proves its key at every session
 and the daemon holds no central credential
 ([ADR 0138](../adr/0138-the-machine-daemon-is-a-thin-executor-that-holds-no-central-credential.md)).
 
-In this delivery a machine has an identity and a session only:
+In this delivery a machine has an identity, a session and a local policy:
 
 - It can be offered, enrolled, approved, connected and revoked.
-- It hosts no workspace and performs no operation. The daemon refuses every command.
-- Later children of
+- Its daemon admits or refuses each command against the machine's approvals file
+  ([ADR 0139](../adr/0139-a-machine-admits-a-command-only-within-the-intersection-of-its-binding-and-its-approvals-file.md))
+  and records every decision in a ledger under its state directory.
+- It executes nothing yet: admitted commands wait for the workspace host. Later
+  children of
   [MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)
-  add the local policy, workspace operations and the central relay.
+  add workspace operations and the central relay.
 
 The machine pack ships in the `machine-distribution` package:
 
@@ -101,8 +104,14 @@ On the machine, configure the daemon. `stateDirectory` is created with mode 0700
 The daemon refuses one that another user owns or that others can read.
 
 ```bash
-export SHIKIGAMI_MACHINES_DAEMON='{"stateDirectory":"'"$HOME"'/.local/state/shikigami-machine","gatewayHost":"gateway.internal","gatewayPort":8443,"gatewayFingerprint":"<fingerprint>"}'
+export SHIKIGAMI_MACHINES_DAEMON='{"stateDirectory":"'"$HOME"'/.local/state/shikigami-machine","approvals":"'"$HOME"'/.config/shikigami/local-operator.dhall","gatewayHost":"gateway.internal","gatewayPort":8443,"gatewayFingerprint":"<fingerprint>"}'
 ```
+
+`approvals` is optional and defaults to
+`$XDG_CONFIG_HOME/shikigami/local-operator.dhall`. `run` and `reload` need that file
+to have a `machine` section (see
+[Serving a machine](../user/local-operator.md#serving-a-machine)); `enroll` does not
+read it.
 
 The daemon must not see a central credential (see
 [What the daemon refuses](#what-the-daemon-refuses)). Run every daemon command
@@ -143,6 +152,29 @@ A wrong fingerprint is refused with `machines: fingerprint-mismatch` and exit st
 ```bash
 machine_env shikigami-machine run
 ```
+
+`run` loads the approvals file first. A file without a `machine` section exits 2:
+
+```text
+shikigami-machine: the approvals file has no machine section; add one (docs/user/local-operator.md, "Serving a machine")
+```
+
+It then opens the ledger in the state directory. Only one daemon may use a state
+directory: a second `run` exits 13 because the first holds the ledger.
+
+After editing the approvals file, apply it to the running daemon:
+
+```bash
+machine_env shikigami-machine reload --json
+```
+
+`reload` checks the file itself and exits 2 if it is refused, without signalling
+anything. Otherwise it sends SIGHUP to the daemon that holds the state directory's
+ledger and waits up to 10 seconds for it to report the new revision. It prints
+`reloaded <revision>`, or `{"revision": …}` with `--json`. It exits 3 when no daemon
+is running for the state directory or the daemon did not take the new policy. The
+daemon then reconnects, so its next session reports the new revision. Commands
+admitted before the reload keep their admission.
 
 The daemon holds one session and answers the gateway's heartbeats. When a session
 ends it reconnects:
@@ -190,11 +222,13 @@ Revocation is terminal:
 | Status | Meaning |
 | --- | --- |
 | 0 | `enroll` claimed the offer; `run` was stopped by SIGINT or SIGTERM |
-| 2 | Usage error, or no command given |
+| 2 | Usage error, no command given, or an approvals file that is refused: no `machine` section, or invalid |
+| 3 | `reload` found no running daemon, or the daemon did not report the new policy within 10 seconds |
 | 4 | Configuration refused: a missing `machines.daemon`, a forbidden key, an unsafe or incomplete state directory, or a gateway fingerprint that differs from the one pinned at enrollment |
 | 10 | The gateway answered that this machine is revoked |
 | 11 | The gateway knows no machine with this key |
 | 12 | `enroll` was refused, or the code is malformed |
+| 13 | The ledger is corrupt, held by another daemon, or cannot be written |
 
 `shikigami-machine-gateway` exits 4 for a configuration refusal, such as a missing
 `machines.gateway` or an unreadable certificate.
@@ -220,9 +254,25 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.daemon.session.refused` | daemon | class: `pending-approval`, `not-accepted`, `revoked`, `unknown-key` |
 | `machine.daemon.session.superseded` | daemon | machine; another daemon holds this identity |
 | `machine.daemon.session.failed`, `machine.daemon.session.reconnecting` | daemon | the reason, and the delay before the next attempt |
+| `machine.policy.loaded` | daemon | the policy revision |
+| `machine.policy.reloaded` | daemon | the previous and the new revision |
+| `machine.policy.reload-refused` | daemon | the kept revision and the reason: `no-machine-section` or `approvals-invalid` |
+| `machine.command.admitted` | daemon | `operation.class` |
+| `machine.command.refused` | daemon | `refusal.kind`, `operation.class` |
+| `machine.command.duplicate` | daemon | `operation.class`; a redelivered command still in progress |
+| `machine.fence.applied` | daemon | the epoch |
+| `machine.ledger.corrupt` | daemon | the path of the record it cannot read |
+| `machine.ledger.error` | daemon | `kind`: `busy`, `unavailable`, `full` or `record-too-large` |
 
-`machine.daemon.session.superseded` means two daemons share one state directory.
-Stop one of them.
+Command and policy events never carry the approvals path, a checkout path or any
+command content.
+
+`machine.daemon.session.superseded` means another daemon holds the same identity,
+copied to another state directory or computer. Stop one of them.
+
+`machine.ledger.corrupt` stops the daemon, and it refuses to start until the record is
+dealt with. Move the state directory aside to inspect it; the daemon never deletes a
+record it cannot read.
 
 
 ## What the daemon refuses

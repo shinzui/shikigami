@@ -17,6 +17,7 @@ module MachinePack.PolicyFixture
     narrowings,
     fixtureRepository,
     fixtureAgent,
+    fixtureRoot,
   )
 where
 
@@ -73,6 +74,10 @@ fullShape =
       systemd = True,
       lowered = False
     }
+
+-- | The directory holding the fixture's checkout and approvals files.
+fixtureRoot :: PolicyFixture -> FilePath
+fixtureRoot fixture = fixture.root
 
 fixtureRepository :: Text
 fixtureRepository = "mori://fixture/repo"

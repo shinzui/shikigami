@@ -298,7 +298,7 @@ This section is the reconciled contract of 2026-12-01. It applies the three deci
 - **The single admission signature.** `admitCommand :: MachinePolicy -> AdmissionState -> UTCTime -> CommandEnvelope -> Either MachineRefusal AdmittedCommand`, where `AdmissionState {machine :: MachineId, fences :: FenceView, inFlight :: Natural, provisioned :: Map WorkspaceRef (WorkspaceCoordinate "git-object")}`. It is pure and total.
   - `inFlight` counts every admitted command of any class whose receipt is not yet written.
   - `provisioned` is the ledger's record of each workspace provisioned here and the commit it was provisioned at.
-- **Check order.** The first failing check names the refusal:
+- **Check order.** The first failing check names the refusal ([ADR 0139](../adr/0139-a-machine-admits-a-command-only-within-the-intersection-of-its-binding-and-its-approvals-file.md)):
   1. malformed envelope: `MalformedCommand`
   2. deadline at or before now: `DeadlinePassed`
   3. machine is not this one: `WrongMachine`
