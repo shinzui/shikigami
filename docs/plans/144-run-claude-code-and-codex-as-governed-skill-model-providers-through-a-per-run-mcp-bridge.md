@@ -99,9 +99,15 @@ reason.
   daemon admissions and receipts. See "Milestone 4 rehearsal" in Validation and Acceptance. As in
   plan 122, a rehearsal does not check the milestone off: the gate is the operator's run against a
   second real Mac, with the command shown there.
-- [ ] Milestone 5: Documentation and decision record. `docs/user/local-operator.md` and
+- [x] Milestone 5: Documentation and decision record. `docs/user/local-operator.md` and
   `docs/user/cli.md` describe the providers, their prerequisites and their limits, and a new ADR
   records the turn mapping and its tier scope.
+  Done 2026-12-02: the section "Your Claude Code or Codex login as the model" in
+  `docs/user/local-operator.md`, with its settings rows, and notes in `docs/user/cli.md` for
+  `shikigami-agent-run`, `shikigami-worker` and `shikigami-local mcp-bridge`.
+  [ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)
+  records the decision and amends ADRs 0040 and 0126. `just user-docs-validate` passes (25
+  concepts), and `just api-baseline` is clean at `8e2abb29`.
 
 
 ## Surprises & Discoveries

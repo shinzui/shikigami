@@ -287,6 +287,11 @@ from the journal and reattaches to a `CodingAgent` launcher that is still runnin
 launcher is gone without a result, the run ends `uncertain` and leaves the worktree for you
 to inspect. Resuming a finished run prints its recorded result.
 
+Under `local-operator`, `--set behavior.provider=claude-code` or `codex` runs a Skill's model
+turns through your logged-in vendor CLI, which sees only the run's tools; the run then prints a
+`cli-session:` summary line. Any other tier refuses the setting before the run starts. See
+[Your Claude Code or Codex login as the model](./local-operator.md#your-claude-code-or-codex-login-as-the-model).
+
 → See [Memory & Sessions](./memory.md).
 
 ## `shikigami enqueue-run`
@@ -413,7 +418,8 @@ and reads their endpoints from the binding's settings: set them with `--set`, fo
 (`SHIKIGAMI_SINKS_KAWA_BASE_URL` and so on). The worker flags `--kawa-url`, `--kizashi-url`,
 `--kanmon-url`, `--danwa-url` and `--danwa-agent` were removed with the kernel keys they set
 (plan 135, M3).
-**Needs the DB** (`database.connection_string`).
+**Needs the DB** (`database.connection_string`). It refuses to start with
+`behavior.provider=claude-code` or `codex`, which only a foreground `shikigami-agent-run` composes.
 
 → See [The Living Loop](./living-loop.md).
 
@@ -465,6 +471,7 @@ $ shikigami-local ledger [--run <WORKFLOW-ID>] [--refusals] [--limit <N>] [--jso
 $ shikigami-local tools <AGENT.dhall> [--workspace <DIR|mori://…>]
 $ shikigami-local playbook validate <BUNDLE.dhall>
 $ shikigami-local mcp <SERVER> [--workspace <DIR|mori://…>]
+$ shikigami-local mcp-bridge --socket <PATH>
 ```
 
 The local operator's command under the `local-operator` trust tier. `new` writes a routine
@@ -488,7 +495,9 @@ deletes a stored confirmation (give at least eight characters of its digest); `l
 action record oldest first; `approvals pending` and `approvals resolve` list and answer the asks
 in the local approval inbox ([Where a run's result goes](./outputs.md)); `tools` checks a declaration's CLI tools without running it (exit 0
 granted, 3 awaiting confirmation, 1 refused); `mcp` starts a server bound in the tools file and
-lists its tools as approved, approved-schema-changed or not approved. → See [Running agents on your own machine](./local-operator.md)
+lists its tools as approved, approved-schema-changed or not approved. `mcp-bridge` is not run by
+hand: a `claude-code` or `codex` session starts it as its MCP server, and it relays standard input
+and output to the run's private socket. → See [Running agents on your own machine](./local-operator.md)
 and [Giving an agent your command-line tools](./declared-tools.md).
 
 ## `shikigami record`

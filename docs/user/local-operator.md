@@ -75,6 +75,66 @@ that explicitly names a Kikan output before the first model call. For example:
 output kind kizashi.signal is not registered here (registered: local.report)
 ```
 
+## Your Claude Code or Codex login as the model
+
+A Skill can use your own Claude Code or Codex login as its model instead of an API key:
+
+```bash
+shikigami-agent-run --set trust.tier=local-operator \
+  --set behavior.provider=claude-code --set behavior.model=sonnet \
+  --agent agents/local-maintainer.dhall --workspace mori://shinzui/fsrs-hs \
+  --payload '{"task":"Append the line `cli session 2026` to NOTES.md and commit."}'
+```
+
+`behavior.provider=codex` does the same with Codex. `behavior.model` is optional; without it the
+CLI uses its own default model. The run needs:
+
+- the vendor CLI on `PATH` (or named by `behavior.executable`), already logged in: `claude`
+  with its own login, `codex` with `codex login` (its `auth.json` under `~/.codex` or
+  `$CODEX_HOME`);
+- `shikigami-local` beside the run command, on `PATH`, or named by `SHIKIGAMI_LOCAL`. The CLI
+  starts it as its only MCP server, and it carries the CLI's tool calls back to the run.
+
+Each model turn of the Skill is a turn of the CLI session. The CLI sees exactly the tools the run
+offers, as `mcp__shikigami__<tool>`. When it calls one, the turn ends there and the run executes
+the call. The run's authority decides and records each call, the same way as for an HTTP model.
+The CLI never touches the repository itself. The run's last lines name the session:
+
+```text
+local-operator: commit 770f0e2 on shikigami/machine-editor/59cdd919a41f
+local-operator: record 7 approved, 0 refused — shikigami-local ledger --run b4532a77-…
+cli-session: claude-code 2.1.334 (Claude Code), 5 turns, 4 tool calls, usage reported once per session
+```
+
+**What is switched off.** The CLI runs in an empty working directory, in its own process group,
+with only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG` and `LC_ALL` from your
+environment, so an `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in your shell never replaces your
+login. Claude Code runs with its built-in tools, your settings, hooks, MCP servers, `CLAUDE.md`
+files, slash commands and session persistence switched off. Codex runs with a session-only
+`CODEX_HOME` that holds just a link to your login, its shell, web search and other optional
+features off, and a read-only sandbox. A session whose CLI reports any other tool, or that
+starts a command, a file change or a web search, ends as `unconfined` and fails the turn.
+
+**Limits.**
+
+- Only the `local-operator` tier can use it. Any other tier refuses before the run starts:
+  `behavior.provider=claude-code runs only under the local-operator tier (this run is
+  contained)`. `shikigami-worker` refuses to start with it.
+- A session ends when the run's deadline passes, after 60 minutes, after 15 idle minutes, or
+  past 4 MiB of output. If a session is lost, the next turn starts a new one from the
+  conversation so far; the record shows `cli-session.restarted`.
+- Options a CLI cannot honor are refused before any session starts: `response_format`,
+  `temperature`, `thinking`, `top_p`, `seed` and `stop_sequences`. `max_tokens` is accepted.
+- The CLI reports token usage once, when its session ends, so turns that end in a tool call
+  report none and the run's token budget sees the whole session at its final turn.
+
+The action record carries `cli-session.started` (vendor, version, model), `cli-session.restarted`
+and `cli-session.ended` (reason and output size). None of them contains prompt or output text.
+After a vendor upgrade, requalify the flags with the probe in
+[plan 144](../plans/144-run-claude-code-and-codex-as-governed-skill-model-providers-through-a-per-run-mcp-bridge.md)
+("Concrete Steps"). [ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)
+records the design.
+
 ## Editing, running and committing
 
 Grant `workspace.edit`, `workspace.exec` and `workspace.git` (in the approvals file, which is also
@@ -195,6 +255,8 @@ this file grants.
 | `trust.local_operator.approvals_file` | `$XDG_CONFIG_HOME/shikigami/local-operator.dhall` | The explicit approvals file. |
 | `trust.local_operator.state_dir` | `$XDG_STATE_HOME/shikigami` | Stored grants, run worktrees and in-place locks. |
 | `trust.local_operator.approval_deadline_seconds` | `86400` | How long a run's approval ask waits in the local inbox (1-86400). `approval.deadline_seconds` governs the other tiers. |
+| `behavior.provider` (`SHIKIGAMI_BEHAVIOR_PROVIDER`) | `stub` | `claude-code` or `codex` uses your CLI login as the model, under this tier only. |
+| `behavior.executable` (`SHIKIGAMI_BEHAVIOR_EXECUTABLE`) | `claude` or `codex` | The vendor CLI a `claude-code` or `codex` provider runs. |
 
 ## Queued coding agents in a worker
 
