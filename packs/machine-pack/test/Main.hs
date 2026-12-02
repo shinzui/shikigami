@@ -4,7 +4,9 @@
 module Main (main) where
 
 import MachinePack.AdminSpec qualified as AdminSpec
+import MachinePack.AdmissionSpec qualified as AdmissionSpec
 import MachinePack.PackSpec qualified as PackSpec
+import MachinePack.PolicySpec qualified as PolicySpec
 import MachinePack.ProtocolSpec qualified as ProtocolSpec
 import MachinePack.StoreSpec qualified as StoreSpec
 import MachinePack.TypesSpec qualified as TypesSpec
@@ -20,6 +22,8 @@ main =
           [ TypesSpec.tests,
             ProtocolSpec.tests,
             PackSpec.tests,
+            PolicySpec.tests,
+            AdmissionSpec.tests,
             StoreSpec.tests databaseFixture,
             AdminSpec.tests databaseFixture
           ]

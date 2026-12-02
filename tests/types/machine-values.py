@@ -18,8 +18,8 @@ assert len(units) == 1, units
 # The vocabulary lives in the pack's protocol sublibrary; the probes compile
 # against it and the pack's main library beside the core.
 pack_units = [entry["id"] for entry in plan["install-plan"]
-              if entry["pkg-name"] == "machine-pack" and entry.get("component-name") in ("lib:protocol", "lib")]
-assert len(pack_units) == 2, pack_units
+              if entry["pkg-name"] == "machine-pack" and entry.get("component-name") in ("lib:protocol", "lib", "lib:daemon")]
+assert len(pack_units) == 3, pack_units
 HEADER = '''{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE ImportQualifiedPost #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -31,6 +31,8 @@ import Data.Text (Text)
 import GHC.Generics qualified as Generics
 import MachinePack.Types qualified as Types
 import MachinePack.Protocol qualified as Protocol
+import MachinePack.Admission qualified as Admission
+import MachinePack.Policy qualified as Policy
 '''
 POSITIVE = '''
 machine :: Text -> Either Text Types.MachineId
@@ -95,3 +97,16 @@ with tempfile.TemporaryDirectory(prefix="shikigami-machine-values-") as director
         result = compile(body)
         assert result.returncode != 0 and instance in result.stderr, (instance, result.stderr)
         print(f"machine values: EnrollmentCode has no {instance}", flush=True)
+    # The daemon's sealed values (plan 120): only admitCommand admits and only
+    # machinePolicy builds a policy.
+    for owner, raw in [("Admission.AdmittedCommand", "Protocol.CommandEnvelope"), ("Policy.MachinePolicy", "Types.PolicyRevision")]:
+        for label, body in [
+            ("constructor", f"bypass = {owner}\n"),
+            ("record construction", f"bypass :: {owner}\nbypass = {owner} {{}}\n"),
+            ("coerce", f"bypass :: {raw} -> {owner}\nbypass = coerce\n"),
+            ("Generic", f"bypass :: {owner} -> {owner}\nbypass = Generics.to . Generics.from\n"),
+            ("FromJSON", f"bypass :: Aeson.Value -> Aeson.Result {owner}\nbypass = Aeson.fromJSON\n"),
+        ]:
+            result = compile(body)
+            assert result.returncode != 0, (owner, label, result.stdout)
+            print(f"machine values: {owner} {label} refused", flush=True)

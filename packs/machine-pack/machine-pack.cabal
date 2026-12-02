@@ -134,15 +134,18 @@ library daemon
   visibility: public
   hs-source-dirs: daemon
   exposed-modules:
+    MachinePack.Admission
     MachinePack.Client
     MachinePack.Daemon
     MachinePack.Identity
+    MachinePack.Policy
 
   build-depends:
     aeson,
     async,
     base,
     bytestring,
+    containers,
     crypton,
     crypton-x509,
     crypton-x509-validation,
@@ -158,6 +161,7 @@ library daemon
     shikigami-core,
     stm,
     text,
+    time,
     tls,
     unix,
     websockets,
@@ -169,7 +173,11 @@ test-suite machine-pack-test
   main-is: Main.hs
   other-modules:
     MachinePack.AdminSpec
+    MachinePack.AdmissionSpec
+    MachinePack.CommandFixture
     MachinePack.PackSpec
+    MachinePack.PolicyFixture
+    MachinePack.PolicySpec
     MachinePack.ProtocolSpec
     MachinePack.Registry
     MachinePack.StoreSpec
@@ -181,16 +189,22 @@ test-suite machine-pack-test
     -with-rtsopts=-N
 
   build-depends:
+    QuickCheck,
     aeson,
     async,
     base,
     bytestring,
+    containers,
     crypton,
+    directory,
+    filepath,
     hasql-transaction,
     kiroku-store,
     machine-pack,
+    machine-pack:daemon,
     machine-pack:protocol,
     optparse-applicative,
+    process,
     shikigami-core,
     shikigami-migrations:test-support,
     tasty,

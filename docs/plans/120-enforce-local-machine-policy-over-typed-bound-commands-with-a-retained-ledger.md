@@ -62,7 +62,7 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 ## Progress
 
 - [x] Milestone 1 (2026-12-01): the approvals file has an optional `machine` section. `schema/LocalOperator.dhall` and `Shikigami.Trust.LocalOperator.Approvals` decode and validate it, and `Approvals.default` sets it to `None`. Every existing corpus file still loads, a new corpus file with a `machine` section loads, the `local-operator-file` surface is re-pinned, and the kernel's approvals cases pass.
-- [ ] Milestone 2: in `machine-pack:daemon`, `MachinePack.Policy` builds a `MachinePolicy` from the approvals file and refuses a file with no `machine` section. `MachinePack.Admission` implements `admitCommand` with the contract's ten checks in order, including the provisioned-commit checks and the retried-fence exception. The enumerated cases and QuickCheck properties (totality, refusal precedence, narrowing monotonicity, soundness) pass in `machine-pack-test`.
+- [x] Milestone 2 (2026-12-01): in `machine-pack:daemon`, `MachinePack.Policy` builds a `MachinePolicy` from the approvals file and refuses a file with no `machine` section. `MachinePack.Admission` implements `admitCommand` with the contract's ten checks in order, including the provisioned-commit checks and the retried-fence exception. The enumerated cases and QuickCheck properties (totality, refusal precedence, narrowing monotonicity, soundness) pass in `machine-pack-test`.
 - [ ] Milestone 3: `MachinePack.Ledger` retains fences, provisioned commits, admitted envelopes, receipts and acknowledgements with fsync and atomic rename, within the 2 MiB record bound. Recovery after a kill, refusal of a corrupt record, fence raising, provisioned-commit recording and acknowledgement pruning pass.
 - [ ] Milestone 4: `MachinePack.Handler` replaces EP-1's refuse-all handler in the daemon. Duplicate and redelivered commands converge through the ledger, fences are recorded before the next frame, and admitted commands are queued for EP-3's executor without executing. `shikigami-machine reload` changes the policy revision of a running daemon. The daemon refuses an approvals file with no `machine` section. The initiative ADR exists, and every check in Concrete Steps passes.
 
@@ -73,6 +73,8 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 - 2026-12-01: no test suite in the repository depends on a property-testing library. `QuickCheck` 2.16.0.0 is already in the frozen cohort (`nix/qualification/cohort.json`) as a transitive dependency, and `tasty-quickcheck` is not. `machine-pack-test` therefore depends on `QuickCheck` directly and runs each property inside a `tasty-hunit` case, which adds no package to the solve.
 - 2026-12-01: `WorkspaceRef` (`shikigami-core/src/Shikigami/Workspace/Reference.hs`) derives `Eq` but not `Ord`, while the contract's `AdmissionState.provisioned` is a `Map WorkspaceRef …`. Both of its fields are `WorkspaceCoordinate` values, which derive `Ord`. This plan adds `Ord` to `WorkspaceRef`'s deriving clause. That is additive: no exported name changes, so no baseline surface moves.
 
+
+- 2026-12-01: `cabal test --test-options` splits its argument on spaces, so a tasty pattern such as `/machine policy/ || /machine admission/` cannot be passed through it. Run the binary from `cabal list-bin machine-pack-test` inside `packs/machine-pack` instead. A mutation that let a work operation through at the concurrency ceiling was caught by the enumerated case and by the refusal-precedence and soundness properties.
 
 ## Decision Log
 
@@ -124,6 +126,14 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
   Rationale: The contract gives reload to EP-2, and ADR 0136 says the daemon reloads only on an explicit reload or a restart. Validating before signalling means a typo never reaches a running daemon. Reconnecting is the existing way a machine's facts reach the registry (`recordSessionOpenedTx` takes them).
   Date: 2026-12-01
 
+
+- Decision: A `ListFiles` prefix may be empty, which lists from the workspace root; any other prefix must pass `validWorkspacePath`. An approval entry with no capabilities allows no class at all, so provisioning, ownership and cleanup follow only an entry that grants one of the four capabilities.
+  Rationale: `validWorkspacePath` refuses the empty text, but an empty listing prefix is how the root is named. Following-classes with an empty grant would let an entry with no capabilities provision workspaces.
+  Date: 2026-12-01
+
+- Decision: The tests build policies from a test-local `Shape` (hosted, entry capabilities and rules, containment, lowered ceilings), render each shape to a real approvals file in a temporary directory and load it through `loadMachinePolicy`, memoized per shape. Properties run as `ioProperty` over generated scenarios. The totality, monotonicity and soundness generators start from an admissible command of any operation and apply "breakers": the lowest is chosen uniformly from none and checks 1 to 10, and each higher one is added with probability 0.3.
+  Rationale: The plan requires policies loaded from Dhall files and values built only through public functions. Memoization keeps 2000 cases per property to about a second. Choosing the lowest breaker uniformly gives every refusal well over the 1% coverage `checkCoverage` requires; `UnqualifiedContainment`, the rarest, appears in about 3.6% of cases.
+  Date: 2026-12-01
 
 ## Outcomes & Retrospective
 
