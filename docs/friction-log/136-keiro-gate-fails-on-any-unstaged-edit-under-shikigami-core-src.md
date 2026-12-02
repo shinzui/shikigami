@@ -6,7 +6,7 @@ generated:
   by: "claude-code/claude-opus-5-5"
   at: "2026-12-02T02:28:34Z"
 frictionId: FRIC-136
-status: logged
+status: "accepted"
 impact: detour
 kind: tooling
 origin: "mori://shinzui/shikigami"
@@ -14,6 +14,11 @@ affects: "mori://shinzui/shikigami"
 affectedVersion: "unreleased"
 plan: "docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md"
 workaround: "staged the change (git add -A) so git diff without --cached sees only regeneration output, then reran both gates, which passed"
+resolution: "Same cause as FRIC-6, accepted: stage reviewed core changes before keiro-gate and api-baseline so the scaffold no-op check compares regeneration to the index."
+amended:
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-02T03:47:01Z"
+    change: "Recurred under plan 120; accepted with FRIC-6's staging rule"
 ---
 # keiro-gate fails on any unstaged edit under shikigami-core/src
 

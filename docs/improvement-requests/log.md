@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-01
+* **Addition**: IR-28 requests that `just haskell-conventions` pass at HEAD, promoted from FRIC-135 after it recurred under plans 119 and 120.
+
 ## 2026-11-28
 * **Update**: Linked IR-24 to [ExecPlan 138](../plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs.md) for pinned Flow reads and restart qualification. The request remains proposed.
 

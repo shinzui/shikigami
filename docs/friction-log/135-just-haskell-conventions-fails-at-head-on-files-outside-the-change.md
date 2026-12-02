@@ -6,7 +6,7 @@ generated:
   by: "claude-code/claude-opus-5-5"
   at: "2026-12-02T00:49:44Z"
 frictionId: FRIC-135
-status: logged
+status: "promoted"
 impact: slowdown
 kind: tooling
 origin: "mori://shinzui/shikigami"
@@ -14,6 +14,11 @@ affects: "mori://shinzui/shikigami"
 affectedVersion: "unreleased"
 plan: "docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md"
 workaround: "filtered the findings to the changed files (none) and treated the check as passing for this change"
+promotedTo: "mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-28"
+amended:
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-02T03:47:00Z"
+    change: "Recurred under plans 119 and 120; promoted to IR-28 so the gate passes at HEAD"
 ---
 # just haskell-conventions fails at HEAD on files outside the change
 

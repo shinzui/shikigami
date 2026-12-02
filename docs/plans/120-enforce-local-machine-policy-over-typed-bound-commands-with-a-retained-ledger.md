@@ -154,7 +154,27 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-01 in four commits (`ef9d640f`, `9e6b8fdb`, `674714e7`, `89444912`). An enrolled machine now decides each command against its own approvals file. `admitCommand` is a pure, total function with ten checks in a fixed order (ADR 0139). Four properties hold at 2000 cases each: totality with coverage of every refusal, refusal precedence, narrowing monotonicity and soundness; a fifth checks the control operations. A mutation of the concurrency check was caught by an enumerated case and two properties. The ledger retains fences, provisioned commits, admitted envelopes, receipts and acknowledgements with fsync and atomic rename; it recovers after a kill and refuses a corrupt record rather than treating it as absent. The handler converges duplicates through the ledger, records a fence before the next frame, and queues admissions for the host. `shikigami-machine reload` changes a running daemon's revision. A file without a `machine` section is refused with exit 2.
+
+Later children inherit:
+
+- `HandlerEnv.admitted`, the bounded queue of `AdmittedCommand` values that plan 121's pool consumes, and `recordReceipt`, which it calls before sending;
+- `fenceOutcomeCommand`, for answering a retried `FenceOwner` from the ledger;
+- the refusal vocabulary and its order, which plan 122 maps onto the kernel workspace port without re-deciding it.
+
+What differed from the plan:
+
+- An empty `ListFiles` prefix lists from the root, and an entry with no capabilities admits no class.
+- The ledger reuses the protocol's frame encodings and shares `MachinePack.Durable` with the identity.
+- The ledger lock retries for one second, because a forked child briefly holds the descriptor before its exec.
+- A ledger write failure is fatal, with exit status 13.
+- The distribution's supersession check now uses a copied state directory, because one state directory admits one daemon.
+
+All of these are in the Decision Log.
+
+Friction: FRIC-135 (`just haskell-conventions` fails at HEAD on untouched files) recurred from plan 119 and was promoted to IR-28. FRIC-136 (`keiro-gate` reads unstaged kernel edits as stale generated code) recurred too, and was accepted with FRIC-6's rule: stage before the gate.
+
+Lessons: shared test fixtures that fix a clock do not suit code that reads the real one; the handler cases needed their own timestamps. Running a pattern selection needs the test binary directly, since `cabal test --test-options` splits on spaces.
 
 
 ## Context and Orientation

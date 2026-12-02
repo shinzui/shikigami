@@ -2,6 +2,12 @@
 
 ## 2026-12-02
 
+* **Update**: FRIC-136 accepted: Recurred under plan 120; accepted with FRIC-6's staging rule
+
+
+* **Update**: FRIC-135 promoted: Recurred under plans 119 and 120; promoted to IR-28 so the gate passes at HEAD
+
+
 * **Addition**: FRIC-136 records detour tooling friction with mori://shinzui/shikigami: keiro-gate fails on any unstaged edit under shikigami-core/src
 
 * **Addition**: FRIC-135 records slowdown tooling friction with mori://shinzui/shikigami: just haskell-conventions fails at HEAD on files outside the change

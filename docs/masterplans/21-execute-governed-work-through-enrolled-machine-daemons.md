@@ -91,7 +91,7 @@ Cross-plan decisions that deserve ADRs during implementation: the daemon is a ph
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | EP-1 | Enroll machines and hold outbound daemon sessions with revocable identities | [docs/plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md](../plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md) | None | None | Complete |
-| EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | In Progress |
+| EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | Complete |
 | EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | Not Started |
 | EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1 for M1–M2; EP-3's local-host backend milestone for M3 (real-use gate); EP-3 Complete for M4 | EP-2 (real refusals) | Not Started |
 | EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | Not Started |
@@ -426,8 +426,10 @@ This section is the reconciled contract of 2026-12-01. It applies the three deci
 
 ## Progress
 
-2026-12-01: EP-1 is Complete (`cd8aa59d`), and the session check passes between two
-processes. EP-2 and EP-4 M1–M2 are next, as the execution order states. The reconciliation
+2026-12-01: EP-1 (`cd8aa59d`) and EP-2 (`89444912`) are Complete. The session check passes
+between two processes, and an enrolled daemon admits, refuses and retains commands under its
+approvals file (ADR 0139). EP-4 M1–M2 is next, then EP-3's local-host backend, as the
+execution order states. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
 2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
 revised for every finding. Cross-plan gates:
@@ -736,6 +738,19 @@ decision 3.
   The daemon's forbidden-key refusal reads the supplied configuration sources, because the
   settei resolution report has no node for a key in an unselected branch. See plan 119's
   Decision Log and ADR 0138.
+
+- 2026-12-01: two tooling frictions recurred across EP-1 and EP-2. FRIC-135
+  (`just haskell-conventions` fails at HEAD on untouched files) was promoted to
+  [IR-28](../improvement-requests/make-the-haskell-conventions-gate-pass-at-head.md); until
+  it lands, each child filters the gate's findings to its changed files. FRIC-136
+  (`keiro-gate` and `api-baseline` read unstaged kernel edits as stale generated code) has
+  the same cause as FRIC-6 and was accepted: stage the change before either gate. EP-3 and
+  EP-4 edit `shikigami-core/src`, so both rules apply to them.
+- 2026-12-01 (EP-2): `run` now requires an approvals file with a `machine` section and holds an
+  exclusive lock on the state directory's ledger. Any fixture that starts a daemon,
+  including EP-4's and EP-5's, must write such a file and give each daemon its own state
+  directory. A second `run` on one directory exits 13.
+
 
 
 ## Decision Log
