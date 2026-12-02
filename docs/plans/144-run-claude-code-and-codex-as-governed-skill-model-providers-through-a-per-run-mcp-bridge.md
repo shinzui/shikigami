@@ -94,6 +94,11 @@ reason.
 - [ ] Milestone 4: Machine site. The same run with `--site machines:<name>` edits and commits
   on an enrolled machine through the gateway and daemon. All five evidence items of plan 122's
   Milestone 3 hold with Claude Code as the model.
+  Rehearsed 2026-12-02 on one Mac, on plan 122's loopback stack (`machines:rehearsal-b`): commit
+  `1b9bb9c` on the machine's run branch only, five settled commands, one decision per call, five
+  daemon admissions and receipts. See "Milestone 4 rehearsal" in Validation and Acceptance. As in
+  plan 122, a rehearsal does not check the milestone off: the gate is the operator's run against a
+  second real Mac, with the command shown there.
 - [ ] Milestone 5: Documentation and decision record. `docs/user/local-operator.md` and
   `docs/user/cli.md` describe the providers, their prerequisites and their limits, and a new ADR
   records the turn mapping and its tier scope.
@@ -725,6 +730,36 @@ operator can observe. In summary:
 - Milestone 5: the documentation and ADR exist, and `just api-baseline` is clean.
 
 Record each milestone's evidence below as it passes.
+
+Milestone 4 rehearsal (2026-12-02, one Mac; not the gate's evidence). Plan 122's gateway and
+daemon on loopback, the declaration's stored grant at `machines:rehearsal-b`:
+
+```bash
+shikigami-machine-agent-run --set trust.tier=local-operator --set behavior.provider=claude-code \
+  --set behavior.model=sonnet --agent machine-editor.dhall --workspace mori://rehearsal/notes \
+  --site machines:rehearsal-b --no-confirm \
+  --payload '{"task":"Append the line `cli session on a machine` to NOTES.md (create it if missing) and commit with the message `docs: cli session on a machine`."}'
+```
+
+```text
+local-operator: repository mori://rehearsal/notes at site machines:rehearsal-b
+local-operator: commit 1b9bb9c at site machines:rehearsal-b
+local-operator: record 5 approved, 0 refused — shikigami-local ledger --run c4766dec-9d1b-57be-bd73-39f3ad52cfaf
+cli-session: claude-code 2.1.334 (Claude Code), 5 turns, 4 tool calls, usage reported once per session
+```
+
+1. The machine checkout's branch `shikigami/machine-editor/52158f4e…` holds `1b9bb9c`,
+   `docs: cli session on a machine`, with `NOTES.md` = `cli session on a machine` and the
+   trailers `Shikigami-Operation`, `Shikigami-Agent` and `Shikigami-Machine`. `machine.provisioned`
+   names `2fd0cd2`.
+2. `git -C central cat-file -e 1b9bb9c…` exits 1.
+3. The run's five `shikigami.machine_commands` rows (one provision, glob, status, replace,
+   commit) are all `settled`.
+4. The ledger has one `authority.decided` per tool call, each followed by
+   `machine.command.settled`, plus `machine.provisioned`, `commit.created` and the
+   `cli-session.started` and `cli-session.ended` entries.
+5. During the run the daemon logged five `machine.command.admitted`, five
+   `machine.host.receipt_retained` and five `machine.host.receipt_sent`.
 
 Milestone 3 evidence (2026-12-02, Claude Code 2.1.334 with `behavior.model=sonnet`, on the
 plan 122 rehearsal stack: a disposable PostgreSQL, the scratch repository `mori://rehearsal/notes`
