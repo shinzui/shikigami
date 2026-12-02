@@ -1,5 +1,6 @@
 module Shikigami.LocalOperatorSpec (tests) where
 
+import Control.Monad (forM_)
 import Data.Either (isLeft)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Set qualified as Set
@@ -16,6 +17,7 @@ import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Authority
 import Shikigami.Trust.LocalOperator.Grant
 import Shikigami.Trust.Tier
+import Shikigami.Workspace.Value (processOutputBytesNumber, processSecondsNumber)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -102,8 +104,57 @@ approvalsTests =
           Right repository -> do
             repository.placement @?= SeparateWorktree
             repository.base @?= "HEAD"
-          Left problem -> assertFailure (Text.unpack (renderApprovalsError problem))
+          Left problem -> assertFailure (Text.unpack (renderApprovalsError problem)),
+      testCase "a file without a machine section loads with no machine" $ withCheckout \checkout state -> do
+        (approvals, _) <- approvedRepository checkout state ["workspace.read"]
+        approvals.machine @?= Nothing,
+      testCase "a NoProcessTools machine section loads with the default ceilings" $ withCheckout \checkout state -> do
+        section <- machineSection checkout state "L.Machine::{ containment = L.Containment.NoProcessTools }"
+        case section of
+          Right (Just machine) -> do
+            machine.containment @?= NoProcessTools
+            commandConcurrencyNumber machine.ceilings.concurrentCommands @?= 2
+            processSecondsNumber machine.ceilings.processSeconds @?= 600
+            processOutputBytesNumber machine.ceilings.outputBytes @?= 262144
+            diskAllowanceBytes machine.ceilings.diskBytes @?= 10737418240
+          other -> assertFailure ("expected a machine section, got " <> show other),
+      testCase "a SystemdProcess machine section with a digest and a range loads" $ withCheckout \checkout state -> do
+        section <- machineSection checkout state (systemdSection validDigest "1000" "100")
+        case section of
+          Right (Just machine) -> case machine.containment of
+            SystemdProcess _ _ -> pure ()
+            other -> assertFailure ("expected SystemdProcess, got " <> show other)
+          other -> assertFailure ("expected a machine section, got " <> show other),
+      testCase "out-of-range ceilings, identities and a non-digest are refused" $ withCheckout \checkout state -> do
+        let noProcess ceilings = "L.Machine::{ containment = L.Containment.NoProcessTools, ceilings = L.Ceilings::{ " <> ceilings <> " } }"
+        forM_
+          [ noProcess "concurrentCommands = 0",
+            noProcess "concurrentCommands = 65",
+            noProcess "processSeconds = 3601",
+            noProcess "outputBytes = 0",
+            noProcess "diskBytes = 1024",
+            systemdSection validDigest "1000" "0",
+            systemdSection validDigest "999" "10",
+            systemdSection "\"not-a-digest\"" "1000" "10"
+          ]
+          \expression ->
+            machineSection checkout state expression >>= \case
+              Left InvalidMachineSection {} -> pure ()
+              other -> assertFailure (expression <> ": expected InvalidMachineSection, got " <> show other)
     ]
+  where
+    validDigest = "\"sha256:" <> replicate 64 'a' <> "\""
+    systemdSection digest first count =
+      "L.Machine::{ containment = L.Containment.SystemdProcess { properties = " <> digest <> ", identities = { first = " <> first <> ", count = " <> count <> " } } }"
+
+-- | Load an approvals file whose machine section is the given expression.
+machineSection :: FilePath -> FilePath -> String -> IO (Either ApprovalsError (Maybe MachineSection))
+machineSection checkout state expression = do
+  createDirectoryIfMissing True state
+  schema <- schemaPath
+  let path = state </> "machine.dhall"
+  writeFile path (approvalsFileWith schema checkout ["workspace.read"] ["machine = Some (" <> expression <> ")"])
+  fmap (.machine) <$> loadLocalApprovals testResolver path
 
 grantTests :: TestTree
 grantTests =
@@ -238,14 +289,20 @@ decl capabilities =
     }
 
 approvalsFile :: FilePath -> FilePath -> [Text] -> String
-approvalsFile schema checkout capabilities =
+approvalsFile schema checkout capabilities = approvalsFileWith schema checkout capabilities []
+
+-- | An approvals file with further top-level fields, such as @machine = …@.
+approvalsFileWith :: FilePath -> FilePath -> [Text] -> [String] -> String
+approvalsFileWith schema checkout capabilities fields =
   unlines
-    [ "let L = " <> schema,
-      "in  L.Approvals::{",
-      "    , repositories = [ L.Repository::{ identity = \"mori://test/repo\", source = Some \"" <> checkout <> "\" } ]",
-      "    , agents = [ L.AgentApproval::{ agent = \"local-maintainer\", repository = \"mori://test/repo\", capabilities = " <> show (Text.unpack <$> capabilities) <> " } ]",
-      "    }"
-    ]
+    ( [ "let L = " <> schema,
+        "in  L.Approvals::{",
+        "    , repositories = [ L.Repository::{ identity = \"mori://test/repo\", source = Some \"" <> checkout <> "\" } ]",
+        "    , agents = [ L.AgentApproval::{ agent = \"local-maintainer\", repository = \"mori://test/repo\", capabilities = " <> show (Text.unpack <$> capabilities) <> " } ]"
+      ]
+        <> map ("    , " <>) fields
+        <> ["    }"]
+    )
 
 -- | The checked-in schema, by absolute path: Dhall resolves a relative
 -- import against the importing file, which lives in a temporary directory.

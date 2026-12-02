@@ -7,5 +7,5 @@ import Shikigami.Prelude
 import Shikigami.Workspace.Value
 
 data WorkspaceRef = WorkspaceRef {provider :: !(WorkspaceCoordinate "provider"), resource :: !(WorkspaceCoordinate "resource")}
-  deriving stock (Eq, Show, Generic)
+  deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)

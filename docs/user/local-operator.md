@@ -150,6 +150,43 @@ A repository's `source` defaults to `mori path <identity>` and must be the top l
 checkout. `placement` is `SeparateWorktree` (the default) or `InPlace`. A missing file is an
 empty set of approvals.
 
+### Serving a machine
+
+A computer enrolled as a machine ([enrolled machines](../operations/machines.md)) is governed
+by the same file, read by its `shikigami-machine` daemon
+([ADR 0136](../adr/0136-a-machine-local-policy-is-the-local-operator-approvals-file.md)). The
+`machine` section says what the machine has qualified and how much it allows; on any other
+computer it is ignored.
+
+```dhall
+, machine = Some L.Machine::{
+  , containment = L.Containment.NoProcessTools
+  , ceilings = L.Ceilings::{ concurrentCommands = 2 }
+  }
+```
+
+`containment` is either of these:
+
+- `NoProcessTools`: the machine provisions, edits and commits, but runs no process tools.
+- `SystemdProcess { properties, identities }`: the machine has a qualified systemd profile.
+  `properties` is the profile's `sha256:` digest, and `identities` is the range of
+  unprivileged user ids it runs commands as (`first` at least 1000, `count` at least 1, fewer
+  than 65536 ids).
+
+`ceilings` bound the machine as a whole:
+
+| Ceiling | Default | Range |
+| --- | --- | --- |
+| `concurrentCommands` | `2` | 1 to 64 commands admitted and not yet settled |
+| `processSeconds` | `600` | 1 to 3600 seconds per process |
+| `outputBytes` | `262144` | 1 to 1048576 bytes of output per process |
+| `diskBytes` | `10737418240` | 1 MiB to 1 TiB of workspace disk |
+
+On a machine, a repository entry's `base` is the selector the machine provisions a workspace
+from, and the agent entries decide which principals may work there and in which operation
+classes. Interactive confirmations stored by `shikigami-local` never apply on a machine: only
+this file grants.
+
 ## Settings
 
 | Key | Default | Meaning |

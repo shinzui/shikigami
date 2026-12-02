@@ -178,7 +178,7 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.DhallSchema
             { schema = "schema/LocalOperator.dhall"
-            , hash = "sha256:ab6a49576b18a00f37cf17798b0c5d25286d45f5b6aad8fba8bd4a2ddad9a2f4"
+            , hash = "sha256:660e0f22751e33fcef585fb4237699d9d533c0d2d25ec0244eadb041414b1a6c"
             , corpus = "api-baseline/corpus/operator"
             }
       , freeze = S.Freeze.Declaration

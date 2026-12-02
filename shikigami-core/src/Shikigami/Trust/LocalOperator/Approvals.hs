@@ -35,6 +35,17 @@ module Shikigami.Trust.LocalOperator.Approvals
     emptyApprovals,
     workspaceCapabilityIds,
 
+    -- * The machine section
+    MachineSection,
+    MachineContainment (..),
+    MachineCeilings (..),
+    CommandConcurrency,
+    mkCommandConcurrency,
+    commandConcurrencyNumber,
+    DiskAllowance,
+    mkDiskAllowance,
+    diskAllowanceBytes,
+
     -- * Loading and selection
     CheckoutResolver (..),
     ApprovalsError (..),
@@ -58,13 +69,27 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Dhall (FromDhall, auto, inputFile)
+import Dhall (FromDhall (..), auto, inputFile)
+import Dhall qualified
 import GHC.Generics (Generic)
 import GHC.Records (HasField (..))
 import Numeric.Natural (Natural)
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
 import Shikigami.Capability.Overlay (CapabilityId, mkCapabilityId)
 import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
+import Shikigami.Workspace.Process (digestText)
+import Shikigami.Workspace.ProcessPolicy (IdentityRange, IdentityRangeInput (..), mkIdentityRange)
+import Shikigami.Workspace.Value
+  ( ProcessOutputBytes,
+    ProcessSeconds,
+    WorkspaceCoordinate,
+    parseProcessOutputBytes,
+    parseProcessSeconds,
+    parseWorkspaceIdentity,
+    workspaceCoordinate,
+    workspaceCoordinateText,
+    workspaceIdentityNumber,
+  )
 import System.Directory (XdgDirectory (XdgConfig), canonicalizePath, doesDirectoryExist, doesFileExist, findExecutable, getXdgDirectory)
 import System.FilePath (isAbsolute, (</>))
 
@@ -119,7 +144,34 @@ data AgentApprovalInput = AgentApprovalInput
   deriving stock (Generic)
   deriving anyclass (FromDhall)
 
-data LocalApprovalsInput = LocalApprovalsInput {repositories :: ![RepositoryInput], agents :: ![AgentApprovalInput]}
+data IdentitiesInput = IdentitiesInput {first :: !Natural, count :: !Natural}
+  deriving stock (Generic)
+  deriving anyclass (FromDhall)
+
+data SystemdInput = SystemdInput {properties :: !Text, identities :: !IdentitiesInput}
+  deriving stock (Generic)
+  deriving anyclass (FromDhall)
+
+data ContainmentInput = NoProcessToolsInput | SystemdProcessInput !SystemdInput
+  deriving stock (Generic)
+
+-- The Dhall union's alternatives are NoProcessTools and SystemdProcess.
+instance FromDhall ContainmentInput where
+  autoWith _ =
+    Dhall.union
+      ( (NoProcessToolsInput <$ Dhall.constructor "NoProcessTools" Dhall.unit)
+          <> (SystemdProcessInput <$> Dhall.constructor "SystemdProcess" Dhall.auto)
+      )
+
+data CeilingsInput = CeilingsInput {concurrentCommands :: !Natural, processSeconds :: !Natural, outputBytes :: !Natural, diskBytes :: !Natural}
+  deriving stock (Generic)
+  deriving anyclass (FromDhall)
+
+data MachineInput = MachineInput {containment :: !ContainmentInput, ceilings :: !CeilingsInput}
+  deriving stock (Generic)
+  deriving anyclass (FromDhall)
+
+data LocalApprovalsInput = LocalApprovalsInput {repositories :: ![RepositoryInput], agents :: ![AgentApprovalInput], machine :: !(Maybe MachineInput)}
   deriving stock (Generic)
   deriving anyclass (FromDhall)
 
@@ -228,15 +280,71 @@ instance HasField "rules" AgentApproval [ApprovedRule] where getField (AgentAppr
 
 instance HasField "budget" AgentApproval (Maybe Budget) where getField (AgentApproval _ _ _ _ budget) = budget
 
-data LocalApprovals = LocalApprovals ![LocalRepository] ![AgentApproval]
+data LocalApprovals = LocalApprovals ![LocalRepository] ![AgentApproval] !(Maybe MachineSection)
   deriving stock (Eq, Show)
 
-instance HasField "repositories" LocalApprovals [LocalRepository] where getField (LocalApprovals repositories _) = repositories
+instance HasField "repositories" LocalApprovals [LocalRepository] where getField (LocalApprovals repositories _ _) = repositories
 
-instance HasField "approvals" LocalApprovals [AgentApproval] where getField (LocalApprovals _ approvals) = approvals
+instance HasField "approvals" LocalApprovals [AgentApproval] where getField (LocalApprovals _ approvals _) = approvals
+
+-- | The machine section; only a @shikigami-machine@ daemon reads it.
+instance HasField "machine" LocalApprovals (Maybe MachineSection) where getField (LocalApprovals _ _ machine) = machine
 
 emptyApprovals :: LocalApprovals
-emptyApprovals = LocalApprovals [] []
+emptyApprovals = LocalApprovals [] [] Nothing
+
+-- | What a machine has qualified for processes.
+data MachineContainment
+  = NoProcessTools
+  | SystemdProcess !(WorkspaceCoordinate "process-properties") !IdentityRange
+  deriving stock (Eq)
+
+instance Show MachineContainment where
+  show = \case
+    NoProcessTools -> "NoProcessTools"
+    SystemdProcess properties range ->
+      "SystemdProcess " <> show (workspaceCoordinateText properties) <> " " <> show (workspaceIdentityNumber range.firstId, workspaceIdentityNumber range.lastId)
+
+-- | 1 to 64 commands admitted and not yet settled.
+newtype CommandConcurrency = CommandConcurrency Natural
+  deriving stock (Eq, Ord, Show)
+
+mkCommandConcurrency :: Natural -> Either Text CommandConcurrency
+mkCommandConcurrency value
+  | value < 1 || value > 64 = Left "concurrentCommands is 1 to 64"
+  | otherwise = Right (CommandConcurrency value)
+
+commandConcurrencyNumber :: CommandConcurrency -> Natural
+commandConcurrencyNumber (CommandConcurrency value) = value
+
+-- | 1 MiB to 1 TiB.
+newtype DiskAllowance = DiskAllowance Natural
+  deriving stock (Eq, Ord, Show)
+
+mkDiskAllowance :: Natural -> Either Text DiskAllowance
+mkDiskAllowance value
+  | value < 1048576 || value > 1099511627776 = Left "diskBytes is 1 MiB to 1 TiB"
+  | otherwise = Right (DiskAllowance value)
+
+diskAllowanceBytes :: DiskAllowance -> Natural
+diskAllowanceBytes (DiskAllowance value) = value
+
+data MachineCeilings = MachineCeilings
+  { concurrentCommands :: !CommandConcurrency,
+    processSeconds :: !ProcessSeconds,
+    outputBytes :: !ProcessOutputBytes,
+    diskBytes :: !DiskAllowance
+  }
+  deriving stock (Eq, Show)
+
+-- | The validated machine section, read through 'HasField' views
+-- (@containment@, @ceilings@).
+data MachineSection = MachineSection !MachineContainment !MachineCeilings
+  deriving stock (Eq, Show)
+
+instance HasField "containment" MachineSection MachineContainment where getField (MachineSection containment _) = containment
+
+instance HasField "ceilings" MachineSection MachineCeilings where getField (MachineSection _ ceilings) = ceilings
 
 -- | The capability ids an approval may name until EP-3 adds declared tools.
 workspaceCapabilityIds :: Set CapabilityId
@@ -255,6 +363,7 @@ data ApprovalsError
   | InvalidAgentName !Text
   | InvalidRule !Text !Text
   | MissingProgram !Text !Text
+  | InvalidMachineSection !Text
   deriving stock (Eq, Show)
 
 renderApprovalsError :: ApprovalsError -> Text
@@ -270,6 +379,7 @@ renderApprovalsError = \case
   InvalidAgentName detail -> "invalid agent name: " <> detail
   InvalidRule rule detail -> "rule " <> rule <> " is invalid: " <> detail
   MissingProgram rule program -> "rule " <> rule <> " names " <> program <> ", which is not an executable on PATH"
+  InvalidMachineSection detail -> "the machine section is invalid: " <> detail
 
 -- | How a composition finds checkouts. The kernel spawns no process, so the
 -- host adapter that runs @git@ and @mori@ is supplied by the composition
@@ -299,7 +409,7 @@ loadLocalApprovals resolver path = do
         Left (problem :: SomeException) -> pure (Left (ApprovalsDhallInvalid (Text.pack (show problem))))
         Right input -> validate input
   where
-    validate LocalApprovalsInput {repositories, agents} = do
+    validate LocalApprovalsInput {repositories, agents, machine} = do
       let identities = (\RepositoryInput {identity} -> identity) <$> repositories
       case find (\i -> length (filter (== i) identities) > 1) identities of
         Just duplicate -> pure (Left (DuplicateRepository duplicate))
@@ -314,10 +424,33 @@ loadLocalApprovals resolver path = do
                 Right valid
                   | Just (AgentApproval agent repository _ _ _) <- duplicateApproval valid ->
                       Left (DuplicateApproval (agentNameText agent) (repositoryIdText repository))
-                  | otherwise -> Right (LocalApprovals repos valid)
+                  | otherwise -> LocalApprovals repos valid <$> traverse validateMachine machine
     duplicateApproval valid =
       find (\a -> length (filter (sameKey a) valid) > 1) valid
     sameKey (AgentApproval a r _ _ _) (AgentApproval b s _ _ _) = a == b && r == s
+
+-- | The machine section, checked value by value. A 'Natural' becomes an
+-- 'Int' only when it fits, so a huge value is refused instead of wrapping.
+validateMachine :: MachineInput -> Either ApprovalsError MachineSection
+validateMachine MachineInput {containment, ceilings = CeilingsInput {concurrentCommands, processSeconds, outputBytes, diskBytes}} =
+  either (Left . InvalidMachineSection) Right do
+    checkedContainment <- case containment of
+      NoProcessToolsInput -> Right NoProcessTools
+      SystemdProcessInput SystemdInput {properties, identities = IdentitiesInput {first, count}} -> do
+        when (not (digestText properties)) (Left "properties must be sha256: followed by 64 lowercase hexadecimal characters")
+        when (count == 0) (Left "identities.count must be at least 1")
+        firstId <- parseWorkspaceIdentity =<< fitting "identities.first" first
+        lastId <- parseWorkspaceIdentity =<< fitting "identities.first + count - 1" (first + count - 1)
+        SystemdProcess (workspaceCoordinate properties) <$> mkIdentityRange IdentityRangeInput {firstId, lastId}
+    concurrency <- mkCommandConcurrency concurrentCommands
+    seconds <- parseProcessSeconds =<< fitting "processSeconds" processSeconds
+    bytes <- parseProcessOutputBytes =<< fitting "outputBytes" outputBytes
+    disk <- mkDiskAllowance diskBytes
+    pure (MachineSection checkedContainment MachineCeilings {concurrentCommands = concurrency, processSeconds = seconds, outputBytes = bytes, diskBytes = disk})
+  where
+    fitting label value
+      | value > fromIntegral (maxBound :: Int) = Left (label <> " is too large")
+      | otherwise = Right (fromIntegral value :: Int)
 
 validateRepository :: CheckoutResolver -> RepositoryInput -> IO (Either ApprovalsError LocalRepository)
 validateRepository resolver RepositoryInput {identity, source, base, placement}
@@ -376,7 +509,7 @@ data RepositorySelector
 -- the default placement and base @HEAD@. An unlisted path takes its Mori
 -- identity when @mori status@ reports one, and @file://<toplevel>@ otherwise.
 selectRepository :: CheckoutResolver -> LocalApprovals -> RepositorySelector -> IO (Either ApprovalsError LocalRepository)
-selectRepository resolver (LocalApprovals repos _) = \case
+selectRepository resolver (LocalApprovals repos _ _) = \case
   SelectByIdentity identity -> case find (\r -> r.identity == identity) repos of
     Just listed -> pure (Right listed)
     Nothing ->
@@ -397,7 +530,7 @@ testLocalRepository :: RepositoryId -> Text -> FilePath -> WorkspacePlacement ->
 testLocalRepository identity base source placement = LocalRepository identity source base placement
 
 approvalFor :: LocalApprovals -> AgentName -> LocalRepository -> Maybe AgentApproval
-approvalFor (LocalApprovals _ approvals) agent repository =
+approvalFor (LocalApprovals _ approvals _) agent repository =
   find (\(AgentApproval a r _ _ _) -> a == agent && r == repository.identity) approvals
 
 -- | The canonical top level of the Git checkout that contains a directory.

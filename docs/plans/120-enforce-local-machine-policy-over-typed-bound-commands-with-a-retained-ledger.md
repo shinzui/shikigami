@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-01T23:56:36Z
       mode: "update"
       note: "Reconcile with ADR 0136 approvals-file policy, single admission signature and principal enforcement"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T02:58:50Z
+      mode: "implement"
+      note: "EP-2 Milestone 1: machine section in the approvals file; Milestones 2-4 in progress"
 ---
 
 # Enforce local machine policy over typed bound commands with a retained ledger
@@ -56,7 +61,7 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 
 ## Progress
 
-- [ ] Milestone 1: the approvals file has an optional `machine` section. `schema/LocalOperator.dhall` and `Shikigami.Trust.LocalOperator.Approvals` decode and validate it, and `Approvals.default` sets it to `None`. Every existing corpus file still loads, a new corpus file with a `machine` section loads, the `local-operator-file` surface is re-pinned, and the kernel's approvals cases pass.
+- [x] Milestone 1 (2026-12-01): the approvals file has an optional `machine` section. `schema/LocalOperator.dhall` and `Shikigami.Trust.LocalOperator.Approvals` decode and validate it, and `Approvals.default` sets it to `None`. Every existing corpus file still loads, a new corpus file with a `machine` section loads, the `local-operator-file` surface is re-pinned, and the kernel's approvals cases pass.
 - [ ] Milestone 2: in `machine-pack:daemon`, `MachinePack.Policy` builds a `MachinePolicy` from the approvals file and refuses a file with no `machine` section. `MachinePack.Admission` implements `admitCommand` with the contract's ten checks in order, including the provisioned-commit checks and the retried-fence exception. The enumerated cases and QuickCheck properties (totality, refusal precedence, narrowing monotonicity, soundness) pass in `machine-pack-test`.
 - [ ] Milestone 3: `MachinePack.Ledger` retains fences, provisioned commits, admitted envelopes, receipts and acknowledgements with fsync and atomic rename, within the 2 MiB record bound. Recovery after a kill, refusal of a corrupt record, fence raising, provisioned-commit recording and acknowledgement pruning pass.
 - [ ] Milestone 4: `MachinePack.Handler` replaces EP-1's refuse-all handler in the daemon. Duplicate and redelivered commands converge through the ledger, fences are recorded before the next frame, and admitted commands are queued for EP-3's executor without executing. `shikigami-machine reload` changes the policy revision of a running daemon. The daemon refuses an approvals file with no `machine` section. The initiative ADR exists, and every check in Concrete Steps passes.

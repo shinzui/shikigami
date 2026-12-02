@@ -6,6 +6,9 @@
 -- is the only place a workspace.exec command rule is approved. An entry for an
 -- agent and a repository replaces the confirmation for that pair.
 --
+-- Only a shikigami-machine daemon reads the `machine` section, and a daemon
+-- refuses a file without it (ADR 0136).
+--
 -- Default location: $XDG_CONFIG_HOME/shikigami/local-operator.dhall
 --
 --   let L = /path/to/shikigami/schema/LocalOperator.dhall
@@ -79,15 +82,54 @@ let AgentApproval =
         }
       }
 
+-- What a machine served by shikigami-machine has qualified and allows
+-- (ADR 0136). Only the daemon reads this section.
+let Containment =
+      < NoProcessTools
+      | SystemdProcess :
+          { properties : Text, identities : { first : Natural, count : Natural } }
+      >
+
+let Ceilings =
+      { Type =
+          { concurrentCommands : Natural
+          , processSeconds : Natural
+          , outputBytes : Natural
+          , diskBytes : Natural
+          }
+      , default =
+        { concurrentCommands = 2
+        , processSeconds = 600
+        , outputBytes = 262144
+        , diskBytes = 10737418240
+        }
+      }
+
+let Machine =
+      { Type = { containment : Containment, ceilings : Ceilings.Type }
+      , default.ceilings = Ceilings.default
+      }
+
 let Approvals =
       { Type =
           { repositories : List Repository.Type
           , agents : List AgentApproval.Type
+          , machine : Optional Machine.Type
           }
       , default =
         { repositories = [] : List Repository.Type
         , agents = [] : List AgentApproval.Type
+        , machine = None Machine.Type
         }
       }
 
-in  { Placement, Rule, Budget, Repository, AgentApproval, Approvals }
+in  { Placement
+    , Rule
+    , Budget
+    , Repository
+    , AgentApproval
+    , Approvals
+    , Containment
+    , Ceilings
+    , Machine
+    }

@@ -41,6 +41,7 @@ import Pgmq (MessageId)
 import Kioku.Id (SessionId)
 import Numeric.Natural (Natural)
 import Shikigami.Workspace.Value qualified as WorkspaceValue
+import Shikigami.Trust.LocalOperator.Approvals qualified as Approvals
 import GHC.Generics qualified as Generic
 import Keiro.Workflow.Types (WorkflowId, WorkflowName, StepName)
 import Shikigami.Agent.Delegate.Depth qualified as Depth
@@ -369,6 +370,8 @@ ordinaryPinnedRecord :: Evidence.PinnedDiffView -> ()
 ordinaryPinnedRecord value = Generic.from value `seq` ()
 '''
 CASES = [
+    ('Approvals.CommandConcurrency', 'generic'),
+    ('Approvals.DiskAllowance', 'generic'),
     ('DeclValue.DeclarationCoordinate "task"', 'generic'),
     ('ActivityValue.ActivityCoordinate "verb"', 'generic'),
     ('DeclValue.SignalImportance', 'generic'),
@@ -622,6 +625,8 @@ with tempfile.TemporaryDirectory(prefix='shikigami-opaque-types-') as directory:
         ('attestation version raw coercion', 'Text -> Attestation.SchemaVersion', 'coerce'),
         ('attestation/profile commitment substitution', 'Attestation.PayloadDigest -> Profile.ProfileDigest', 'id'),
         ('attestation/profile commitment coercion', 'Attestation.PayloadDigest -> Profile.ProfileDigest', 'coerce'),
+        ('machine concurrency raw coercion', 'Natural -> Approvals.CommandConcurrency', 'coerce'),
+        ('machine disk allowance raw coercion', 'Natural -> Approvals.DiskAllowance', 'coerce'),
         ('ceiling raw coercion', 'Int -> Policy.Ceiling "calls" Int', 'coerce'),
         ('ceiling unit substitution', 'Policy.Ceiling "calls" Int -> Policy.Ceiling "tokens" Int', 'id'),
         ('ceiling unit coercion', 'Policy.Ceiling "calls" Int -> Policy.Ceiling "tokens" Int', 'coerce'),
@@ -653,7 +658,9 @@ with tempfile.TemporaryDirectory(prefix='shikigami-opaque-types-') as directory:
         ('Attestation.SchemaVersion', 'Text'),
         ('Decision.DecisionPreparationId', 'Text'),
         ('Decision.DecisionSlotLabel', 'Text'),
-        ('Decision.DecisionGeneration', 'Natural')]:
+        ('Decision.DecisionGeneration', 'Natural'),
+        ('Approvals.CommandConcurrency', 'Natural'),
+        ('Approvals.DiskAllowance', 'Natural')]:
         if not selected(kind):
             continue
         result = compile('bypass :: ' + representation + ' -> ' + kind + '\nbypass = ' + kind + '\n')
