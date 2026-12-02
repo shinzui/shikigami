@@ -73,12 +73,15 @@ reason.
   evidence" in Validation and Acceptance. Codex is admitted (Decision Log). The probes were run
   by hand against a throwaway stdio MCP server. The requalification probe kept in the tree moves
   to Milestone 3, so that it drives the real bridge (Decision Log).
-- [ ] Milestone 2: The session bridge. In `shikigami-core/local-host`, a per-run MCP server on a
+- [x] Milestone 2: The session bridge. In `shikigami-core/local-host`, a per-run MCP server on a
   private Unix socket and the `shikigami-local mcp-bridge` stdio relay exist. The
   `shikigami.cli-session/1` provider maps each yielded MCP call to a model turn and each result
   back to the blocked call. A fake CLI drives deterministic tests of turn mapping, parallel
   calls, error results, restart after a lost session, deadlines, the output bound, idle cleanup
   and process-group teardown.
+  Done 2026-12-02: the 12 `cli session` cases pass on three consecutive runs. Two mutations
+  (signal only the CLI instead of its group; no gather window) each fail their case. See
+  "Milestone 2 evidence" in Validation and Acceptance.
 - [ ] Milestone 3: Configuration and composition. `behavior.provider` accepts `claude-code`
   (and `codex` if Milestone 1 admitted it), and `shikigami-agent-run` composes the bridge only
   under the `local-operator` tier; any other tier refuses at start, naming the tier. A real Claude
@@ -115,6 +118,15 @@ reason.
   policy is never"). `--ignore-user-config` and `--ignore-rules` still loaded
   `~/.codex/AGENTS.md`; a per-session `CODEX_HOME` holding only a symbolic link to the login file
   (`auth.json`) keeps it out, and the login still works.
+- A Unix socket path is at most 104 bytes on macOS. The bridge's names are kept short
+  (`<state>/cli-sessions/b<6 hex>/s<8 hex>/mcp`), and a bridge whose longest socket path would
+  exceed 100 bytes refuses at start, naming the path. The tests' first scratch names under
+  `$TMPDIR` were refused by exactly that check.
+- macOS adds `__CF_USER_TEXT_ENCODING` to the environment of every process it starts, even
+  one given an explicit environment. The cleared-environment test allows that one name.
+- The full `shikigami-core-test` run has 18 failures that do not involve this plan (TypeSafe
+  judgments and one process-attempt case). They fail with the new `cli session` cases excluded
+  and pass when run alone, so they depend on load (FRIC-139).
 - Neither vendor needs a raised MCP timeout for a 150-second call: Claude Code returned the
   delayed result after 152 s with and without `MCP_TOOL_TIMEOUT=600000`. The bridge still sets
   it to its own turn bound. Claude Haiku made three requested "parallel" calls as three
@@ -160,8 +172,8 @@ reason.
 - Decision: The MCP transport is a per-run Unix socket in a `0700` directory under the
   operator's state directory. The CLI reaches it through a stdio MCP server command,
   `shikigami-local mcp-bridge --socket <path>`, which copies bytes both ways. The socket checks
-  the peer's user id, and the first frame must carry a per-session token written in the same
-  directory.
+  the peer's user id. (The planned per-session token was dropped on 2026-12-02; see the
+  later entry.)
   Rationale: Both CLIs launch stdio MCP servers natively (Claude's `--mcp-config`, Codex's
   `mcp_servers`). A socket needs no TCP port, so no other user or remote host can reach it. The
   peer check follows `shikigami-workers/src/Shikigami/Workspace/Rpc.hs`. `shikigami-local gate`
@@ -205,6 +217,51 @@ reason.
   existing coding-agent runner already refuses declared CLI tools for Codex because "Codex
   cannot confine shell commands" (`shikigami-core/local-host/Shikigami/CodingAgent/Local.hs`).
   Admitting it unproven would let a governed run act outside its authority.
+  Date: 2026-12-02
+
+
+- Decision: No per-session token. A session is identified by its own socket, which lives in a
+  `0700` directory and accepts only a peer with the bridge's user id. The relay takes only
+  `--socket <path>`.
+  Rationale: A token file in the same directory would be readable by every process that can
+  reach the socket, so it adds nothing to the directory permissions and the peer check. One
+  socket per session already ties a connection to its session.
+  Date: 2026-12-02
+
+- Decision: The bridge's process and directory settings are fields of `BridgeSettings`, not
+  of the run. The turn deadline comes from the `timeoutMs` the selection runtime sets from the
+  run's resource cutoff, so the planned `cutoff` field was dropped. `relay` names the relay
+  program, and `prefixArguments` (empty in production) lets the tests run the test binary as a
+  fake CLI. `withCliSessionBridge` returns `Left BridgeRefusal` when the vendor's
+  `--version` fails, when the socket path would be too long, or when no Codex login exists.
+  Rationale: Each turn already carries its deadline (`SelectionRuntime.ready`), and a refusal
+  at start is the named refusal Milestone 3 prints.
+  Date: 2026-12-02
+
+- Decision: `ModelSummary` is not refused. A summary turn's context has no tools. It is
+  answered by a new session started from the transcript, like a repair turn, so its reply is
+  the summary text. Options a session cannot honor are refused by name: a response format,
+  temperature, thinking level, top-p, seed and stop sequences. The output-token ceiling is
+  accepted and stood in for by the retained-output bound.
+  Rationale: Turn mapping makes a summary an ordinary restarted turn, so a refusal would only
+  break runs whose policy asks for one. `narrowOutput` sets `maxTokens` on every turn, so
+  refusing it would refuse every turn.
+  Date: 2026-12-02
+
+- Decision: The session receives no credential from the operator's environment. The vendor's
+  own login is used: Claude Code through `HOME` (verified working in a cleared environment on
+  2026-12-02), Codex through `auth.json` linked into the session's `CODEX_HOME`. Only
+  `CLAUDE_CONFIG_DIR` is inherited, besides the base names.
+  Rationale: The provider exists for subscription logins. An `ANTHROPIC_API_KEY` or
+  `OPENAI_API_KEY` in the operator's shell would silently replace that login, as the rejected
+  keys of 2026-12-01 would have done.
+  Date: 2026-12-02
+
+- Decision: The bridge checks confinement at run time. A Claude Code `init` event that lists a
+  tool not served by the bridge, or a Codex `command_execution`, `file_change` or `web_search`
+  item, ends the session as `unconfined`, and the turn fails.
+  Rationale: Milestone 1 proved the flags against one vendor version. The `init` event lets every
+  session prove them again, so a vendor upgrade that brings back a built-in tool fails closed.
   Date: 2026-12-02
 
 
@@ -418,8 +475,9 @@ Add these modules to the `local-host` sublibrary and list them in `shikigami-cor
 - `Shikigami/Behavior/CliSession/Bridge.hs`: the session table and the Baikai provider.
 
 Add the `mcp-bridge` subcommand to `shikigami-agent/src/Shikigami/Agent/Command/Local.hs`. It
-connects to `--socket`, sends the token read from `--token-file` as the first frame, then copies
-stdin to the socket and the socket to stdout until either side closes.
+connects to `--socket`, then copies stdin to the socket and the socket to stdout until either
+side closes. The copying itself is `runMcpRelay` in `Mcp.hs`, so the tests' fake CLI runs the
+same code.
 
 `tools/list` answers with the context's tools, converted from Baikai `Tool` values (name,
 description and input schema). Tool names are exposed unchanged. Claude Code prefixes them with
@@ -485,7 +543,11 @@ tools as scripted, and prints a Claude-shaped `result` event. The cases:
 - A deadline ends the session, and a detached child of the fake is gone afterwards.
 - Output beyond `retainedBytes` ends the session with an error.
 - An idle session is ended and its directory removed.
-- A wrong token or another user's connection is refused before any MCP frame.
+- A session whose `init` event lists a tool other than the bridge's is ended as `unconfined`.
+- An option the session cannot honor is refused before any session starts.
+
+A connection from another user is refused by the peer check. This is not covered by a test,
+because the suite runs as one user.
 
 ### Milestone 3: configuration and composition
 
@@ -618,6 +680,34 @@ operator can observe. In summary:
 
 Record each milestone's evidence below as it passes.
 
+Milestone 2 evidence (2026-12-02):
+
+```bash
+cd shikigami-core && $(cd .. && cabal list-bin shikigami-core-test -v0) -p '/cli session/'
+```
+
+```text
+cli session
+  renders the qualified Claude Code and Codex flag sets:        OK
+  a started-again context carries its whole history:            OK
+  one call is one turn, and its result reaches the CLI:         OK
+  calls within the gather window are one turn, in order:        OK
+  an unknown tool is refused and never yielded:                 OK
+  a lost session starts again from the transcript:              OK
+  a crashed CLI fails the turn with its exit code:              OK
+  a deadline ends the session and its detached child:           OK
+  output beyond the bound ends the session:                     OK
+  an idle session ends and its directory is removed:            OK
+  a session offering another tool is refused:                   OK
+  an option a session cannot honor is refused before any start: OK
+All 12 tests passed (2.18s)
+```
+
+With `signalProcessGroup` replaced by `signalProcess` and the gather window removed, "a deadline
+ends the session and its detached child" and "calls within the gather window are one turn" fail.
+`just api-baseline` reported the new `mcp-bridge` command and the newly exposed
+`Shikigami.Behavior.CliSession` as additive, and both were re-pinned.
+
 Milestone 1 evidence (2026-12-02, Claude Code 2.1.334, codex-cli 0.172.0, macOS). Claude Code
 ran from an empty working directory with standard input closed:
 
@@ -705,61 +795,67 @@ data ProviderSelection
   | UseCliSession !CliSessionSpec
 ```
 
-In `shikigami-core/local-host/Shikigami/Behavior/CliSession/Bridge.hs`:
+In `shikigami-core/local-host/Shikigami/Behavior/CliSession/Bridge.hs` (as built in
+Milestone 2):
 
 ```haskell
+data Relay = Relay {program :: !FilePath, arguments :: ![Text]}  -- shikigami-local, ["mcp-bridge"]
+
 data BridgeSettings = BridgeSettings
   { stateDirectory :: !FilePath,
+    relay :: !Relay,
+    prefixArguments :: ![Text],     -- [] in production; the tests' fake CLI reads them
     gatherMilliseconds :: !Int,     -- 150
     idleSeconds :: !Int,            -- 900
     sessionSeconds :: !Int,         -- 3600
     retainedBytes :: !Int,          -- 4 MiB
-    cutoff :: !(Maybe UTCTime),     -- the run's resource cutoff
     emit :: !(SessionEvent -> IO ())
   }
 
+defaultBridgeSettings :: FilePath -> Relay -> BridgeSettings
+
 data SessionEvent
   = SessionStarted !SessionId !CliVendor !Text !(Maybe Text)   -- vendor version, model
-  | TurnYielded !SessionId !Int                                -- tool calls in the turn
   | SessionRestarted !SessionId !Text                          -- reason
-  | SessionEnded !SessionId !SessionEnd !Int                   -- retained bytes
+  | TurnYielded !SessionId !Int                                -- tool calls in the turn
+  | SessionEnded !SessionId !SessionEnd !Int                   -- standard-output bytes
   deriving stock (Eq, Show)
 
-data SessionEnd = Finished | Exited !Int | DeadlinePassed | OutputExceeded | Idle | Released
-  deriving stock (Eq, Show)
+data SessionEnd = Finished | Exited !Int | VendorFailed | DeadlinePassed | OutputExceeded | Unconfined | Idle | Released
 
-data SessionBridge
+data BridgeRefusal = ExecutableUnavailable !FilePath | SocketPathTooLong !FilePath | CodexLoginMissing !FilePath
 
-withCliSessionBridge :: BridgeSettings -> CliSessionSpec -> (SessionBridge -> IO a) -> IO a
-
--- | The Baikai provider for 'cliSessionApi'. Each 'complete' is one model turn.
-cliSessionProvider :: SessionBridge -> Provider
-
+withCliSessionBridge :: BridgeSettings -> CliSessionSpec -> (SessionBridge -> IO a) -> IO (Either BridgeRefusal a)
+cliSessionProvider :: SessionBridge -> ApiProvider   -- answers for cliSessionApi; each complete is one turn
+liveSessions :: SessionBridge -> IO [SessionId]
 logSessionEvent :: Log.Logger -> SessionEvent -> IO ()   -- behavior.cli_session.*
 ```
 
 In `shikigami-core/local-host/Shikigami/Behavior/CliSession/Mcp.hs`:
 
 ```haskell
--- | Serve one MCP connection: the tools, and a handler that may block.
-serveMcpConnection :: McpLimits -> Socket -> [Tool] -> (OpenCall -> IO CallAnswer) -> IO ()
-
-data OpenCall = OpenCall { callId :: !Text, name :: !Text, arguments :: !Value }
-data CallAnswer = Answered !Text | AnsweredError !Text
+data Connection = Connection {receive :: !(IO (Maybe ByteString)), send :: !(ByteString -> IO ())}
+socketConnection :: Int -> Socket -> IO Connection      -- newline framing, bounded frames
+data CallAnswer = CallAnswer {text :: !Text, isError :: !Bool}
+data McpService = McpService {tools :: ![Tool], call :: !(Text -> Value -> IO (IO CallAnswer))}
+serveMcpConnection :: Connection -> McpService -> IO ()
+runMcpRelay :: FilePath -> IO ExitCode                 -- shikigami-local mcp-bridge --socket PATH
 ```
 
 In `shikigami-core/local-host/Shikigami/Behavior/CliSession/Vendor.hs` (pure, unit-tested):
 
 ```haskell
+data SessionPaths = SessionPaths
+  { directory, workDirectory, socket, relay :: !FilePath, relayArguments :: ![Text],
+    codexAuth :: !FilePath, toolSeconds :: !Int }
 data SessionLaunch = SessionLaunch
-  { program :: !FilePath, arguments :: ![Text], environment :: ![(Text, Text)],
-    mcpConfig :: !(FilePath, ByteString) }
-
-renderLaunch :: CliSessionSpec -> SessionPaths -> Text -> Text -> Either Text SessionLaunch
---             spec               dirs/socket   system  prompt
+  { program :: !FilePath, arguments :: ![Text], environment :: ![(Text, Text)], inherit :: ![Text],
+    files :: ![(FilePath, ByteString)], links :: ![(FilePath, FilePath)], input :: !ByteString }
+renderLaunch :: CliSessionSpec -> [Text] -> SessionPaths -> Text -> Text -> SessionLaunch
+sessionPrompt :: Context -> (Text, Text)   -- system text, opening prompt
 ```
 
-The command `shikigami-local mcp-bridge --socket <path> --token-file <path>` exits 0 when
+The command `shikigami-local mcp-bridge --socket <path>` exits 0 when
 either side closes and 64 on bad arguments. It writes nothing to standard output except MCP bytes.
 
 Observability: every `SessionEvent` is logged as `behavior.cli_session.started`, `.turn`,

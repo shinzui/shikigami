@@ -133,7 +133,7 @@ localRoleInfo =
         withConfigOptions
           "shikigami-local"
           "Inspect local-operator grants and the action record"
-          (subparser (newRoutine <> runRoutineCommand <> runsCommand <> doctor <> up) <|> (runLocal <$> subparser (approvals <> grant <> revoke <> ledger <> tools <> mcp <> gate <> toolAttempt <> playbook)))
+          (subparser (newRoutine <> runRoutineCommand <> runsCommand <> doctor <> up) <|> (runLocal <$> subparser (approvals <> grant <> revoke <> ledger <> tools <> mcp <> gate <> mcpBridge <> toolAttempt <> playbook)))
           (pure [])
     }
   where
@@ -241,6 +241,7 @@ localRoleInfo =
             (hsubparser (command "validate" (info (ValidatePlaybook <$> strArgument (metavar "BUNDLE.dhall")) (progDesc "Load and check a playbook bundle and print its step tree"))))
             (progDesc "Work with playbook bundles")
         )
+    mcpBridge = command "mcp-bridge" (info (McpBridge <$> strOption (long "socket" <> metavar "PATH" <> help "The CLI session's socket, written by the session bridge")) (progDesc "The MCP server a governed Claude Code or Codex session runs: relays its standard streams to the run's bridge"))
     gate = command "gate" (info (Gate <$> strArgument (metavar "TOOLS.json" <> help "The run's declared tools, written by the coding-agent runner")) (progDesc "Claude Code's PreToolUse hook: allow or deny one call against a run's declared tools"))
     approvals =
       command

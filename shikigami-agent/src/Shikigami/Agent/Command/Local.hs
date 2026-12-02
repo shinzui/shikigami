@@ -44,6 +44,7 @@ import Shikigami.Agent.Trust (terminalInteraction)
 import Shikigami.App (AppEnv (..), noopTracer)
 import Shikigami.App.Config (AppConfig (..), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
+import Shikigami.Behavior.CliSession.Mcp (runMcpRelay)
 import Shikigami.Capability.Declared (CliToolDecl (..), cliCapabilityName, cliTools, renderCliToolDecl, toolNameText)
 import Shikigami.Capability.Declared.Catalog (CliToolCeiling (..), ToolCatalog (..), checkDeclaredTools, defaultToolCatalogPath, loadToolCatalog, renderToolResolutionError)
 import Shikigami.Capability.Declared.Gate (GateRefusal (..), GatedCall (..), decideGatedCall, renderGateRefusal)
@@ -95,6 +96,9 @@ data LocalCommand
   | -- | Claude Code's PreToolUse hook: decide one call against the run's
     -- declared tools (@tools.json@) and record the decision beside it.
     Gate !FilePath
+  | -- | The stdio MCP server a vendor CLI runs in a governed session (plan
+    -- 144): copies its standard streams to and from the session's socket.
+    McpBridge !FilePath
 
 data LedgerOptions = LedgerOptions
   { run :: !(Maybe Text),
@@ -216,6 +220,7 @@ runLocal command config = case command of
           Left NoStoredGrant {} -> exitWith (ExitFailure 3)
           Left _ -> exitWith (ExitFailure 1)
   Gate toolsFile -> runGate toolsFile
+  McpBridge socket -> runMcpRelay socket >>= exitWith
   ValidatePlaybook path ->
     loadBundle path >>= \case
       Left problems -> mapM_ (TextIO.putStrLn . ("refused: " <>)) problems >> exitFailure

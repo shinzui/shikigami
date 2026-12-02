@@ -1,5 +1,6 @@
 module Main (main) where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (object)
 import Data.Generics.Labels ()
 import Data.Text (Text)
@@ -21,6 +22,8 @@ import Shikigami.BehaviorRetrySpec qualified as BehaviorRetrySpec
 import Shikigami.BehaviorToolSpec qualified as BehaviorToolSpec
 import Shikigami.CapabilityOverlaySpec qualified as CapabilityOverlaySpec
 import Shikigami.CapabilityProviderSpec qualified as CapabilityProviderSpec
+import Shikigami.CliSessionFixture (cliSessionFixtureMain)
+import Shikigami.CliSessionSpec qualified as CliSessionSpec
 import Shikigami.CodingAgentSpec qualified as CodingAgentSpec
 import Shikigami.DecisionContractSpec qualified as DecisionContractSpec
 import Shikigami.DecisionModelCatalogSpec qualified as DecisionModelCatalogSpec
@@ -79,7 +82,7 @@ main :: IO ()
 main = do
   arguments <- getArgs
   -- The binary re-runs itself as a local MCP server for the stdio tests.
-  maybe suite id (fixtureMain arguments)
+  maybe suite id (fixtureMain arguments <|> cliSessionFixtureMain arguments)
 
 suite :: IO ()
 suite =
@@ -93,6 +96,7 @@ suite =
           WorkspaceCatalogSpec.tests,
           WorkspaceInstructionsSpec.tests,
           WorkspaceSiteSpec.tests,
+          CliSessionSpec.tests,
           WorkspaceProcessPolicySpec.tests,
           WorkspaceAdapterSpec.tests,
           AgentLoaderSpec.tests,

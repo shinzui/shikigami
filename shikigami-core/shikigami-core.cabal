@@ -94,6 +94,7 @@ library internal
     Shikigami.Authority
     Shikigami.Authority.Adapter
     Shikigami.Authority.Configured
+    Shikigami.Behavior.CliSession
     Shikigami.Behavior.Compatibility
     Shikigami.Behavior.Error
     Shikigami.Behavior.Input
@@ -606,6 +607,7 @@ library
     Shikigami.Authority,
     Shikigami.Authority.Adapter,
     Shikigami.Authority.Configured,
+    Shikigami.Behavior.CliSession,
     Shikigami.Behavior.Error,
     Shikigami.Behavior.Input,
     Shikigami.Behavior.Provider,
@@ -998,6 +1000,9 @@ library local-host
   visibility: public
   hs-source-dirs: local-host
   exposed-modules:
+    Shikigami.Behavior.CliSession.Bridge
+    Shikigami.Behavior.CliSession.Mcp
+    Shikigami.Behavior.CliSession.Vendor
     Shikigami.Capability.Declared.Local
     Shikigami.Capability.Mcp.Local
     Shikigami.Capability.Mcp.Provider
@@ -1016,6 +1021,7 @@ library local-host
   build-depends:
     aeson,
     async,
+    baikai,
     baikai-mcp ^>=0.1.0.1,
     base,
     bytestring,
@@ -1025,15 +1031,20 @@ library local-host
     directory,
     effectful-core,
     filepath,
+    generic-lens,
     keiro,
+    lens,
+    network,
     process,
     scientific,
     shikigami-core:internal,
     shikumi-tools,
+    stm,
     text,
     time,
     transformers,
     unix,
+    vector,
 
 test-suite shikigami-core-test
   import: common
@@ -1055,6 +1066,8 @@ test-suite shikigami-core-test
     Shikigami.BehaviorToolSpec
     Shikigami.CapabilityOverlaySpec
     Shikigami.CapabilityProviderSpec
+    Shikigami.CliSessionFixture
+    Shikigami.CliSessionSpec
     Shikigami.CodingAgentSpec
     Shikigami.DecisionContractSpec
     Shikigami.DecisionModelCatalogSpec

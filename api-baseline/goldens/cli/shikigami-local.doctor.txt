@@ -46,6 +46,9 @@ Available commands:
                            approved, approved-schema-changed or not approved
   gate                     Claude Code's PreToolUse hook: allow or deny one call
                            against a run's declared tools
+  mcp-bridge               The MCP server a governed Claude Code or Codex
+                           session runs: relays its standard streams to the
+                           run's bridge
   tool-attempt             Internal: run one declared command for a durable step
                            and print its result
   playbook                 Work with playbook bundles

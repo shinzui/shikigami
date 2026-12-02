@@ -49,6 +49,7 @@ Shikigami.Attestation.Reviewed
 Shikigami.Authority
 Shikigami.Authority.Adapter
 Shikigami.Authority.Configured
+Shikigami.Behavior.CliSession
 Shikigami.Behavior.Error
 Shikigami.Behavior.Input
 Shikigami.Behavior.Provider

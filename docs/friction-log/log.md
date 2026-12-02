@@ -2,6 +2,9 @@
 
 ## 2026-12-02
 
+* **Addition**: FRIC-139 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-core: The full shikigami-core unit suite fails 18 load-sensitive cases
+
+
 * **Addition**: FRIC-138 records slowdown tooling friction with mori://shinzui/shikigami/packages/workspace-linux-fixture: The workspace prototype's Adaptive.hs no longer compiles, so cabal build all fails
 
 
