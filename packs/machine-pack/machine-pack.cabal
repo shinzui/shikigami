@@ -137,7 +137,9 @@ library daemon
     MachinePack.Admission
     MachinePack.Client
     MachinePack.Daemon
+    MachinePack.Durable
     MachinePack.Identity
+    MachinePack.Ledger
     MachinePack.Policy
 
   build-depends:
@@ -175,6 +177,7 @@ test-suite machine-pack-test
     MachinePack.AdminSpec
     MachinePack.AdmissionSpec
     MachinePack.CommandFixture
+    MachinePack.LedgerSpec
     MachinePack.PackSpec
     MachinePack.PolicyFixture
     MachinePack.PolicySpec

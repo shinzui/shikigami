@@ -63,7 +63,7 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 
 - [x] Milestone 1 (2026-12-01): the approvals file has an optional `machine` section. `schema/LocalOperator.dhall` and `Shikigami.Trust.LocalOperator.Approvals` decode and validate it, and `Approvals.default` sets it to `None`. Every existing corpus file still loads, a new corpus file with a `machine` section loads, the `local-operator-file` surface is re-pinned, and the kernel's approvals cases pass.
 - [x] Milestone 2 (2026-12-01): in `machine-pack:daemon`, `MachinePack.Policy` builds a `MachinePolicy` from the approvals file and refuses a file with no `machine` section. `MachinePack.Admission` implements `admitCommand` with the contract's ten checks in order, including the provisioned-commit checks and the retried-fence exception. The enumerated cases and QuickCheck properties (totality, refusal precedence, narrowing monotonicity, soundness) pass in `machine-pack-test`.
-- [ ] Milestone 3: `MachinePack.Ledger` retains fences, provisioned commits, admitted envelopes, receipts and acknowledgements with fsync and atomic rename, within the 2 MiB record bound. Recovery after a kill, refusal of a corrupt record, fence raising, provisioned-commit recording and acknowledgement pruning pass.
+- [x] Milestone 3 (2026-12-01): `MachinePack.Ledger` retains fences, provisioned commits, admitted envelopes, receipts and acknowledgements with fsync and atomic rename, within the 2 MiB record bound. Recovery after a kill, refusal of a corrupt record, fence raising, provisioned-commit recording and acknowledgement pruning pass.
 - [ ] Milestone 4: `MachinePack.Handler` replaces EP-1's refuse-all handler in the daemon. Duplicate and redelivered commands converge through the ledger, fences are recorded before the next frame, and admitted commands are queued for EP-3's executor without executing. `shikigami-machine reload` changes the policy revision of a running daemon. The daemon refuses an approvals file with no `machine` section. The initiative ADR exists, and every check in Concrete Steps passes.
 
 
@@ -133,6 +133,14 @@ This plan is EP-2 of [MasterPlan 21](../masterplans/21-execute-governed-work-thr
 
 - Decision: The tests build policies from a test-local `Shape` (hosted, entry capabilities and rules, containment, lowered ceilings), render each shape to a real approvals file in a temporary directory and load it through `loadMachinePolicy`, memoized per shape. Properties run as `ioProperty` over generated scenarios. The totality, monotonicity and soundness generators start from an admissible command of any operation and apply "breakers": the lowest is chosen uniformly from none and checks 1 to 10, and each higher one is added with probability 0.3.
   Rationale: The plan requires policies loaded from Dhall files and values built only through public functions. Memoization keeps 2000 cases per property to about a second. Choosing the lowest breaker uniformly gives every refusal well over the 1% coverage `checkCoverage` requires; `UnqualifiedContainment`, the rarest, appears in about 3.6% of cases.
+  Date: 2026-12-01
+
+- Decision: The ledger stores `receipt.json` as the receipt's authenticated frame bytes (`encodeFrame Authenticated (Receipt …)`), and `admitted.json` as `{format, admittedAt, frame}` around the command's frame value. Recovery decodes both through `decodeFrame`, checks the command id against the directory, and refuses anything else. Durable writes live in a new `MachinePack.Durable` (`<name>.tmp-<random>`, fsync, rename, directory fsync, mode 0600, close-on-exec), which `MachinePack.Identity` now uses too.
+  Rationale: The protocol module already owns a bounded, validated encoding of both envelopes; a second codec would drift from it. One durable-write helper serves both owners of the state directory.
+  Date: 2026-12-01
+
+- Decision: `openLedger` takes an exclusive `flock` on `ledger.lock` through a close-on-exec descriptor, and retries contention every 20 ms for one second before answering `LedgerBusy`. A second open in the same process meets GHC's own file lock, which is treated as contention.
+  Rationale: Close-on-exec keeps a spawned Git or tool process from holding the lock after its exec, but a child between fork and exec still holds the descriptor for a moment. Concurrent tests showed it: a reopen right after a close was refused in about one case in three, and always succeeded within one 2 ms retry. EP-3's executor spawns processes, so a daemon restarting during a spawn would otherwise refuse to start.
   Date: 2026-12-01
 
 ## Outcomes & Retrospective

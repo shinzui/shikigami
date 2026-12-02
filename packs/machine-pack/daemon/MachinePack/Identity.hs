@@ -23,7 +23,7 @@ module MachinePack.Identity
   )
 where
 
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, try)
 import Control.Monad (unless, when)
 import Crypto.Error (CryptoFailable (..))
 import Crypto.PubKey.Ed25519 qualified as Ed25519
@@ -35,19 +35,15 @@ import Data.ByteArray qualified as ByteArray
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
-import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Foreign.Ptr (castPtr, plusPtr)
+import MachinePack.Durable (publishFile)
 import MachinePack.Types
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Directory (createDirectory)
-import System.Posix.Files (fileMode, fileOwner, getFileStatus, isDirectory, rename, setFileMode)
-import System.Posix.IO (OpenMode (..), closeFd, creat, defaultFileFlags, exclusive, fdWriteBuf, openFd, trunc)
-import System.Posix.Types (Fd)
-import System.Posix.Unistd (fileSynchronise)
+import System.Posix.Files (fileMode, fileOwner, getFileStatus, isDirectory, setFileMode)
 import System.Posix.User (getEffectiveUserID)
 
 -- | Who the daemon speaks for: an offer until the gateway names the machine.
@@ -120,15 +116,15 @@ createIdentity directory offer pin = do
           secret <- Ed25519.generateSecretKey
           let identity = MachineIdentity {secret, subject = OfferSubject offer, gatewayFingerprint = pin}
           written <- guarded do
-            publish directory "key" (ByteArray.convert secret)
-            publish directory "identity.json" (identityDocument identity)
+            publishFile directory "key" (ByteArray.convert secret)
+            publishFile directory "identity.json" (identityDocument identity)
           pure (identity <$ written)
 
 -- | Replace the offer with the machine the gateway named.
 recordEnrolledMachine :: FilePath -> MachineIdentity -> MachineId -> IO (Either IdentityError MachineIdentity)
 recordEnrolledMachine directory identity machine = do
   let enrolled = MachineIdentity {secret = identity.secret, subject = MachineSubject machine, gatewayFingerprint = identity.gatewayFingerprint}
-  written <- guarded (publish directory "identity.json" (identityDocument enrolled))
+  written <- guarded (publishFile directory "identity.json" (identityDocument enrolled))
   pure (enrolled <$ written)
 
 loadIdentity :: FilePath -> IO (Either IdentityError MachineIdentity)
@@ -191,29 +187,6 @@ identityDocument identity =
     subjectPair = \case
       OfferSubject offer -> "offer" .= offer
       MachineSubject machine -> "machine" .= machine
-
--- Durable publication -----------------------------------------------------------
-
--- | Write @name@ in @directory@ through a synced temporary file and a
--- rename, then sync the directory. The file has mode 0600.
-publish :: FilePath -> FilePath -> ByteString -> IO ()
-publish directory name bytes = do
-  let temporary = directory </> ("." <> name <> ".tmp")
-      target = directory </> name
-  bracket (openFd temporary WriteOnly defaultFileFlags {creat = Just 0o600, trunc = True, exclusive = False}) closeFd \fd -> do
-    writeAll fd bytes
-    fileSynchronise fd
-  setFileMode temporary 0o600
-  rename temporary target
-  bracket (openFd directory ReadOnly defaultFileFlags) closeFd fileSynchronise
-
-writeAll :: Fd -> ByteString -> IO ()
-writeAll fd bytes = unsafeUseAsCStringLen bytes \(pointer, size) -> go (castPtr pointer) size
-  where
-    go _ 0 = pure ()
-    go pointer remaining = do
-      written <- fromIntegral <$> fdWriteBuf fd pointer (fromIntegral remaining)
-      go (pointer `plusPtr` written) (remaining - written)
 
 guarded :: IO a -> IO (Either IdentityError a)
 guarded action = either (Left . IdentityIOFailure . Text.pack . show @IOException) Right <$> try action
