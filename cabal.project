@@ -13,6 +13,8 @@ packages:
   packs/examples-distribution
   packs/kikan-shikigami-binding
   packs/kikan-shikigami
+  packs/machine-pack
+  packs/machine-distribution
   tools/api-baseline
   tools/openapi-client-campaign
 

@@ -289,7 +289,7 @@ haskell-conventions:
 
 # Check every registered public surface against its pinned baseline
 # (docs/architecture/api-baseline.md). Build the checked executables first:
-# cabal build api-baseline shikigami shikigami-agent-run shikigami-core
+# cabal build api-baseline shikigami shikigami-agent-run shikigami-machine-admin shikigami-core
 api-baseline *args:
     cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}
 
@@ -310,11 +310,12 @@ mutation-tests heni output:
 
 # Check nominal value scopes and opaque construction with the selected compiler.
 domain-value-types:
-    cabal build shikigami-core shikigami-agent:lib:shikigami-agent shikigami-workers:lib:shikigami-workers flow-pack-practice-review:lib:bodies flow-pack-initiative:lib:bodies flow-pack-watchdog
+    cabal build shikigami-core shikigami-agent:lib:shikigami-agent shikigami-workers:lib:shikigami-workers flow-pack-practice-review:lib:bodies flow-pack-initiative:lib:bodies flow-pack-watchdog machine-pack
     python3 tests/types/revision-domains.py
     python3 tests/types/opaque-values.py
     python3 tests/types/initiative-values.py
     python3 tests/types/watchdog-values.py
+    python3 tests/types/machine-values.py
     python3 tests/types/workspace-scope.py
     python3 tests/types/resume-policy.py
 

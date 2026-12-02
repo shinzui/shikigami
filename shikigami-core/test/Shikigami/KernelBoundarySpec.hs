@@ -120,6 +120,8 @@ data KernelViolation
     PackEscapesSdk !Text !Text
   | -- | (pack, dependency of its @bodies@ sublibrary other than @flow-sdk@)
     BodyEscapesFlowSdk !Text !Text
+  | -- | (pack, a sublibrary its main library reaches, forbidden dependency)
+    SdkSublibraryEscapesSdk !Text !Text !Text
   | PackShipsExecutable !Text
   | PackWithoutTests !Text
   | PrefixedOutOfCorePackage !Text
@@ -220,8 +222,15 @@ kernelViolations policy inputs =
               [ PackEscapesSdk package.name dependency
               | library <- mainLibraries,
                 dependency <- library.dependencies,
-                isShikigami dependency && dependency `notElem` ["shikigami-core:flow-sdk", "shikigami-core:pack-sdk"]
-                  || packageOf dependency `elem` (fst <$> forbiddenInLightPackages)
+                escapesSdk dependency
+              ],
+              -- A sublibrary the main library reaches is part of what the
+              -- pack's main library links, so it is held to the same rule.
+              -- Unreached sublibraries (role code) stay unchecked.
+              [ SdkSublibraryEscapesSdk package.name library.name dependency
+              | library <- filter ((`Set.member` reachedSublibraries package libraries) . (.name)) libraries,
+                dependency <- library.dependencies,
+                escapesSdk dependency
               ],
               [ BodyEscapesFlowSdk package.name dependency
               | library <- filter ((== "bodies") . (.name)) libraries,
@@ -230,6 +239,19 @@ kernelViolations policy inputs =
               ]
             ]
     isShikigami dependency = "shikigami-" `Text.isPrefixOf` dependency
+    escapesSdk dependency =
+      isShikigami dependency && dependency `notElem` ["shikigami-core:flow-sdk", "shikigami-core:pack-sdk"]
+        || packageOf dependency `elem` (fst <$> forbiddenInLightPackages)
+    -- The named sublibraries reachable from the main library through
+    -- @<package>:<sublibrary>@ dependencies, transitively.
+    reachedSublibraries package libraries =
+      let ownSublibraries stanza = Set.fromList [Text.drop (Text.length package.name + 1) dependency | dependency <- stanza.dependencies, (package.name <> ":") `Text.isPrefixOf` dependency]
+          byName = Map.fromList [(stanza.name, stanza) | stanza <- libraries]
+          go seen [] = seen
+          go seen (next : rest)
+            | next `Set.member` seen = go seen rest
+            | otherwise = go (Set.insert next seen) (rest <> maybe [] (Set.toList . ownSublibraries) (Map.lookup next byName))
+       in go Set.empty (concatMap (Set.toList . ownSublibraries) (filter (Text.null . (.name)) libraries))
     stanzaLabel stanza = if Text.null stanza.name then stanza.kind else stanza.kind <> " " <> stanza.name
 
 -- | @Shikigami/Watchdog/Store.hs@ is @FlowPack.Watchdog.Store@.
@@ -281,6 +303,8 @@ renderKernelViolation policy = \case
     package <> " depends on " <> dependency <> "; a pack library may depend on shikigami-core:flow-sdk and shikigami-core:pack-sdk only, and on nothing a light package forbids."
   BodyEscapesFlowSdk package dependency ->
     package <> ":bodies depends on " <> dependency <> "; flow bodies may depend on shikigami-core:flow-sdk only."
+  SdkSublibraryEscapesSdk package sublibrary dependency ->
+    package <> ":" <> sublibrary <> " depends on " <> dependency <> "; the pack's main library depends on it, so it may depend on shikigami-core:flow-sdk and shikigami-core:pack-sdk only, and on nothing a light package forbids."
   PackShipsExecutable package ->
     package <> " is a pack with an executable; executables belong to a distribution package."
   PackWithoutTests package ->
@@ -476,6 +500,20 @@ tests =
                 PackEscapesSdk "shikigami-ledger" "warp",
                 BodyEscapesFlowSdk "shikigami-ledger" "shikigami-core:pack-sdk"
               ],
+      testCase "a sublibrary the pack's main library reaches is held to the SDK, transitively" do
+        let ledger protocolDependencies extra =
+              OutOfCorePackage
+                "flow-pack-ledger"
+                ( [ library "" ["base", "shikigami-core:flow-sdk", "flow-pack-ledger:protocol"],
+                    library "protocol" protocolDependencies,
+                    library "gateway" ["base", "flow-pack-ledger:protocol", "shikigami-workers"],
+                    Stanza "test-suite" "flow-pack-ledger-test" ["base", "flow-pack-ledger"]
+                  ]
+                    <> extra
+                )
+        kernelViolations synthetic (fixture {outOfCore = [ledger ["base", "shikigami-core", "flow-pack-ledger:wire"] [library "wire" ["base", "warp"]]]})
+          @?= [SdkSublibraryEscapesSdk "flow-pack-ledger" "protocol" "shikigami-core", SdkSublibraryEscapesSdk "flow-pack-ledger" "wire" "warp"]
+        kernelViolations synthetic (fixture {outOfCore = [ledger ["base", "shikigami-core:flow-sdk", "shikigami-core:pack-sdk"] []]}) @?= [],
       -- The Kikan binding is a pack like any other (plan 135): it reaches the
       -- kernel through the two SDK components only, links no runtime role,
       -- and no stock package may compose it.

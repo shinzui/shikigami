@@ -1,0 +1,31 @@
+cabal-version: 3.4
+name: machine-distribution
+version: 0.1.0.0
+synopsis: Shikigami executables composed with the machine pack
+description:
+  A distribution holds executables and no library. Each main passes the
+  machine pack to a role's entry point (MasterPlan 21, ADR 0135):
+  shikigami-machine-admin is the admin command with the machine verbs.
+  Later plans add the gateway, the daemon, an agent-run and a worker.
+  See docs/operations/machines.md.
+
+license: BSD-3-Clause
+build-type: Simple
+
+common common
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -Wcompat
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+executable shikigami-machine-admin
+  import: common
+  hs-source-dirs: app/admin
+  main-is: Main.hs
+  build-depends:
+    base,
+    machine-pack,
+    shikigami-server,

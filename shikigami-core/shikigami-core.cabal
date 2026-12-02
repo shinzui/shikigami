@@ -952,6 +952,8 @@ library pack-sdk
     Shikigami.Authority.Adapter,
     Shikigami.Behavior.Error,
     Shikigami.Directory,
+    Shikigami.Execution.AssignmentKey,
+    Shikigami.Execution.Claim,
     Shikigami.Execution.ResourcesStore,
     Shikigami.ExecutionDriver.Generated.WorkflowRuntime,
     Shikigami.Memory.Access,
@@ -974,7 +976,14 @@ library pack-sdk
     Shikigami.Trigger.Enqueue,
     Shikigami.Trigger.RequestKey,
     Shikigami.Trigger.Schedule,
+    Shikigami.Trust.LocalOperator.Approvals,
+    Shikigami.WorkerSession.Transfer,
+    Shikigami.Workspace.GitTypes,
+    Shikigami.Workspace.Instructions,
+    Shikigami.Workspace.Protocol,
+    Shikigami.Workspace.Provider,
     Shikigami.Workspace.Types,
+    Shikigami.Workspace.Value,
 
 -- Host adapters of the local-operator tier: the process launcher, the
 -- worktree provider and the checkout resolver. The domain library links no

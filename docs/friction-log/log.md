@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Addition**: FRIC-135 records slowdown tooling friction with mori://shinzui/shikigami: just haskell-conventions fails at HEAD on files outside the change
+
 ## 2026-12-01
 
 * **Update**: FRIC-133 resolved: Resolved by the producer's 0.1.0.1 release, adopted in plan 142's cohort.

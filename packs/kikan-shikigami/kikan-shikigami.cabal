@@ -29,6 +29,7 @@ common common
     flow-pack-practice-review,
     flow-pack-watchdog,
     kikan-shikigami-binding,
+    machine-pack,
     shikigami-core:flow-sdk,
 
 executable kikan-shikigami-worker

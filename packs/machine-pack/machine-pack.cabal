@@ -1,0 +1,109 @@
+cabal-version: 3.4
+name: machine-pack
+version: 0.1.0.0
+synopsis: Enrolled machines for Shikigami, as a pack
+description:
+  Machines an operator enrolls so governed workspace operations can run on
+  them through an outbound daemon (MasterPlan 21, ADR 0135). The main library
+  holds the pack value, its settings, the registry store and the operator
+  verbs, and depends on the SDKs only. The protocol sublibrary holds the
+  shared vocabulary and wire protocol under the same rule. The gateway and
+  daemon sublibraries hold role code and may depend on the kernel directly;
+  the main library never imports them. Executables live in
+  packs/machine-distribution. See docs/operations/machines.md.
+
+license: BSD-3-Clause
+build-type: Simple
+
+common common
+  default-language: GHC2024
+  default-extensions:
+    BlockArguments
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  ghc-options:
+    -Wall
+    -Werror=missing-fields
+    -Werror=incomplete-patterns
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+-- The vocabulary and wire protocol every machine plan shares. SDK-only, like
+-- the main library that depends on it (KernelBoundarySpec holds every
+-- sublibrary the main library reaches to that rule).
+library protocol
+  import: common
+  visibility: public
+  hs-source-dirs: protocol
+  exposed-modules:
+    MachinePack.Bounds
+    MachinePack.Protocol
+    MachinePack.Types
+
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    base64-bytestring,
+    bytestring,
+    crypton,
+    mmzk-typeid,
+    ram,
+    scientific,
+    shikigami-core:flow-sdk,
+    shikigami-core:pack-sdk,
+    text,
+    time,
+    uuid,
+
+library
+  import: common
+  hs-source-dirs: src
+  exposed-modules:
+    MachinePack
+    MachinePack.Setting
+
+  build-depends:
+    aeson,
+    base,
+    filepath,
+    machine-pack:protocol,
+    shikigami-core:flow-sdk,
+    shikigami-core:pack-sdk,
+    text,
+
+test-suite machine-pack-test
+  import: common
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  other-modules:
+    MachinePack.PackSpec
+    MachinePack.ProtocolSpec
+    MachinePack.TypesSpec
+
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    crypton,
+    machine-pack,
+    machine-pack:protocol,
+    shikigami-core,
+    tasty,
+    tasty-hunit,
+    text,
+    time,
+    uuid,

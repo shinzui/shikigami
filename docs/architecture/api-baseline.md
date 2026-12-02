@@ -74,7 +74,7 @@ shape.
 Build what the checks read, then run them from the repository root:
 
 ```sh
-cabal build exe:api-baseline exe:shikigami exe:shikigami-agent-run exe:shikigami-local shikigami-core kikan-shikigami-binding
+cabal build exe:api-baseline exe:shikigami exe:shikigami-agent-run exe:shikigami-local exe:shikigami-machine-admin shikigami-core kikan-shikigami-binding
 just api-baseline
 ```
 
