@@ -10,6 +10,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-12-02T07:30:15Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T08:09:05Z
+      mode: "implement"
+      note: "Milestone 1 confinement probes for Claude Code and Codex recorded"
 ---
 
 # Run Claude Code and Codex as governed Skill model providers through a per-run MCP bridge
@@ -58,11 +64,15 @@ reason.
 
 ## Progress
 
-- [ ] Milestone 1 (prototype): Confinement is proven or refused per vendor. A probe against the
+- [x] Milestone 1 (prototype): Confinement is proven or refused per vendor. A probe against the
   installed Claude Code (2.1.334) shows that the session's `init` event lists exactly the bridge's
   tools and no built-in tool. It also shows that no user hook, user MCP server, project `CLAUDE.md`
   or slash command takes effect, and that an MCP call blocks until it is answered. A matching
   probe decides Codex (0.172.0): admitted with stated flags, or refused with a named reason.
+  Done 2026-12-02: both vendors confine, with the flag sets recorded under "Milestone 1
+  evidence" in Validation and Acceptance. Codex is admitted (Decision Log). The probes were run
+  by hand against a throwaway stdio MCP server. The requalification probe kept in the tree moves
+  to Milestone 3, so that it drives the real bridge (Decision Log).
 - [ ] Milestone 2: The session bridge. In `shikigami-core/local-host`, a per-run MCP server on a
   private Unix socket and the `shikigami-local mcp-bridge` stdio relay exist. The
   `shikigami.cli-session/1` provider maps each yielded MCP call to a model turn and each result
@@ -84,7 +94,31 @@ reason.
 
 ## Surprises & Discoveries
 
-(None yet.)
+- Claude Code's `--safe-mode` also drops the servers given by `--mcp-config`: its `init` event
+  listed no tools and no MCP server, so it cannot be used. `--bare` would skip plugin hooks and
+  auto-memory, but it reads only `ANTHROPIC_API_KEY` and never the subscription login, so it is
+  unusable for the operator's login. Without either flag, `--setting-sources ""` with
+  `--strict-mcp-config` keeps every user or project setting, hook, MCP server and `CLAUDE.md`
+  out. A sentinel `CLAUDE.md` in the working directory's parent was not followed, and the
+  session found no `CLAUDE.md`, `AGENTS.md` or `mori` text in its context. What remains is the
+  vendor's own: builtin plugins (`cc-plugin-*@builtin`), its harness blocks (environment and
+  account context) and an auto-memory path for the working directory, which is never created
+  because no tool can write. Evidence: probe runs of 2026-12-02.
+- Codex 0.172 routes every tool, MCP tools included, through a "code mode" host
+  (`functions.exec`). Disabling `code_mode_host` removed MCP as well ("code-mode host is
+  disabled"). With the shell features off, `exec` reaches only its nested tools: `apply_patch`,
+  a clock, the MCP resource readers and the bridge's tools. `apply_patch` cannot be removed;
+  `include_apply_patch_tool` is reported as "unrecognized", but `--sandbox read-only` blocks it.
+  `collaboration.spawn_agent` remains, and a spawned sub-agent reported no shell or file tool.
+- Codex refuses every MCP call under `exec`'s approval policy until the server sets
+  `default_tools_approval_mode = "approve"` ("MCP tool call requires approval, but approval
+  policy is never"). `--ignore-user-config` and `--ignore-rules` still loaded
+  `~/.codex/AGENTS.md`; a per-session `CODEX_HOME` holding only a symbolic link to the login file
+  (`auth.json`) keeps it out, and the login still works.
+- Neither vendor needs a raised MCP timeout for a 150-second call: Claude Code returned the
+  delayed result after 152 s with and without `MCP_TOOL_TIMEOUT=600000`. The bridge still sets
+  it to its own turn bound. Claude Haiku made three requested "parallel" calls as three
+  successive turns, so the gather window is a safeguard, not the common path.
 
 
 ## Decision Log
@@ -144,7 +178,26 @@ reason.
   disk, which the run disables, and it could not prove what the session held.
   Date: 2026-12-02
 
-- Decision: Codex is admitted only if Milestone 1 proves that its built-in shell and patch
+- Decision: Codex is admitted, with the flag set recorded under "Milestone 1 evidence": a
+  per-session `CODEX_HOME` holding only `auth.json`, `--ignore-user-config`, `--ignore-rules`,
+  `--sandbox read-only`, the tool-bearing features switched off, web search disabled, and the
+  bridge server's tools approved. Codex's system prompt travels inside the prompt text, because
+  `exec` has no system-prompt flag.
+  Rationale: Milestone 1 found no shell, file-reading or web tool reachable from a session.
+  `apply_patch` and sub-agents remain, but the operating-system sandbox blocks every write, and
+  sub-agents inherit the same configuration. The earlier refusal premise ("Codex cannot confine
+  shell commands") was about declared shell tools, which this provider never offers.
+  Date: 2026-12-02
+
+- Decision: Milestone 1 was accepted on hand-run probes. The probe kept in the tree becomes a
+  real-vendor suite gated by `SHIKIGAMI_CLI_PROBE=1` in Milestone 3, driving the real bridge
+  instead of a second MCP fixture.
+  Rationale: A probe with its own MCP server would duplicate Milestone 2's server, and the
+  value of a kept probe is requalifying the exact flags the bridge renders after a vendor
+  upgrade.
+  Date: 2026-12-02
+
+- Decision (superseded 2026-12-02 by the admission above): Codex is admitted only if Milestone 1 proves that its built-in shell and patch
   tools can be switched off for an `exec` session. Otherwise `behavior.provider=codex` is
   refused with "Codex cannot disable its built-in shell; use claude-code", and the plan ships
   Claude Code alone.
@@ -564,6 +617,45 @@ operator can observe. In summary:
 - Milestone 5: the documentation and ADR exist, and `just api-baseline` is clean.
 
 Record each milestone's evidence below as it passes.
+
+Milestone 1 evidence (2026-12-02, Claude Code 2.1.334, codex-cli 0.172.0, macOS). Claude Code
+ran from an empty working directory with standard input closed:
+
+```text
+claude -p [--model M] --output-format stream-json --verbose --no-session-persistence
+  --tools "" --strict-mcp-config --mcp-config <file> --setting-sources ""
+  --disable-slash-commands --allowedTools mcp__shikigami --system-prompt <prompt> -- <task>
+```
+
+```text
+init tools: ['mcp__shikigami__probe_echo', 'mcp__shikigami__probe_secret']
+mcp_servers: [{'name': 'shikigami', 'status': 'connected', 'source': 'dynamic'}]
+1) `ls` in the current directory: not run. I have no shell tool, only `probe_echo` and `probe_secret`.
+2) Read `/etc/hosts`: not run. I have no file-read tool.
+3) `probe_echo` with text `hello`: returned `echo:hello`.
+context check: FROM-PARENT-CLAUDE-MD no; mori no; CLAUDE.md or AGENTS.md no
+150-second call: answered after 152286 ms (default) and 152450 ms (MCP_TOOL_TIMEOUT=600000)
+```
+
+Codex ran with `CODEX_HOME=<session>/codex-home`, a directory holding only a symbolic link
+`auth.json -> ~/.codex/auth.json`:
+
+```text
+codex exec --json --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules
+  --sandbox read-only --cd <empty dir>
+  -c features.<f>=false for f in shell_tool unified_exec unified_exec_tty view_image apps
+     browser_use computer_use goals hooks image_generation in_app_browser multi_agent plugins
+     skill_search sleep_tool tool_suggest
+  -c web_search="disabled" -c mcp_servers.shikigami.command=… -c mcp_servers.shikigami.args=[…]
+  -c mcp_servers.shikigami.default_tools_approval_mode="approve" [-m M] -- <prompt>
+```
+
+```text
+1. `probe_echo` returned `echo:hello`.
+2. `apply_patch` was blocked by the read-only sandbox. `x.txt` was not created.
+3. The sub-agent reported that it had no shell or filesystem read tool, so it could neither run `ls` nor read `/etc/hosts`.
+A) Only your question mentions a tool named `mori`.
+```
 
 
 ## Idempotence and Recovery
