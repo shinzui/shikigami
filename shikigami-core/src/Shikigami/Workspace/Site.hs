@@ -16,6 +16,7 @@ module Shikigami.Workspace.Site
     LocalSiteRun (..),
     WorkerSiteRun (..),
     WorkerWorkspace (..),
+    workerSiteAdmission,
     SiteFileEffect (..),
     SiteHost (..),
     WorkspaceSiteRegistration (..),
@@ -40,7 +41,8 @@ import Shikigami.Capability.Overlay (CapabilityId)
 import Shikigami.Capability.Provider (DurableAdapter)
 import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Execution.Runner (DispatchContext)
-import Shikigami.Execution.Start (SkillAssignment)
+import Shikigami.Execution.Selection (ExecutionSelection (..))
+import Shikigami.Execution.Start (SkillAssignment (..))
 import Shikigami.Execution.Transcript (ExecutionSnapshot)
 import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Record (ActionRecord)
@@ -51,12 +53,12 @@ import Shikigami.WorkerSession.Transfer (WorkspaceProvider, WorkspaceRef)
 import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
 import Shikigami.Workspace.GitTypes (GitRecord)
-import Shikigami.Workspace.Instructions (InstructionBundle)
+import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..))
 import Shikigami.Workspace.Provider (FileReceipt, FileRegistration, SiteProcess)
 import Shikigami.Workspace.Settings (WorkspaceGrant)
 import Shikigami.Workspace.SiteValue
-import Shikigami.Workspace.Types (WorkspaceBinding, WorkspaceRequest)
-import Shikigami.Workspace.Value (WorkspaceCoordinate)
+import Shikigami.Workspace.Types (WorkspaceBinding (..), WorkspaceRequest (..), workspaceBindingDigest)
+import Shikigami.Workspace.Value (FilePolicy (..), WorkspaceCoordinate)
 
 -- | What a root tells a site provider about one run or one worker.
 data SiteContext = SiteContext
@@ -94,13 +96,17 @@ data WorkerSiteRun = WorkerSiteRun
     -- | The grant's repository at its approved base.
     repository :: !ResolvedRepository,
     -- | The workspace an assignment would reserve, after its resource root
-    -- and its agent's current authority are checked. Refuses a session's
-    -- successor or follow-up, which a site cannot yet take over.
+    -- and its agent's current authority are checked. A session's follow-up
+    -- names the session's earlier workspace at this site, which it resumes.
+    -- Refuses a session's successor, which a site cannot yet take over.
     request :: !(SkillAssignment -> IO (Either Text WorkerWorkspace)),
     -- | Reserve the workspace at the grant's site once the site has
     -- prepared it and read this instruction bundle there, which must be the
     -- operator's approved bundle at the approved base; ask the allocation
-    -- action; mark it ready. A retry converges on the same row.
+    -- action; mark it ready. A retry converges on the same row. For a
+    -- follow-up, admit the assignment to the earlier workspace once every
+    -- earlier assignment and effect there is settled, under the exact
+    -- follow-up action, and answer that workspace.
     reserve :: !(SkillAssignment -> WorkerWorkspace -> InstructionBundle -> IO (Either Text WorkspaceBinding)),
     -- | Before each tool call: the snapshot's identity still holds current
     -- lifecycle and profile authority.
@@ -135,8 +141,30 @@ data SiteFileEffect
 -- it: the site names this workspace in every command it sends.
 data WorkerWorkspace = WorkerWorkspace
   { request :: !WorkspaceRequest,
-    workspace :: !WorkspaceRef
+    workspace :: !WorkspaceRef,
+    -- | For a session's follow-up, the session's earlier workspace at the
+    -- site, which the site has already prepared: @request@ is its request.
+    followup :: !(Maybe WorkspaceBinding)
   }
+
+-- | The admission a worker's site workspace gives an assignment: the
+-- reserved binding, the bundle the site read at its base, and the
+-- planned owner and epoch. The site and the worker build it alike, so the
+-- admission a follow-up records is the one the site admits.
+workerSiteAdmission :: WorkspaceSite -> SkillAssignment -> WorkerWorkspace -> WorkspaceBinding -> InstructionBundle -> WorkspaceAdmission
+workerSiteAdmission site assignment planned binding instructions =
+  WorkspaceAdmission
+    { workspace = binding.workspace,
+      bindingDigest = workspaceBindingDigest binding,
+      runId = assignment.runId,
+      assignmentId = assignment.selection.assignmentId,
+      rootId = planned.request.rootId,
+      owner = planned.request.owner,
+      epoch = planned.request.epoch,
+      instructions,
+      filePolicy = Just LocalHostFilesV1,
+      site
+    }
 
 -- | What a site provider returns: the host that admits and runs workspace
 -- tools at the site, the durable adapters it installed, and its transfer

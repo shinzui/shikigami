@@ -314,6 +314,35 @@ tests fixture =
         unapproved <- workerSite h run {reserve = \_ _ _ -> pure (Left "the site's instruction bundle is not the one approved for this base")}
         unapproved.host.load assignment >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "the site's instruction bundle is not the one approved for this base")
         readTVarIO fake.calls >>= (@?= 1),
+      testCase "a follow-up resumes the session's workspace from its settled provisioning, sending nothing; one never provisioned is refused" $ withRelay fixture True \h -> do
+        fake <- newFake h.f
+        (_, _) <- connect h fake
+        (run, _) <- workerRun h (\_ -> pure ())
+        site <- workerSite h run
+        first' <- workerAssignment h "worker-run-first"
+        original <- site.host.load first' >>= either (assertFailure . show) pure
+        Right (Just (binding, Ready)) <- transact h.env (inspectWorkspaceTx original.workspace)
+        resumed <- newIORef []
+        let resuming planned =
+              run
+                { request = \_ -> pure (Right WorkerWorkspace {request = planned.request, workspace = planned.workspace, followup = Just planned}),
+                  reserve = \_ _ bundle -> modifyIORef resumed (<> [bundle]) >> pure (Right planned)
+                }
+        followup <- workerSite h (resuming binding)
+        next <- workerAssignment h "worker-run-next"
+        admission <- followup.host.load next >>= either (assertFailure . show) pure
+        -- The same workspace, at the machine's bundle, admitted to the
+        -- follow-up's run; the machine was asked nothing more.
+        (admission.workspace, admission.bindingDigest, admission.instructions, admission.runId, admission.owner, admission.epoch) @?= (binding.workspace, workspaceBindingDigest binding, bundleOf h.f, WorkflowId "worker-run-next", original.owner, original.epoch)
+        readIORef resumed >>= (@?= [bundleOf h.f])
+        readTVarIO fake.calls >>= (@?= 1)
+        length <$> allRows h.env >>= (@?= 1)
+        -- A binding the machine never provisioned is not resumed.
+        root <- maybe (assertFailure "no root") pure first'.selection.rootId
+        Right (unprovisioned, _) <- transact h.env (reserveSiteWorkspaceTx "/private/workspaces" relaySite (WorkspaceRequest (WorkflowId "never-provisioned") Nothing root first'.identity first'.identity initialRevision) run.repository)
+        orphan <- workerSite h (resuming unprovisioned)
+        orphan.host.load next >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "machine relay-a never provisioned the session's workspace")
+        readTVarIO fake.calls >>= (@?= 1),
       testCase "a worker's reserved replacement is recorded centrally when it settles, and central recovery never pages it" $ withRelay fixture True \h -> do
         fake <- newFakeWith h.f (daemonAnswer h.f)
         (_, _) <- connect h fake
@@ -500,7 +529,7 @@ workerRun h seen = do
         seen assignment
         root <- maybe (assertFailure "no root") pure assignment.selection.rootId
         let request' = WorkspaceRequest assignment.runId Nothing root assignment.identity assignment.identity initialRevision
-        pure (Right WorkerWorkspace {request = request', workspace = workspaceRefForRequest request'})
+        pure (Right WorkerWorkspace {request = request', workspace = workspaceRefForRequest request', followup = Nothing})
       reserve _ planned bundle = do
         result <- transact h.env (reserveSiteWorkspaceTx "/private/workspaces" relaySite planned.request repository)
         case result of

@@ -14,6 +14,7 @@ module Shikigami.Workspace.Types
     WorkspaceError (..),
     workspaceBindingDigest,
     matchesWorkspaceAdmission,
+    laterAdmissionPolicy,
   )
 where
 
@@ -145,6 +146,14 @@ data WorkspaceError = InvalidWorkspaceRequest | WorkspaceBindingConflict | Works
 workspaceBindingDigest :: WorkspaceBinding -> WorkspaceCoordinate "binding-digest"
 workspaceBindingDigest = workspaceCoordinate . versionedDigest "shikigami.workspace-binding/1" . toJSON
 
+-- | The file policy under which another run than the allocating one is
+-- admitted to a workspace: the transferable policy centrally, and the
+-- site's own policy at a site, whose files the site edits.
+laterAdmissionPolicy :: WorkspaceBinding -> WorkspaceAdmission -> Bool
+laterAdmissionPolicy binding admission
+  | isCentralSite binding.site = admission.filePolicy == Just transferableFilePolicy
+  | otherwise = admission.filePolicy == Just LocalHostFilesV1
+
 -- Pure shape only. Successor authority additionally requires its exact retained
 -- admission and current session/owner checks in TransferStore at the IO boundary.
 matchesWorkspaceAdmission :: WorkspaceBinding -> WorkspaceAdmission -> Bool
@@ -156,5 +165,5 @@ matchesWorkspaceAdmission binding admission =
     && bundleRepository admission.instructions == binding.repository
     && bundleBase admission.instructions == binding.base
     && ( (admission.runId == binding.request.runId && admission.owner == binding.request.owner && admission.epoch == binding.request.epoch)
-           || (admission.filePolicy == Just transferableFilePolicy && admission.epoch >= binding.request.epoch && (admission.epoch /= binding.request.epoch || admission.owner == binding.request.owner) && revisionNumber admission.epoch < 9223372036854775808 && admission.runId /= binding.request.runId && admission.runId.unWorkflowId /= "")
+           || (laterAdmissionPolicy binding admission && admission.epoch >= binding.request.epoch && (admission.epoch /= binding.request.epoch || admission.owner == binding.request.owner) && revisionNumber admission.epoch < 9223372036854775808 && admission.runId /= binding.request.runId && admission.runId.unWorkflowId /= "")
        )

@@ -326,11 +326,23 @@ provisionForWorker :: MachineRun -> WorkerSiteRun -> SkillAssignment -> IO (Eith
 provisionForWorker template run assignment =
   run.request assignment >>= \case
     Left problem -> refused problem
+    -- A follow-up resumes the session's workspace, which the machine
+    -- provisioned for the session's first assignment: its settled
+    -- provisioning answers the commit and bundle, and nothing is sent.
+    Right planned | Just _ <- planned.followup -> do
+      provisioned <- transact machineRun.env (inspectOriginTx (provisioningOperation planned.workspace))
+      case provisioned of
+        Right (Right (Just view))
+          | view.envelope.binding.machine == machineRun.machine.machine,
+            view.envelope.binding.workspace == planned.workspace,
+            Just (Provisioned commit instructions) <- view.outcome ->
+              admit "machine.resumed" planned view.envelope.commandId commit instructions
+        Right (Right _) -> refused ("machine " <> name <> " never provisioned the session's workspace")
+        _ -> refused "the command store is unavailable"
     Right planned -> case parseBaseSelector machineRun.base of
       Left _ -> refused "the grant's base is not a base selector"
       Right selector -> do
         let request = planned.request
-            name = machineNameText machineRun.machine.name
             site =
               SiteBinding
                 { machine = machineRun.machine.machine,
@@ -345,35 +357,23 @@ provisionForWorker template run assignment =
                 }
         relayed machineRun site (provisioningOperation planned.workspace) (Provision selector) >>= \case
           Left problem -> refused problem
-          Right (CommandSettledWith command (Provisioned commit instructions))
-            | workspaceCoordinateText commit /= machineRun.base -> refused "the machine provisioned another commit than the grant's base"
-            | otherwise ->
-                run.reserve assignment planned instructions >>= \case
-                  Left problem -> refused problem
-                  Right binding -> do
-                    note machineRun "machine.provisioned" (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource planned.workspace, "commit" .= commit])
-                    pure
-                      ( Right
-                          WorkspaceAdmission
-                            { workspace = planned.workspace,
-                              bindingDigest = workspaceBindingDigest binding,
-                              runId = assignment.runId,
-                              assignmentId = assignment.selection.assignmentId,
-                              rootId = request.rootId,
-                              owner = request.owner,
-                              epoch = request.epoch,
-                              instructions,
-                              filePolicy = Just LocalHostFilesV1,
-                              site = machineRun.site
-                            }
-                      )
+          Right (CommandSettledWith command (Provisioned commit instructions)) -> admit "machine.provisioned" planned command commit instructions
           Right (CommandSettledWith _ outcome) -> refused ("machine " <> name <> " answered provisioning with " <> outcomeKind outcome)
           Right (CommandRefusedWith _ refusal) -> refused ("machine " <> name <> " refused to provision: " <> refusalKind refusal)
           Right (CommandPending _) -> refused ("machine " <> name <> " did not provision in time")
   where
     machineRun :: MachineRun
     machineRun = template {runId = assignment.runId}
+    name = machineNameText machineRun.machine.name
     refused = pure . Left . ExecutionPolicyRefused
+    admit event planned command commit instructions
+      | workspaceCoordinateText commit /= machineRun.base = refused "the machine provisioned another commit than the grant's base"
+      | otherwise =
+          run.reserve assignment planned instructions >>= \case
+            Left problem -> refused problem
+            Right binding -> do
+              note machineRun event (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource planned.workspace, "commit" .= commit])
+              pure (Right (workerSiteAdmission machineRun.site assignment planned binding instructions))
 
 -- | Enqueue the workspace's 'Provision' and wait for the machine to resolve
 -- the base. A refusal names its kind; a machine that does not answer in time

@@ -48,7 +48,7 @@ import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Process (ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.ProcessProvider
 import Shikigami.Workspace.Profile (retainedFileProfile)
-import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..), workspaceAllocationAction, workspaceSiteFileAction, workspaceSiteGitAction, workspaceSiteProcessAction)
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..), workspaceAllocationAction, workspaceSiteFileAction, workspaceSiteFollowupAction, workspaceSiteGitAction, workspaceSiteProcessAction)
 import Shikigami.Workspace.Provision
 import Shikigami.Workspace.Settings
 import Shikigami.Workspace.Site
@@ -236,23 +236,31 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
       Just root -> do
         checked <- current assignment root
         looked <- runAppIO appEnv (runTransaction (Transfers.lookupSessionChildTx assignment.runId))
-        pure do
-          checked
-          child <- case looked of
-            Right (Right child) -> Right child
-            _ -> Left "workspace session admission refused"
-          (assignment', epoch) <- case child of
-            Nothing -> Right (Nothing, initialRevision)
-            Just value
-              | value.owner /= assignment.identity || Just value.rootId /= assignment.selection.rootId -> Left "workspace session admission refused"
-              -- A successor or a follow-up resumes a workspace the site
-              -- would have to hand over; that is plan 122's transfer step.
-              | value.epoch > initialRevision || value.sequence > initialRevision -> Left "a site workspace cannot yet pass to a session's successor or follow-up"
-              | otherwise -> Right (Just (value.session, value.assignment), value.epoch)
-          let request' = WorkspaceRequest assignment.runId assignment' root assignment.identity assignment.identity epoch
-          Right WorkerWorkspace {request = request', workspace = Store.workspaceRefForRequest request'}
+        let fresh mapped epoch =
+              let request' = WorkspaceRequest assignment.runId mapped root assignment.identity assignment.identity epoch
+               in WorkerWorkspace {request = request', workspace = Store.workspaceRefForRequest request', followup = Nothing}
+        case (checked, looked) of
+          (Left problem, _) -> pure (Left problem)
+          (Right (), Right (Right Nothing)) -> pure (Right (fresh Nothing initialRevision))
+          (Right (), Right (Right (Just child)))
+            | child.owner /= assignment.identity || Just child.rootId /= assignment.selection.rootId -> pure (Left "workspace session admission refused")
+            -- A successor resumes a workspace the site would have to hand
+            -- over; that is plan 122's transfer step.
+            | child.epoch > initialRevision -> pure (Left "a site workspace cannot yet pass to a session's successor")
+            -- A follow-up resumes the session's earlier workspace at this
+            -- site, or allocates its own when the session has none.
+            | child.sequence > initialRevision ->
+                stored (Transfers.findFollowupWorkspaceTx assignment.runId child storageRoot repository) <&> \case
+                  Left problem -> Left problem
+                  Right Nothing -> Right (fresh (Just (child.session, child.assignment)) child.epoch)
+                  Right (Just binding)
+                    | binding.site == grant.site -> Right WorkerWorkspace {request = binding.request, workspace = binding.workspace, followup = Just binding}
+                    | otherwise -> Left "workspace session admission refused"
+            | otherwise -> pure (Right (fresh (Just (child.session, child.assignment)) child.epoch))
+          _ -> pure (Left "workspace session admission refused")
     reserve assignment planned bundle
       | not (approvedBundle settings repository bundle) = pure (Left "the site's instruction bundle is not the one approved for this base")
+      | Just binding <- planned.followup = admitFollowup assignment planned binding bundle
       | otherwise = do
           reserved <- runAppIO appEnv (runTransaction (Store.reserveSiteWorkspaceTx storageRoot grant.site planned.request repository))
           case (reserved, identityText assignment.identity) of
@@ -271,6 +279,23 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
                     _ -> pure refused
             (Left _, _) -> pure (Left "workspace storage unavailable")
             _ -> pure refused
+    -- The follow-up's admission to the session's earlier workspace: still
+    -- ready at this site, the allocation and the exact follow-up action
+    -- granted, the root current, and every earlier assignment and effect
+    -- there settled, which the store checks as it records the admission.
+    admitFollowup assignment planned binding bundle = case identityText assignment.identity of
+      Left _ -> pure refused
+      Right principal -> do
+        let admission = workerSiteAdmission grant.site assignment planned binding bundle
+        stored (Store.inspectWorkspaceTx binding.workspace) `andThen` \case
+          Just (bound, Ready)
+            | bound == binding,
+              bound.site == grant.site ->
+                granting principal (workspaceAllocationAction binding assignment.selection.assignmentId) `andThen` \() ->
+                  granting principal (workspaceSiteFollowupAction binding admission) `andThen` \() ->
+                    current assignment admission.rootId `andThen` \() ->
+                      fmap (const binding) <$> stored (Transfers.admitFollowupTx binding admission)
+          _ -> pure refused
     active snapshot
       | not (granted snapshot.agent snapshot.identity) = pure refused
       | otherwise = currentAuthority pool directory snapshot.identity snapshot.sanctionedProfile
@@ -310,10 +335,14 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
                           tool.invocation.arguments == input,
                           tool.binding `elem` snapshot.toolBindings,
                           tool.binding.recovery == recovery ->
-                            owned (Execution.checkStartedExecutionAttempt permit (Attempt.AttemptClaim (Attempt.JobReference V1 snapshot.executionId dispatch.operation.operationId dispatch.attemptId) dispatch.owner dispatch.generation)) `andThen` \() ->
-                              owned (Execution.readReplayPayload @OperationOutcome permit "operation-outcome" tool.response) `andThen` \case
-                                ModelReturned assistant _ -> pure (Right (admission, principal, bound, ProcessRouting ProcessRoutingV1 snapshot.executionId snapshot.identity operation.input.digest (toolContinuation tool assistant)))
-                                _ -> pure refused
+                            -- A later run's admission, a follow-up's, is the
+                            -- one the store recorded for the session's
+                            -- current owner.
+                            stored (Transfers.checkWorkspaceAdmissionOwnerTx bound admission) `andThen` \() ->
+                              owned (Execution.checkStartedExecutionAttempt permit (Attempt.AttemptClaim (Attempt.JobReference V1 snapshot.executionId dispatch.operation.operationId dispatch.attemptId) dispatch.owner dispatch.generation)) `andThen` \() ->
+                                owned (Execution.readReplayPayload @OperationOutcome permit "operation-outcome" tool.response) `andThen` \case
+                                  ModelReturned assistant _ -> pure (Right (admission, principal, bound, ProcessRouting ProcessRoutingV1 snapshot.executionId snapshot.identity operation.input.digest (toolContinuation tool assistant)))
+                                  _ -> pure refused
                       _ -> pure refused
         _ -> pure refused
     granting principal = \case

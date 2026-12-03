@@ -79,7 +79,8 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
     - The central Git scanner skips a site's commits.
   - Evidence: `RelaySpec` gained three more cases, the machine pack passes 135 of 135, `WorkspaceFileProviderSpec` gained a commit case, and the workers pass 302 of 304 (the two FRIC-137 cases).
   - A worker's `workspace.exec` run is now reserved as a `site-process` effect (Decision Log, 2026-12-03). `WorkerSiteRun.reserveProcess` authorizes `workspaceSiteProcessAction`, and the gateway records an ended or refused launch through `recordSiteProcessTx`. Evidence: two more `RelaySpec` cases (a refused launch is recorded; an unresolved one stays reserved and blocks), and a process case in `WorkspaceFileProviderSpec`.
-  - Still to do: session successors and follow-ups (refused today); the transfer router and partition; late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
+  - A session's follow-up now resumes the session's workspace at the site (Decision Log, 2026-12-03). `WorkerSiteRun.request` names the earlier workspace through `findFollowupWorkspaceTx`. The machine site answers from that workspace's settled provisioning (`MachinePack.Store.inspectOriginTx`) and sends nothing. `reserve` asks the allocation action and the new exact action `workspaceSiteFollowupAction`, then records the admission through `admitFollowupTx`, which already requires every earlier assignment and effect there to be settled. Evidence: a `RelaySpec` case (the follow-up sends nothing; a workspace never provisioned is refused) and a `WorkspaceTransferSpec` case over a real session (a live earlier execution, an unsettled effect and a denied action each refuse; then the follow-up is admitted, converges on retry, and its own tool call reserves a process).
+  - Still to do: session successors (refused today); the transfer router and partition; late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
 
 
 ## Surprises & Discoveries
@@ -295,6 +296,15 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - The gateway records `SiteProcessSettled` when the machine reports that the process ended, and `SiteProcessRefused` when it refused to launch. An unresolved process stays reserved and blocks the workspace.
 
   Rationale: A supervised `ProcessRecord` must carry the resolved `ProcessCommand`, which only the machine knows. Echoing it would change the daemon's protocol for plans 120 and 121. The central row needs only to show that the workspace has unsettled work and how that work ended, and the existing pending-effect checks already cover every kind. The machine's output stays in its command row.
+  Date: 2026-12-03
+
+- Decision: A session's follow-up at a machine site resumes the session's workspace there. The site does not provision again.
+  - The site reads the workspace's settled `Provision` by its origin. Enqueueing it again would conflict, because the request digest includes the binding's assignment.
+  - Another run's admission at a site carries the site's own `LocalHostFilesV1` policy, not the central transferable one. `matchesWorkspaceAdmission`, `admitFollowupTx` and `checkWorkspaceAdmissionOwnerTx` now accept it through `laterAdmissionPolicy`. Central bindings keep the transferable policy.
+  - The site's dispatch check now also calls `checkWorkspaceAdmissionOwnerTx`, as the central adapters do. A later run's admission is therefore honoured only once recorded, and only while that run is the session's active assignment.
+  - Kikan-En's authority must map the new control action `site-followup`, as it maps the other site actions.
+
+  Rationale: The machine still holds the workspace, and the daemon admits a command by workspace, base and epoch, not by assignment. The follow-up therefore needs only the central admission, under the same settlement rules a central follow-up obeys.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

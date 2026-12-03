@@ -58,6 +58,7 @@ module MachinePack.Store
     markFenceAppliedTx,
     pendingFencesTx,
     inspectCommandTx,
+    inspectOriginTx,
     unpublishedSettlementsTx,
     markPublishedTx,
   )
@@ -617,13 +618,22 @@ pendingFencesTx machine = atomic do
   traverse (`commandDecodedWith` parseFence) found
 
 inspectCommandTx :: MachineCommandId -> Transaction (Either CommandStoreError (Maybe CommandView))
-inspectCommandTx command = atomic do
+inspectCommandTx command = inspectWhere "command_id = $1->>'command'" (object ["command" .= command])
+
+-- | The command that converged on this origin, if one was enqueued.
+inspectOriginTx :: CommandOrigin -> Transaction (Either CommandStoreError (Maybe CommandView))
+inspectOriginTx origin = inspectWhere "origin_key = $1->>'key'" (object ["key" .= originKey origin])
+
+inspectWhere :: Text -> Value -> Transaction (Either CommandStoreError (Maybe CommandView))
+inspectWhere condition args = atomic do
   found <-
     row
-      "SELECT jsonb_build_object('envelope', envelope, 'state', state, 'session', session_id, 'receipt', receipt, 'routing', routing, \
-      \'enqueuedAt', enqueued_at, 'deliveredAt', delivered_at, 'settledAt', settled_at, 'publishedAt', published_at) \
-      \FROM shikigami.machine_commands WHERE command_id = $1->>'command'"
-      (object ["command" .= command])
+      ( "SELECT jsonb_build_object('envelope', envelope, 'state', state, 'session', session_id, 'receipt', receipt, 'routing', routing, \
+        \'enqueuedAt', enqueued_at, 'deliveredAt', delivered_at, 'settledAt', settled_at, 'publishedAt', published_at) \
+        \FROM shikigami.machine_commands WHERE "
+          <> condition
+      )
+      args
   traverse (`commandDecodedWith` parseView) found
   where
     parseView = withObject "command" \fields -> do

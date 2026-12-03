@@ -88,6 +88,14 @@ workspaceSiteProcessAction binding admission dispatch record = do
       revision = "process-site1-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("run-" <> digest))
 
+-- | A session's follow-up admitted to the session's earlier workspace at a
+-- site, by the same owner and epoch. The site holds no central profile, so
+-- the action names the admission alone.
+workspaceSiteFollowupAction :: WorkspaceBinding -> WorkspaceAdmission -> Either FileEffectError Action
+workspaceSiteFollowupAction binding admission = do
+  unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && admission.filePolicy == Just LocalHostFilesV1 && admission.runId /= binding.request.runId && admission.owner == binding.request.owner && admission.epoch == binding.request.epoch && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
+  workspaceControlAction binding "site-followup" (toJSON (versionedDigest "shikigami.workspace-site-followup-admission/1" (toJSON admission)))
+
 data FileEffectError = FileEffectRefused | FileEffectConflict | FileEffectUnavailable | FileEffectUnresolved | FileEffectTooLarge
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)

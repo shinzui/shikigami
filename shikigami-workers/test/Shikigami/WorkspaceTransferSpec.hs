@@ -4,6 +4,7 @@ module Shikigami.WorkspaceTransferSpec (tests) where
 
 import Baikai.Options (emptyOptions)
 import Control.Concurrent.Async (withAsync)
+import Control.Exception (bracket)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -16,8 +17,11 @@ import Data.Text qualified as Text
 import Data.Time (addUTCTime)
 import Data.UUID.V4 qualified as UUID4
 import Effectful (Eff)
+import Effectful.Dispatch.Static (unsafeEff_)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
+import Hasql.Pool qualified as Pool
+import Hasql.Pool.Config qualified as Pool.Config
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Workflow.Types (WorkflowId (..))
@@ -30,15 +34,19 @@ import Shikigami.Agent.Delegate.Context (DelegateCtx (..))
 import Shikigami.Agent.Delegate.Depth (DelegationDepth, parseDelegationDepth)
 import Shikigami.Agent.Loader (loadAgent)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
-import Shikigami.Agent.Principal (compatibilityIdentity)
+import Shikigami.Agent.Principal (compatibilityIdentity, identityText)
 import Shikigami.App (AppEffects, AppEnv, runAppIO)
 import Shikigami.Authority
 import Shikigami.Behavior.Skill (SkillDir (..))
 import Shikigami.Behavior.StubProvider (stubModel)
-import Shikigami.Capability.Overlay (emptyResolvedCapabilitySet)
+import Shikigami.Capability.Catalog
+import Shikigami.Capability.Overlay
+import Shikigami.Capability.Provider
 import Shikigami.Decision.ModelCatalog (modelCatalog)
+import Shikigami.Directory (disabledDirectoryHandle)
 import Shikigami.Execution.Attempt (JobReference (..))
 import Shikigami.Execution.Claim qualified as Claim
+import Shikigami.Execution.Coordinate qualified as ExecutionValue
 import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId)
 import Shikigami.Execution.Policy.Types
@@ -67,6 +75,7 @@ import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.CleanupStore (cleanupEligibleTx, listWorkspacesTx)
+import Shikigami.Workspace.ConfiguredHost (workerSiteRun)
 import Shikigami.Workspace.ContainedFile (ensurePrivateDirectory, withWorkspaceLock)
 import Shikigami.Workspace.FileProvider
 import Shikigami.Workspace.Host
@@ -77,8 +86,10 @@ import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.ProcessProfileStore
 import Shikigami.Workspace.ProcessProvider (ProcessClient (..))
 import Shikigami.Workspace.ProcessStore qualified as Processes
-import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..))
+import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..))
 import Shikigami.Workspace.Rpc
+import Shikigami.Workspace.Settings (WorkspaceGrant (..), WorkspaceRepository (..), WorkspaceRevision (..), WorkspaceSettings (..), validateWorkspaceSettings)
+import Shikigami.Workspace.Site (WorkerSiteRun (..), WorkerWorkspace (..), parseWorkspaceSite, workerSiteAdmission)
 import Shikigami.Workspace.Store qualified as Workspaces
 import Shikigami.Workspace.Supervisor
 import Shikigami.Workspace.Systemd qualified as Systemd
@@ -90,6 +101,8 @@ import Shikigami.Workspace.Value
 import Shikigami.WorkspaceFileProviderSpec qualified as FileFixture
 import Shikigami.WorkspaceRpcSpec (withListener)
 import Shikigami.WorkspaceStoreSpec qualified as Fixture
+import Shikumi.Tool (mkDynTool)
+import Shikumi.Tool.Output (textToolOutput)
 import System.Directory (createDirectory, doesFileExist)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -99,7 +112,8 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "workspace concrete transfer owner"
-    [ testCase "same-owner follow-up reuses retained bytes and unknown effects prevent a fresh-copy fallback" $ do
+    [ testCase "a site follow-up resumes the session's workspace at the site once the earlier assignment and its effects settle" (siteFollowup fixture),
+      testCase "same-owner follow-up reuses retained bytes and unknown effects prevent a fresh-copy fallback" $ do
         properties <- Systemd.systemdPropertiesIdentity
         let digest :: WorkspaceCoordinate scope
             digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
@@ -356,6 +370,98 @@ withWorkspacePolicy transferring policy fixture callback = Fixture.withFixture f
   let backend = SupervisorBackend (pure (Right boot)) (\_ _ _ -> fail "transfer cannot capture") (\_ _ _ _ _ -> fail "transfer cannot launch") (const (pure (Right True))) (\_ -> modifyIORef' stopped (+ 1) >> pure (Right ()))
       runtime = SupervisorRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ -> fail "transfer cannot select new commands") backend
   callback env binding intent runtime stopped
+
+-- | A session whose first assignment's workspace is at a worker's machine
+-- site, and a follow-up through the worker's real site callbacks.
+siteFollowup :: DatabaseFixture -> Assertion
+siteFollowup fixture = Fixture.withFixture fixture \env source storage original -> do
+  now <- getCurrentTime
+  parentSession <- genSessionId
+  parent <- right =<< loadAgent "../agents/heartbeat.dhall"
+  let root = fixtureRootId "site-followup-root"
+      old = compatibilityIdentity (fixtureAgentName "worker")
+      actor = compatibilityIdentity (fixtureAgentName "coordinator")
+      session = SessionAdmission V1 (SessionScope (WorkerInput.workerCoordinate "fixture-parent") (WorkerInput.workerCoordinate "worker")) (ObjectiveRef (WorkerInput.workerCoordinate "fixture-checkpoints") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["worker"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentSession) Nothing (Just (WorkflowId "parent")) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "worker") old (fixtureLimit 10) (fixtureLimit 4)
+      site = either (error . show) id (parseWorkspaceSite "machines:relay-a")
+      principal = either (error . Text.unpack) id (identityText old)
+      grant = WorkspaceGrant (fixtureAgentName "worker") (declarationCoordinate principal) (repositoryIdentity original) Nothing site
+      base = repositoryBase original
+      entry digest = WorkspaceRepository {identity = repositoryIdentity original, source = workspaceLocator source, revisions = [WorkspaceRevision base digest], defaultRevision = base, policyRevision = workspaceCoordinate "fixture-policy", readPaths = [workspaceCoordinate "src"], writePaths = [workspaceCoordinate "src"]}
+      settingsFor digest = WorkspaceSettings {storageRoot = workspaceLocator storage, repositories = [entry digest], grants = [grant], process = Nothing}
+  catalog <- right (validateWorkspaceSettings (settingsFor (workspaceCoordinate ("sha256:" <> Text.replicate 64 "0"))))
+  repository <- right (resolveRepository catalog (repositoryIdentity original) Nothing)
+  _ <- right =<< run env Catalog.registerProjectionCatalog
+  run env (Roots.enrollRoot root (Resources.Envelope (Map.fromList [(dimension, Resources.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]) (addUTCTime 3600 now))) >>= (@?= Right Resources.Accepted)
+  _ <- right =<< run env (Sessions.openSession session)
+  access <- right =<< run env (Sessions.authorizeSession (sessionIdFor session) actor (pure (Right ())))
+  (_, message) <- right =<< run env (Sessions.acceptMessage access (fixtureRevision 0) (fixtureRevision 0) (fixtureOperationId "send") (Instruction V1 FollowUp (fixtureInstruction "fixture") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
+  (_, started) <- right =<< run env (Sessions.startAssignment access (fixtureRevision 1) (fixtureRevision 0) (fixtureOperationId "start") message.assignmentId)
+  child <- maybe (fail "missing child") pure started.childWorkflowId
+  -- The site's workspace as the worker reserved it for the first
+  -- assignment; its files stand in for the machine's.
+  (binding, _) <- right =<< run env (runTransaction (Workspaces.reserveSiteWorkspaceTx storage site (WorkspaceRequest child (Just (sessionIdFor session, message.assignmentId)) root old old (fixtureRevision 0)) repository))
+  allocateWorkspace storage binding Reserved >>= (@?= Right ())
+  run env (runTransaction (Workspaces.markWorkspaceReadyTx binding)) >>= (@?= Right ())
+  admission <- (#filePolicy .~ Just LocalHostFilesV1) <$> (right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor child.unWorkflowId) 65536)
+  let settings = settingsFor (bundleDigest admission.instructions)
+      denying = authority DecidedByFixture (\_ _ -> pure (Left (PolicyDenied "fixture denies")))
+      runtime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ _ _ -> pure (Right ()))
+      schema = Aeson.object ["type" .= ("object" :: Text)]
+      descriptor = CapabilityDescriptor (either (error . show) id (mkCapabilityId "site.probe")) (either (error . show) id (mkCapabilityRevision "site-1")) [CapabilityToolDescriptor (ExecutionValue.executionCoordinate "probe") IdempotentMutation]
+  -- What the probe does when called: nothing in the first assignment, and
+  -- reserve a process at the site in the follow-up.
+  probing <- newIORef (\_ _ _ -> pure ())
+  let install _ = DurableAdapter descriptor [DurableToolContract (ExecutionValue.executionCoordinate "probe") "A site probe." schema UncertainEffect NoInvoiceCost] \snapshot dispatch _ -> pure (Right (mkDynTool "probe" "A site probe." schema \accepted -> unsafeEff_ (readIORef probing >>= \probe -> probe snapshot dispatch accepted) >> pure (Right (textToolOutput "probed"))))
+  token <- UUID4.nextRandom
+  bracket (Pool.acquire (Pool.Config.settings [Pool.Config.staticConnectionSettings "host=/nonexistent dbname=shikigami_no_such_database", Pool.Config.size 1, Pool.Config.acquisitionTimeout 1])) Pool.release \pool -> do
+    let worker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings grant repository
+        refusing = workerSiteRun env pool disabledDirectoryHandle denying settings grant repository
+    FileFixture.withAcceptedWorkspaceTool 1 install (fixtureAgentName "worker") "overlay__site-probe__probe" token env admission runtime (Aeson.object []) \snapshot executionAccess reference -> do
+      Executor.executeAcceptedAttempt (FileFixture.executorForAdapter install runtime) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+      Just (active, _) <- right =<< run env (Sessions.inspectSession (sessionIdFor session))
+      _ <- right =<< run env (Sessions.recordResult access active.revision (fixtureRevision 0) (fixtureOperationId "finish-first") (AssignmentResult V1 message.assignmentId AssignmentFailed (Just snapshot.executionId) Aeson.Null []))
+      Just (idle, _) <- right =<< run env (Sessions.inspectSession (sessionIdFor session))
+      (_, followup) <- right =<< run env (Sessions.acceptMessage access idle.revision (fixtureRevision 0) (fixtureOperationId "follow-up") (Instruction V1 FollowUp (fixtureInstruction "continue at the site") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
+      (_, next) <- right =<< run env (Sessions.startAssignment access (advanceRevision idle.revision) (fixtureRevision 0) (fixtureOperationId "start-follow-up") followup.assignmentId)
+      nextRun <- maybe (fail "missing follow-up child") pure next.childWorkflowId
+      memory <- genSessionId
+      selection <- right (resolveExecutionSelection (Selection.assignmentIdFor nextRun.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
+      let assignment = SkillAssignment nextRun (fixtureAgentName "worker") old memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
+      -- The follow-up names the session's workspace at the site.
+      planned <- right =<< worker.request assignment
+      (planned.workspace, fmap (.workspace) planned.followup, planned.request) @?= (binding.workspace, Just binding.workspace, binding.request)
+      -- The first assignment's execution is still live, so nothing is admitted.
+      worker.reserve assignment planned admission.instructions >>= \case Left _ -> pure (); Right _ -> assertFailure "a live earlier execution admitted the follow-up"
+      (_, state) <- right =<< run env (Execution.loadExecution executionAccess)
+      _ <- right =<< run env (Execution.stopExecution snapshot.identity snapshot.executionId state.revision StopAsFailure (ExecutionPolicyRefused "fixture terminal"))
+      -- An unsettled effect at the site holds the follow-up back.
+      let digest :: WorkspaceCoordinate scope
+          digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
+          operation = fixtureOperationId "unsettled-site-effect"
+          prepared = FileReceipt operation (fixtureAttemptId "site-actual") (fixtureGeneration 1) digest (workspaceBindingDigest binding) (bundleDigest admission.instructions) (workspaceCoordinate "src/dependency.txt") (workspaceCoordinate "1:2") Nothing digest EditPrepared
+      _ <- right =<< run env (runTransaction (Workspaces.reserveWorkspaceEffectTx binding old (fixtureRevision 0) operation digest))
+      run env (runTransaction (Workspaces.recordWorkspaceReceiptTx binding prepared)) >>= (@?= Right ())
+      worker.reserve assignment planned admission.instructions >>= \case Left _ -> pure (); Right _ -> assertFailure "an unsettled site effect admitted the follow-up"
+      run env (runTransaction (Workspaces.recordWorkspaceReceiptTx binding (prepared & #state .~ EditRefused))) >>= (@?= Right ())
+      -- A denied follow-up action, or a bundle that is not the approved one,
+      -- admits nothing.
+      refusing.reserve assignment planned admission.instructions >>= \case Left _ -> pure (); Right _ -> assertFailure "a denied follow-up action admitted it"
+      run env (runTransaction (Transfers.currentWorkspaceRequestTx binding)) >>= (@?= Right (Just binding.request))
+      -- Then the follow-up is admitted to the same workspace, and a retry
+      -- converges.
+      worker.reserve assignment planned admission.instructions >>= (@?= Right binding)
+      worker.reserve assignment planned admission.instructions >>= (@?= Right binding)
+      effective <- right =<< run env (runTransaction (Transfers.currentWorkspaceRequestTx binding))
+      fmap (.runId) effective @?= Just nextRun
+      fmap length <$> run env (runTransaction (listWorkspacesTx storage Nothing)) >>= (@?= Right 1)
+      -- The follow-up's own call reserves at the site through its recorded
+      -- admission.
+      reserved <- newIORef []
+      writeIORef probing \probeSnapshot dispatch input -> worker.reserveProcess probeSnapshot dispatch input >>= \result -> modifyIORef reserved (<> [fmap (.phase) result])
+      nextToken <- UUID4.nextRandom
+      FileFixture.withAcceptedWorkspaceTool 1 install (fixtureAgentName "worker") "overlay__site-probe__probe" nextToken env (workerSiteAdmission site assignment planned binding admission.instructions) runtime (Aeson.object []) \nextSnapshot _ nextReference ->
+        Executor.executeAcceptedAttempt (FileFixture.executorForAdapter install runtime) nextSnapshot.identity nextReference >>= (@?= Right Executor.ExecutorDone)
+      readIORef reserved >>= (@?= [Right SiteProcessReserved])
 
 reserveProcess :: AppEnv -> WorkspaceBinding -> IO ProcessRecord
 reserveProcess env binding = do

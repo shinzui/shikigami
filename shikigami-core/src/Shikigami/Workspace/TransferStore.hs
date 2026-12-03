@@ -191,7 +191,7 @@ admitFollowupTx binding admission = do
   child <- lookupSessionChildTx admission.runId
   case (child, binding.request.assignment) of
     (Right (Just current), Just (session, originalAssignment))
-      | current.session == session && isNothing current.handoff && current.sequence > initialRevision && current.owner == binding.request.owner && current.epoch == binding.request.epoch && admission.owner == current.owner && admission.epoch == current.epoch && admission.runId /= binding.request.runId && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && admission.filePolicy == Just transferableFilePolicy && matchesAdmission binding admission -> do
+      | current.session == session && isNothing current.handoff && current.sequence > initialRevision && current.owner == binding.request.owner && current.epoch == binding.request.epoch && admission.owner == current.owner && admission.epoch == current.epoch && admission.runId /= binding.request.runId && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && laterAdmissionPolicy binding admission && matchesAdmission binding admission -> do
           original <- assignmentTerminalTx session originalAssignment True (executionIdFor (assignmentIdFor binding.request.runId.unWorkflowId)) current.owner current.rootId
           earlier <- priorAdmissionsSettledTx binding current
           let prior = (&&) <$> original <*> earlier
@@ -247,7 +247,7 @@ checkWorkspaceAdmissionOwnerTx binding admission = do
       else do
         retained <- inspectAdmissionTx binding admission.runId
         child <- lookupSessionChildTx admission.runId
-        pure (admission.filePolicy == Just transferableFilePolicy && retained == Right (Just admission) && either (const False) (maybe False (\current -> current.owner == admission.owner && current.epoch == admission.epoch && current.rootId == admission.rootId)) child)
+        pure (laterAdmissionPolicy binding admission && retained == Right (Just admission) && either (const False) (maybe False (\current -> current.owner == admission.owner && current.epoch == admission.epoch && current.rootId == admission.rootId)) child)
   if admitted && matchesAdmission binding admission then Store.checkWorkspaceOwnerTx binding admission.owner admission.epoch else pure (Left WorkspaceBindingConflict)
 
 -- Consumer-side admission is not a bearer grant. Actual tool providers still
