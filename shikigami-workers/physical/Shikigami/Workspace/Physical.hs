@@ -20,6 +20,7 @@ module Shikigami.Workspace.Physical
     workspaceScratch,
     allocateWorkspace,
     allocateWorkspaceWithCheckpoint,
+    allocateWorkspaceAt,
 
     -- * Contained files
     ContainedFile,
@@ -46,10 +47,14 @@ module Shikigami.Workspace.Physical
     ProvisionError (..),
     ManagedIdentity (..),
     ProvisionMarker (..),
+    ManagedAccount (..),
+    profileAccount,
     managedName,
     managedComment,
     inspectManagedIdentity,
     createManagedIdentity,
+    inspectAccount,
+    createAccount,
     readProvisionMarker,
     writeProvisionMarker,
 
@@ -188,18 +193,36 @@ readProvisionMarker metadata = either (const (Left ProvisionUnresolved)) Right <
 writeProvisionMarker :: FilePath -> ProvisionMarker -> IO (Either ProvisionError ())
 writeProvisionMarker metadata marker = either (const (Left ProvisionUnresolved)) Right <$> retainPrivateRecord metadata markerName 4096 marker
 
+-- | A managed system account: its uid, which is also its gid, and the
+-- comment that names what it was made for.
+data ManagedAccount = ManagedAccount {userId :: !WorkspaceIdentity, comment :: !Text}
+  deriving stock (Eq, Show)
+
+-- | The account a stock process profile provisions.
+profileAccount :: ProcessProfile -> ManagedAccount
+profileAccount profile = ManagedAccount {userId = profile.userId, comment = managedComment profile}
+
 managedName :: ProcessProfile -> Text
-managedName profile = "shikigami-ws-" <> Text.pack (show profile.userId)
+managedName = accountName . profileAccount
+
+accountName :: ManagedAccount -> Text
+accountName account = "shikigami-ws-" <> Text.pack (show account.userId)
 
 managedComment :: ProcessProfile -> Text
 managedComment profile = "shikigami-ws-" <> Text.drop 7 (versionedDigest "shikigami.workspace-provision/1" (toJSON profile))
 
--- | How far the profile's system user and group exist, read through
--- @getent@. Entries that exist but do not match the profile are refused.
 inspectManagedIdentity :: ProcessProfile -> IO (Either ProvisionError ManagedIdentity)
-inspectManagedIdentity profile = guarded do
-  let uid = Text.pack (show profile.userId)
-      name = managedName profile
+inspectManagedIdentity = inspectAccount . profileAccount
+
+createManagedIdentity :: IO (Either ProvisionError ()) -> ProcessProfile -> IO (Either ProvisionError ())
+createManagedIdentity authorize = createAccount authorize . profileAccount
+
+-- | How far the account's system user and group exist, read through
+-- @getent@. Entries that exist but do not match the account are refused.
+inspectAccount :: ManagedAccount -> IO (Either ProvisionError ManagedIdentity)
+inspectAccount account = guarded do
+  let uid = Text.pack (show account.userId)
+      name = accountName account
       lookupEntry kind selected = do
         found <- command "/usr/bin/getent" [kind, Text.unpack selected]
         pure case found of
@@ -212,7 +235,7 @@ inspectManagedIdentity profile = guarded do
     Left err -> pure (Left err)
     Right [userById, userByName, groupById, groupByName] -> do
       let validUser = case userById of
-            Just [actual, _, user, group, comment, home, shell] -> actual == name && user == uid && group == uid && comment == managedComment profile && home == "/var/empty" && shell == "/usr/sbin/nologin"
+            Just [actual, _, user, group, comment, home, shell] -> actual == name && user == uid && group == uid && comment == account.comment && home == "/var/empty" && shell == "/usr/sbin/nologin"
             _ -> False
           validGroup = case groupById of Just [actual, _, group, members] -> actual == name && group == uid && Text.null members; _ -> False
       if all isNothing [userById, userByName, groupById, groupByName]
@@ -231,12 +254,12 @@ inspectManagedIdentity profile = guarded do
                 else pure (Left ProvisionRefused)
     Right _ -> pure (Left ProvisionUnresolved)
 
--- | Create the profile's group, then its user, each only after @authorize@
--- passes, until 'inspectManagedIdentity' reports it ready.
-createManagedIdentity :: IO (Either ProvisionError ()) -> ProcessProfile -> IO (Either ProvisionError ())
-createManagedIdentity authorize profile = guarded do
-  let uid = show profile.userId
-      name = Text.unpack (managedName profile)
+-- | Create the account's group, then its user, each only after @authorize@
+-- passes, until 'inspectAccount' reports it ready.
+createAccount :: IO (Either ProvisionError ()) -> ManagedAccount -> IO (Either ProvisionError ())
+createAccount authorize account = guarded do
+  let uid = show account.userId
+      name = Text.unpack (accountName account)
       effect executable arguments = do
         allowed <- authorize
         case allowed of
@@ -248,18 +271,18 @@ createManagedIdentity authorize profile = guarded do
               Left err -> Left err
               _ -> Left ProvisionUnresolved
       step check action = do
-        state <- inspectManagedIdentity profile
+        state <- inspectAccount account
         case state of
           Left err -> pure (Left err)
           Right current | check current -> action
           Right _ -> pure (Right ())
   created <-
     step (== IdentityMissing) (effect "/usr/sbin/groupadd" ["--gid", uid, name])
-      `andThen` step (== IdentityGroupOnly) (effect "/usr/sbin/useradd" ["--system", "--uid", uid, "--gid", uid, "--no-create-home", "--no-user-group", "--home-dir", "/var/empty", "--shell", "/usr/sbin/nologin", "--comment", Text.unpack (managedComment profile), name])
+      `andThen` step (== IdentityGroupOnly) (effect "/usr/sbin/useradd" ["--system", "--uid", uid, "--gid", uid, "--no-create-home", "--no-user-group", "--home-dir", "/var/empty", "--shell", "/usr/sbin/nologin", "--comment", Text.unpack account.comment, name])
   case created of
     Left err -> pure (Left err)
     Right () -> do
-      final <- inspectManagedIdentity profile
+      final <- inspectAccount account
       pure case final of
         Right IdentityReady -> Right ()
         Left err -> Left err

@@ -2,6 +2,7 @@
 
 module Shikigami.WorkspaceSystemdSpec (tests) where
 
+import Data.Either (isRight)
 import Data.Generics.Labels ()
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -65,7 +66,8 @@ tests =
           [ProcessReserved, ProcessRunning, ProcessSettled, ProcessRefused, ProcessUnresolved]
         arguments now profile (record & #invocationId .~ Just (workspaceCoordinate ("22222222222222222222222222222222"))) >>= (@?= Left SystemdRefused)
         arguments now profile (record & #bootId .~ Nothing) >>= (@?= Left SystemdRefused)
-        arguments now profile (record & #routing .~ Nothing) >>= (@?= Left SystemdRefused)
+        -- Routing is the central supervisor's check; a machine record has none.
+        arguments now profile (record & #routing .~ Nothing) >>= assertBool "no routing" . isRight
         arguments now profile (record & #unit .~ (workspaceCoordinate ("arbitrary.service"))) >>= (@?= Left SystemdRefused)
         arguments now profile (record & #command . #directory .~ (workspaceCoordinate "../outside")) >>= (@?= Left SystemdRefused),
       testCase "native unsupported hosts refuse without touching private paths or launching a service" $ withRecord \profile record -> do

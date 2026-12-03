@@ -259,8 +259,12 @@ remainingSeconds now record = do
   unless (remaining >= 1 && remaining <= toInteger (processSecondsNumber record.command.timeoutSeconds)) (Left SystemdRefused)
   pure (fromInteger remaining)
 
+-- | The physical shape of a record that may be launched. Routing is the
+-- central execution's bookkeeping, which the stock supervisor checks before
+-- it reserves a record; a machine daemon's record has none. Routing that is
+-- present must still be valid.
 validLaunchRecord :: ProcessRecord -> Bool
-validLaunchRecord record = validProcessCommand record.command && maybe False validProcessRouting record.routing && digestText (workspaceCoordinateText record.fingerprint) && record.unit == processUnit record.operationId record.fingerprint && record.phase == ProcessLaunchRequested && maybe False (hostIdentity . workspaceCoordinateText) record.bootId && isNothing record.invocationId && isNothing record.receipt
+validLaunchRecord record = validProcessCommand record.command && maybe True validProcessRouting record.routing && digestText (workspaceCoordinateText record.fingerprint) && record.unit == processUnit record.operationId record.fingerprint && record.phase == ProcessLaunchRequested && maybe False (hostIdentity . workspaceCoordinateText) record.bootId && isNothing record.invocationId && isNothing record.receipt
 
 validProfile :: SystemdProfile -> Bool
 validProfile profile = all safeAbsolute [workspaceLocatorPath profile.rootDirectory, workspaceLocatorPath profile.collectorExecutable, workspaceLocatorPath profile.environmentExecutable, workspaceLocatorPath profile.deadlineExecutable] && all (immutableHelper . Text.pack) [workspaceLocatorPath profile.environmentExecutable, workspaceLocatorPath profile.deadlineExecutable] && digestText (workspaceCoordinateText profile.rootIdentity) && workspaceIdentityNumber profile.userId > 0 && workspaceIdentityNumber profile.groupId > 0

@@ -1,6 +1,6 @@
 -- | Trusted allocation only. The private provider root must be operator-owned
 -- and inaccessible to workspace processes. No tool may select these paths.
-module Shikigami.Workspace.Allocation (allocateWorkspace, allocateWorkspaceWithCheckpoint, workspaceFiles, workspaceMetadata, workspaceScratch) where
+module Shikigami.Workspace.Allocation (allocateWorkspace, allocateWorkspaceWithCheckpoint, allocateWorkspaceAt, workspaceFiles, workspaceMetadata, workspaceScratch) where
 
 import Control.Exception (IOException, catch)
 import Data.Aeson qualified as Aeson
@@ -38,17 +38,34 @@ allocateWorkspace = allocateWorkspaceWithCheckpoint (pure ())
 -- | Fault-injection boundary after the private copy is complete and before it
 -- becomes visible. An asynchronous worker interruption leaves only staging.
 allocateWorkspaceWithCheckpoint :: IO () -> FilePath -> WorkspaceBinding -> AllocationState -> IO (Either WorkspaceError ())
-allocateWorkspaceWithCheckpoint checkpoint root binding state = catch work (\(_ :: IOException) -> pure (Left WorkspaceAllocationRefused))
+allocateWorkspaceWithCheckpoint checkpoint root binding state
+  | root /= workspaceLocatorPath binding.storageRoot || binding.workspace.provider /= workspaceCoordinate "shikigami.workspace/1" = pure (Left WorkspaceAllocationRefused)
+  | otherwise =
+      allocateWorkspaceAt
+        checkpoint
+        root
+        (workspaceCoordinateText binding.workspace.resource)
+        (workspaceLocatorPath binding.source)
+        (workspaceCoordinateText binding.base)
+        (Aeson.toJSON (versionedDigest "shikigami.workspace-allocation/1" (Aeson.toJSON binding)))
+        state
+
+-- | Allocate the workspace @resource@ under @root@: a private bare copy of
+-- @source@'s objects in @metadata@, @base@ checked out in @files@, and an
+-- empty @scratch@. @receipt@ identifies the allocation; a duplicate verifies
+-- it and never resets the files. The machine daemon calls this directly,
+-- with no central binding.
+allocateWorkspaceAt :: IO () -> FilePath -> Text.Text -> FilePath -> Text.Text -> Aeson.Value -> AllocationState -> IO (Either WorkspaceError ())
+allocateWorkspaceAt checkpoint root resource sourcePath base receipt state = catch work (\(_ :: IOException) -> pure (Left WorkspaceAllocationRefused))
   where
-    destination = root </> Text.unpack (workspaceCoordinateText binding.workspace.resource)
+    destination = root </> Text.unpack resource
     marker = "allocation.json"
-    receipt = Aeson.toJSON (versionedDigest "shikigami.workspace-allocation/1" (Aeson.toJSON binding))
     work
-      | root == "/" || (workspaceLocatorPath binding.source) == "/" || root /= (workspaceLocatorPath binding.storageRoot) || not (isAbsolute root) || binding.workspace.provider /= workspaceCoordinate "shikigami.workspace/1" || not (safeResource (workspaceCoordinateText binding.workspace.resource)) = pure (Left WorkspaceAllocationRefused)
+      | root == "/" || sourcePath == "/" || not (isAbsolute root) || not (safeResource resource) = pure (Left WorkspaceAllocationRefused)
       | otherwise = do
           canonical <- canonicalizePath root
-          source <- canonicalizePath (workspaceLocatorPath binding.source)
-          if canonical /= root || source /= (workspaceLocatorPath binding.source) || root == source || Text.pack (source <> "/") `Text.isPrefixOf` Text.pack (root <> "/")
+          source <- canonicalizePath sourcePath
+          if canonical /= root || source /= sourcePath || root == source || Text.pack (source <> "/") `Text.isPrefixOf` Text.pack (root <> "/")
             then pure (Left WorkspaceAllocationRefused)
             else do
               createDirectoryIfMissing True root
@@ -68,7 +85,7 @@ allocateWorkspaceWithCheckpoint checkpoint root binding state = catch work (\(_ 
           pure (if actual == Just receipt then Right () else Left WorkspaceBindingConflict)
     populate = do
       -- Verify the exact object type before allocating any mutable repository.
-      (status, kind, _) <- git ["-C", (workspaceLocatorPath binding.source), "cat-file", "-t", Text.unpack (workspaceCoordinateText binding.base)]
+      (status, kind, _) <- git ["-C", sourcePath, "cat-file", "-t", Text.unpack base]
       if status /= ExitSuccess || kind /= "commit\n"
         then pure (Left WorkspaceAllocationRefused)
         else do
@@ -78,7 +95,7 @@ allocateWorkspaceWithCheckpoint checkpoint root binding state = catch work (\(_ 
               files = staging </> "files"
               scratch = staging </> "scratch"
           createDirectory staging
-          (cloned, _, _) <- git ["clone", "--bare", "--no-hardlinks", "--dissociate", "--", (workspaceLocatorPath binding.source), metadata]
+          (cloned, _, _) <- git ["clone", "--bare", "--no-hardlinks", "--dissociate", "--", sourcePath, metadata]
           privateMetadata <- if cloned == ExitSuccess then ensurePrivateDirectory metadata else pure (Left FileUnavailable)
           if cloned /= ExitSuccess || privateMetadata /= Right ()
             then pure (Left WorkspaceAllocationRefused)
@@ -86,7 +103,7 @@ allocateWorkspaceWithCheckpoint checkpoint root binding state = catch work (\(_ 
               createDirectory files
               createDirectory scratch
               scratchPrivate <- ensurePrivateDirectory scratch
-              (checked, _, _) <- git ["--git-dir=" <> metadata, "--work-tree=" <> files, "checkout", "--force", "--detach", Text.unpack (workspaceCoordinateText binding.base)]
+              (checked, _, _) <- git ["--git-dir=" <> metadata, "--work-tree=" <> files, "checkout", "--force", "--detach", Text.unpack base]
               if checked /= ExitSuccess || scratchPrivate /= Right ()
                 then pure (Left WorkspaceAllocationRefused)
                 else do
