@@ -16,6 +16,7 @@ module Shikigami.Workspace.Site
     LocalSiteRun (..),
     WorkerSiteRun (..),
     WorkerWorkspace (..),
+    SiteFileEffect (..),
     SiteHost (..),
     WorkspaceSiteRegistration (..),
 
@@ -26,6 +27,7 @@ module Shikigami.Workspace.Site
   )
 where
 
+import Data.Aeson (Value)
 import Data.List (find)
 import Data.Set (Set)
 import Data.Text (Text)
@@ -37,6 +39,7 @@ import Shikigami.Authority (Authority, Principal)
 import Shikigami.Capability.Overlay (CapabilityId)
 import Shikigami.Capability.Provider (DurableAdapter)
 import Shikigami.Directory (DirectoryHandle)
+import Shikigami.Execution.Runner (DispatchContext)
 import Shikigami.Execution.Start (SkillAssignment)
 import Shikigami.Execution.Transcript (ExecutionSnapshot)
 import Shikigami.Pack.Setting (PackSettings)
@@ -48,6 +51,7 @@ import Shikigami.WorkerSession.Transfer (WorkspaceProvider, WorkspaceRef)
 import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
 import Shikigami.Workspace.Instructions (InstructionBundle)
+import Shikigami.Workspace.Provider (FileReceipt, FileRegistration)
 import Shikigami.Workspace.Settings (WorkspaceGrant)
 import Shikigami.Workspace.SiteValue
 import Shikigami.Workspace.Types (WorkspaceBinding, WorkspaceRequest)
@@ -98,8 +102,24 @@ data WorkerSiteRun = WorkerSiteRun
     reserve :: !(SkillAssignment -> WorkerWorkspace -> InstructionBundle -> IO (Either Text WorkspaceBinding)),
     -- | Before each tool call: the snapshot's identity still holds current
     -- lifecycle and profile authority.
-    active :: !(ExecutionSnapshot -> IO (Either Text ()))
+    active :: !(ExecutionSnapshot -> IO (Either Text ())),
+    -- | Before a replacement is sent to the site, check the dispatch as the
+    -- supervised adapters do (it is the snapshot's accepted tool operation
+    -- for this input, its attempt is current, the workspace is the admitted
+    -- one at its owner and epoch, and the exact action is authorized), then
+    -- reserve the effect with this prepared receipt, which must be the one
+    -- the site will return. Answers how the effect stands.
+    reserveFile :: !(ExecutionSnapshot -> DispatchContext -> Value -> FileReceipt -> IO (Either Text SiteFileEffect))
   }
+
+-- | A worker site's replacement once reserved.
+data SiteFileEffect
+  = -- | Reserved by this attempt or an earlier one, whose registration names
+    -- the attempt the site's command belongs to and its routing.
+    FileEffectReserved !FileRegistration
+  | -- | The operation's receipt is already recorded.
+    FileEffectRecorded !FileReceipt
+  deriving stock (Eq, Show)
 
 -- | What a worker's reservation will bind, known before the site prepares
 -- it: the site names this workspace in every command it sends.

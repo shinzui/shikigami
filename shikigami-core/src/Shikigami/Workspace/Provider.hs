@@ -25,6 +25,7 @@ import Shikigami.Workspace.GitTypes qualified as Git
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, nativeFilePolicy, supervisedFilePolicy, transferableFilePolicy, validWorkspacePath)
 import Shikigami.Workspace.Process
 import Shikigami.Workspace.ProcessPolicy
+import Shikigami.Workspace.SiteValue (WorkspaceSite (CentralSite))
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
 
@@ -148,6 +149,35 @@ workspaceSupervisedFileAction profile = workspaceFileActionFor False (Just profi
 
 workspaceTransferredFileAction :: ProcessProfile -> WorkspaceBinding -> WorkspaceAdmission -> DispatchContext -> Text -> WorkspaceCoordinate "relative-path" -> WorkspaceCoordinate "file-target" -> WorkspaceCoordinate "file-input" -> Either FileEffectError Action
 workspaceTransferredFileAction profile = workspaceFileActionFor True (Just profile)
+
+-- | The exact action of one replacement in a workspace a pack site hosts
+-- (plan 122). It names the binding, instructions, owner, epoch, dispatch,
+-- path and input digest, but no process profile or file target: the site
+-- holds the files, so the central host has neither.
+workspaceSiteFileAction :: WorkspaceBinding -> WorkspaceAdmission -> DispatchContext -> WorkspaceCoordinate "relative-path" -> WorkspaceCoordinate "file-input" -> Either FileEffectError Action
+workspaceSiteFileAction binding admission dispatch path inputDigest = do
+  unless (Text.all (< '\DEL') (workspaceCoordinateText path) && validWorkspacePath (workspaceCoordinateText path) && not (Text.null (workspaceCoordinateText inputDigest)) && binding.site /= CentralSite && admission.site == binding.site && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base && matchesWorkspaceAdmission binding admission && dispatch.generation > initialRevision) (Left FileEffectRefused)
+  let coordinates =
+        Aeson.object
+          [ "binding" .= workspaceBindingDigest binding,
+            "site" .= binding.site,
+            "instructions" .= bundleDigest admission.instructions,
+            "filePolicy" .= admission.filePolicy,
+            "assignment" .= admission.assignmentId,
+            "owner" .= admission.owner,
+            "epoch" .= admission.epoch,
+            "operation" .= dispatch.operation,
+            "attempt" .= dispatch.attemptId,
+            "claimOwner" .= dispatch.owner,
+            "generation" .= dispatch.generation,
+            "kind" .= ("replace" :: Text),
+            "path" .= path,
+            "input" .= inputDigest,
+            "run" .= admission.runId.unWorkflowId
+          ]
+      digest = Text.replace ":" "-" (versionedDigest "shikigami.workspace-file-action/4" coordinates)
+      revision = "4-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
+  either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("replace-" <> digest))
 
 workspaceFileActionFor :: Bool -> Maybe ProcessProfile -> WorkspaceBinding -> WorkspaceAdmission -> DispatchContext -> Text -> WorkspaceCoordinate "relative-path" -> WorkspaceCoordinate "file-target" -> WorkspaceCoordinate "file-input" -> Either FileEffectError Action
 workspaceFileActionFor transferable profile binding admission dispatch kind path target inputDigest = do

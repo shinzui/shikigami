@@ -4,7 +4,7 @@ module Shikigami.WorkspaceFileProviderSpec (tests, withEffectAdapter, withEffect
 
 import Baikai.Options (emptyOptions)
 import Baikai.StopReason (StopReason (ToolUse))
-import Control.Exception (throwIO)
+import Control.Exception (bracket, throwIO)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as AesonKeyMap
@@ -19,8 +19,11 @@ import Data.Time (addUTCTime, getCurrentTime)
 import Data.UUID qualified as UUID
 import Data.Vector qualified as DataVector
 import Effectful (Eff)
+import Effectful.Dispatch.Static (unsafeEff_)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
+import Hasql.Pool qualified as Pool
+import Hasql.Pool.Config qualified as Pool.Config
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Workflow.Awakeable (AwakeableId (..))
@@ -32,7 +35,7 @@ import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Decl (Behavior (Skill))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
-import Shikigami.Agent.Principal (AgentIdentity (..))
+import Shikigami.Agent.Principal (AgentIdentity (..), identityText)
 import Shikigami.App (AppEffects, AppEnv, runAppIO)
 import Shikigami.Authority
 import Shikigami.Authority qualified as Action
@@ -43,6 +46,7 @@ import Shikigami.Capability.Overlay
 import Shikigami.Capability.Provider
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Decision.ModelCatalog (modelCatalog)
+import Shikigami.Directory (disabledDirectoryHandle)
 import Shikigami.Duration
 import Shikigami.Execution.AssignmentKey (AssignmentKey, parseAssignmentKey)
 import Shikigami.Execution.Attempt qualified as Attempt
@@ -56,7 +60,7 @@ import Shikigami.Execution.Progress (ProgressNumber (..))
 import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Roots
-import Shikigami.Execution.Runner (DispatchContext (..))
+import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
 import Shikigami.Execution.Selection
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Store qualified as Execution
@@ -74,6 +78,7 @@ import Shikigami.StateRevision qualified as Generation
 import Shikigami.Trigger.Schedule (parseCron)
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog
+import Shikigami.Workspace.ConfiguredHost (workerSiteRun)
 import Shikigami.Workspace.ContainedFile (withWorkspaceLock)
 import Shikigami.Workspace.FileProvider
 import Shikigami.Workspace.InstructionLoader
@@ -84,11 +89,15 @@ import Shikigami.Workspace.ProcessProfileStore
 import Shikigami.Workspace.ProcessStore qualified as Processes
 import Shikigami.Workspace.Provider
 import Shikigami.Workspace.Service (FileScan (..), scanFileReceipts)
+import Shikigami.Workspace.Settings (WorkspaceGrant (..), WorkspaceRepository (..), WorkspaceRevision (..), WorkspaceSettings (..), validateWorkspaceSettings)
+import Shikigami.Workspace.Site (SiteFileEffect (..), WorkerSiteRun (..), parseWorkspaceSite)
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Systemd qualified as Systemd
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
 import Shikigami.WorkspaceStoreSpec qualified as Fixture
+import Shikumi.Tool (mkDynTool)
+import Shikumi.Tool.Output (textToolOutput)
 import System.Directory
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -347,6 +356,7 @@ tests fixture =
         Executor.executeAcceptedAttempt (executorFor runtime (pure ())) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
         readFile (workspaceFiles (workspaceLocatorPath binding.storageRoot) binding </> "src/dependency.txt") >>= (@?= "old dependency\n")
         run env (runTransaction (Store.checkWorkspaceOperationTx binding snapshot.identity (fixtureRevision 0) (fixtureOperationId "later"))) >>= (@?= Right ()),
+      testCase "a worker site's replacement is reserved only for its accepted dispatch and input, under granted authority" (siteReplacement fixture),
       testCase "content conflicts and hostile accepted paths refuse without effects" $ do
         withEffect fixture \env binding snapshot _ reference runtime _ -> do
           let path = workspaceFiles (workspaceLocatorPath binding.storageRoot) binding </> "src/dependency.txt"
@@ -373,6 +383,83 @@ tests fixture =
 
 -- Real migrated execution/resource stores supply all operation and attempt
 -- coordinates. Only the fixture model response is supplied deterministically.
+
+-- | A replacement in a workspace a pack site hosts (plan 122): the site's
+-- tool asks the worker's 'reserveFile' before relaying. A tool in a real
+-- accepted attempt asks with a substituted input, another attempt's
+-- receipt, a denied grant, and then its own dispatch twice.
+siteReplacement :: DatabaseFixture -> IO ()
+siteReplacement fixture = Fixture.withFixture fixture \env source root original -> do
+  let base = repositoryBase original
+      site = either (error . show) id (parseWorkspaceSite "machines:relay-a")
+      identity = CompatibilityIdentity (fixtureAgentName "worker")
+      principal = either (error . Text.unpack) id (identityText identity)
+      grant = WorkspaceGrant (fixtureAgentName "worker") (declarationCoordinate principal) (repositoryIdentity original) Nothing site
+      entry digest = WorkspaceRepository {identity = repositoryIdentity original, source = workspaceLocator source, revisions = [WorkspaceRevision base digest], defaultRevision = base, policyRevision = workspaceCoordinate "fixture-policy", readPaths = [workspaceCoordinate "src"], writePaths = [workspaceCoordinate "src"]}
+      settingsFor digest = WorkspaceSettings {storageRoot = workspaceLocator root, repositories = [entry digest], grants = [grant], process = Nothing}
+  catalog <- right (validateWorkspaceSettings (settingsFor (workspaceCoordinate ("sha256:" <> Text.replicate 64 "0"))))
+  repository <- right (resolveRepository catalog (repositoryIdentity original) Nothing)
+  let rootId = fixtureRootId "site-root"
+      request = WorkspaceRequest (WorkflowId "site-run") Nothing rootId identity identity (fixtureRevision 0)
+  (binding, _) <- right =<< run env (runTransaction (Store.reserveSiteWorkspaceTx root site request repository))
+  allocateWorkspace root binding Reserved >>= (@?= Right ())
+  run env (runTransaction (Store.markWorkspaceReadyTx binding)) >>= (@?= Right ())
+  admission <- (#filePolicy .~ Just LocalHostFilesV1) <$> (right =<< loadWorkspaceAdmission binding (fixtureAssignment "site-execution") 65536)
+  now <- getCurrentTime
+  _ <- right =<< run env Catalog.registerProjectionCatalog
+  run env (Roots.enrollRoot rootId (Resources.Envelope (Map.fromList [(dimension, Resources.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]) (addUTCTime 3600 now))) >>= (@?= Right Resources.Accepted)
+  let settings = settingsFor (bundleDigest admission.instructions)
+      input = Aeson.toJSON (Replacement (workspaceCoordinate "src/dependency.txt") (Just (contentDigest "old dependency\n")) "SITE_REPLACEMENT\n")
+      preparedFor :: DispatchContext -> FileReceipt
+      preparedFor dispatch =
+        FileReceipt
+          { operationId = dispatch.operation.operationId,
+            attemptId = dispatch.attemptId,
+            generation = dispatch.generation,
+            fingerprint = workspaceCoordinate "sha256:site-fingerprint",
+            bindingDigest = admission.bindingDigest,
+            instructionDigest = bundleDigest admission.instructions,
+            path = workspaceCoordinate "src/dependency.txt",
+            target = workspaceCoordinate "src/dependency.txt",
+            expected = Just (contentDigest "old dependency\n"),
+            result = contentDigest "SITE_REPLACEMENT\n",
+            state = EditPrepared
+          }
+      denying = Action.authority Action.DecidedByFixture (\_ _ -> pure (Left (PolicyDenied "fixture denies")))
+  answers <- newIORef ([] :: [Either Text SiteFileEffect])
+  seen <- newIORef Nothing
+  bracket (Pool.acquire (Pool.Config.settings [Pool.Config.staticConnectionSettings "host=/nonexistent dbname=shikigami_no_such_database", Pool.Config.size 1, Pool.Config.acquisitionTimeout 1])) Pool.release \pool -> do
+    let granted = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings grant repository
+        refused = workerSiteRun env pool disabledDirectoryHandle denying settings grant repository
+        contract = DurableToolContract (ExecutionValue.executionCoordinate "replace") "Replace a file at the site." (Aeson.object ["type" .= ("object" :: Text)]) IdempotentEffect NoInvoiceCost
+        descriptor = CapabilityDescriptor (must (mkCapabilityId "workspace.edit")) (must (mkCapabilityRevision "site-1")) [CapabilityToolDescriptor (ExecutionValue.executionCoordinate "replace") IdempotentMutation]
+        install _ =
+          DurableAdapter descriptor [contract] \snapshot dispatch _ ->
+            pure . Right $ mkDynTool "replace" "Replace a file at the site." (Aeson.object ["type" .= ("object" :: Text)]) \accepted -> unsafeEff_ do
+              writeIORef seen (Just dispatch)
+              let prepared = preparedFor dispatch
+              results <-
+                sequence
+                  [ granted.reserveFile snapshot dispatch (Aeson.object ["path" .= ("src/other.txt" :: Text)]) prepared,
+                    granted.reserveFile snapshot dispatch accepted (prepared & #attemptId .~ fixtureAttemptId "another-attempt"),
+                    refused.reserveFile snapshot dispatch accepted prepared,
+                    granted.reserveFile snapshot dispatch accepted prepared,
+                    granted.reserveFile snapshot dispatch accepted prepared
+                  ]
+              writeIORef answers results
+              pure (Right (textToolOutput "reserved"))
+        runtime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ _ _ -> pure (Right ()))
+    withAcceptedWorkspaceTool 1 install (fixtureAgentName "worker") "overlay__workspace-edit__replace" UUID.nil env admission runtime input \snapshot _ reference -> do
+      Executor.executeAcceptedAttempt (executorForAdapter install runtime) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+      Just dispatch <- readIORef seen
+      [substituted, otherAttempt, denied, first', again] <- readIORef answers
+      mapM_ (\(label, answer) -> assertBool (label <> " is refused") (either (const True) (const False) answer)) [("a substituted input", substituted), ("another attempt's receipt", otherAttempt), ("a denied grant", denied)]
+      Just (_, registration, recorded) <- right =<< run env (runTransaction (Store.inspectRegisteredFileTx dispatch.operation.operationId))
+      registration.receipt @?= preparedFor dispatch
+      recorded @?= Nothing
+      first' @?= Right (FileEffectReserved registration)
+      again @?= Right (FileEffectReserved registration)
+
 withEffect :: DatabaseFixture -> (AppEnv -> WorkspaceBinding -> ExecutionSnapshot -> Execution.ReplayAccess -> Attempt.JobReference -> FileRuntime -> Aeson.Value -> IO a) -> IO a
 withEffect = withEffectFor "replace" Nothing
 

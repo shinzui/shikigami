@@ -30,6 +30,8 @@ module MachinePack.Site
     ProvisionedWorkspace (..),
     provisionWorkspace,
     relayCall,
+    relayCallWith,
+    preparedReplacement,
 
     -- * Envelopes
     SiteBinding (..),
@@ -93,8 +95,8 @@ import Shikigami.Trust.LocalOperator.Approvals (mkRuleName)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.Workspace.Catalog (repositoryBase, repositoryIdentity)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
-import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleRepository, validWorkspacePath)
-import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
+import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, validWorkspacePath)
+import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..), contentDigest)
 import Shikigami.Workspace.Settings (WorkspaceGrant (..))
 import Shikigami.Workspace.Site
 import Shikigami.Workspace.Types (WorkspaceRequest (..), workspaceBindingDigest)
@@ -185,7 +187,10 @@ data MachineRun = MachineRun
     -- keeps the central binding row.
     workspaceProvider :: !Text,
     -- | Before each tool call, the snapshot's identity still has authority.
-    active :: !(ExecutionSnapshot -> IO (Either Text ()))
+    active :: !(ExecutionSnapshot -> IO (Either Text ())),
+    -- | For a worker: check a replacement's dispatch and reserve its effect
+    -- centrally before the command row exists.
+    reserveFile :: !(Maybe (ExecutionSnapshot -> DispatchContext -> Value -> FileReceipt -> IO (Either Text SiteFileEffect)))
   }
 
 -- | A workspace the machine provisioned: the commit it resolved, the
@@ -223,7 +228,8 @@ machineSiteHost context target = case context.root of
                   tier = "worker",
                   -- The kernel's provider: the worker's reservation keeps the row.
                   workspaceProvider = "shikigami.workspace/1",
-                  active = run.active
+                  active = run.active,
+                  reserveFile = Just run.reserveFile
                 }
             adapters = machineAdapters machineRun
         pure case durableCapabilityRuntime adapters of
@@ -248,7 +254,8 @@ machineSiteHost context target = case context.root of
                   site = PackSite machinesProvider target,
                   tier = "local-operator",
                   workspaceProvider = machineWorkspaceProvider,
-                  active = \_ -> pure (Right ())
+                  active = \_ -> pure (Right ()),
+                  reserveFile = Nothing
                 }
             adapters = machineAdapters machineRun
         pure case durableCapabilityRuntime adapters of
@@ -546,7 +553,7 @@ prepare template capability contracts snapshot dispatch requested = case snapsho
                     result <-
                       machineRun.active snapshot >>= \case
                         Left problem -> pure (Left problem)
-                        Right () -> relayCall machineRun site origin capability name input
+                        Right () -> relayCallWith (reserveEffect admitted) machineRun site origin capability name input
                     pure (either (Left . ToolRunFailed name) (Right . textToolOutput . Text.Encoding.decodeUtf8 . ByteString.toStrict . Aeson.encode) result)
                 )
             )
@@ -554,14 +561,44 @@ prepare template capability contracts snapshot dispatch requested = case snapsho
   where
     machineRun :: MachineRun
     machineRun = template {runId = snapshot.runId}
+    -- A worker's replacement is reserved with the receipt the machine
+    -- will return, before its row exists.
+    reserveEffect admitted input = \case
+      ReplaceFile replacement
+        | Just reserve <- machineRun.reserveFile ->
+            fmap (const ()) <$> reserve snapshot dispatch input (preparedReplacement admitted dispatch replacement)
+      _ -> pure (Right ())
+
+-- | The receipt a replacement's machine returns once applied, prepared: a
+-- worker reserves the effect with it before the command row exists.
+preparedReplacement :: WorkspaceAdmission -> DispatchContext -> Replacement -> FileReceipt
+preparedReplacement admitted dispatch replacement =
+  FileReceipt
+    { operationId = dispatch.operation.operationId,
+      attemptId = dispatch.attemptId,
+      generation = dispatch.generation,
+      fingerprint = replacementFingerprint admitted.bindingDigest dispatch.operation.operationId replacement,
+      bindingDigest = admitted.bindingDigest,
+      instructionDigest = bundleDigest admitted.instructions,
+      path = replacement.path,
+      target = workspaceCoordinate (workspaceCoordinateText replacement.path),
+      expected = replacement.expected,
+      result = contentDigest replacement.content,
+      state = EditPrepared
+    }
 
 -- | One tool call: authorize, relay, wait, and answer from the receipt. A
 -- command that does not settle in time throws 'MachineCommandPending'.
 relayCall :: MachineRun -> SiteBinding -> CommandOrigin -> Text -> Text -> Value -> IO (Either Text Value)
-relayCall machineRun site origin capability name input = case toolOperation capability name input of
+relayCall = relayCallWith (\_ _ -> pure (Right ()))
+
+-- | 'relayCall', with a step after authorization and before the command
+-- row: a worker's effect reservation.
+relayCallWith :: (Value -> MachineOperation -> IO (Either Text ())) -> MachineRun -> SiteBinding -> CommandOrigin -> Text -> Text -> Value -> IO (Either Text Value)
+relayCallWith before machineRun site origin capability name input = case toolOperation capability name input of
   Left problem -> pure (Left problem)
   Right (operation, answer) ->
-    authorize >>= \case
+    (authorize `andThen` \() -> before input operation) >>= \case
       Left problem -> pure (Left problem)
       Right () ->
         relayed machineRun site origin operation >>= \case
@@ -587,6 +624,7 @@ relayCall machineRun site origin capability name input = case toolOperation capa
     authorize = case invokeToolAction capability machineRevision name of
       Left problem -> pure (Left problem)
       Right action -> first (const ("the operator did not grant " <> capability <> " " <> name)) . fmap (const ()) <$> machineRun.authority.decide machineRun.principal action
+    andThen first' next = first' >>= either (pure . Left) next
 
 -- | The operation a tool call sends, and how its receipt answers the model.
 -- The gateway answers a late receipt through the same function.

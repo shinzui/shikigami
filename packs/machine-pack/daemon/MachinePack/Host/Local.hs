@@ -32,7 +32,6 @@ import MachinePack.Policy (HostedRepository (..))
 import MachinePack.Protocol
 import MachinePack.Types
 import Shikigami.Agent.Name (agentNameText)
-import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (operationIdText)
 import Shikigami.Trust.LocalOperator.Approvals (WorkspacePlacement (SeparateWorktree))
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
@@ -109,7 +108,7 @@ runLocal settings command = case envelope.operation of
                         { operationId,
                           attemptId,
                           generation,
-                          fingerprint = workspaceCoordinate (versionedDigest "shikigami.machine-replacement/1" (binding.bindingDigest, operationId, replacement)),
+                          fingerprint = replacementFingerprint binding.bindingDigest operationId replacement,
                           bindingDigest = binding.bindingDigest,
                           instructionDigest = workspaceCoordinate instructionDigest,
                           path = replacement.path,

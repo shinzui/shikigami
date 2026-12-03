@@ -54,11 +54,14 @@ import Shikigami.Capability.Provider (DurableAdapter (..))
 import Shikigami.Decision.ModelCatalog (modelCatalog)
 import Shikigami.Directory (disabledDirectoryHandle)
 import Shikigami.Execution.AssignmentKey (AssignmentKey, parseAssignmentKey)
+import Shikigami.Execution.Coordinate (executionDigest)
 import Shikigami.Execution.Identity (AttemptId, newAttemptId, newExecutionRootId)
+import Shikigami.Execution.Payload (parsePayloadDigest)
 import Shikigami.Execution.Policy.Types (defaultHarnessPolicy)
+import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
 import Shikigami.Execution.Selection (ExecutionSelection (..), defaultBinding, resolveExecutionSelection)
 import Shikigami.Execution.Start (SkillAssignment (..))
-import Shikigami.Execution.Transcript (ExecutionError (..))
+import Shikigami.Execution.Transcript (ExecutionError (..), NextWork (..), executionIdFor)
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
@@ -72,15 +75,15 @@ import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog (RepositoryPolicy (..), mkWorkspaceCatalog, resolveRepository)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
-import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), mkInstructionBundle)
-import Shikigami.Workspace.Process (ProcessPhase (..))
+import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, mkInstructionBundle)
+import Shikigami.Workspace.Process (ProcessPhase (..), ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.Protocol (ProcessView (..))
-import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), Replacement (..), contentDigest)
 import Shikigami.Workspace.Settings (WorkspaceGrant (..))
 import Shikigami.Workspace.Site (SiteContext (..), SiteHost (..), SiteRoot (..), WorkerSiteRun (..), WorkerWorkspace (..), WorkspaceSite (..), parseSiteTarget, parseWorkspaceSite)
-import Shikigami.Workspace.Store (inspectWorkspaceTx, markWorkspaceReadyTx, reserveSiteWorkspaceTx, workspaceRefForRequest)
+import Shikigami.Workspace.Store (inspectFilePageTx, inspectRegisteredFileTx, inspectWorkspaceTx, markWorkspaceReadyTx, registerFileForOwnerTx, reserveSiteWorkspaceTx, reserveWorkspaceEffectTx, workspaceEffectsSettledTx, workspaceRefForRequest)
 import Shikigami.Workspace.Types (AllocationState (..), WorkspaceBinding (..), WorkspaceRequest (..), workspaceBindingDigest)
-import Shikigami.Workspace.Value (FilePolicy (LocalHostFilesV1), workspaceCoordinate, workspaceLocator)
+import Shikigami.Workspace.Value (FilePolicy (LocalHostFilesV1), workspaceCoordinate, workspaceCoordinateText, workspaceLocator)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -310,6 +313,24 @@ tests fixture =
         unapproved <- workerSite h run {reserve = \_ _ _ -> pure (Left "the site's instruction bundle is not the one approved for this base")}
         unapproved.host.load assignment >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "the site's instruction bundle is not the one approved for this base")
         readTVarIO fake.calls >>= (@?= 1),
+      testCase "a worker's reserved replacement is recorded centrally when it settles, and central recovery never pages it" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f (daemonAnswer h.f)
+        (_, _) <- connect h fake
+        (binding, prepared, result) <- reservedReplace h "worker-run-e"
+        result @?= Right (object ["path" .= ("notes.md" :: Text), "contentDigest" .= contentDigest "hello\n"])
+        Just (_, _, recorded) <- expectStored h.env (inspectRegisteredFileTx prepared.operationId)
+        recorded @?= Just ((prepared :: FileReceipt) {state = EditApplied})
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= True)
+        expectStored h.env (inspectFilePageTx Nothing) >>= assertBool "a site's registration is not paged centrally" . notElem prepared.operationId,
+      testCase "a receipt that does not answer its reservation settles the command and leaves the effect unsettled" $ withRelay fixture True \h -> do
+        fake <- newFake h.f
+        (_, _) <- connect h fake
+        (binding, prepared, _) <- reservedReplace h "worker-run-f"
+        settled <- filter (\(_, view) -> view.state == CommandSettled && isReplace view) <$> allRows h.env
+        length settled @?= 1
+        Just (_, _, recorded) <- expectStored h.env (inspectRegisteredFileTx prepared.operationId)
+        recorded @?= Nothing
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= False),
       testCase "a worker's site on a machine without a containment profile offers read, edit and Git at the machine revision" $ withRelay fixture True \h -> do
         (run, _) <- workerRun h (\_ -> pure ())
         site <- workerSite h run
@@ -347,6 +368,9 @@ tests fixture =
     replaceInput = object ["path" .= ("notes.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)]
     isGitStatus view = case view.envelope.operation of
       GitStatus -> True
+      _ -> False
+    isReplace view = case view.envelope.operation of
+      ReplaceFile _ -> True
       _ -> False
     quoted value = Text.replace "'" "''" (Text.Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode value)))
     waitResult pending = do
@@ -403,7 +427,8 @@ runOf h run = do
           site = PackSite machinesProvider target,
           tier = "local-operator",
           workspaceProvider = machineWorkspaceProvider,
-          active = \_ -> pure (Right ())
+          active = \_ -> pure (Right ()),
+          reserveFile = Nothing
         },
       events
     )
@@ -437,7 +462,70 @@ workerRun h seen = do
             modifyIORef reserved (<> [(bundle, calls, binding)])
             pure (Right binding)
       countCalls = length . filter (\(_, command) -> command.state == CommandSettled) <$> allRows h.env
-  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ())}, reserved)
+  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check")}, reserved)
+
+-- | Load a worker's workspace on the machine, reserve one replacement of
+-- @notes.md@ centrally as the worker's 'reserveFile' would (with the receipt
+-- the machine site prepares), and relay it.
+reservedReplace :: Harness -> Text -> IO (WorkspaceBinding, FileReceipt, Either Text Aeson.Value)
+reservedReplace h runName = do
+  (run, _) <- workerRun h (\_ -> pure ())
+  site <- workerSite h run
+  assignment <- workerAssignment h runName
+  admission <- site.host.load assignment >>= either (assertFailure . show) pure
+  binding <-
+    transact h.env (inspectWorkspaceTx admission.workspace) >>= \case
+      Right (Just (binding, Ready)) -> pure binding
+      other -> assertFailure ("no ready binding: " <> show (fmap (fmap snd) other))
+  origin <- freshOrigin h.f
+  (operationId, attemptId, owner, generation) <- case origin of
+    ToolDispatch operationId attemptId owner generation -> pure (operationId, attemptId, owner, generation)
+    SiteControl _ -> assertFailure "a tool origin is needed"
+  payload <- either (assertFailure . Text.unpack) pure (parsePayloadDigest ("sha256:" <> Text.replicate 64 "c"))
+  let execution = executionIdFor h.assignment
+      dispatch = DispatchContext (OperationContext execution operationId operationId (executionDigest "sha256:input") (executionDigest "sha256:scope")) attemptId owner generation
+      prepared = preparedReplacement admission dispatch (Replacement (workspaceCoordinate "notes.md") Nothing "hello\n")
+      registration = FileRegistration dispatch.operation owner (ProcessRouting ProcessRoutingV1 execution admission.owner payload NeedModel) prepared
+  expectStored h.env (reserveWorkspaceEffectTx binding admission.owner admission.epoch operationId prepared.fingerprint) >>= (@?= Nothing)
+  expectStored h.env (registerFileForOwnerTx binding admission.owner admission.epoch registration)
+  (machineRun, _) <- runOf h runName
+  let worker = machineRun {site = relaySite, tier = "worker", workspaceProvider = "shikigami.workspace/1"} :: MachineRun
+      siteBinding =
+        SiteBinding
+          { machine = h.record.machine,
+            workspace = admission.workspace,
+            bindingDigest = admission.bindingDigest,
+            repository = bundleRepository admission.instructions,
+            base = Just (bundleBase admission.instructions),
+            assignment = admission.assignmentId,
+            principal = h.f.agent,
+            owner = admission.owner,
+            epoch = admission.epoch
+          }
+  result <- relayCall worker siteBinding origin "workspace.edit" "replace" (object ["path" .= ("notes.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)])
+  pure (binding, prepared, result)
+
+-- | A machine that answers a replacement as the daemon's hosts do, and
+-- everything else as 'cannedAnswer'.
+daemonAnswer :: Fixture -> CommandEnvelope -> MachineOperation -> MachineOutcome
+daemonAnswer f envelope = \case
+  ReplaceFile replacement
+    | ToolDispatch operationId attemptId _ generation <- envelope.binding.origin ->
+        FileReplaced
+          FileReceipt
+            { operationId,
+              attemptId,
+              generation,
+              fingerprint = replacementFingerprint envelope.binding.bindingDigest operationId replacement,
+              bindingDigest = envelope.binding.bindingDigest,
+              instructionDigest = bundleDigest (bundleOf f),
+              path = replacement.path,
+              target = workspaceCoordinate (workspaceCoordinateText replacement.path),
+              expected = replacement.expected,
+              result = contentDigest replacement.content,
+              state = EditApplied
+            }
+  operation -> cannedAnswer f envelope operation
 
 -- | The machine site's host for a worker's grant.
 workerSite :: Harness -> WorkerSiteRun -> IO SiteHost

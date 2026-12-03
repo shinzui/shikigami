@@ -3,7 +3,7 @@
 
 -- | Reserve before filesystem effects. Matching duplicate requests converge;
 -- reservation metadata remains immutable after the workspace becomes ready.
-module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
+module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
 import Data.Aeson qualified as Aeson
@@ -266,6 +266,41 @@ recordWorkspaceReceiptTx binding receipt
           changed <- Tx.statement (operation, (workspaceCoordinateText binding.workspace.resource), (workspaceCoordinateText receipt.fingerprint), receipt) saveReceipt
           pure (if changed then Right () else Left WorkspaceBindingConflict)
 
+-- | Record the receipt a pack site returned for a replacement it was
+-- reserved for (plan 122). Answers 'Nothing' when no registration names the
+-- operation: the site's command was never reserved centrally. A reserved
+-- one settles only from the site's answer to that registration: the same
+-- operation, attempt, generation, fingerprint, binding, instructions, path
+-- and expected digest, and, when applied, the prepared content's digest.
+-- What is stored is the prepared receipt in its settled state, never the
+-- site's own: a refusal reports the file's current digest. Like
+-- 'recordWorkspaceReceiptTx' it needs no authority.
+recordSiteFileReceiptTx :: FileReceipt -> Transaction (Either WorkspaceError (Maybe FileReceipt))
+recordSiteFileReceiptTx answered =
+  inspectRegisteredFileTx answered.operationId >>= \case
+    Left err -> pure (Left err)
+    Right Nothing -> pure (Right Nothing)
+    Right (Just (binding, registration, _)) -> do
+      let prepared = registration.receipt
+          same =
+            answered.operationId == prepared.operationId
+              && answered.attemptId == prepared.attemptId
+              && answered.generation == prepared.generation
+              && answered.fingerprint == prepared.fingerprint
+              && answered.bindingDigest == prepared.bindingDigest
+              && answered.instructionDigest == prepared.instructionDigest
+              && answered.path == prepared.path
+              && answered.expected == prepared.expected
+          settled = case answered.state of
+            EditApplied | answered.result == prepared.result -> Just (prepared & #state .~ EditApplied)
+            EditRefused -> Just (prepared & #state .~ EditRefused)
+            _ -> Nothing
+      case settled of
+        Just receipt
+          | binding.site /= CentralSite && same && prepared.state == EditPrepared ->
+              fmap (const (Just receipt)) <$> recordWorkspaceReceiptTx binding receipt
+        _ -> pure (Left WorkspaceBindingConflict)
+
 -- Called in the reservation transaction before writing any private intent or
 -- repository bytes. A duplicate cannot replace the original actual routing.
 registerFileTx :: WorkspaceBinding -> FileRegistration -> Transaction (Either WorkspaceError ())
@@ -373,8 +408,11 @@ selectRegisteredFile = preparable "SELECT b.binding,r.registration,e.receipt,e.f
       unless (kind == Just "file" && state == Just "ready" && fingerprint == Just (workspaceCoordinateText original.fingerprint) && original.bindingDigest == workspaceBindingDigest binding && operationIdText original.operationId == operation && original.state == EditPrepared && original.generation > initialRevision && validWorkspacePath (workspaceCoordinateText original.path) && validProcessRouting registration.routing && registration.routing.executionId == registration.operation.executionId && registration.operation.operationId == original.operationId && maybe True (\value -> (value & #state .~ EditPrepared) == original) receipt) (Left "inconsistent file registration")
       pure (binding, registration, receipt)
 
+-- A workspace a pack site hosts has no files here: its gateway records its
+-- receipts (plan 122), so central recovery pages only central bindings,
+-- whose JSON names no site.
 selectFilePage :: Statement Text [Either Text OperationId]
-selectFilePage = preparable "SELECT operation_id FROM shikigami.workspace_file_registrations WHERE operation_id>$1 ORDER BY operation_id LIMIT 20" (E.param (E.nonNullable E.text)) (D.rowList (D.column (D.nonNullable (fmap parseOperationId D.text))))
+selectFilePage = preparable "SELECT r.operation_id FROM shikigami.workspace_file_registrations r LEFT JOIN shikigami.workspace_effects e USING(operation_id) LEFT JOIN shikigami.workspace_bindings b ON b.resource=e.resource WHERE r.operation_id>$1 AND NOT COALESCE(b.binding ? 'site', false) ORDER BY r.operation_id LIMIT 20" (E.param (E.nonNullable E.text)) (D.rowList (D.column (D.nonNullable (fmap parseOperationId D.text))))
 
 -- | Retained settlement is proved by complete typed receipts, not by treating
 -- unreadable JSON as zero pending work or trusting a denormalized Boolean alone.

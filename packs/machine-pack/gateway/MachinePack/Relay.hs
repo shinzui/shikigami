@@ -37,7 +37,7 @@ import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
-import Data.Time (NominalDiffTime, getCurrentTime)
+import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Hasql.Connection qualified as Connection
 import Hasql.Connection.Settings qualified as Connection.Settings
 import Hasql.Notifications (listen, toPgIdentifier, waitForNotifications)
@@ -58,7 +58,10 @@ import Shikigami.Execution.Coordinate (ToolResultState (..), executionCoordinate
 import Shikigami.Execution.Transcript (OperationOutcome (..), ReplayBlock (..), ToolBinding (..), ToolInvocation (..), ToolOperationInput (..), captureToolOutput)
 import Shikigami.Log qualified as Log
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..))
+import Shikigami.Workspace.Provider (FileReceipt)
 import Shikigami.Workspace.Publication (DispatchedTool (..), Publication (..), PublicationError, dispatchedToolRouting, publishToolResult)
+import Shikigami.Workspace.Store qualified as Workspace
+import Shikigami.Workspace.Types (WorkspaceError)
 import Shikumi.Tool (ToolError (..), renderToolError)
 import Shikumi.Tool.Output (textToolOutput)
 import System.Exit (exitFailure)
@@ -171,15 +174,33 @@ receive relay machine _ envelope = case envelope.outcome of
     pure Nothing
   _ -> do
     now <- getCurrentTime
-    commands relay (settleCommandTx machine envelope now) >>= \case
-      Right (NewlySettled state) -> do
+    commands relay (settleAndRecord machine envelope now) >>= \case
+      Right (NewlySettled state, recorded) -> do
         Log.logInfo relay.logger "machine.relay.settled" ["machine" .= machine, "command" .= envelope.commandId, "state" .= commandStateText state]
+        case recorded of
+          Just (Right (Just _)) -> Log.logInfo relay.logger "machine.relay.effect.recorded" ["machine" .= machine, "command" .= envelope.commandId]
+          Just (Left _) -> Log.logWarn relay.logger "machine.relay.effect.mismatch" ["machine" .= machine, "command" .= envelope.commandId]
+          _ -> pure ()
         when (state /= CommandUnresolved) (void (atomically (tryPutTMVar relay.publication ())))
         pure (Just envelope.commandId)
-      Right AlreadySettled -> pure (Just envelope.commandId)
+      Right (AlreadySettled, _) -> pure (Just envelope.commandId)
       Left problem -> do
         Log.logWarn relay.logger "machine.relay.refused" ["machine" .= machine, "command" .= envelope.commandId, "error" .= problem]
         pure Nothing
+
+-- | Settle a command and, in the same transaction, record a replacement's
+-- receipt against the effect a worker reserved for it. A receipt that does
+-- not answer its reservation still settles the command; the effect stays
+-- unsettled, so the workspace admits no other effect until an operator
+-- looks. A replacement no worker reserved (a local-operator run's) records
+-- nothing.
+settleAndRecord :: MachineId -> ReceiptEnvelope -> UTCTime -> Transaction (Either CommandStoreError (SettleOutcome, Maybe (Either WorkspaceError (Maybe FileReceipt))))
+settleAndRecord machine envelope now =
+  settleCommandTx machine envelope now >>= \case
+    Right (NewlySettled state) -> case envelope.outcome of
+      FileReplaced receipt -> Right . (NewlySettled state,) . Just <$> Workspace.recordSiteFileReceiptTx receipt
+      _ -> pure (Right (NewlySettled state, Nothing))
+    other -> pure ((,Nothing) <$> other)
 
 -- Publication ---------------------------------------------------------------------------
 

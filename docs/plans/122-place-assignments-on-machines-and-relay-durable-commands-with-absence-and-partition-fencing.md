@@ -70,7 +70,10 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - `7ef85a78` adds `WorkerSiteRun`'s `request`, `reserve` and `active` callbacks, `workspaceRefForRequest`, `configuredWorkerWorkspaceHost` (which the stock worker now calls) with one routing adapter per site descriptor, and `machineSiteHost`'s worker branch. In that branch the machine provisions at the grant's approved commit before the worker reserves the row, and the bundle must be the approved one.
   - The pack SDK now re-exports `Shikigami.Workspace.Catalog` and `Shikigami.Workspace.Settings`, whose types `WorkerSiteRun` already carried.
   - Evidence: three `machine relay` cases and two `worker workspace sites` cases pass. `just keiro-gate`, `just kernel-fitness` and `just api-baseline` pass.
-  - Still to do: effects reserved through the process, file and Git stores; session successors and follow-ups (refused today); the transfer router and partition; pending fences; late receipts; the `shikigami-machine-worker` executable and the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
+  - `4d016bb3` holds a session until its pending fences are applied; `345c29e0` has the gateway admit late receipts through the configured agent directory.
+  - A worker's `workspace.edit` replace is now reserved centrally before its command row exists. The machine site prepares the receipt the machine will return (`preparedReplacement`, whose fingerprint is `MachinePack.Protocol.replacementFingerprint`, which the daemon's hosts also use). `WorkerSiteRun.reserveFile` checks the dispatch as the supervised adapters do, then authorizes the exact site action `workspaceSiteFileAction` and reserves and registers the effect. The gateway records the machine's receipt through `recordSiteFileReceiptTx` in the settle transaction. Central file recovery no longer pages a site's registrations.
+  - Evidence: `RelaySpec` has two more cases, a reserved replacement recorded at settlement and a mismatched receipt left unsettled. `WorkspaceFileProviderSpec` has one more: the real `reserveFile` in an accepted attempt refuses a substituted input, another attempt's receipt and a denied grant, and reserves its own dispatch idempotently. The machine pack passes 132 of 132, the distribution 6 of 6, and the workers 301 of 303 (the two FRIC-137 cases). The gates pass.
+  - Still to do: the Git commit effect (`recordRelayedGitTx`) and the exec effect (needs the protocol decision); guards for the Git and process scanners when those effects land; session successors and follow-ups (refused today); the transfer router and partition; late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
 
 
 ## Surprises & Discoveries
@@ -263,6 +266,21 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - Local-operator runs are unchanged under the default, disabled directory.
 
   Rationale: Publication must read the tool's invocation from the replay journal, so routing stored on the command row cannot replace the replay read. The directory is the same authority the worker checks, so the gateway admits exactly the identities the worker would.
+  Date: 2026-12-03
+
+- Decision: Worker-site effects are reserved in this order: `workspace.edit` replace first, then `workspace.git` commit, then `workspace.exec` run. Each follows the rules below, which a design read of the supervised adapters and stores established on 2026-12-03.
+  - **Guards come first.** The central publishers and scanners (`publishFileReceipt`, `publishGitReceipt`, `publishProcessReceipt`, `Service.scan*`) skip rows whose binding is not at `CentralSite`. Today they page every row, and a machine row escapes them only because its metadata directory is missing on the central host.
+  - **Replace** reserves through `reserveWorkspaceEffectTx` and `registerFileForOwnerTx` before enqueueing.
+    - The prepared `FileReceipt` is exactly the one the machine will return: the fingerprint `shikigami.machine-replacement/1` moves into `MachinePack.Protocol` and is shared with the daemon, `result` is the content's digest, and `instructionDigest` is the admission bundle's.
+    - A machine refusal is recorded as the prepared receipt with `EditRefused`, after the other fields are checked, never as the receipt the machine sent: on a conflict the machine reports the file's current digest.
+  - **Commit** reserves a central `GitRecord` through `reserveAdmittedGitTx`. Its settlement uses a new factual transition, `GitStore.recordRelayedGitTx`, because the existing prepare and publication steps re-check the owner and would refuse a late receipt.
+  - **Recording.** The gateway records a receipt through the owning store in the same transaction as `settleCommandTx`; recording needs no authority. A receipt that does not match its reservation settles the command and leaves the effect unsettled (fail closed), and is logged.
+  - **Publication** calls `publishToolResult` with the machine's own rendering, not `publishFileReceipt` or `publishGitReceipt`. Those render central-shaped output, which would conflict with an answer the waiting tool already gave.
+  - **Run is blocked.** The daemon resolves the rule into the `ProcessCommand` it fingerprints, and `ProcessView` does not carry that command, so a central `ProcessRecord` cannot satisfy `validProcessReceipt`. Reserving `workspace.exec` needs the daemon to echo its command and fingerprint, a protocol change to plans 120 and 121's daemon, decided when that slice starts.
+  - **Exact authorization** asks a site action that names no process profile or inode. Kikan-En must map it.
+  - **Contracts stay fixed.** The `machine-1` contracts keep their bytes: names, schemas and recovery classes are part of journaled scope digests.
+
+  Rationale: These rules make the machine's effects visible to the central stores, so observations, transfers and fences see unsettled work, without changing any workflow body or journaled contract.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

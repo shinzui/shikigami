@@ -62,6 +62,7 @@ module MachinePack.Protocol
     noOutput,
     boundedOutput,
     MachineOutcome (..),
+    replacementFingerprint,
     ReceiptEnvelope (..),
     outcomeContentBytes,
     validReceipt,
@@ -119,6 +120,7 @@ import MachinePack.Types
 import Numeric.Natural (Natural)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
+import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.AssignmentKey (AssignmentKey)
 import Shikigami.Execution.Claim (ClaimOwner)
 import Shikigami.Execution.Identity (AttemptId, OperationId)
@@ -131,7 +133,7 @@ import Shikigami.Workspace.GitTypes (GitCandidate, GitCommitRequest)
 import Shikigami.Workspace.Instructions (InstructionBundle)
 import Shikigami.Workspace.Protocol (ProcessView, validView)
 import Shikigami.Workspace.Provider (FileReceipt, Replacement (..))
-import Shikigami.Workspace.Value (CapturedBytes, OutputTruncation (..), WorkspaceCoordinate)
+import Shikigami.Workspace.Value (CapturedBytes, OutputTruncation (..), WorkspaceCoordinate, workspaceCoordinate)
 
 -- Frames ---------------------------------------------------------------------
 
@@ -507,6 +509,11 @@ boundedOutput requested out err =
         }
 
 -- | Positional where a field would be partial.
+-- | The fingerprint of one replacement in one bound workspace: the machine's
+-- 'FileReceipt' carries it, and a worker's central reservation predicts it.
+replacementFingerprint :: WorkspaceCoordinate "binding-digest" -> OperationId -> Replacement -> WorkspaceCoordinate "file-fingerprint"
+replacementFingerprint bindingDigest operationId replacement = workspaceCoordinate (versionedDigest "shikigami.machine-replacement/1" (bindingDigest, operationId, replacement))
+
 data MachineOutcome
   = -- | The resolved base and the workspace's instruction bundle.
     Provisioned !(WorkspaceCoordinate "git-object") !InstructionBundle

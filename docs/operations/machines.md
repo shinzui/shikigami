@@ -394,6 +394,8 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.gateway.stopped` | gateway | the number of sessions closed |
 | `machine.relay.delivered`, `machine.relay.settled` | gateway | machine, command, and a settlement's state |
 | `machine.relay.published` | gateway | command, and what its publication recorded |
+| `machine.relay.effect.recorded` | gateway | command whose replacement settled the effect a worker reserved for it |
+| `machine.relay.effect.mismatch` | gateway | command whose receipt does not answer its reservation; the command settles, the effect stays unsettled, and the workspace admits no other effect |
 | `machine.relay.publication.failed` | gateway | command, and why it is tried again every `gateway_fallback_seconds` |
 | `machine.relay.delivery.unavailable`, `machine.relay.publication.unavailable` | gateway | the store's refusal; nothing is delivered or published until it reads again |
 | `machine.relay.fence.applied` | gateway | machine, session, workspace, the epoch fenced below; the fence is recorded applied and no later `Welcome` sends it |

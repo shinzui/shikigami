@@ -1,6 +1,6 @@
 -- | Production composition of reviewed repository policy, exact agent grants,
 -- current principal/profile authority and exact retained workspace adapters.
-module Shikigami.Workspace.ConfiguredHost (configuredWorkspaceHost, configuredWorkspaceHostWithTransfers, configuredWorkerWorkspaceHost, configuredWorkspaceTransfers, WorkerSites (..), noWorkerSites) where
+module Shikigami.Workspace.ConfiguredHost (configuredWorkspaceHost, configuredWorkspaceHostWithTransfers, configuredWorkerWorkspaceHost, configuredWorkspaceTransfers, WorkerSites (..), noWorkerSites, workerSiteRun) where
 
 import Control.Monad (foldM)
 import Data.Bifunctor (first)
@@ -8,24 +8,31 @@ import Data.Generics.Labels ()
 import Data.List (find)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
-import Data.Time (getCurrentTime)
+import Effectful (Eff)
 import Hasql.Pool (Pool)
+import Hasql.Transaction (Transaction)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity, identityText)
-import Shikigami.App (AppEnv, runAppIO)
+import Shikigami.App (AppEffects, AppEnv, runAppIO)
 import Shikigami.Attestation.Resolve qualified as Profile
 import Shikigami.Authority (Authority)
 import Shikigami.Capability.Catalog (withAgentCapabilities)
 import Shikigami.Capability.Provider (CapabilityRuntime (..), DurableAdapter (..), DurableToolContract (..), installDurableAdapters)
+import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Directory (DirectoryHandle, identityLifecycleAdmission)
+import Shikigami.Execution.Attempt qualified as Attempt
+import Shikigami.Execution.Policy.Types
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Roots
+import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
 import Shikigami.Execution.Selection (ExecutionSelection (..))
 import Shikigami.Execution.SelectionRuntime (currentExecutionAuthority)
 import Shikigami.Execution.Start (SkillAssignment (..))
-import Shikigami.Execution.Transcript (ExecutionError (..), ExecutionSnapshot (..))
+import Shikigami.Execution.Store qualified as Execution
+import Shikigami.Execution.Transcript (ExecutionError (..), ExecutionSnapshot (..), Operation (..), OperationKind (..), OperationOutcome (..), OperationSpec (..), PayloadRef (..), ToolBinding (..), ToolInvocation (..), ToolOperationInput (..), toolContinuation)
+import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Pack.Setting (PackSettings, noPackSettings)
 import Shikigami.Prelude
 import Shikigami.Record (ActionRecord (..))
@@ -36,9 +43,10 @@ import Shikigami.Workspace.FileProvider
 import Shikigami.Workspace.GitProvider (transferredWorkspaceGitAdapter, workspaceGitAdapter, workspaceIntegrationAdapter)
 import Shikigami.Workspace.Host
 import Shikigami.Workspace.Instructions
+import Shikigami.Workspace.Process (ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.ProcessProvider
 import Shikigami.Workspace.Profile (retainedFileProfile)
-import Shikigami.Workspace.Provider (workspaceAllocationAction)
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), workspaceAllocationAction, workspaceSiteFileAction)
 import Shikigami.Workspace.Provision
 import Shikigami.Workspace.Settings
 import Shikigami.Workspace.Site
@@ -169,21 +177,29 @@ configuredWorkspaceHostFor transferable siteHosts sites appEnv pool directory au
   where
     refused = Left "workspace operator policy refused"
     siteRefused refusal = "workspace operator policy refused: " <> renderSiteRefusal refusal
-    targetPolicy binding admission _scoped kind path = pure do
-      entry <- case filter (\entry -> entry.identity == binding.repository && binding.policyRevision `elem` [workspacePolicyIdentity entry, configuredPolicyIdentity settings entry] && entry.source == binding.source) settings.repositories of
-        [entry] -> Right entry
-        _ -> refused
-      revision <- case filter (\revision -> revision.base == binding.base) entry.revisions of
-        [revision] -> Right revision
-        _ -> refused
-      -- Approval covers the complete scope-labelled bundle, so explicit
-      -- conflicts must be resolved by the operator before this digest is listed.
-      unless (revision.instructionDigest == bundleDigest admission.instructions) refused
-      case workspaceCoordinateText kind of
-        "admit" -> Right ()
-        "read" -> unless (pathAdmitted entry.readPaths path) refused
-        "replace" -> unless (pathAdmitted entry.writePaths path) refused
-        _ -> refused
+    targetPolicy = targetPolicyFor settings
+
+-- | The operator's repository policy for one file operation: the binding's
+-- repository entry and base revision, the admission's approved bundle, and
+-- the entry's read or write paths.
+targetPolicyFor :: WorkspaceSettings -> WorkspaceBinding -> WorkspaceAdmission -> [RepositoryInstruction] -> WorkspaceCoordinate "policy-operation" -> WorkspaceCoordinate "relative-path" -> IO (Either Text ())
+targetPolicyFor settings binding admission _scoped kind path = pure do
+  entry <- case filter (\entry -> entry.identity == binding.repository && binding.policyRevision `elem` [workspacePolicyIdentity entry, configuredPolicyIdentity settings entry] && entry.source == binding.source) settings.repositories of
+    [entry] -> Right entry
+    _ -> refusedPolicy
+  revision <- case filter (\revision -> revision.base == binding.base) entry.revisions of
+    [revision] -> Right revision
+    _ -> refusedPolicy
+  -- Approval covers the complete scope-labelled bundle, so explicit
+  -- conflicts must be resolved by the operator before this digest is listed.
+  unless (revision.instructionDigest == bundleDigest admission.instructions) refusedPolicy
+  case workspaceCoordinateText kind of
+    "admit" -> Right ()
+    "read" -> unless (pathAdmitted entry.readPaths path) refusedPolicy
+    "replace" -> unless (pathAdmitted entry.writePaths path) refusedPolicy
+    _ -> refusedPolicy
+  where
+    refusedPolicy = Left "workspace operator policy refused"
 
 -- | The current lifecycle and profile authority of an identity.
 currentAuthority :: Pool -> DirectoryHandle -> AgentIdentity -> Maybe Profile.ResolvedProfile -> IO (Either Text ())
@@ -196,7 +212,7 @@ currentAuthority pool directory identity profile = currentExecutionAuthority (id
 -- | What one grant at a pack site is told about this worker: the callbacks
 -- by which the site's workspaces get their central binding rows.
 workerSiteRun :: AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> WorkspaceGrant -> ResolvedRepository -> WorkerSiteRun
-workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active}
+workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile}
   where
     refused = Left "workspace operator policy refused"
     storageRoot = workspaceLocatorPath settings.storageRoot
@@ -217,10 +233,10 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
       Nothing -> pure (Left "a site workspace needs a resource root")
       Just root -> do
         checked <- current assignment root
-        mapped <- runAppIO appEnv (runTransaction (Transfers.lookupSessionChildTx assignment.runId))
+        looked <- runAppIO appEnv (runTransaction (Transfers.lookupSessionChildTx assignment.runId))
         pure do
           checked
-          child <- case mapped of
+          child <- case looked of
             Right (Right child) -> Right child
             _ -> Left "workspace session admission refused"
           (assignment', epoch) <- case child of
@@ -256,6 +272,88 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
     active snapshot
       | not (granted snapshot.agent snapshot.identity) = pure refused
       | otherwise = currentAuthority pool directory snapshot.identity snapshot.sanctionedProfile
+    -- The supervised adapters' checks, for a workspace whose files the site
+    -- holds: the dispatch is the snapshot's accepted replace for this input
+    -- and its attempt is current; the workspace is the admitted one at its
+    -- owner and epoch; the operator's policy and the exact site action are
+    -- granted. Then the effect is reserved with the receipt the site must
+    -- return, or the one already reserved or recorded is answered.
+    reserveFile snapshot dispatch input prepared =
+      active snapshot `andThen` \() -> case (snapshot.workspace, identityText snapshot.identity) of
+        (Just admission, Right principal) ->
+          owned (Execution.authorizeReplay snapshot.executionId snapshot.identity (identityLifecycleAdmission directory snapshot.identity)) `andThen` \permit ->
+            owned (Execution.loadExecution permit) `andThen` \(retained, _) ->
+              owned (Execution.inspectOperation dispatch.operation.operationId) `andThen` \case
+                Nothing -> pure refused
+                Just operation ->
+                  owned (Execution.readReplayPayload @ToolOperationInput permit "operation-input" operation.input) `andThen` \tool ->
+                    stored (Store.inspectWorkspaceTx admission.workspace) `andThen` \case
+                      Just (bound, Ready)
+                        | retained == snapshot,
+                          admission.owner == snapshot.identity,
+                          Just admission.rootId == snapshot.selection.rootId,
+                          admission.runId == snapshot.runId,
+                          admission.assignmentId == snapshot.selection.assignmentId,
+                          admission.bindingDigest == workspaceBindingDigest bound,
+                          matchesWorkspaceAdmission bound admission,
+                          not (isCentralSite bound.site),
+                          bound.site == grant.site,
+                          approvedBundle settings repository admission.instructions,
+                          dispatch.operation.executionId == snapshot.executionId,
+                          dispatch.operation.fingerprint == operation.fingerprint,
+                          dispatch.operation.scopeDigest == operation.specification.scopeDigest,
+                          dispatch.operation.idempotencyKey == dispatch.operation.operationId,
+                          operation.specification.kind == ToolOperation,
+                          operation.specification.name == tool.binding.name,
+                          tool.invocation.name == tool.binding.name,
+                          tool.invocation.arguments == input,
+                          tool.binding `elem` snapshot.toolBindings,
+                          tool.binding.recovery == IdempotentEffect,
+                          prepared.operationId == dispatch.operation.operationId,
+                          prepared.attemptId == dispatch.attemptId,
+                          prepared.generation == dispatch.generation,
+                          prepared.bindingDigest == workspaceBindingDigest bound,
+                          prepared.instructionDigest == bundleDigest admission.instructions,
+                          prepared.state == EditPrepared,
+                          Right action <- workspaceSiteFileAction bound admission dispatch prepared.path (workspaceCoordinate (versionedDigest "shikigami.workspace-file-input/1" input)),
+                          Right scoped <- instructionsForPath admission.instructions prepared.path ->
+                            targetPolicyFor settings bound admission scoped (workspaceCoordinate "replace") prepared.path `andThen` \() ->
+                              (first (const "workspace operator policy refused") <$> authorizer.decide (declarationCoordinate principal) action) `andThen` \_ ->
+                                owned (Execution.checkStartedExecutionAttempt permit (Attempt.AttemptClaim (Attempt.JobReference V1 snapshot.executionId dispatch.operation.operationId dispatch.attemptId) dispatch.owner dispatch.generation)) `andThen` \() ->
+                                  owned (Execution.readReplayPayload @OperationOutcome permit "operation-outcome" tool.response) `andThen` \case
+                                    ModelReturned assistant _ -> do
+                                      let routing = ProcessRouting ProcessRoutingV1 snapshot.executionId snapshot.identity operation.input.digest (toolContinuation tool assistant)
+                                          registration = FileRegistration dispatch.operation dispatch.owner routing prepared
+                                      stored (reserveSiteFile bound admission registration)
+                                    _ -> pure refused
+                      _ -> pure refused
+        _ -> pure refused
+    owned :: Eff AppEffects (Either ExecutionError a) -> IO (Either Text a)
+    owned action = runAppIO appEnv action <&> either (const (Left "execution storage unavailable")) (first (const "workspace operator policy refused"))
+    stored :: Transaction (Either WorkspaceError a) -> IO (Either Text a)
+    stored action = runAppIO appEnv (runTransaction action) <&> either (const (Left "workspace storage unavailable")) (first (const "workspace operator policy refused"))
+
+-- | Reserve one replacement at a site, or answer the one reserved or
+-- recorded before: a retry by a later attempt finds the first attempt's
+-- registration, whose command the relay converges on.
+reserveSiteFile :: WorkspaceBinding -> WorkspaceAdmission -> FileRegistration -> Transaction (Either WorkspaceError SiteFileEffect)
+reserveSiteFile bound admission registration =
+  Store.reserveWorkspaceEffectTx bound admission.owner admission.epoch prepared.operationId prepared.fingerprint >>= \case
+    Left err -> pure (Left err)
+    Right (Just receipt) -> pure (Right (FileEffectRecorded receipt))
+    Right Nothing ->
+      Store.inspectRegisteredFileTx prepared.operationId >>= \case
+        Left err -> pure (Left err)
+        Right (Just (binding, existing, _))
+          | binding == bound && existing.receipt.fingerprint == prepared.fingerprint && existing.receipt.path == prepared.path -> pure (Right (FileEffectReserved existing))
+          | otherwise -> pure (Left WorkspaceBindingConflict)
+        Right Nothing -> fmap (const (FileEffectReserved registration)) <$> Store.registerFileForOwnerTx bound admission.owner admission.epoch registration
+  where
+    prepared = registration.receipt
+
+-- | Sequence two checks, stopping at the first refusal.
+andThen :: IO (Either Text a) -> (a -> IO (Either Text b)) -> IO (Either Text b)
+andThen first' next = first' >>= either (pure . Left) next
 
 -- | The bundle a site read is the operator's approved bundle for the
 -- grant's repository at its approved base.

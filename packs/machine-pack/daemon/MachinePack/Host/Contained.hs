@@ -218,7 +218,7 @@ runContained settings accounts command = case envelope.operation of
                 { operationId,
                   attemptId,
                   generation,
-                  fingerprint = workspaceCoordinate (versionedDigest "shikigami.machine-replacement/1" (binding.bindingDigest, operationId, replacement)),
+                  fingerprint = replacementFingerprint binding.bindingDigest operationId replacement,
                   bindingDigest = binding.bindingDigest,
                   instructionDigest,
                   path = replacement.path,
