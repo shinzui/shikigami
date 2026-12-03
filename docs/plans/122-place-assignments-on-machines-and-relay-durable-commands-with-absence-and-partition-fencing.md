@@ -81,6 +81,7 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 - `diff` showed nothing for a file the run had created, because `git diff HEAD` leaves out untracked paths. The central local host had the same gap. `worktreeDiff` (`shikigami-core/local-host/Shikigami/Workspace/Local/Steps.hs`) now records untracked, unignored paths as intended additions in the worktree's own index first. The central adapter calls it too, which also gives it `--no-ext-diff --no-textconv`. `worktreeStatus` sorts its paths, because Git lists untracked ones last. Owner: plan 121 (EP-3) Milestone 1. Tests: `MachineHost`'s Git case and `local host`'s commit case.
 - Evidence item 4 asks that each machine record entry name its command. `machine.command.settled` named only the capability, tool and outcome, and a machine refusal wrote no entry at all. Both now carry the command id. A refusal writes `machine.command.refused` with the refusal's kind. A commit's entry names the commit, and the site also writes the generic `commit.created` kind with the site. Owner: Milestone 2 (`MachinePack.Site`). Test: `RelaySpec`'s new record case, which also checks that no entry names a path.
 - Evidence item 1 asks that the run's final lines name the commit and the site. For a machine site, `reportLocalRun` printed the central checkout's path and no commit, because it read only the kinds the central host records. It now prints `repository … at site <site>` for a pack's site, and prints a `commit.created` entry that carries a site with that site. Owner: this milestone.
+- The Linux `workspace.exec` rehearsal (2026-12-03) found two relay defects. First, a machine refusal the waiting tool had already answered was published later with different text: "the machine refused: path-unavailable" instead of the tool's sentence. Publication conflicted with the attempt's recorded result (`AttemptConflict`) and was retried every five seconds without end. The site and the relay now share `MachinePack.Site.refusalMessage`. Second, a gateway built before the central runtime could not decode a queued launch envelope, which omits limits the run did not ask for. The delivery loop dropped the store's error, so the machine received nothing and nothing was logged. Delivery and publication now log `machine.relay.delivery.unavailable` and `machine.relay.publication.unavailable`. `docs/operations/machines.md` lists the relay's events and tells operators to run the gateway built with the central runtime. Owner: this plan.
 
 ## Decision Log
 
@@ -978,6 +979,28 @@ local-operator: record 7 approved, 0 refused — shikigami-local ledger --run 71
 
 Without a site grant, the same run with `--site machines:rehearsal-c` refused before any model call: "no stored grant for this declaration on mori://rehearsal/notes at site machines:rehearsal-c; confirm it once in a terminal with: shikigami-local grant <DECLARATION> --in mori://rehearsal/notes --site machines:rehearsal-c".
 
+`workspace.exec` rehearsal on a Linux machine, 2026-12-03. This is not the gate's evidence either. The Mac ran the gateway, PostgreSQL and `shikigami-machine-agent-run` under the local-operator tier. The machine was a disposable Apple container running the Nix-built `shikigami-machine` (commit `7117b747`) as root under systemd, with `processProfile` set, a Nix-built process image (`legacyPackages.shikigamiProcessImage`) and an approvals file naming three rules: `check` (`sh -c 'cat NOTES.md && wc -c NOTES.md'`), `contain` (probes of identity, mounts and network) and `slow` (`sleep 30`). The script also asked for `unapproved`, which no rule names. A scripted OpenAI-compatible endpoint stood in for the model. The first session's tool results, in order:
+
+```text
+replace    {"contentDigest":"sha256:5691eaa2…","path":"NOTES.md"}
+check      outcome 0, stdout "linux exec rehearsal\n21 NOTES.md\n"
+contain    outcome 0: uid=61004, pwd=/workspace, etc-read-only, scratch-writable,
+           host-invisible, no-network, processes=4, HOME=/scratch, PATH=/bin
+slow       outcome "deadline expired" after its 3-second timeout, stdout "started\n"
+check      timeoutSeconds 4000: "the machine refused: ceiling-exceeded"
+unapproved "the machine refused: outside-policy"
+status     {"changed":["NOTES.md"],"head":"ba3b354…"}
+```
+
+That session then reached the base policy's eight model turns (`defaultModelTurns`), which a declaration can lower but not raise. A second session made the replace, `check`, status and commit:
+
+```text
+local-operator: repository mori://rehearsal/notes at site machines:rehearsal-linux
+local-operator: commit 140d9c1 at site machines:rehearsal-linux
+local-operator: record 5 approved, 0 refused
+```
+
+The commit `140d9c1e…` ("docs: linux exec rehearsal", parent `ba3b354`, paths `NOTES.md`) exists in the machine workspace's object store. It is absent from the machine's source repository and the central checkouts. Every settled and refused command row is published. The two `unresolved` rows are a launch and a status from before the fixes in Surprises & Discoveries; they stay inspectable and unpublished.
 
 ## Interfaces and Dependencies
 

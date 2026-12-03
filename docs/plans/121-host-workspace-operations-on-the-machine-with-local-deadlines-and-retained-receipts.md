@@ -91,6 +91,8 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
   - **The daemon reconnected instead of stopping.** On a corrupt record, `LedgerFailure` was an ordinary exception, so the session loop's `trySync` caught it and the daemon reconnected. It is now asynchronous, so `run` exits 13 as documented.
   - **A corrupt record settled its command.** The command was settled with an `unresolved` receipt. It is now held with no receipt until the daemon stops, and is examined again at the next start (`HostSpec`).
 
+- The second rehearsal (2026-12-03) ran `check`, `contain` and `slow` as intended: exit 0 with output, uid 61002 with a read-only `/etc`, a writable `/scratch`, no host and no network, and a deadline expiry. A `timeoutSeconds` of 4000 and an unapproved rule were both refused. It then found a fifth defect. Contained Git status, diff and commit passed `captureTreeAt` the parent of the workspace (the backend's shared 755 root) as the private root, so every capture was refused and each call settled `unresolved`. The capture root is now the workspace's own directory. Each `Unresolved` the backend returns now logs `machine.host.contained.unresolved` with the step and the error's constructor, because the receipt alone did not say which of a dozen steps failed.
+
 ## Decision Log
 
 - Decision: `Shikigami.Workspace.Physical` is the single physical seam for the supervised Linux path. The stock supervisor, the file and Git adapters, the integration adapter and the contained backend all perform filesystem, Git object and systemd IO only through it; no second copy of a supervised physical step is written for the daemon.
