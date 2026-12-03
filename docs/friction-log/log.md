@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+* **Addition**: FRIC-144 records detour tooling friction with mori://shinzui/shikigami: The Linux machine fixture hid its failures, so each diagnosis cost a runtime rebuild
+
+
 * **Update**: FRIC-143 logged: Cause diagnosed: the 1 ms default Biscuit authorizer limit in En's restriction check, not the 30-second proof lifetime.
 
 * **Addition**: FRIC-143 records slowdown environment friction with mori://shinzui/shikigami: run-apple --workspace-gates intermittently fails one case on a rejected 30-second fixture authority proof
