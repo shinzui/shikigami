@@ -76,3 +76,32 @@ Milestone 3, lands the daemon role, so this record states what that role may hol
 - `roleForbiddenEnvironment MachineDaemonRole` lists the eleven environment
   variables. The session check runs the daemon without them, and it is the list to
   update when the kernel binds a new variable under a forbidden prefix.
+
+
+## Amendment, 2026-12-03: the contained backend
+
+[Plan 121](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md)
+added the contained backend for Linux machines. Its decisions refine this record.
+
+- **The daemon links one worker sublibrary, `shikigami-workers:physical`.** It holds
+  `Shikigami.Workspace.Physical`, the filesystem, Git object and systemd steps of the
+  supervised path. A package-architecture test proves the sublibrary cannot reach the
+  database. The daemon still links no store, no server and no worker role.
+- **One physical path.** The stock supervisor and the contained backend perform those
+  steps only through `Physical`, so no supervised step has a second copy on the
+  machine.
+- **A contained process sees only its image.** It runs under systemd's
+  `RootDirectory` in the immutable image named by `machines.daemon.processImage`, as
+  a reserved account. Its environment comes from the image
+  (`MachinePack.Host.Contained.containedEnvironment`), never from the daemon's own
+  environment.
+- **The machine keeps the kernel's settlement facts.**
+  - A cancellation writes the launch's private `cancel` marker before the unit is
+    stopped, so the collector settles it as cancelled.
+  - A launch with no collector evidence is unresolved once it is from another boot
+    or a minute past its deadline. It is never launched again.
+  - A launch record the daemon cannot read stops the daemon and settles nothing.
+- **Admission refuses what the machine could not retain.** A command whose binding
+  digest is not a SHA-256 digest is malformed, because a process receipt must repeat
+  it ([ADR 0139](0139-a-machine-admits-a-command-only-within-the-intersection-of-its-binding-and-its-approvals-file.md),
+  check 1).

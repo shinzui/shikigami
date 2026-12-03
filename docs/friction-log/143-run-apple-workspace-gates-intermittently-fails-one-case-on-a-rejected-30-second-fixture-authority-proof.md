@@ -6,7 +6,7 @@ generated:
   by: "claude-code/claude-opus-5-5"
   at: "2026-12-03T00:51:07Z"
 frictionId: FRIC-143
-status: "logged"
+status: "accepted"
 impact: slowdown
 kind: environment
 origin: "mori://shinzui/shikigami"
@@ -17,6 +17,13 @@ amended:
   - by: "claude-code/claude-opus-5-5"
     at: "2026-12-03T01:33:01Z"
     change: "Cause diagnosed: the 1 ms default Biscuit authorizer limit in En's restriction check, not the 30-second proof lifetime."
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-03T09:29:23Z"
+    change: "Accepted at plan 121's completion: on 2026-12-03 it cost three --workspace-gates runs and one --git run before 22 and 13 passes; recurring across plans 121 and 122."
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-03T09:30:29Z"
+    change: "Correction: it has recurred only under plan 121 so far; plan 122 Milestone 4's --machine-relay mode is exposed to it."
+resolution: "Until En authorizes with limits a translated guest meets, a gate run failing on proof_rejected 'restriction failed' is rerun; the fix is En's (mori://shinzui/en, En.Biscuit.Verify uses biscuit-haskell's 1 ms default)."
 ---
 # run-apple --workspace-gates intermittently fails one case on a rejected 30-second fixture authority proof
 

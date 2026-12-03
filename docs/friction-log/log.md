@@ -2,6 +2,18 @@
 
 ## 2026-12-03
 
+* **Update**: FRIC-143 accepted: Correction: it has recurred only under plan 121 so far; plan 122 Milestone 4's --machine-relay mode is exposed to it.
+
+
+* **Update**: FRIC-143 accepted: Accepted at plan 121's completion: on 2026-12-03 it cost three --workspace-gates runs and one --git run before 22 and 13 passes; recurring across plans 121 and 122.
+
+
+* **Update**: FRIC-144 resolved: Resolved within plan 121: the next machine-case failures (cancellation, reboot) were each named on their first run.
+
+
+* **Update**: FRIC-141 resolved: Resolved at plan 121's completion: --prototype, --git, --workspace-gates and --machine all built and passed on 2026-12-03.
+
+
 * **Addition**: FRIC-144 records detour tooling friction with mori://shinzui/shikigami: The Linux machine fixture hid its failures, so each diagnosis cost a runtime rebuild
 
 

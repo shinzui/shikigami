@@ -58,17 +58,16 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
 
 - [x] Milestone 1, the local-host backend (needs EP-2 Complete). `MachinePack.Host` in `machine-pack:daemon` executes admitted provisioning (resolving the base selector on the machine and returning the commit and instruction bundle), read, list, replace, Git status, diff and commit, fence, write admission and cleanup through `shikigami-core:local-host` on a bounded pool; every receipt is in the ledger before `sendReceipt`; unacknowledged receipts are resent from `onSessionOpened`, the only resend path; a retried `FenceOwner` for the same transfer is answered from the ledger; admitted commands without a receipt are re-executed idempotently at start; and the pack's `MachineHost` tests, run on macOS against the fixture driver, pass including the uncommitted-file case. This milestone unblocks EP-4 milestone 3. Done 2026-12-01, with the in-process check the Decision Log records: `MachinePack.HostSpec` (9 cases) drives the real handler, host, local-host backend and ledger over a real Git repository, and the pack suite passes (116 cases). The executable-level fixture driver and the `SIGKILL` restart are deferred; the EP-4 Milestone 3 real-use gate is the first end-to-end run of the daemon.
 - [x] Milestone 2, the `Physical` extraction (no prerequisite). The public sublibrary `shikigami-workers:physical` holds `Shikigami.Workspace.Physical` and the database-free physical modules; the stock supervisor and adapters perform their filesystem, Git and systemd IO through it; `shikigami-workers-test` passes unchanged; `bash tests/workspace/run-apple.sh --prototype`, `--git` and `--workspace-gates` pass with ten, thirteen and twenty-two cases; and the package-architecture suite proves the sublibrary has no database dependency. Done 2026-12-02 (`bb0991c1`, with the qualification repair `8df85a91`): `cabal build all` and the worker suite (167 workspace cases) pass; the architecture case `the workers' physical sublibrary cannot reach the database` passes, and fails when a store import or `hasql` is planted; on the rebuilt Linux runtime `--prototype` passed 10 cases, `--git` 13, and `--workspace-gates` 22. Two earlier workspace-gates runs each lost one case to an intermittent authority refusal that is not in the moved code (FRIC-143); the focused `--workflow-only` (3) and `--continuing-only` (7) modes also passed.
-- [ ] Milestone 3, the contained backend (needs Milestones 1 and 2). `LaunchInput` and `ProcessOutput` have their checked behavior, `packages.aarch64-linux.shikigami-machine` builds the daemon for Linux guests, and on a Linux machine with a `SystemdProcess` containment section, the daemon runs admitted edits, Git, integration and `LaunchProcess`, `ObserveProcess` and `CancelProcess` through `Physical`, under the envelope's absolute deadline and whole-cgroup settlement, including while disconnected; `FenceOwner` settles every running cgroup in the workspace before fencing; and `bash tests/workspace/run-apple.sh --machine` passes its contained cases. In progress 2026-12-02. Done so far:
+- [x] Milestone 3, the contained backend (needs Milestones 1 and 2). `LaunchInput` and `ProcessOutput` have their checked behavior, `packages.aarch64-linux.shikigami-machine` builds the daemon for Linux guests, and on a Linux machine with a `SystemdProcess` containment section, the daemon runs admitted edits, Git, integration and `LaunchProcess`, `ObserveProcess` and `CancelProcess` through `Physical`, under the envelope's absolute deadline and whole-cgroup settlement, including while disconnected; `FenceOwner` settles every running cgroup in the workspace before fencing; and `bash tests/workspace/run-apple.sh --machine` passes its contained cases. Done 2026-12-03. The work landed in these commits:
   - `13ff126f` adds `noOutput` and `boundedOutput`, and `Backend.run` now answers `Finished` or `Settling`, so a launch's wait runs outside the workspace lock.
   - `a2c45621` gives `Physical` explicit-input forms: `allocateWorkspaceAt`, `ManagedAccount` with `inspectAccount` and `createAccount`, and a launch record that may omit routing.
   - `d94cf103` adds `MachinePack.Host.Contained`, with `ContainedSpec` covering the rule translation, plus `captureTreeAt`.
   - `489e3960` makes the daemon choose the contained backend for `SystemdProcess`, which requires `machines.daemon.processImage`.
+  - `0495d59b` adds `packages.<system>.shikigami-machine` with the collector and the deadline guard, `legacyPackages.<system>.shikigamiProcessImage`, and `shikigami-machine containment`.
+  - `2d53f040`, `7117b747`, `376934d4` and `d2320166` fix the defects that the Linux rehearsal and the qualification found (Surprises & Discoveries).
 
-  Remaining:
-  - Integration is still refused.
-  - The Linux qualification has not run. The plan is a `machine` arm in the workspace fixture that drives the real host, ledger and contained backend in the guest as root. `exe:shikigami-machine` joins the fixture runtime's `prototypeExecutables`.
-  - The `packages.shikigami-machine` attribute does not exist yet.
-- [ ] Milestone 4, restart and recovery (needs Milestone 3). A daemon killed between process completion and receipt send, and between ledger write and send, yields exactly one receipt and no second launch after restart; a launch record with no unit and no collector evidence after a reboot stays `Unresolved` and is never relaunched; the full `--machine` mode passes all its cases; and the existing native matrices still pass unchanged.
+  The acceptance evidence is `bash tests/workspace/run-apple.sh --machine` on the runtime built at `50ff26f6`, which passed all eight contained cases (Outcomes & Retrospective). Integration is deferred (Decision Log, 2026-12-02); both backends refuse it. A local-operator run on the Mac also used a contained Linux machine end to end, through edit, approved rules, refusals, status and a commit (plan 122, Artifacts and Notes).
+- [x] Milestone 4, restart and recovery (needs Milestone 3). A daemon killed between process completion and receipt send, and between ledger write and send, yields exactly one receipt and no second launch after restart; a launch record with no unit and no collector evidence after a reboot stays `Unresolved` and is never relaunched; the full `--machine` mode passes all its cases; and the existing native matrices still pass unchanged. Done 2026-12-03, accepted in process as the Decision Log records. The `--machine` mode on the runtime built at `50ff26f6` passed all eight cases. The restart cases are a launch whose deadline passed while no daemon ran, which settled as timed out at the next start, and a launch resumed under a restarted daemon, which settled once with the payload's launch counter unchanged. `HostSpec` covers a receipt retained and not sent. `abandonedLaunch` (`ContainedSpec`) settles a launch from an earlier boot as unresolved without relaunching it. On the same runtime the existing matrices passed unchanged: `--prototype` 10 cases, `--git` 13 and `--workspace-gates` 22. The `--git` run and the `--workspace-gates` run each passed only after reruns: one `--git` run and three `--workspace-gates` runs each lost one case to FRIC-143's `proof_rejected` "restriction failed", and no other failure occurred.
 
 
 ## Surprises & Discoveries
@@ -92,6 +91,13 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
   - **A corrupt record settled its command.** The command was settled with an `unresolved` receipt. It is now held with no receipt until the daemon stops, and is examined again at the next start (`HostSpec`).
 
 - The second rehearsal (2026-12-03) ran `check`, `contain` and `slow` as intended: exit 0 with output, uid 61002 with a read-only `/etc`, a writable `/scratch`, no host and no network, and a deadline expiry. A `timeoutSeconds` of 4000 and an unapproved rule were both refused. It then found a fifth defect. Contained Git status, diff and commit passed `captureTreeAt` the parent of the workspace (the backend's shared 755 root) as the private root, so every capture was refused and each call settled `unresolved`. The capture root is now the workspace's own directory. Each `Unresolved` the backend returns now logs `machine.host.contained.unresolved` with the step and the error's constructor, because the receipt alone did not say which of a dozen steps failed.
+
+- The first runs of `run-apple.sh --machine` (2026-12-03) found three more contained-backend defects and two fixture defects. None showed in the macOS suite. All are fixed, and the last run passed all eight cases.
+  - **A cancelled launch settled as exited.** The collector reports `ProcessCancelled` only when the launch directory holds a `cancel` marker. The stock supervisor writes that marker before stopping the unit; the contained backend did not, so cancellation settled with the stopped guard's exit status. `CancelProcess` now writes it first (`markCancelled`, `ContainedSpec`).
+  - **A launch abandoned by a reboot waited forever.** `processView`'s comment promised that a launch with no collector evidence is unresolved once it is from an earlier boot or a minute past its deadline. The code only read `unresolved.json`. `abandonedLaunch` now decides it (`ContainedSpec`). This is Milestone 4's reboot clause.
+  - **A command with a malformed binding digest stopped the daemon.** A process view must carry a SHA-256 binding digest, so a launch admitted with any other value could not have its receipt retained. The ledger reported the frame refusal as `LedgerRecordTooLarge`, and the daemon stopped. Admission check 1 now refuses such a command as `malformed-command` (ADR 0139 amended, `AdmissionSpec`). The central runtime always sends a real digest; the fixtures did not.
+  - **The fixture dispatched at the initial revision.** Admission check 1 refuses a tool dispatch at the initial generation, so the fixture's first edit was refused as `malformed-command`.
+  - **The fixture hid its failures.** It printed only IO errors and discarded host events, so each failure cost another runtime rebuild to name (FRIC-144). It now prints the outcome, the exception type, the exit status, host events and fatal errors.
 
 ## Decision Log
 
@@ -214,9 +220,48 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
   Rationale: Without them, using the contained backend for real meant copying the fixture's shell. The order the user chose on 2026-12-02 puts real use first.
   Date: 2026-12-02
 
+- Decision: Milestone 4's restart clauses are accepted in process, following the Milestone 1 and 3 precedent.
+  - **A daemon stopped under a running launch.** The `--machine` arm stops the daemon's handler, host and ledger and starts them again in the same guest. No `SIGKILL` is sent to an executable. The cases cover a launch whose deadline passes while no daemon runs, and a launch resumed and settled without a second launch, counted by the payload's launch counter.
+  - **A daemon stopped between ledger write and send.** `HostSpec`'s "a receipt retained and not sent is sent once when the next session opens" covers it.
+  - **A reboot.** A launch with no unit and no collector evidence is decided by `abandonedLaunch`, which `ContainedSpec` covers. The guest is not rebooted.
+
+  Rationale: The ledger, the launch records and the collector's evidence are files, and a resumed daemon reads only them. An in-process stop drops every thread and the ledger lock, as a kill does, and shares no state with the next start. A kill of the executable adds only the session transport, which EP-1 and the real-use rehearsals exercise. Rebooting a guest mid-run is not available in the fixture. The user's standing priority is real use over qualification.
+  Date: 2026-12-03
+
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Plan 121 is complete (2026-12-03). An enrolled machine now hosts workspace operations itself.
+- **The local-host backend.** On macOS or Linux it provisions a checkout, reads, edits, runs Git status, diff and commit, fences, and cleans up. It has carried a real local-operator run from the Mac since 2026-12-01.
+- **The contained backend.** On a Linux machine with a `SystemdProcess` section it does the same work in a private copy owned by a reserved account. It also runs approved command rules under systemd in an immutable image, with an absolute local deadline, whole-cgroup cancellation and bounded output. A receipt is retained in the ledger before it is sent, and a restarted daemon resumes a running launch instead of starting it again.
+- **`Shikigami.Workspace.Physical`.** This is the one seam both the stock supervisor and the daemon use for the supervised physical steps.
+
+Acceptance evidence, on the runtime built at `50ff26f6` in disposable Apple containers:
+
+```text
+PASS the contained backend starts as root with systemd, cgroup v2 and the policy's properties, and refuses other properties
+PASS contained provisioning resolves the base and hands the private copy to a reserved account
+PASS a contained edit, a supervised validation with bounded output and a Git commit settle in order
+PASS a held contained command is observed running, and cancellation settles it and its launch
+PASS a launch past its local deadline settles as timed out
+PASS a launch whose deadline passes while the daemon is stopped settles as timed out at the next start
+PASS a daemon restarted under a running command resumes its wait, never relaunches it, and retains its settled receipt
+PASS cleanup settles the workspace and removes its private copy
+Contained machine backend passed (8 cases).
+```
+
+The existing matrices passed unchanged on that runtime: `--prototype` 10 cases, `--git` 13, `--workspace-gates` 22. The machine-pack suite passes 127 cases.
+
+Real use found what the suites did not. The Linux rehearsal of `workspace.exec` found five contained-backend defects, and the qualification found three more (Surprises & Discoveries). Every one passed the macOS suite, because the contained paths run only on Linux as root. Running the actual daemon against a real machine early, before the qualification, made those failures cheap to locate. The fixture's own silence was the costliest part. Making a failure name its cause turned each diagnosis from a rebuild cycle into a single run.
+
+Left for later, by decision:
+- `Integrate` is refused by both backends until plan 122 places a multi-workspace assignment on one machine.
+- The executable-level `SIGKILL` and guest-reboot cases are accepted in process.
+
+Friction recorded under this plan:
+- **FRIC-141, resolved.** The frozen cohort now carries the Kikan binding, and every mode builds.
+- **FRIC-142, accepted earlier.** The remote builder's disk filled.
+- **FRIC-143, accepted.** En's 1 ms limit for checking a proof's restrictions intermittently rejects one gate case in a translated guest; rerun such a run. The fix belongs to En. Plan 122's `--machine-relay` mode will be exposed to it.
+- **FRIC-144, resolved.** The Linux fixture now names its failures.
 
 
 ## Context and Orientation
