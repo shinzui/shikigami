@@ -23,7 +23,7 @@ import Control.Concurrent.Async (race, race_)
 import Control.Concurrent.MVar (newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVar, readTVarIO, writeTVar)
 import Control.Exception (SomeException, finally, try)
-import Control.Monad (forM_, forever, void, when)
+import Control.Monad (forM_, forever, unless, void, when)
 import Crypto.Random (getRandomBytes)
 import Data.Aeson ((.=))
 import Data.ByteString (ByteString)
@@ -75,7 +75,8 @@ data GatewayHooks = GatewayHooks
     pendingFences :: !(MachineId -> IO [FenceEnvelope]),
     -- | @Just@ the command to acknowledge.
     onReceipt :: !(MachineId -> MachineSessionId -> ReceiptEnvelope -> IO (Maybe MachineCommandId)),
-    onFenceApplied :: !(MachineSessionId -> FenceEnvelope -> IO ()),
+    -- | A fence of 'Welcome' the machine applied, before any other frame.
+    onFenceApplied :: !(MachineId -> MachineSessionId -> FenceEnvelope -> IO ()),
     -- | After 'FenceApplied' for every 'Welcome' fence, with the session's
     -- sender. Plan 122 starts command delivery here.
     onSessionStarted :: !(MachineId -> MachineSessionId -> (MachineFrame -> IO ()) -> IO ())
@@ -87,7 +88,7 @@ noGatewayHooks =
   GatewayHooks
     { pendingFences = const (pure []),
       onReceipt = \_ _ _ -> pure Nothing,
-      onFenceApplied = \_ _ -> pure (),
+      onFenceApplied = \_ _ _ -> pure (),
       onSessionStarted = \_ _ _ -> pure ()
     }
 
@@ -260,7 +261,9 @@ serveSession logger env hooks settings state connection machine session = do
   sent <- newIORef (0 :: Integer)
   answered <- newIORef (0 :: Integer)
   fences <- hooks.pendingFences machine
-  awaiting <- newIORef (length fences)
+  -- Until every fence of 'Welcome' is applied, the session answers nothing
+  -- else: no command is sent and no receipt is handled.
+  awaiting <- newIORef fences
   let deliver frame = withMVar lock \_ -> send connection Authenticated frame
       interval = heartbeatSecondsNumber settings.heartbeatSeconds
   withMVar lock \_ -> send connection Authenticated (Welcome WelcomeFrame {session, machine, heartbeatSeconds = settings.heartbeatSeconds, fences})
@@ -285,15 +288,24 @@ serveSession logger env hooks settings state connection machine session = do
         case decodeFrame Authenticated (Lazy.toStrict bytes) of
           Right (Heartbeat (HeartbeatSequence n)) -> atomicModifyIORef' answered (\current -> (max current (fromIntegral n), ()))
           Right (Receipt envelope) -> do
+            pending <- readIORef awaiting
+            unless (null pending) (violation "machine.gateway.session.receipt-before-fences")
             acknowledged <- hooks.onReceipt machine session envelope
             forM_ acknowledged (deliver . Ack)
           Right (FenceApplied fence) -> do
-            hooks.onFenceApplied session fence
-            remaining <- atomicModifyIORef' awaiting (\count -> (count - 1, count - 1))
-            when (remaining == 0) (hooks.onSessionStarted machine session deliver)
+            pending <- readIORef awaiting
+            unless (fence `elem` pending) (violation "machine.gateway.session.unexpected-fence")
+            hooks.onFenceApplied machine session fence
+            let remaining = filter (/= fence) pending
+            writeIORef awaiting remaining
+            when (null remaining) (hooks.onSessionStarted machine session deliver)
           _ -> do
             writeIORef reason ClosedByDaemon
             ioError (userError "unexpected frame")
+      violation event = do
+        Log.logWarn logger event ["machine" .= machine, "session" .= session]
+        writeIORef reason ClosedByDaemon
+        ioError (userError "the machine broke the session's order")
       closeWith ref closeReason frame = do
         writeIORef ref closeReason
         _ <- try @SomeException (deliver frame)

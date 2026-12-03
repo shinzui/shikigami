@@ -381,12 +381,15 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.gateway.session.opened` | gateway | machine, session, the superseded session |
 | `machine.gateway.session.refused` | gateway | class: `capacity`, `hello`, `proof`, `enrollment`, `enrollment-without-code`, `pending-approval`, `unknown-key`, `revoked`, `registry` |
 | `machine.gateway.session.heartbeat-missed` | gateway | machine, session |
+| `machine.gateway.session.unexpected-fence`, `machine.gateway.session.receipt-before-fences` | gateway | machine, session; the daemon applied a fence that `Welcome` did not send, or sent a receipt before applying every fence, and the session is closed |
 | `machine.gateway.session.closed` | gateway | machine, session, reason: `superseded`, `revoked`, `heartbeat-missed`, `daemon-closed`, `gateway-stopping` |
 | `machine.gateway.stopped` | gateway | the number of sessions closed |
 | `machine.relay.delivered`, `machine.relay.settled` | gateway | machine, command, and a settlement's state |
 | `machine.relay.published` | gateway | command, and what its publication recorded |
 | `machine.relay.publication.failed` | gateway | command, and why it is tried again every `gateway_fallback_seconds` |
 | `machine.relay.delivery.unavailable`, `machine.relay.publication.unavailable` | gateway | the store's refusal; nothing is delivered or published until it reads again |
+| `machine.relay.fence.applied` | gateway | machine, session, workspace, the epoch fenced below; the fence is recorded applied and no later `Welcome` sends it |
+| `machine.relay.fence.unrecorded` | gateway | machine, session, the store's refusal; the next `Welcome` sends the fence again |
 | `machine.daemon.enrolled` | daemon | machine |
 | `machine.daemon.started`, `machine.daemon.stopped` | daemon | machine |
 | `machine.daemon.session.opened`, `machine.daemon.session.closed` | daemon | machine, session |

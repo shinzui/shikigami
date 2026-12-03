@@ -38,8 +38,12 @@ import Network.Socket qualified as Socket
 import Network.WebSockets qualified as WS
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.App.Config (Role (MachineDaemonRole), roleForbiddenEnvironment)
+import Shikigami.Execution.Identity (parseOperationId)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase, withShikigamiMigratedSuite)
+import Shikigami.StateRevision (parseRevision)
+import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
+import Shikigami.Workspace.Value (workspaceCoordinate)
 import System.Directory (copyFile, createDirectory, doesFileExist, makeAbsolute)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -63,7 +67,8 @@ sessionCheck fixture =
       testCase "enrollment, sessions, refusals, supersession and revocation between processes" (lifecycle fixture),
       testCase "a gateway at its session ceiling refuses another machine" (sessionCeiling fixture),
       testCase "an authenticated session outlives the server's idle timeout" (longSession fixture),
-      testCase "the daemon refuses a file without a machine section and reloads its policy" (policyReload fixture)
+      testCase "the daemon refuses a file without a machine section and reloads its policy" (policyReload fixture),
+      testCase "a session's pending fences come first, and an applied one is not sent again" (pendingFencesFirst fixture)
     ]
 
 -- Configuration -----------------------------------------------------------------
@@ -310,6 +315,50 @@ sessionCeiling fixture = withShikigamiFreshDatabase fixture \connection -> withS
         other -> assertFailure ("expected a welcome, got " <> show other)
       refused <- withGatewayConnection target \c -> authenticate c target.fingerprint secretTwo (ReturningMachine machineTwo (machinePublicKeyFrom secretTwo) facts) Nothing
       refused @?= Right (SessionRefused NotAccepted)
+
+-- | 'Welcome' carries the machine's pending fences. Until each is applied the
+-- session takes nothing else: an unknown fence closes it and the fence stays
+-- pending. A matching 'FenceApplied' records the fence, and the next
+-- 'Welcome' no longer carries it.
+pendingFencesFirst :: DatabaseFixture -> IO ()
+pendingFencesFirst fixture = withShikigamiFreshDatabase fixture \connection -> withSystemTempDirectory "machines" \temporary -> do
+  registry <- registryFor connection
+  withGateway connection temporary 16 \gateway -> do
+    let target = gateway.target
+    (_, machine, secret) <- approvedMachine registry "fenced"
+    transfer <- either (assertFailure . Text.unpack) pure (parseOperationId "transfer-fenced")
+    stranger <- either (assertFailure . Text.unpack) pure (parseOperationId "transfer-unknown")
+    below <- either (assertFailure . Text.unpack) pure (parseRevision 2)
+    let fence = FenceEnvelope {workspace = WorkspaceRef (workspaceCoordinate "shikigami.workspace/1") (workspaceCoordinate "fenced-workspace"), fencedBelow = below, transfer}
+        unknown = FenceEnvelope {workspace = fence.workspace, fencedBelow = below, transfer = stranger}
+        hello = ReturningMachine machine (machinePublicKeyFrom secret) facts
+        welcomed c =
+          authenticate c target.fingerprint secret hello Nothing >>= \case
+            Right (Welcome frame) -> pure frame
+            other -> assertFailure ("expected a welcome, got " <> show other)
+        -- Read until the gateway closes the connection.
+        closed c = do
+          ended <- timeout (15 * 1000000) (let loop = try @SomeException (receiveFrame Authenticated c) >>= either (const (pure ())) (either (const (pure ())) (const loop)) in loop)
+          ended @?= Just ()
+    now <- getCurrentTime
+    stored registry (recordPendingFenceTx machine fence now)
+    broken <- withGatewayConnection target \c -> do
+      frame <- welcomed c
+      frame.fences @?= [fence]
+      sendFrame Authenticated c (FenceApplied unknown)
+      closed c
+      pure frame.session
+    _ <- eventually 15 (closeReason registry broken)
+    closeReason registry broken >>= (@?= Just ClosedByDaemon)
+    stored registry (pendingFencesTx machine) >>= (@?= [fence])
+    withGatewayConnection target \c -> do
+      frame <- welcomed c
+      frame.fences @?= [fence]
+      sendFrame Authenticated c (FenceApplied fence)
+      eventually 15 (stored registry (pendingFencesTx machine) >>= \pending -> pure (if null pending then Just () else Nothing))
+    withGatewayConnection target \c -> do
+      frame <- welcomed c
+      frame.fences @?= []
 
 -- | Warp closes a connection with no activity for 30 to 60 seconds. A
 -- session whose heartbeat is longer than that, quiet until its first

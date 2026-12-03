@@ -99,10 +99,16 @@ relayHooks relay =
   GatewayHooks
     { pendingFences = \machine -> either (const []) id <$> commands relay (pendingFencesTx machine),
       onReceipt = receive relay,
-      onFenceApplied = \_ _ -> pure (),
+      onFenceApplied = applied,
       onSessionStarted = \machine session deliver -> void (forkIO (deliver' machine session deliver))
     }
   where
+    -- The row records the fence applied, so no later 'Welcome' sends it.
+    applied machine session fence = do
+      now <- getCurrentTime
+      commands relay (markFenceAppliedTx machine fence now) >>= \case
+        Right () -> Log.logInfo relay.logger "machine.relay.fence.applied" ["machine" .= machine, "session" .= session, "workspace" .= fence.workspace, "fencedBelow" .= fence.fencedBelow]
+        Left problem -> Log.logWarn relay.logger "machine.relay.fence.unrecorded" ["machine" .= machine, "session" .= session, "reason" .= Text.take 128 (Text.pack (show problem))]
     deliver' machine session deliver =
       try @SomeException (deliveryLoop relay machine session deliver) >>= \case
         Left problem -> Log.logInfo relay.logger "machine.relay.delivery.stopped" ["machine" .= machine, "session" .= session, "reason" .= Text.take 128 (Text.pack (show problem))]
