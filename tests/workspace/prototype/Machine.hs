@@ -36,7 +36,7 @@ import Shikigami.Execution.Claim (parseClaimOwner)
 import Shikigami.Execution.Identity (OperationId, newAttemptId, parseOperationId)
 import Shikigami.Log (Level (..), Logger (..))
 import Shikigami.Repository (repositoryId)
-import Shikigami.StateRevision (initialRevision)
+import Shikigami.StateRevision (advanceRevision, initialRevision)
 import Shikigami.Trust.LocalOperator.Approvals (RuleName)
 import Shikigami.Trust.LocalOperator.Approvals qualified as Approvals
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
@@ -278,7 +278,8 @@ dispatchFor :: Text -> IO CommandOrigin
 dispatchFor name = do
   attempt <- newAttemptId
   owner <- either (fail . Text.unpack) pure (parseClaimOwner "worker-1")
-  pure (ToolDispatch (operationNamed name) attempt owner initialRevision)
+  -- A claimed attempt's generation is always past the initial one.
+  pure (ToolDispatch (operationNamed name) attempt owner (advanceRevision initialRevision))
 
 envelope :: Harness -> WorkspaceRef -> Maybe (WorkspaceCoordinate "git-object") -> CommandOrigin -> MachineOperation -> IO CommandEnvelope
 envelope h workspace base origin operation = do
