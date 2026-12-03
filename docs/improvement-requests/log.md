@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+* **Addition**: IR-32 — Expose model choice, observed token categories and cost basis for ordinary runs and conversations.
+
+
 * **Addition**: IR-31 — Bind human and machine requests to verified identities and authorize each addressed operation.
 
 
