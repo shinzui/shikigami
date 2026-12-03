@@ -228,10 +228,12 @@ computer it is ignored.
 `containment` is either of these:
 
 - `NoProcessTools`: the machine provisions, edits and commits, but runs no process tools.
-- `SystemdProcess { properties, identities }`: the machine has a qualified systemd profile.
-  `properties` is the profile's `sha256:` digest, and `identities` is the range of
+- `SystemdProcess { properties, identities }`: the machine runs approved rules in contained
+  systemd units, and a run's `workspace.exec` tool reaches them. `properties` is the
+  `sha256:` digest `shikigami-machine containment` prints, and `identities` is the range of
   unprivileged user ids it runs commands as (`first` at least 1000, `count` at least 1, fewer
-  than 65536 ids).
+  than 65536 ids). A rule's program is a path inside the machine's process image; see
+  [Run commands on a Linux machine](../operations/machines.md#6-run-commands-on-a-linux-machine).
 
 `ceilings` bound the machine as a whole:
 
