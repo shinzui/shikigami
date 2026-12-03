@@ -26,11 +26,10 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, throwIO, try)
 import Control.Monad (forM, unless)
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as ByteString
-import Data.Either (rights)
 import Data.List (isPrefixOf, sort)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe)
@@ -41,7 +40,7 @@ import Data.Time (addUTCTime, getCurrentTime)
 import MachinePack.Admission (AdmissionState (..), AdmittedCommand)
 import MachinePack.Bounds (contentBytes)
 import MachinePack.Durable (publishFile)
-import MachinePack.Host (Backend (..), Execution (..))
+import MachinePack.Host (Backend (..), Execution (..), RecordCorrupt (..))
 import MachinePack.Host.Local (machineGitOptions)
 import MachinePack.Ledger (Ledger, admissionState, workspaceKey)
 import MachinePack.Policy (HostedRepository (..))
@@ -49,6 +48,7 @@ import MachinePack.Protocol
 import MachinePack.Types
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Execution.Identity (OperationId)
 import Shikigami.Trust.LocalOperator.Approvals (ApprovedRule (..), programPathText, ruleNameText)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
 import Shikigami.Workspace.Instructions (bundleDigest, mkInstructionBundle)
@@ -117,7 +117,8 @@ containedBackend settings
                   Backend
                     { containment = SystemdCgroupV2 settings.properties,
                       run = runContained settings accounts,
-                      settle = settleWorkspace settings
+                      settle = settleWorkspace settings,
+                      resume = resumeContained settings
                     }
               )
 
@@ -378,13 +379,8 @@ runContained settings accounts command = case envelope.operation of
                         pure (Provisioned (workspaceCoordinate commit) bundle)
                     _ -> pure Unresolved
 
-    processDirectoryFor operationId = dirs.metadata </> Text.unpack ("process-" <> Text.drop 7 (versionedDigest "shikigami.machine-process-directory/1" operationId))
-
-    readRecord operationId = do
-      loaded <- readPrivateRecord (processDirectoryFor operationId) "record.json" 262144
-      pure case loaded of
-        Right (Just record) -> Just record
-        _ -> Nothing
+    processDirectoryFor = processDirectory dirs.metadata
+    readRecord = loadRecord dirs.metadata
 
     profileFor owner = processProfile settings.image owner.uid
 
@@ -450,36 +446,74 @@ runContained settings accounts command = case envelope.operation of
         Right Nothing | remaining > 0 -> threadDelay 50000 >> waitReady directory (remaining - 1)
         _ -> pure False
 
-    awaitSettled record = do
-      outcome <- view record
-      case outcome of
-        ProcessObserved current _ | current.phase == ProcessRunning -> threadDelay 1000000 >> awaitSettled record
-        _ -> pure outcome
+    awaitSettled = awaitProcess dirs.metadata
+    view = processView dirs.metadata
+    unresolvedView = unresolvedProcess
 
-    -- The current view: settled with its receipt and bounded output,
-    -- running, or unresolved when the collector failed.
-    view record = do
-      let directory = processDirectoryFor record.operationId
-      readCollectorReceipt directory record >>= \case
-        Right (Just receipt) | receipt.descendantsEmpty == DescendantsSettled -> do
-          out <- readOutput directory "stdout" record
-          err <- readOutput directory "stderr" record
-          pure (ProcessObserved (viewOf record ProcessSettled (Just receipt)) (boundedOutput (processOutputBytesNumber record.command.outputBytes) out err))
-        Right (Just _) -> pure (unresolvedView record)
-        Right Nothing ->
-          collectorFailed directory >>= \case
-            Right False -> pure (ProcessObserved (viewOf record ProcessRunning Nothing) noOutput)
-            _ -> pure (unresolvedView record)
-        Left _ -> pure (unresolvedView record)
+-- Launch records ---------------------------------------------------------------------
 
-    readOutput directory name record =
-      withContainedFile directory name (readContainedFile (processOutputBytesNumber record.command.outputBytes)) >>= \case
-        Right (Just bytes) -> pure bytes
-        _ -> pure ByteString.empty
+-- | A launch's private directory under the workspace's metadata.
+processDirectory :: FilePath -> OperationId -> FilePath
+processDirectory metadata operationId = metadata </> Text.unpack ("process-" <> Text.drop 7 (versionedDigest "shikigami.machine-process-directory/1" operationId))
 
-    unresolvedView record = ProcessObserved (viewOf record ProcessUnresolved Nothing) noOutput
+-- | A launch's record, 'Nothing' when it never launched. A record that does
+-- not read or decode throws 'RecordCorrupt': the command may have started,
+-- so it is never launched again.
+loadRecord :: FilePath -> OperationId -> IO (Maybe ProcessRecord)
+loadRecord metadata operationId = do
+  let directory = processDirectory metadata operationId
+  readPrivateRecord directory "record.json" 262144 >>= \case
+    Right loaded -> pure loaded
+    Left _ -> throwIO (RecordCorrupt (directory </> "record.json"))
 
-    viewOf record phase receipt = ProcessView {operationId = record.operationId, attemptId = record.attemptId, generation = record.generation, bindingDigest = record.bindingDigest, phase, receipt}
+-- | The process a resumed command waits for: a 'LaunchProcess' whose record
+-- exists. Anything else runs again.
+resumeContained :: ContainedSettings -> CommandEnvelope -> IO (Maybe (IO MachineOutcome))
+resumeContained settings envelope = case (envelope.operation, envelope.binding.origin) of
+  (LaunchProcess _ _, ToolDispatch operationId _ _ _) -> do
+    let metadata = (layout settings envelope).directories.metadata
+    fmap (awaitProcess metadata) <$> loadRecord metadata operationId
+  _ -> pure Nothing
+
+-- | Observe every second until the process settles or is unresolved.
+awaitProcess :: FilePath -> ProcessRecord -> IO MachineOutcome
+awaitProcess metadata record = do
+  outcome <- processView metadata record
+  case outcome of
+    ProcessObserved current _ | current.phase == ProcessRunning -> threadDelay 1000000 >> awaitProcess metadata record
+    _ -> pure outcome
+
+-- | The current view: settled with its receipt and bounded output, running,
+-- or unresolved when the collector failed. A process without collector
+-- evidence is unresolved once it belongs to an earlier boot (the machine
+-- restarted under it) or its deadline is more than a minute past: its
+-- collector never started or was lost, and nothing will settle it.
+processView :: FilePath -> ProcessRecord -> IO MachineOutcome
+processView metadata record = do
+  let directory = processDirectory metadata record.operationId
+  readCollectorReceipt directory record >>= \case
+    Right (Just receipt) | receipt.descendantsEmpty == DescendantsSettled -> do
+      out <- readOutput directory "stdout" record
+      err <- readOutput directory "stderr" record
+      pure (ProcessObserved (viewOf record ProcessSettled (Just receipt)) (boundedOutput (processOutputBytesNumber record.command.outputBytes) out err))
+    Right (Just _) -> pure (unresolvedProcess record)
+    Right Nothing ->
+      collectorFailed directory >>= \case
+        Right False -> pure (ProcessObserved (viewOf record ProcessRunning Nothing) noOutput)
+        _ -> pure (unresolvedProcess record)
+    Left _ -> pure (unresolvedProcess record)
+
+readOutput :: FilePath -> Text -> ProcessRecord -> IO ByteString.ByteString
+readOutput directory name record =
+  withContainedFile directory name (readContainedFile (processOutputBytesNumber record.command.outputBytes)) >>= \case
+    Right (Just bytes) -> pure bytes
+    _ -> pure ByteString.empty
+
+unresolvedProcess :: ProcessRecord -> MachineOutcome
+unresolvedProcess record = ProcessObserved (viewOf record ProcessUnresolved Nothing) noOutput
+
+viewOf :: ProcessRecord -> ProcessPhase -> Maybe ProcessReceipt -> ProcessView
+viewOf record phase receipt = ProcessView {operationId = record.operationId, attemptId = record.attemptId, generation = record.generation, bindingDigest = record.bindingDigest, phase, receipt}
 
 -- | Stop every launched process of the workspace that has not settled and
 -- wait until the collector proves each settled, bounded by the latest of
@@ -492,9 +526,10 @@ settleWorkspace settings workspace = do
     then pure (Right ())
     else do
       names <- filter ("process-" `isPrefixOf`) <$> listDirectory metadata
-      records <- fmap rights . forM names $ \name -> do
-        loaded <- readPrivateRecord (metadata </> name) "record.json" 262144
-        pure ((name,) <$> (maybe (Left ()) Right =<< either (const (Left ())) Right loaded))
+      records <- fmap catMaybes . forM names $ \name ->
+        readPrivateRecord (metadata </> name) "record.json" 262144 >>= \case
+          Right loaded -> pure ((name,) <$> loaded)
+          Left _ -> throwIO (RecordCorrupt (metadata </> name </> "record.json"))
       open <- fmap catMaybes . forM records $ \(name, record :: ProcessRecord) ->
         readCollectorReceipt (metadata </> name) record >>= \case
           Right (Just _) -> pure Nothing

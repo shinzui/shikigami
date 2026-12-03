@@ -9,6 +9,7 @@ module MachinePack.HostSpec (tests) where
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newMVar)
 import Control.Concurrent.STM (newTBQueueIO)
+import Control.Exception (throwIO)
 import Control.Monad (forM, forM_, forever, unless, when)
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as ByteString
@@ -201,6 +202,57 @@ tests =
           h.handler.onSessionOpened session
           lastResent h >>= (@?= Just 0)
           length <$> readIORef h.sent >>= (@?= 1),
+      hostCase "a started command resumes at start without admission, past its deadline, and a corrupt record stops the daemon" \setup -> do
+        (machine, pending) <- withDaemon setup \h -> do
+          (commit, _) <- provisioned h setup.first (selector "main")
+          state <- admissionState h.ledger h.fixture.here
+          now <- getCurrentTime
+          read' <- command h setup.first (Just commit) (dispatchOf h) (ReadFile (workspaceCoordinate "notes.md") (captured 4096))
+          let soon = CommandEnvelope {commandId = read'.commandId, binding = read'.binding, operation = read'.operation, deadline = addUTCTime 1 now, issuedAt = read'.issuedAt}
+          admitted <- either (assertFailure . ("not admitted: " <>) . show) pure (admitCommand setup.policy state now soon)
+          recordAdmitted h.ledger admitted >>= either (assertFailure . show) pure
+          pure (h.fixture.here, soon)
+        -- The command's deadline passes while the daemon is down.
+        threadDelay 1200000
+        let restart resumeWith check = do
+              (ledger, recovered) <- either (assertFailure . show) pure =<< openLedger setup.state
+              map (.commandId) recovered.inProgress @?= [pending.commandId]
+              ran <- newIORef (0 :: Int)
+              events <- newIORef []
+              fatals <- newIORef []
+              queue <- newTBQueueIO 4
+              let backend =
+                    Backend
+                      { containment = NoProcessProfile,
+                        run = \_ -> atomicModifyIORef' ran (\n -> (n + 1, ())) >> pure (Finished Unresolved),
+                        settle = \_ -> pure (Right ()),
+                        resume = resumeWith
+                      }
+                  env =
+                    HostEnv
+                      { machine,
+                        policy = pure setup.policy,
+                        ledger,
+                        backend,
+                        clock = getCurrentTime,
+                        emit = \event -> atomicModifyIORef' events \held -> (held <> [event], ()),
+                        fatal = \problem -> atomicModifyIORef' fatals \held -> (held <> [problem], ()),
+                        afterRetained = const (pure ())
+                      }
+              withHost env recovered.inProgress queue \_ -> check ledger
+              readIORef ran >>= (@?= 0)
+              closeLedger ledger
+              (,) <$> readIORef events <*> readIORef fatals
+        (events, fatals) <- restart (\_ -> throwIO (RecordCorrupt "process-x/record.json")) \ledger ->
+          lookupCommand ledger pending.commandId >>= (@?= KnownInProgress)
+        fatals @?= [LedgerCorrupt "process-x/record.json"]
+        assertBool "the corrupt record is reported" (RecordCorrupted "process-x/record.json" `elem` events)
+        _ <- restart (\envelope -> pure (if envelope.commandId == pending.commandId then Just (threadDelay 100000 >> pure (WriteAdmitted True)) else Nothing)) \ledger ->
+          eventually "the resumed outcome is the receipt" do
+            lookupCommand ledger pending.commandId >>= \case
+              KnownWithReceipt receipt -> pure (receipt.outcome == WriteAdmitted True)
+              _ -> pure False
+        pure (),
       hostCase "nothing uncommitted in the source reaches the worktree, the ledger or a receipt" \setup -> do
         marker <- ("UNCOMMITTED-MARKER-" <>) . show . hashUnique <$> newUnique
         writeSource setup "notes.md" (Text.pack marker <> "\n")

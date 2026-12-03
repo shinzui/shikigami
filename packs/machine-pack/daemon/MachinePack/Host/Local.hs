@@ -65,7 +65,14 @@ readableBytes :: Int
 readableBytes = 64 * 1048576
 
 localHostBackend :: LocalHostSettings -> Backend
-localHostBackend settings = Backend {containment = NoProcessProfile, run = fmap Finished . runLocal settings, settle = \_ -> pure (Right ())}
+localHostBackend settings =
+  Backend
+    { containment = NoProcessProfile,
+      run = fmap Finished . runLocal settings,
+      -- Nothing the local-host backend starts outlives its command.
+      resume = const (pure Nothing),
+      settle = \_ -> pure (Right ())
+    }
 
 runLocal :: LocalHostSettings -> AdmittedCommand -> IO MachineOutcome
 runLocal settings command = case envelope.operation of

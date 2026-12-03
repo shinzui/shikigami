@@ -14,6 +14,7 @@ module MachinePack.Host
   ( HostEnv (..),
     Backend (..),
     Execution (..),
+    RecordCorrupt (..),
     HostEvent (..),
     logHostEvent,
     Host,
@@ -25,12 +26,13 @@ module MachinePack.Host
   )
 where
 
-import Control.Concurrent.Async (replicateConcurrently_, withAsync)
+import Control.Concurrent.Async (mapConcurrently_, replicateConcurrently_, withAsync)
 import Control.Concurrent.STM (TBQueue, TVar, atomically, check, modifyTVar', newTVarIO, readTBQueue, readTVar)
-import Control.Exception (SomeAsyncException, SomeException, bracket_, fromException, throwIO, try)
-import Control.Monad (forM_, forever)
+import Control.Exception (Exception, SomeAsyncException, SomeException, bracket_, fromException, throwIO, try)
+import Control.Monad (forM, forever)
 import Data.Aeson (toJSON, (.=))
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Time (UTCTime)
@@ -71,8 +73,23 @@ data Backend = Backend
     -- that the wait for its process happens after the lock is released.
     run :: !(AdmittedCommand -> IO Execution),
     -- | Settle every running process of the workspace before a fence.
-    settle :: !(WorkspaceRef -> IO (Either Text ()))
+    settle :: !(WorkspaceRef -> IO (Either Text ())),
+    -- | At start, for a command admitted without a receipt: the wait for
+    -- the effect it already started (a launched process), or 'Nothing' when
+    -- it started none and runs again. A resumed command is never admitted
+    -- or launched again; its settled outcome becomes its receipt, even
+    -- after its deadline. Throws 'RecordCorrupt' for a record that does not
+    -- decode.
+    resume :: !(CommandEnvelope -> IO (Maybe (IO MachineOutcome)))
   }
+
+-- | A backend's durable record of a started effect that does not decode.
+-- The daemon stops on it, as on a corrupt ledger record: relaunching could
+-- run a command twice.
+newtype RecordCorrupt = RecordCorrupt FilePath
+  deriving stock (Show)
+
+instance Exception RecordCorrupt
 
 -- | A backend's answer under the workspace lock: an outcome, or the wait
 -- that produces it, which the host runs after releasing the lock so other
@@ -89,6 +106,8 @@ data HostEvent
   | LedgerFailed !MachineCommandId
   | Resent !MachineSessionId !Natural
   | Recovered !Natural
+  | -- | A backend record that does not decode, by its local path.
+    RecordCorrupted !FilePath
   deriving stock (Eq, Show)
 
 logHostEvent :: Log.Logger -> HostEvent -> IO ()
@@ -100,6 +119,7 @@ logHostEvent logger = \case
   LedgerFailed command -> Log.logError logger "machine.host.ledger_failed" ["command" .= command]
   Resent session count -> Log.logInfo logger "machine.host.resent" ["session" .= session, "count" .= count]
   Recovered count -> Log.logInfo logger "machine.host.recovered" ["count" .= count]
+  RecordCorrupted path -> Log.logError logger "machine.host.record_corrupt" ["path" .= path]
 
 data Host = Host
   { env :: !HostEnv,
@@ -116,10 +136,11 @@ withHost env inProgress queue action = do
   busy <- newTVarIO Set.empty
   sender <- newIORef (\_ -> pure ())
   let host = Host {env, busy, sender}
-  recover host inProgress
+  resumed <- recover host inProgress
   policy <- env.policy
   let workers = max 1 (fromIntegral (commandConcurrencyNumber policy.ceilings.concurrentCommands))
-  withAsync (replicateConcurrently_ workers (forever (atomically (readTBQueue queue) >>= process host))) \_ -> action host
+  withAsync (mapConcurrently_ id resumed) \_ ->
+    withAsync (replicateConcurrently_ workers (forever (atomically (readTBQueue queue) >>= process host))) \_ -> action host
 
 setSender :: Host -> (ReceiptEnvelope -> IO ()) -> IO ()
 setSender host = writeIORef host.sender
@@ -135,24 +156,41 @@ resendUnacknowledged host session = do
   host.env.emit (Resent session count)
   pure count
 
-recover :: Host -> [CommandEnvelope] -> IO ()
+-- | In admission order: a command whose effect already started resumes its
+-- wait; any other is admitted again and runs its locked part. Returns the
+-- waits, which run beside the pool so a long process does not hold the
+-- session back.
+recover :: Host -> [CommandEnvelope] -> IO [IO ()]
 recover host inProgress = do
-  forM_ inProgress \envelope -> do
-    policy <- host.env.policy
-    state <- admissionState host.env.ledger host.env.machine
-    now <- host.env.clock
-    -- The command already counts as in flight; it is admitted again, not
-    -- added.
-    case admitCommand policy AdmissionState {machine = state.machine, fences = state.fences, inFlight = 0, provisioned = state.provisioned} now envelope of
-      Left refusal -> finish host envelope (operationClass envelope.operation) (RefusedByMachine refusal)
-      Right command -> process host command
+  waits <- forM inProgress \envelope -> do
+    let class' = operationClass envelope.operation
+    try (host.env.backend.resume envelope) >>= \case
+      Left (RecordCorrupt path) -> Nothing <$ corrupt host path
+      Right (Just wait) -> pure (Just (complete host envelope class' (Settling wait)))
+      Right Nothing -> do
+        policy <- host.env.policy
+        state <- admissionState host.env.ledger host.env.machine
+        now <- host.env.clock
+        -- The command already counts as in flight; it is admitted again,
+        -- not added.
+        case admitCommand policy AdmissionState {machine = state.machine, fences = state.fences, inFlight = 0, provisioned = state.provisioned} now envelope of
+          Left refusal -> Nothing <$ finish host envelope class' (RefusedByMachine refusal)
+          Right command ->
+            start host command >>= \case
+              Finished outcome -> Nothing <$ finish host envelope class' outcome
+              settling -> pure (Just (complete host envelope class' settling))
   host.env.emit (Recovered (fromIntegral (length inProgress)))
+  pure (catMaybes waits)
 
 process :: Host -> AdmittedCommand -> IO ()
-process host command = do
+process host command = start host command >>= complete host command.envelope command.operationClass
+
+-- | The command's part under its workspace lock.
+start :: Host -> AdmittedCommand -> IO Execution
+start host command = do
   let envelope = command.envelope
       workspace = envelope.binding.workspace
-  execution <- exclusively host workspace do
+  exclusively host workspace do
     state <- admissionState host.env.ledger host.env.machine
     now <- host.env.clock
     let stale = case appliedFence workspace state.fences of
@@ -161,23 +199,39 @@ process host command = do
     if
       | stale -> pure (Finished (RefusedByMachine StaleEpoch))
       | envelope.deadline <= now -> pure (Finished (RefusedByMachine DeadlinePassed))
-      | otherwise -> guarded (executeLocked host.env command)
+      | otherwise -> guarded host envelope command.operationClass (executeLocked host.env command)
+
+-- | Wait for a settling command outside the lock, then retain and send its
+-- receipt.
+complete :: Host -> CommandEnvelope -> OperationClass -> Execution -> IO ()
+complete host envelope class' execution = do
   outcome <- case execution of
     Finished outcome -> pure outcome
     Settling wait ->
-      guarded (Finished <$> wait) >>= \case
+      guarded host envelope class' (Finished <$> wait) >>= \case
         Finished outcome -> pure outcome
         Settling _ -> pure Unresolved
-  finish host envelope command.operationClass outcome
-  where
-    guarded work =
-      try work >>= \case
-        Right execution -> pure execution
-        Left (problem :: SomeException)
-          | Just (_ :: SomeAsyncException) <- fromException problem -> throwIO problem
-          | otherwise -> do
-              host.env.emit (ExecutionFailed command.envelope.commandId command.operationClass)
-              pure (Finished Unresolved)
+  finish host envelope class' outcome
+
+-- | A failed execution is 'Unresolved'; a corrupt backend record stops the
+-- daemon.
+guarded :: Host -> CommandEnvelope -> OperationClass -> IO Execution -> IO Execution
+guarded host envelope class' work =
+  try work >>= \case
+    Right execution -> pure execution
+    Left (problem :: SomeException)
+      | Just (_ :: SomeAsyncException) <- fromException problem -> throwIO problem
+      | Just (RecordCorrupt path) <- fromException problem -> do
+          corrupt host path
+          pure (Finished Unresolved)
+      | otherwise -> do
+          host.env.emit (ExecutionFailed envelope.commandId class')
+          pure (Finished Unresolved)
+
+corrupt :: Host -> FilePath -> IO ()
+corrupt host path = do
+  host.env.emit (RecordCorrupted path)
+  host.env.fatal (LedgerCorrupt path)
 
 -- | Retain, then send.
 finish :: Host -> CommandEnvelope -> OperationClass -> MachineOutcome -> IO ()
