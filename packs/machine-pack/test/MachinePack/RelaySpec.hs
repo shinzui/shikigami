@@ -63,6 +63,7 @@ import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
 import Shikigami.Execution.Selection (ExecutionSelection (..), defaultBinding, resolveExecutionSelection)
 import Shikigami.Execution.Start (SkillAssignment (..))
 import Shikigami.Execution.Transcript (ExecutionError (..), NextWork (..), executionIdFor)
+import Shikigami.Flow.Pack (noPackMetrics)
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
@@ -582,7 +583,7 @@ withRelay :: DatabaseFixture -> Bool -> (Harness -> IO a) -> IO a
 withRelay database listening use = withRegistry database \env -> do
   (record, secret) <- approveFixture env "relay-a"
   let settings = defaultRelaySettings {waitSeconds = 4}
-  relay <- newRelay Log.silentLogger env settings (\_ -> pure (Right ()))
+  relay <- newRelay Log.silentLogger env settings (\_ -> pure (Right ())) noPackMetrics
   f <- newFixture
   assignment <- either (assertFailure . show) pure (parseAssignmentKey "assignment-1")
   let harness = Harness {env, relay, settings, record, secret, f, assignment}

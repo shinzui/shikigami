@@ -46,6 +46,7 @@ import Hasql.Transaction (Transaction)
 import Kiroku.Store.Connection (ConnectionSettingsM (..))
 import Kiroku.Store.Transaction (runTransaction)
 import MachinePack.Gateway (GatewayExtension, GatewayHooks (..))
+import MachinePack.Metrics (countReceipt)
 import MachinePack.Protocol
 import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
 import MachinePack.Site (machineRevision, refusalMessage, toolOperation)
@@ -57,6 +58,7 @@ import Shikigami.App.Config (AppConfig (..))
 import Shikigami.Directory (DirectoryRuntime (..), identityLifecycleAdmission, startDirectory)
 import Shikigami.Execution.Coordinate (ToolResultState (..), executionCoordinate, executionCoordinateText)
 import Shikigami.Execution.Transcript (OperationOutcome (..), ReplayBlock (..), ToolBinding (..), ToolInvocation (..), ToolOperationInput (..), captureToolOutput)
+import Shikigami.Flow.Pack (PackMetrics)
 import Shikigami.Log qualified as Log
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..))
 import Shikigami.Workspace.GitStore qualified as GitStore
@@ -81,7 +83,9 @@ data Relay = Relay
     -- | The delivery wake of each connected session.
     sessions :: !(TVar (Map.Map MachineId (Map.Map MachineSessionId (TMVar ())))),
     publication :: !(TMVar ()),
-    queries :: !(TVar Int)
+    queries :: !(TVar Int),
+    -- | The pack's counters (plan 123).
+    metrics :: !PackMetrics
   }
 
 -- | The relay a gateway runs: its hooks, and the listener and publication
@@ -90,18 +94,22 @@ data Relay = Relay
 -- run's verified identity, or a local-operator run's compatibility identity
 -- when the directory is disabled. The directory refreshes beside the relay.
 relayExtension :: GatewayExtension
-relayExtension logger env config = do
+relayExtension logger env config metrics = do
   DirectoryRuntime {handle, refresher} <-
     startDirectory logger config.directorySettings >>= \case
       Right runtime -> pure runtime
       Left problem -> do
         Log.logError logger "machine.gateway.directory.unavailable" ["reason" .= problem]
         exitFailure
-  relay <- newRelay logger env (relaySettingsFrom config.packSettings) (identityLifecycleAdmission handle)
+  relay <- newRelay logger env (relaySettingsFrom config.packSettings) (identityLifecycleAdmission handle) metrics
   pure (relayHooks relay, maybe (runRelay relay) (race_ (runRelay relay)) refresher)
 
-newRelay :: Log.Logger -> AppEnv -> RelaySettings -> (AgentIdentity -> IO (Either Text ())) -> IO Relay
-newRelay logger env settings replayAuthority = Relay logger env settings replayAuthority <$> newTVarIO Map.empty <*> newEmptyTMVarIO <*> newTVarIO 0
+newRelay :: Log.Logger -> AppEnv -> RelaySettings -> (AgentIdentity -> IO (Either Text ())) -> PackMetrics -> IO Relay
+newRelay logger env settings replayAuthority metrics = do
+  sessions <- newTVarIO Map.empty
+  publication <- newEmptyTMVarIO
+  queries <- newTVarIO 0
+  pure Relay {logger, env, settings, replayAuthority, sessions, publication, queries, metrics}
 
 -- | How many delivery queries this relay has run, for the wake bounds.
 deliveryQueries :: Relay -> IO Int
@@ -187,15 +195,16 @@ receive relay machine _ envelope = case envelope.outcome of
   _ -> do
     now <- getCurrentTime
     commands relay (settleAndRecord machine envelope now) >>= \case
-      Right (NewlySettled state, recorded) -> do
+      Right (NewlySettled state, recorded, class') -> do
         Log.logInfo relay.logger "machine.relay.settled" ["machine" .= machine, "command" .= envelope.commandId, "state" .= commandStateText state]
+        forM_ class' \known -> countReceipt relay.metrics known envelope.outcome
         case recorded of
           Just (Right True) -> Log.logInfo relay.logger "machine.relay.effect.recorded" ["machine" .= machine, "command" .= envelope.commandId]
           Just (Left _) -> Log.logWarn relay.logger "machine.relay.effect.mismatch" ["machine" .= machine, "command" .= envelope.commandId]
           _ -> pure ()
         when (state /= CommandUnresolved) (void (atomically (tryPutTMVar relay.publication ())))
         pure (Just envelope.commandId)
-      Right (AlreadySettled, _) -> pure (Just envelope.commandId)
+      Right (AlreadySettled, _, _) -> pure (Just envelope.commandId)
       Left problem -> do
         Log.logWarn relay.logger "machine.relay.refused" ["machine" .= machine, "command" .= envelope.commandId, "error" .= problem]
         pure Nothing
@@ -207,11 +216,15 @@ receive relay machine _ envelope = case envelope.outcome of
 -- command; the effect stays unsettled, so the workspace admits no other
 -- effect until an operator looks. Nothing is recorded for an effect no
 -- worker reserved (a local-operator run's) or for an unresolved one.
-settleAndRecord :: MachineId -> ReceiptEnvelope -> UTCTime -> Transaction (Either CommandStoreError (SettleOutcome, Maybe (Either WorkspaceError Bool)))
+settleAndRecord :: MachineId -> ReceiptEnvelope -> UTCTime -> Transaction (Either CommandStoreError (SettleOutcome, Maybe (Either WorkspaceError Bool), Maybe OperationClass))
 settleAndRecord machine envelope now =
   settleCommandTx machine envelope now >>= \case
-    Right (NewlySettled state) -> Right . (NewlySettled state,) <$> recordEffect envelope
-    other -> pure ((,Nothing) <$> other)
+    Right (NewlySettled state) -> do
+      recorded <- recordEffect envelope
+      -- The class the command was enqueued with, for its counter.
+      class' <- either (const Nothing) id <$> commandClassTx envelope.commandId
+      pure (Right (NewlySettled state, recorded, class'))
+    other -> pure ((,Nothing,Nothing) <$> other)
 
 recordEffect :: ReceiptEnvelope -> Transaction (Maybe (Either WorkspaceError Bool))
 recordEffect envelope = case (envelope.binding.origin, envelope.outcome) of

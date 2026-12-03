@@ -10,6 +10,7 @@ import MachinePack.ContainedSpec qualified as ContainedSpec
 import MachinePack.HandlerSpec qualified as HandlerSpec
 import MachinePack.HostSpec qualified as HostSpec
 import MachinePack.LedgerSpec qualified as LedgerSpec
+import MachinePack.MetricsSpec qualified as MetricsSpec
 import MachinePack.PackSpec qualified as PackSpec
 import MachinePack.PolicySpec qualified as PolicySpec
 import MachinePack.ProtocolSpec qualified as ProtocolSpec
@@ -28,6 +29,7 @@ main =
           [ TypesSpec.tests,
             ProtocolSpec.tests,
             PackSpec.tests,
+            MetricsSpec.tests,
             PolicySpec.tests,
             AdmissionSpec.tests,
             LedgerSpec.tests,

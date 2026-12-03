@@ -7,6 +7,7 @@
 module MachinePack (machinePack) where
 
 import MachinePack.Admin (machinesVerb)
+import MachinePack.Metrics (machineGauges)
 import MachinePack.Setting (daemonSetting, gatewaySetting, relaySettings)
 import MachinePack.Site (machinesSite)
 import Shikigami.Flow.Sdk
@@ -22,7 +23,7 @@ machinePack =
       settings = [gatewaySetting, daemonSetting] <> relaySettings,
       triggers = noTriggerHooks,
       adminVerbs = [machinesVerb],
-      gauges = [],
+      gauges = machineGauges,
       authorities = [],
       outputs = [],
       approvalChannels = [],

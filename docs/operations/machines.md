@@ -400,24 +400,121 @@ published to the run when it settles, including after a disconnection. If the da
 restarts while a command runs, it waits for that command again and never launches it a
 second time.
 
+## 7. Inspect machines
+
+Both verbs only read, and print one JSON object whether or not `--json` is given.
+Neither prints a public key, an enrollment code, a policy body, a command's operation or
+a receipt.
+
+```bash
+shikigami-machine-admin machines list --json
+shikigami-machine-admin machines list --after laptop-a --limit 50 --json
+```
+
+```json
+{"machines":[{"name":"laptop-a","status":"enrolled","fingerprint":"6b76…","platform":"darwin","containment":{"kind":"no-process-profile"},"policyRevision":"sha256:…","connection":{"state":"disconnected","since":"2026-12-03T09:12:40Z","lastSession":"shikigami_machine_session_…"},"enrolledAt":"2026-12-01T10:00:20Z","revokedAt":null}],"next":"laptop-a"}
+```
+
+A page holds `--limit` machines (20 by default, at most 100), ordered by name. Pass `next`
+as `--after` for the following page; `next` is `null` on the last.
+
+```bash
+shikigami-machine-admin machines inspect laptop-a --json
+shikigami-machine-admin machines inspect laptop-a --fail-when-disconnected 900 --json
+```
+
+`inspect` prints the machine as `list` does, under `machine`, and its outstanding work
+under `work`:
+
+- `commands`: how many of its commands are `queued`, `delivered`, `settled`, `refused`,
+  `unresolved` and `superseded`.
+- `unresolved`: delivered and unresolved commands, oldest first, with their ID, operation
+  class, state and issue time. At most `--limit` are listed; pass `unresolvedNext` as
+  `--unresolved-after` for more.
+- `pendingFences`: fences recorded for the machine that it has not applied, at most 100.
+- `workspaces`: workspaces with unsettled commands, with their assignment and newest
+  epoch, at most 100.
+
+`--fail-when-disconnected SECONDS` makes `inspect` exit 2 after printing when the machine
+never connected or has been disconnected for longer than that. Use it in a check that pages
+someone. An unknown name exits 1 with `machine not found`.
+
+## 8. Check a daemon on its machine
+
+These commands run on the machine. Neither connects to the gateway or changes anything,
+so both are safe beside a running daemon.
+
+```bash
+shikigami-machine status --json
+shikigami-machine check-policy --json
+shikigami-machine check-policy --approvals /path/to/next-local-operator.dhall --json
+```
+
+`status` prints the machine key's fingerprint, the pinned gateway certificate
+(`gatewayPin`), the running daemon's last recorded `connection`, the `policyRevision` it
+loaded, its `containment`, and the ledger's counts (`inProgress`, `unacknowledged`,
+`acknowledged`, `fencedWorkspaces`). The running daemon records its connection and
+containment in `status.json` in the state directory. A daemon that has not run since it
+enrolled has none, and reads as never connected.
+
+`check-policy` loads the approvals file exactly as `run` and `reload` do. On success it
+prints `{"valid": true, ...}` with the revision, repositories, the number of approved
+agents, the containment and ceilings, and exits 0. It never prints a rule's program, an
+argument or a source path. When the running daemon loaded another revision it adds
+`"reloadRequired": true`; run `shikigami-machine reload`. On a refusal, such as no
+`machine` section, it prints `{"valid": false, "error": ...}` and exits 1. It needs no
+`machines.daemon` setting; without one it checks `--approvals` or the default file.
+
+## Metrics
+
+A worker that composes the pack samples its gauges every fifteen seconds on
+`shikigami.pack.gauges`, with the attributes `pack = machines` and `gauge`:
+
+| Gauge | Level |
+| --- | --- |
+| `sessions.open` | Open sessions |
+| `machines.enrolled` | Enrolled machines |
+| `machines.disconnected` | Enrolled machines with no open session |
+| `machines.disconnected.oldest_seconds` | Seconds since the oldest of those disconnected, or enrolled if it never connected; 0 when none |
+| `commands.queued`, `commands.delivered`, `commands.unresolved` | Commands in each state |
+| `fences.pending` | Recorded fences not yet applied |
+
+The gateway counts events on `shikigami.pack.events` with `pack = machines`:
+
+| Event | Attributes |
+| --- | --- |
+| `session` | `transition`: `opened`, `closed` or `refused`; `reason` when closed |
+| `receipt` | `operation.class`, and `outcome`, such as `file-replaced` or `refused` |
+| `refusal` | `operation.class`, and `refusal.kind`, such as `stale-epoch` or `ceiling-exceeded` |
+
+Every attribute value comes from a closed set. No metric carries a machine name, an
+identifier, a path or an error text; read a machine's own state with `machines inspect`.
+The daemon exports no metrics; its state is `shikigami-machine status`.
+
 ## Exit statuses
 
 `shikigami-machine`:
 
 | Status | Meaning |
 | --- | --- |
-| 0 | `enroll` claimed the offer; `run` was stopped by SIGINT or SIGTERM |
+| 0 | `enroll` claimed the offer; `run` was stopped by SIGINT or SIGTERM; `status` or `check-policy` succeeded |
+| 1 | `check-policy` refused the approvals file |
 | 2 | Usage error, no command given, or an approvals file that is refused: no `machine` section, invalid, or `SystemdProcess` without `machines.daemon.processImage` |
 | 3 | `reload` found no running daemon, or the daemon did not report the new policy within 10 seconds |
-| 4 | Configuration refused: a missing `machines.daemon`, a forbidden key, an unsafe or incomplete state directory, or a gateway fingerprint that differs from the one pinned at enrollment |
+| 4 | Configuration refused: a missing `machines.daemon`, a forbidden key, an unsafe or incomplete state directory, or a gateway fingerprint that differs from the one pinned at enrollment; `status` found no identity or an unreadable `status.json` |
 | 10 | The gateway answered that this machine is revoked |
 | 11 | The gateway knows no machine with this key |
 | 12 | `enroll` was refused, or the code is malformed |
-| 13 | The ledger or a launch record is corrupt, or the ledger is held by another daemon or cannot be written |
+| 13 | The ledger or a launch record is corrupt, or the ledger is held by another daemon or cannot be written; `status` found a corrupt ledger record |
 | 14 | `containment` found a check unmet, or `run` found one under a `SystemdProcess` policy |
 
 `shikigami-machine-gateway` exits 4 for a configuration refusal, such as a missing
 `machines.gateway` or an unreadable certificate.
+
+`shikigami-machine-admin machines`: `offer`, `approve`, `revoke` and `relocate` exit 2
+when the registry refuses, naming the refusal. `list` and `inspect` exit 1 when the
+registry is unavailable or the machine is unknown, and `inspect --fail-when-disconnected`
+exits 2 as described in section 7.
 
 
 ## Log events

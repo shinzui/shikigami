@@ -150,6 +150,23 @@ nested under `kafka`.
 | `http.request_max_bytes` | `8388608` | `SHIKIGAMI_HTTP_REQUEST_MAX_BYTES` | Encoded outbound sink request limit in bytes (1024–67108864). |
 | `http.response_max_bytes` | `8388608` | `SHIKIGAMI_HTTP_RESPONSE_MAX_BYTES` | Outbound sink response limit in bytes (1024–67108864). |
 
+### Machines pack settings
+
+The machine pack (`packs/machine-pack`, [MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md))
+owns these keys, so only an executable composed with it accepts them: the machine
+distribution's `shikigami-machine-gateway`, `shikigami-machine` and `shikigami-machine-admin`,
+and the Kikan distribution's `kikan-shikigami-*`. A stock executable refuses them as unknown.
+[Enroll and run machines](machines.md) shows them in use.
+
+| Key | Default | Environment | Meaning |
+|---|---|---|---|
+| `machines.gateway` | *(required by the gateway)* | `SHIKIGAMI_MACHINES_GATEWAY` | A JSON object: `certificate` and `privateKey` (absolute paths), and optional `bind` (`0.0.0.0`), `port` (`8443`), `heartbeatSeconds` (`30`, 5–300) and `maxSessions` (`256`, 1–1024). Unknown fields are refused. |
+| `machines.daemon` | *(required by `enroll`, `run`, `reload` and `status`)* | `SHIKIGAMI_MACHINES_DAEMON` | A JSON object: `stateDirectory` (absolute, mode 0700), `gatewayHost` and `gatewayFingerprint` (the gateway certificate's SHA-256), and optional `approvals` (an absolute path; the local-operator default otherwise), `gatewayPort` (`8443`) and `processImage` (required by a `SystemdProcess` approvals file). Unknown fields are refused. |
+| `machines.relay.wait_seconds` | `120` | `SHIKIGAMI_MACHINES_RELAY_WAIT_SECONDS` | How long a remote workspace tool, or provisioning, waits for a machine's receipt (1–3600). A timeout leaves the execution uncertain, never failed. |
+| `machines.relay.command_seconds` | `900` | `SHIKIGAMI_MACHINES_RELAY_COMMAND_SECONDS` | A machine command's deadline after it is issued (1–86400). |
+| `machines.relay.gateway_fallback_seconds` | `5` | `SHIKIGAMI_MACHINES_RELAY_GATEWAY_FALLBACK_SECONDS` | How often the gateway delivers and publishes when no notification arrives (5–60). |
+| `machines.relay.adapter_fallback_seconds` | `2` | `SHIKIGAMI_MACHINES_RELAY_ADAPTER_FALLBACK_SECONDS` | How often a waiting remote tool re-reads its command when no notification arrives (2–60). |
+
 ### Kikan service settings
 
 The Kikan binding (`packs/kikan-shikigami-binding`) owns the endpoints and credentials of
@@ -285,6 +302,8 @@ the binary you ran it on.
 | `shikigami-agent-run` | `database.connection_string` |
 | `shikigami-server` | `database.connection_string` |
 | `shikigami-run-behavior` | nothing |
+| `shikigami-machine-gateway` | `database.connection_string` and `machines.gateway` |
+| `shikigami-machine` | `machines.daemon`, except for `containment` and `check-policy`. It refuses `database.connection_string`, every `kafka.*` key and every `credentials.providers.*` key ([ADR 0138](../adr/0138-the-machine-daemon-is-a-thin-executor-that-holds-no-central-credential.md)) |
 | `shikigami` | nothing at the top level |
 
 `shikigami-server` is on the database list because its readiness probe pings PostgreSQL. A

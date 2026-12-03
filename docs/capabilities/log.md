@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-03
+
+- Added CAP-39 for enrolled machine daemons: outbound daemons, durable relay, partition relocation, and operator inspection and metrics.
+
 ## 2026-11-21
 
 - Corrected the authorization record to distinguish the local-operator restriction on declared tools from the missing Kikan-En coding-agent launch action.

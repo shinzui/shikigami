@@ -77,6 +77,7 @@ module MachinePack.Store
     markFenceAppliedTx,
     pendingFencesTx,
     inspectCommandTx,
+    commandClassTx,
     inspectOriginTx,
     unpublishedSettlementsTx,
     markPublishedTx,
@@ -848,6 +849,12 @@ pendingFencesTx :: MachineId -> Transaction (Either CommandStoreError [FenceEnve
 pendingFencesTx machine = atomic do
   found <- rows "SELECT fence FROM shikigami.machine_fences WHERE machine_id = $1->>'machine' AND applied_at IS NULL ORDER BY recorded_at, workspace_resource, fenced_below" (object ["machine" .= machine])
   traverse (`commandDecodedWith` parseFence) found
+
+-- | The operation class a command was enqueued with.
+commandClassTx :: MachineCommandId -> Transaction (Either CommandStoreError (Maybe OperationClass))
+commandClassTx command = atomic do
+  found <- row "SELECT to_jsonb(operation_class) FROM shikigami.machine_commands WHERE command_id = $1->>'command'" (object ["command" .= command])
+  traverse commandDecoded found
 
 inspectCommandTx :: MachineCommandId -> Transaction (Either CommandStoreError (Maybe CommandView))
 inspectCommandTx command = inspectWhere "command_id = $1->>'command'" (object ["command" .= command])

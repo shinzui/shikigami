@@ -70,6 +70,7 @@ library
     MachinePack
     MachinePack.Admin
     MachinePack.Command.Inspect
+    MachinePack.Metrics
     MachinePack.Setting
     MachinePack.Site
     MachinePack.Store
@@ -207,6 +208,7 @@ test-suite machine-pack-test
     MachinePack.HandlerSpec
     MachinePack.HostSpec
     MachinePack.LedgerSpec
+    MachinePack.MetricsSpec
     MachinePack.PackSpec
     MachinePack.PolicyFixture
     MachinePack.PolicySpec

@@ -57,7 +57,11 @@ The plan then closes the request. A harness, `tests/workspace/run-machines-apple
     - `machine-pack-test` 147/147, with new cases in `CommandStoreSpec` (counts, the unresolved page boundary, fences, workspaces, corrupt-envelope refusal, list paging), `AdminSpec` (parsing, keys, no `publicKey`, `code`, `operation` or `receipt`, unknown name exits 1, both `disconnectedExitCode` branches), `LedgerSpec` (status keys, no key bytes, a corrupt record refused) and `PolicySpec` (summary without program or path, `reloadRequired`, no `machine` section refused).
     - `cabal test machine-distribution-test` 6/6.
     - Against a disposable migrated PostgreSQL with two offered machines, `shikigami-machine-admin machines list --json | jq '(.machines | length), .next'` printed `2` and `null`, and `kikan-shikigami machines list --json` printed the identical page. `machines inspect laptop-a --fail-when-disconnected 60` exited 2 for a machine that never connected.
-- [ ] Milestone 2: the pack's gauges and counters are recorded with closed attribute values only, `docs/operations/machines.md`, the configuration guide additions and a validated capability entry exist.
+- [x] Milestone 2 (2026-12-03): the pack's gauges and counters are recorded with closed attribute values only, `docs/operations/machines.md`, the configuration guide additions and a validated capability entry exist.
+  - `MachinePack.Metrics` supplies the eight gauges as `machinePack.gauges`, and `countSession` and `countReceipt`. The gateway counts sessions opened, closed and refused; the relay counts each newly settled receipt and refusal.
+  - `MetricsSpec` drives every refusal, close reason, operation class and fixture-free outcome through a recording `PackMetrics`: keys are among the five, values among the closed labels and under 32 characters. A `CommandStoreSpec` case reads every gauge empty, with two never-connected machines, with one disconnected, and with both connected and one command in each open state and one pending fence.
+  - `docs/operations/machines.md` gains sections 7 (inspect), 8 (daemon checks), metrics and the new exit statuses. `docs/operations/configuration.md` gains "Machines pack settings" and the two binaries' rows. `docs/capabilities/enrolled-machine-daemons.md` is CAP-39; `just capabilities-validate` reports 39 capabilities and 125 evidence links.
+  - `machine-pack-test` 150/150, `machine-distribution-test` 6/6, `just kernel-fitness`, `just keiro-gate` and `just api-baseline` clean.
 - [ ] Milestone 3: `bash tests/workspace/run-machines-apple.sh --smoke` enrolls both machines across three guests on a dedicated network, runs one edit and commit on each backend, severs and restores one machine during a command, and tears everything down.
 - [ ] Milestone 4: `bash tests/workspace/run-machines-apple.sh --qualify` passes all nine IR-20 cases; evidence is under `docs/evidence/plan-123/`; IR-20 is `completed`; MasterPlan 21 is closed after its ADR distillation pass.
 
@@ -116,6 +120,15 @@ The plan then closes the request. A harness, `tests/workspace/run-machines-apple
   - The guest therefore also needs the Kikan service settings.
 
   Rationale: Plan 122's Decision Log (2026-12-03, packaging).
+  Date: 2026-12-03
+
+- Decision: Milestone 2 departs from the sketch in four places.
+  - The constructors are `OpenedSession`, `ClosedSession` and `RefusedSession`; `SessionClosed` already names a protocol frame.
+  - A gauge's sample returns `Right (Just level)`. `runTransactionNoRetry` yields the transaction's value and reports a store failure through the effect, which the worker's sampler already turns into `Left "store unavailable"` and its `pack_gauge_sample_failed` event.
+  - The relay counts a receipt only when it newly settles a command, after reading the command's operation class with `commandClassTx` in the same transaction. A repeated receipt counts nothing, so the counter is one per command.
+  - `GatewayExtension` and `newRelay` take the `PackMetrics` built in `runGateway` from `withRunTelemetry`'s instruments. Tests pass `noPackMetrics`.
+
+  Rationale: Keeps one count per settled command, reuses the sampler's failure path, and avoids a second instrument.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

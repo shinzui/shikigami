@@ -23,6 +23,7 @@ okf_version: "0.2"
 - [Durable coding-agent workers](durable-coding-agents.md) - Run Claude Code or Codex against a granted checkout and recover the same attempt after interruption.
 - [Durable human approval](durable-human-approval.md) - Park workflow work for an approval answer or deadline and suppress protected output on rejection or timeout.
 - [Durable trigger intake](durable-trigger-intake.md) - Admit manual runs, cron ticks, matching activity envelopes and addressed integration events.
+- [Enrolled machine daemons](enrolled-machine-daemons.md) - Run governed workspace work on enrolled machines through outbound daemons that hold no central credential, with durable relay, partition fencing and operator inspection.
 - [Exact external-action authorization](exact-action-authorization.md) - Require a verified authorization decision immediately before acquiring providers, calling tools, or delivering protected sinks.
 - [Flow pack composition](flow-pack-composition.md) - Ship Haskell Flows and service adapters in a pack and select them when building a distribution.
 - [Foreground agent launches](foreground-agent-launches.md) - Launch attended vendor terminal sessions or named unattended jobs with explicit authority and preserved exit status.

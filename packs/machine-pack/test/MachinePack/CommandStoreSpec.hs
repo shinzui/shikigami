@@ -5,17 +5,24 @@
 -- supersession, publication bookkeeping, revocation and fences.
 module MachinePack.CommandStoreSpec (tests) where
 
+import Control.Monad (forM)
 import Crypto.PubKey.Ed25519 qualified as Ed25519
-import Data.Time (UTCTime, addUTCTime)
+import Data.Int (Int64)
+import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
+import Data.Time (UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
 import MachinePack.CommandFixture (Fixture (..), newFixture, revisionAt)
+import MachinePack.Metrics (machineGauges)
 import MachinePack.Protocol
 import MachinePack.Registry
 import MachinePack.Store
 import MachinePack.Types
-import Shikigami.App (AppEnv)
+import Shikigami.App (AppEnv, runAppIO)
 import Shikigami.Execution.AssignmentKey (parseAssignmentKey)
 import Shikigami.Execution.Identity (AttemptId, newAttemptId)
+import Shikigami.Flow.Pack (PackGauge (..))
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
+import Shikigami.Pack.Setting (noPackSettings)
 import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (StateRevision)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
@@ -161,6 +168,50 @@ tests fixture =
         map (machineNameText . (.name) . fst) rest @?= ["list-c"]
         after @?= Nothing
         map (fmap inspectionLimitRows) [parseInspectionLimit 0, parseInspectionLimit 100, parseInspectionLimit 101] @?= [Left "the limit must be 1 to 100", Right 100, Left "the limit must be 1 to 100"],
+      testCase "each gauge reads its level, and the oldest disconnection is zero once every machine is connected" $ withRegistry fixture \env -> do
+        let levels = fmap Map.fromList $ forM machineGauges \gauge ->
+              runAppIO env (gauge.sample noPackSettings) >>= \case
+                Right (Right (Just value)) -> pure (gauge.name, value)
+                other -> assertFailure (Text.unpack gauge.name <> ": " <> either show show other)
+            near expected actual = assertBool (show (expected, actual)) (abs (actual - expected) <= 60)
+            ageOf time = do
+              now <- getCurrentTime
+              pure (floor (diffUTCTime now time) :: Int64)
+        empty <- levels
+        empty @?= Map.fromList [(name', 0) | name' <- ["sessions.open", "machines.enrolled", "machines.disconnected", "machines.disconnected.oldest_seconds", "commands.queued", "commands.delivered", "commands.unresolved", "fences.pending"]]
+        (a, secretA) <- approveFixture env "gauge-a"
+        (b, secretB) <- approveFixture env "gauge-b"
+        -- Two enrolled machines never connected: their age is since enrollment.
+        neverConnected <- levels
+        (neverConnected Map.! "machines.enrolled", neverConnected Map.! "machines.disconnected") @?= (2, 2)
+        near <$> ageOf (at 20) <*> pure (neverConnected Map.! "machines.disconnected.oldest_seconds") >>= id
+        sessionA <- openSession env a.machine secretA 30
+        sessionB <- openSession env b.machine secretB 40
+        _ <- expectStored env (recordSessionClosedTx sessionB ClosedByDaemon (at 50))
+        oneGone <- levels
+        (oneGone Map.! "sessions.open", oneGone Map.! "machines.disconnected") @?= (1, 1)
+        near <$> ageOf (at 50) <*> pure (oneGone Map.! "machines.disconnected.oldest_seconds") >>= id
+        _ <- openSession env b.machine secretB 60
+        f <- newFixture
+        queued <- envelopeFor f a.machine f.first (revisionAt 3) GitStatus 0
+        delivered <- envelopeFor f a.machine f.first (revisionAt 3) (GitDiff f.captured) 1
+        uncertain <- envelopeFor f a.machine f.second (revisionAt 3) GitStatus 2
+        mapM_ (\command -> expectStored env (enqueueCommandTx command Nothing)) [queued, delivered, uncertain]
+        expectStored env (markDeliveredTx sessionA delivered.commandId (at 70))
+        _ <- expectStored env (settleCommandTx a.machine ReceiptEnvelope {commandId = uncertain.commandId, binding = uncertain.binding, outcome = Unresolved} (at 71))
+        expectStored env (recordPendingFenceTx a.machine FenceEnvelope {workspace = f.first, fencedBelow = revisionAt 4, transfer = f.transferT} (at 72))
+        connected <- levels
+        connected
+          @?= Map.fromList
+            [ ("sessions.open", 2),
+              ("machines.enrolled", 2),
+              ("machines.disconnected", 0),
+              ("machines.disconnected.oldest_seconds", 0),
+              ("commands.queued", 1),
+              ("commands.delivered", 1),
+              ("commands.unresolved", 1),
+              ("fences.pending", 1)
+            ],
       testCase "the origin key and request digest ignore the envelope's ID and times" do
         f <- newFixture
         machine <- newMachineId

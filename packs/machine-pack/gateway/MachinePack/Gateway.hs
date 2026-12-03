@@ -40,6 +40,7 @@ import Hasql.Transaction (Transaction)
 import Kiroku.Store.Connection (KirokuStore (..))
 import Kiroku.Store.Transaction (runTransaction)
 import MachinePack.Bounds (frameBytes, handshakeSeconds)
+import MachinePack.Metrics (SessionTransition (..), countSession)
 import MachinePack.Protocol
 import MachinePack.Setting (GatewaySettings (..), gatewaySettingsFrom)
 import MachinePack.Store
@@ -57,13 +58,14 @@ import Shikigami.App.Config (AppConfig, Role (MachineGatewayRole))
 import Shikigami.App.Config qualified as Config
 import Shikigami.App.Config.Load (requireDatabaseUrl, withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..))
-import Shikigami.Flow.Pack (FlowPack (..))
+import Shikigami.Flow.Pack (FlowPack (..), PackMetrics (..))
 import Shikigami.Health.Worker (newHeartbeatsWithStaleness, serveProbesWith)
 import Shikigami.Inspection.Store (withObservedStore)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Telemetry (withRunTelemetry)
+import Shikigami.Telemetry.Metrics (recordPackEvent)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Unistd (SystemID (..), getSystemID)
@@ -95,10 +97,10 @@ noGatewayHooks =
 -- | What a later plan adds to a gateway once its store is open: the session
 -- hooks, and work that runs beside the sessions for as long as they are
 -- served. The relay (plan 122) is one.
-type GatewayExtension = Log.Logger -> AppEnv -> AppConfig -> IO (GatewayHooks, IO ())
+type GatewayExtension = Log.Logger -> AppEnv -> AppConfig -> PackMetrics -> IO (GatewayHooks, IO ())
 
 noGatewayExtension :: GatewayExtension
-noGatewayExtension _ _ _ = pure (noGatewayHooks, pure ())
+noGatewayExtension _ _ _ _ = pure (noGatewayHooks, pure ())
 
 -- | The one WebSocket path the gateway serves.
 machineRoute :: ByteString
@@ -132,19 +134,21 @@ runGateway extension config = do
   fingerprint <- certificatePin settings.certificate
   host <- Text.pack . (.nodeName) <$> getSystemID
   instance' <- gatewayInstance host <$> newMachineSessionId
-  withRunTelemetry "shikigami.machine-gateway" \tracer keiroMetrics _ -> do
+  withRunTelemetry "shikigami.machine-gateway" \tracer keiroMetrics shikigamiMetrics -> do
+    -- The pack's counters, on the kernel's pack instrument (plan 123).
+    let metrics = PackMetrics (recordPackEvent shikigamiMetrics "machines")
     let connectionSettings = runtimeConnectionSettings logger keiroMetrics connection
     withObservedStore tracer connectionSettings \kiroku _ -> do
       registerRuntimeCatalog kiroku
       let env = AppEnv connectionSettings tracer Nothing (Just kiroku)
-      (hooks, background) <- extension logger env config
+      (hooks, background) <- extension logger env config metrics
       state <- newGatewayState
       registry <- newHeartbeatsWithStaleness []
       Log.logInfo logger "machine.gateway.started" ["port" .= settings.port, "instance" .= gatewayInstanceText instance']
       let serve = do
             let warp = Warp.setHost (fromString (Text.unpack settings.bind)) (Warp.setPort settings.port Warp.defaultSettings)
                 options = WS.defaultConnectionOptions {WS.connectionMessageDataSizeLimit = WS.SizeLimit (fromIntegral frameBytes), WS.connectionFramePayloadSizeLimit = WS.SizeLimit (fromIntegral frameBytes)}
-                application request = websocketsOr options (sessionApp logger env hooks settings fingerprint instance' state (Warp.pauseTimeout request)) (\_ respond -> respond (responseLBS status404 [] "")) request
+                application request = websocketsOr options (sessionApp logger metrics env hooks settings fingerprint instance' state (Warp.pauseTimeout request)) (\_ respond -> respond (responseLBS status404 [] "")) request
             runTLS (tlsSettings settings.certificate settings.privateKey) warp application
       serveProbesWith logger config.httpHost (Config.healthPortFor MachineGatewayRole config) kiroku.pool registry (race_ serve background)
         `finally` stopSessions logger env state
@@ -184,8 +188,8 @@ stopSessions logger env state = do
 -- whose heartbeat interval is not shorter. It is called once the session is
 -- authenticated; from then two unanswered heartbeats end it. Before that,
 -- Warp's timeout and 'handshakeSeconds' both apply.
-sessionApp :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> IO () -> WS.ServerApp
-sessionApp logger env hooks settings fingerprint instance' state pauseIdle pending
+sessionApp :: Log.Logger -> PackMetrics -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> IO () -> WS.ServerApp
+sessionApp logger metrics env hooks settings fingerprint instance' state pauseIdle pending
   | WS.requestPath (WS.pendingRequest pending) /= machineRoute = WS.rejectRequest pending "unknown path"
   | otherwise = do
       admitted <- atomically do
@@ -195,17 +199,17 @@ sessionApp logger env hooks settings fingerprint instance' state pauseIdle pendi
           else writeTVar state.connections (count + 1) >> pure True
       connection <- WS.acceptRequest pending
       if not admitted
-        then refuseConnection logger connection NotAccepted "capacity"
-        else (handshake logger env hooks settings fingerprint instance' state pauseIdle connection) `finally` atomically (modifyTVar' state.connections (subtract 1))
+        then refuseConnection logger metrics connection NotAccepted "capacity"
+        else (handshake logger metrics env hooks settings fingerprint instance' state pauseIdle connection) `finally` atomically (modifyTVar' state.connections (subtract 1))
 
-handshake :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> IO () -> WS.Connection -> IO ()
-handshake logger env hooks settings fingerprint instance' state pauseIdle connection = do
+handshake :: Log.Logger -> PackMetrics -> AppEnv -> GatewayHooks -> GatewaySettings -> CertificateFingerprint -> GatewayInstance -> GatewayState -> IO () -> WS.Connection -> IO ()
+handshake logger metrics env hooks settings fingerprint instance' state pauseIdle connection = do
   hello <- receiveWithin BeforeAuthentication
   case hello of
     Just (Hello frame) -> do
       nonce <- sessionNonceFrom <$> getRandomBytes 32
       case nonce of
-        Left _ -> refuseConnection logger connection NotAccepted "nonce"
+        Left _ -> refuseConnection logger metrics connection NotAccepted "nonce"
         Right challenge -> do
           send connection BeforeAuthentication (Challenge challenge)
           proof <- receiveWithin BeforeAuthentication
@@ -213,8 +217,8 @@ handshake logger env hooks settings fingerprint instance' state pauseIdle connec
             Just (Proof ProofFrame {signature, code})
               | verifyMachineSignature (presentedKey frame) (sessionMessage challenge (subjectOf frame) fingerprint) signature ->
                   admit frame code
-            _ -> refuseConnection logger connection NotAccepted "proof"
-    _ -> refuseConnection logger connection NotAccepted "hello"
+            _ -> refuseConnection logger metrics connection NotAccepted "proof"
+    _ -> refuseConnection logger metrics connection NotAccepted "hello"
   where
     receiveWithin phase = do
       received <- timeout (handshakeSeconds * 1000000) (try @SomeException (WS.receiveData connection))
@@ -229,15 +233,15 @@ handshake logger env hooks settings fingerprint instance' state pauseIdle connec
       EnrollingMachine offer _ _ -> SubjectOffer offer
     admit frame code = case frame of
       EnrollingMachine offer key facts -> case code of
-        Nothing -> refuseConnection logger connection NotAccepted "enrollment-without-code"
+        Nothing -> refuseConnection logger metrics connection NotAccepted "enrollment-without-code"
         Just enrollment -> do
           now <- getCurrentTime
           claimed <- store env (claimEnrollmentTx offer (enrollmentCodeDigest enrollment) key facts now)
           case claimed of
             Right record -> do
               Log.logInfo logger "machine.gateway.enrollment.claimed" ["machine" .= record.name]
-              refuseConnection logger connection (SessionPendingApproval record.machine) "pending-approval"
-            Left _ -> refuseConnection logger connection NotAccepted "enrollment"
+              refuseConnection logger metrics connection (SessionPendingApproval record.machine) "pending-approval"
+            Left _ -> refuseConnection logger metrics connection NotAccepted "enrollment"
       ReturningMachine machine key facts -> do
         session <- newMachineSessionId
         now <- getCurrentTime
@@ -245,16 +249,17 @@ handshake logger env hooks settings fingerprint instance' state pauseIdle connec
         case admission of
           Right (SessionOpened opened superseded) -> do
             Log.logInfo logger "machine.gateway.session.opened" ["machine" .= machine, "session" .= opened, "superseded" .= superseded]
+            countSession metrics OpenedSession
             pauseIdle
-            serveSession logger env hooks settings state connection machine opened
-          Right SessionKeyUnknown -> refuseConnection logger connection SessionUnknownKey "unknown-key"
-          Right (SessionAwaiting id') -> refuseConnection logger connection (SessionPendingApproval id') "pending-approval"
-          Right SessionOfRevokedMachine -> refuseConnection logger connection SessionRevoked "revoked"
-          Left _ -> refuseConnection logger connection NotAccepted "registry"
+            serveSession logger metrics env hooks settings state connection machine opened
+          Right SessionKeyUnknown -> refuseConnection logger metrics connection SessionUnknownKey "unknown-key"
+          Right (SessionAwaiting id') -> refuseConnection logger metrics connection (SessionPendingApproval id') "pending-approval"
+          Right SessionOfRevokedMachine -> refuseConnection logger metrics connection SessionRevoked "revoked"
+          Left _ -> refuseConnection logger metrics connection NotAccepted "registry"
 
 -- | The authenticated session: heartbeats, receipts and fences, until a close.
-serveSession :: Log.Logger -> AppEnv -> GatewayHooks -> GatewaySettings -> GatewayState -> WS.Connection -> MachineId -> MachineSessionId -> IO ()
-serveSession logger env hooks settings state connection machine session = do
+serveSession :: Log.Logger -> PackMetrics -> AppEnv -> GatewayHooks -> GatewaySettings -> GatewayState -> WS.Connection -> MachineId -> MachineSessionId -> IO ()
+serveSession logger metrics env hooks settings state connection machine session = do
   atomically (modifyTVar' state.open (Map.insert session ()))
   lock <- newMVar ()
   reason <- newIORef ClosedByDaemon
@@ -323,12 +328,14 @@ serveSession logger env hooks settings state connection machine session = do
   final <- if stoppingNow then pure ClosedGatewayStopping else readIORef reason
   now <- getCurrentTime
   _ <- store env (recordSessionClosedTx session final now)
+  countSession metrics (ClosedSession final)
   atomically (modifyTVar' state.open (Map.delete session))
   Log.logInfo logger "machine.gateway.session.closed" ["machine" .= machine, "session" .= session, "reason" .= sessionCloseReasonText final, "clean" .= either (const False) (const True) outcome]
 
-refuseConnection :: Log.Logger -> WS.Connection -> SessionRefusal -> Text -> IO ()
-refuseConnection logger connection refusal class' = do
+refuseConnection :: Log.Logger -> PackMetrics -> WS.Connection -> SessionRefusal -> Text -> IO ()
+refuseConnection logger metrics connection refusal class' = do
   Log.logInfo logger "machine.gateway.session.refused" ["class" .= class']
+  countSession metrics RefusedSession
   _ <- try @SomeException (send connection BeforeAuthentication (SessionRefused refusal))
   _ <- try @SomeException (WS.sendClose connection ("refused" :: Text))
   pure ()
