@@ -104,7 +104,7 @@ Cross-plan decisions that deserve ADRs during implementation: the daemon is a ph
 | EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | Complete |
 | EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | Complete |
 | EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1 for M1–M2; EP-3's local-host backend milestone for M3 (real-use gate); EP-3 Complete for M4 | EP-2 (real refusals) | In Progress |
-| EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | Not Started |
+| EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | In Progress (M1–M2 ahead of EP-4 M3; Decision Log, 2026-12-03) |
 
 Status values: Not Started, In Progress, Complete, Cancelled. EP numbers identify rows
 here; the linked ExecPlan file ids are 119–123. A whole-child reference is a start gate.
@@ -864,6 +864,14 @@ decision 3.
   - The central guest's worker is `kikan-shikigami-worker`, and `packages.<system>.shikigami-machine-central` builds it with the gateway and admin command.
 
   Rationale: One severable-machine harness instead of two, built on a mechanism that exists. See plan 122's Decision Log (2026-12-03).
+  Date: 2026-12-03
+
+- Decision: EP-5's Milestones 1 and 2 start before EP-4 is Complete. Its Milestones 3 and 4 keep the whole-child gate.
+  - Milestones 1 and 2 add the inspection verbs, the daemon's `status` and `check-policy`, the pack metrics and the docs. They read only stores and records that EP-1, EP-2 and EP-4's Milestone 2 and 4 already deliver.
+  - EP-4's only open item is the operator's two-Mac gate (Milestone 3). These verbs help the operator run and diagnose it.
+  - The matrix (Milestones 3 and 4) still starts only once EP-4 is Complete.
+
+  Rationale: The user ordered the work as EP-4 then EP-5, with real use first. Nothing in EP-5's first two milestones depends on the gate's outcome.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

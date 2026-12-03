@@ -31,6 +31,19 @@ module MachinePack.Store
     inspectMachineTx,
     inspectMachinePageTx,
 
+    -- * Inspection (plan 123)
+    InspectionLimit,
+    parseInspectionLimit,
+    defaultInspectionLimit,
+    inspectionLimitRows,
+    inspectMachineListTx,
+    CommandCounts (..),
+    UnresolvedCommand (..),
+    PendingFence (..),
+    ActiveWorkspace (..),
+    MachineWork (..),
+    inspectMachineWorkTx,
+
     -- * Commands (plan 122)
     CommandState (..),
     commandStateText,
@@ -77,6 +90,7 @@ import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, (.:), 
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseEither)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -89,7 +103,9 @@ import Hasql.Transaction qualified as Tx
 import MachinePack.Bounds (registryPageRows)
 import MachinePack.Protocol
 import MachinePack.Types
+import Numeric.Natural (Natural)
 import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Execution.AssignmentKey (AssignmentKey)
 import Shikigami.Execution.Identity (OperationId, attemptIdText, operationIdText)
 import Shikigami.StateRevision (StateRevision)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
@@ -356,6 +372,147 @@ inspectMachinePageTx :: Maybe MachineName -> Transaction (Either MachineStoreErr
 inspectMachinePageTx after = atomic do
   found <- rows (inspectionProjection <> " WHERE ($1->>'after') IS NULL OR m.name > $1->>'after' ORDER BY m.name LIMIT ($1->>'limit')::int") (object ["after" .= after, "limit" .= registryPageRows])
   traverse (`decodedWith` parseInspection) found
+
+-- Inspection (plan 123) -----------------------------------------------------------
+
+-- | How many rows an inspection page holds: 1 to 100.
+newtype InspectionLimit = InspectionLimit Int
+  deriving stock (Eq, Show)
+
+parseInspectionLimit :: Int -> Either Text InspectionLimit
+parseInspectionLimit rows'
+  | rows' >= 1 && rows' <= 100 = Right (InspectionLimit rows')
+  | otherwise = Left "the limit must be 1 to 100"
+
+defaultInspectionLimit :: InspectionLimit
+defaultInspectionLimit = InspectionLimit 20
+
+inspectionLimitRows :: InspectionLimit -> Int
+inspectionLimitRows (InspectionLimit rows') = rows'
+
+-- | At most the limit of machines ordered by name, after the cursor, and the
+-- cursor of the next page when there is one.
+inspectMachineListTx :: Maybe MachineName -> InspectionLimit -> Transaction (Either MachineStoreError ([(MachineRecord, ConnectionState)], Maybe MachineName))
+inspectMachineListTx after limit = atomic do
+  found <- rows (inspectionProjection <> " WHERE ($1->>'after') IS NULL OR m.name > $1->>'after' ORDER BY m.name LIMIT ($1->>'limit')::int") (object ["after" .= after, "limit" .= (inspectionLimitRows limit + 1)])
+  decodedPage <- traverse (`decodedWith` parseInspection) found
+  let page = take (inspectionLimitRows limit) decodedPage
+      next = if length decodedPage > inspectionLimitRows limit then (.name) . fst <$> lastOf page else Nothing
+  pure (page, next)
+  where
+    lastOf = \case
+      [] -> Nothing
+      xs -> Just (last xs)
+
+-- | How many of a machine's commands are in each state.
+data CommandCounts = CommandCounts
+  { queued :: !Natural,
+    delivered :: !Natural,
+    settled :: !Natural,
+    refused :: !Natural,
+    unresolved :: !Natural,
+    superseded :: !Natural
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON CommandCounts where
+  toJSON counts = object ["queued" .= counts.queued, "delivered" .= counts.delivered, "settled" .= counts.settled, "refused" .= counts.refused, "unresolved" .= counts.unresolved, "superseded" .= counts.superseded]
+
+-- | A command the central side has not settled: delivered, or answered
+-- 'Unresolved'. Never its operation or receipt.
+data UnresolvedCommand = UnresolvedCommand
+  { commandId :: !MachineCommandId,
+    operationClass :: !OperationClass,
+    state :: !CommandState,
+    issuedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON UnresolvedCommand where
+  toJSON command = object ["commandId" .= command.commandId, "operationClass" .= command.operationClass, "state" .= commandStateText command.state, "issuedAt" .= command.issuedAt]
+
+-- | A fence recorded for the machine that it has not applied.
+data PendingFence = PendingFence
+  { workspace :: !WorkspaceRef,
+    fencedBelow :: !(StateRevision "worker-owner"),
+    recordedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON PendingFence where
+  toJSON fence = object ["workspace" .= workspaceResource fence.workspace, "fencedBelow" .= fence.fencedBelow, "recordedAt" .= fence.recordedAt]
+
+-- | A workspace with unsettled commands, at the newest epoch they carry.
+data ActiveWorkspace = ActiveWorkspace
+  { workspace :: !WorkspaceRef,
+    assignment :: !AssignmentKey,
+    epoch :: !(StateRevision "worker-owner")
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON ActiveWorkspace where
+  toJSON active = object ["workspace" .= workspaceResource active.workspace, "assignment" .= active.assignment, "epoch" .= active.epoch]
+
+-- | A machine's outstanding work: counts, never envelopes or receipts.
+data MachineWork = MachineWork
+  { commands :: !CommandCounts,
+    -- | Oldest first, at most the limit.
+    unresolved :: ![UnresolvedCommand],
+    unresolvedNext :: !(Maybe MachineCommandId),
+    -- | At most 100.
+    pendingFences :: ![PendingFence],
+    -- | From unsettled commands, at most 100.
+    workspaces :: ![ActiveWorkspace]
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON MachineWork where
+  toJSON work = object ["commands" .= work.commands, "unresolved" .= work.unresolved, "unresolvedNext" .= work.unresolvedNext, "pendingFences" .= work.pendingFences, "workspaces" .= work.workspaces]
+
+-- | One machine's outstanding work. The unresolved list is keyset-paged on
+-- the command ID, which is time-ordered. A corrupt envelope refuses the
+-- whole read.
+inspectMachineWorkTx :: MachineId -> Maybe MachineCommandId -> InspectionLimit -> Transaction (Either CommandStoreError MachineWork)
+inspectMachineWorkTx machine after limit = atomic do
+  let args = object ["machine" .= machine, "after" .= after, "limit" .= (inspectionLimitRows limit + 1), "bound" .= inspectionBound]
+  countRow <- row "SELECT coalesce(jsonb_object_agg(state, n), '{}'::jsonb) FROM (SELECT state, count(*) AS n FROM shikigami.machine_commands WHERE machine_id = $1->>'machine' GROUP BY state) c" args
+  counted <- maybe (pure Map.empty) commandDecoded countRow
+  let count state' = Map.findWithDefault 0 (commandStateText state') (counted :: Map.Map Text Natural)
+      commands = CommandCounts {queued = count CommandQueued, delivered = count CommandDelivered, settled = count CommandSettled, refused = count CommandRefused, unresolved = count CommandUnresolved, superseded = count CommandSuperseded}
+  unresolvedRows <-
+    rows
+      "SELECT jsonb_build_object('commandId', command_id, 'class', operation_class, 'state', state, 'issuedAt', enqueued_at) FROM shikigami.machine_commands \
+      \WHERE machine_id = $1->>'machine' AND state IN ('delivered', 'unresolved') AND (($1->>'after') IS NULL OR command_id > $1->>'after') ORDER BY command_id LIMIT ($1->>'limit')::int"
+      args
+  unresolvedPage <- traverse (`commandDecodedWith` parseUnresolved) unresolvedRows
+  let unresolved = take (inspectionLimitRows limit) unresolvedPage
+      unresolvedNext = if length unresolvedPage > inspectionLimitRows limit then (.commandId) <$> lastMaybe unresolved else Nothing
+  fenceRows <- rows "SELECT jsonb_build_object('fence', fence, 'recordedAt', recorded_at) FROM shikigami.machine_fences WHERE machine_id = $1->>'machine' AND applied_at IS NULL ORDER BY recorded_at, workspace_resource, fenced_below LIMIT ($1->>'bound')::int" args
+  pendingFences <- traverse (`commandDecodedWith` parsePending) fenceRows
+  workspaceRows <-
+    rows
+      "SELECT envelope FROM (SELECT DISTINCT ON (workspace_resource) workspace_resource, envelope FROM shikigami.machine_commands \
+      \WHERE machine_id = $1->>'machine' AND state IN ('queued', 'delivered', 'unresolved') \
+      \ORDER BY workspace_resource, (envelope->'binding'->>'epoch')::bigint DESC, enqueued_at DESC) w ORDER BY workspace_resource LIMIT ($1->>'bound')::int"
+      args
+  workspaces <- traverse (fmap active . (`commandDecodedWith` parseCommand)) workspaceRows
+  pure MachineWork {commands, unresolved, unresolvedNext, pendingFences, workspaces}
+  where
+    inspectionBound = 100 :: Int
+    lastMaybe = \case
+      [] -> Nothing
+      xs -> Just (last xs)
+    parseUnresolved = withObject "unresolved command" \fields -> do
+      commandId <- fields .: "commandId"
+      operationClass <- fields .: "class"
+      state <- fields .: "state" >>= either (fail . Text.unpack) pure . parseCommandState
+      issuedAt <- fields .: "issuedAt"
+      pure UnresolvedCommand {commandId, operationClass, state, issuedAt}
+    parsePending = withObject "pending fence" \fields -> do
+      fence <- fields .: "fence" >>= parseFence
+      recordedAt <- fields .: "recordedAt"
+      pure PendingFence {workspace = fence.workspace, fencedBelow = fence.fencedBelow, recordedAt}
+    active envelope = ActiveWorkspace {workspace = envelope.binding.workspace, assignment = envelope.binding.assignment, epoch = envelope.binding.epoch}
 
 -- Commands ---------------------------------------------------------------------
 

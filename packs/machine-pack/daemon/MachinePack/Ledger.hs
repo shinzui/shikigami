@@ -25,6 +25,8 @@ module MachinePack.Ledger
     openLedger,
     closeLedger,
     recoverLedger,
+    LedgerSummary (..),
+    summarizeLedger,
     lookupCommand,
     recordAdmitted,
     recordReceipt,
@@ -61,6 +63,7 @@ import MachinePack.Bounds (ledgerRecordBytes)
 import MachinePack.Durable (isTemporaryName, publishFile, syncDirectory)
 import MachinePack.Protocol
 import MachinePack.Types (MachineCommandId, MachineId, machineCommandIdText, parseMachineCommandId)
+import Numeric.Natural (Natural)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (OperationId)
 import Shikigami.StateRevision (StateRevision)
@@ -69,7 +72,7 @@ import Shikigami.Workspace.Value (WorkspaceCoordinate)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getFileSize, listDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath (takeExtension, (</>))
 import System.IO (Handle, hClose)
-import System.IO.Error (isAlreadyInUseError)
+import System.IO.Error (isAlreadyInUseError, isDoesNotExistError)
 import System.Posix.IO (OpenMode (..), cloexec, closeFd, creat, defaultFileFlags, fdToHandle, openFd)
 
 -- | At most this many command directories; beyond it a new command is
@@ -218,6 +221,63 @@ recoverMemory root = guarded do
     optionalRecord path decode = do
       exists <- doesFileExist path
       if exists then Just <$> (readRecord path >>= either (const (corrupt path)) pure . decode) else pure Nothing
+
+-- | What the ledger holds, by count (plan 123).
+data LedgerSummary = LedgerSummary
+  { -- | Admitted, no receipt yet.
+    inProgress :: !Natural,
+    -- | A receipt retained, no acknowledgement.
+    unacknowledged :: !Natural,
+    -- | Acknowledged, and not yet removed.
+    acknowledged :: !Natural,
+    fencedWorkspaces :: !Natural
+  }
+  deriving stock (Eq, Show)
+
+instance Aeson.ToJSON LedgerSummary where
+  toJSON summary = object ["inProgress" .= summary.inProgress, "unacknowledged" .= summary.unacknowledged, "acknowledged" .= summary.acknowledged, "fencedWorkspaces" .= summary.fencedWorkspaces]
+
+-- | Count the ledger's records without the lock and without changing
+-- anything, so it is safe beside a running daemon. A record that does not
+-- decode is 'LedgerCorrupt', as in recovery. A command directory the
+-- daemon is still writing (neither record yet) counts as in progress, and
+-- one it removes meanwhile is skipped.
+summarizeLedger :: FilePath -> IO (Either LedgerError LedgerSummary)
+summarizeLedger root = guarded do
+  workspaceFiles <- filter (not . isTemporaryName) <$> listing (root </> "workspaces")
+  fenced <- forM workspaceFiles \name -> do
+    let path = root </> "workspaces" </> name
+    when (takeExtension name /= ".json") (corrupt path)
+    vanishing False do
+      (_, record) <- readRecord path >>= either (const (corrupt path)) pure . decodeWorkspace
+      pure (isJust record.fence)
+  commandNames <- listing (root </> "commands")
+  kinds <- forM commandNames \name -> do
+    let directory = root </> "commands" </> name
+    identity <- either (const (corrupt directory)) pure (parseMachineCommandId (Text.pack name))
+    vanishing Nothing do
+      acknowledged <- doesFileExist (directory </> "ack")
+      _ <- present (directory </> "admitted.json") (decodeAdmitted identity)
+      receipt' <- present (directory </> "receipt.json") (decodeReceipt identity)
+      pure (Just if acknowledged then CountedAcknowledged else if isJust receipt' then CountedUnacknowledged else CountedInProgress)
+  let count kind = fromIntegral (length (filter (== Just kind) kinds))
+  pure LedgerSummary {inProgress = count CountedInProgress, unacknowledged = count CountedUnacknowledged, acknowledged = count CountedAcknowledged, fencedWorkspaces = fromIntegral (length (filter id fenced))}
+  where
+    listing directory = do
+      exists <- doesDirectoryExist directory
+      if exists then listDirectory directory else pure []
+    present path decode = do
+      exists <- doesFileExist path
+      if exists then Just <$> (readRecord path >>= either (const (corrupt path)) pure . decode) else pure Nothing
+    -- A file or directory the running daemon removed meanwhile.
+    vanishing fallback action =
+      try action >>= \case
+        Left (problem :: IOException) | isDoesNotExistError problem -> pure fallback
+        Left problem -> throwIO problem
+        Right found -> pure found
+
+data Counted = CountedInProgress | CountedUnacknowledged | CountedAcknowledged
+  deriving stock (Eq)
 
 stateOf :: Memory -> LedgerState
 stateOf memory =

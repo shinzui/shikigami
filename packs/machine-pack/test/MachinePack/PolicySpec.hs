@@ -3,13 +3,21 @@
 -- revision ignores list order but no decoded value.
 module MachinePack.PolicySpec (tests) where
 
+import Control.Monad (forM_)
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as Lazy
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
+import MachinePack.Daemon.CheckPolicy (PolicySummary (..), checkPolicy, policySummaryValue)
 import MachinePack.Policy
 import MachinePack.PolicyFixture
 import MachinePack.Types (ContainmentProfile (..), OperationClass (..), policyRevisionText)
 import Shikigami.Agent.Name (mkAgentName)
-import Shikigami.Repository (repositoryId)
+import Shikigami.Repository (repositoryId, repositoryIdText)
+import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -17,7 +25,28 @@ tests :: TestTree
 tests =
   testGroup
     "machine policy"
-    [ testCase "a file with no machine section is NoMachineSection" $ withPolicyFixture \fixture -> do
+    [ testCase "check-policy summarizes a file as run loads it, flags a reload, and refuses a file without a machine section" $ withPolicyFixture \fixture -> do
+        path <- writeExpression fixture (render fixture fullShape {systemd = False})
+        summary <- either (assertFailure . Text.unpack) pure =<< checkPolicy path Nothing
+        (map repositoryIdText summary.repositories, summary.principals, summary.containment, summary.runningRevision) @?= ([fixtureRepository], 1, NoProcessProfile, Nothing)
+        let encoded = Lazy.toStrict (Aeson.encode (policySummaryValue summary))
+        -- No rule's program, no source path.
+        forM_ [Text.pack fixture.program, Text.pack fixture.checkout] \forbidden -> assertBool (Text.unpack forbidden) (not (Text.encodeUtf8 forbidden `ByteString.isInfixOf` encoded))
+        case Aeson.decodeStrict encoded of
+          Just (Aeson.Object fields) -> do
+            KeyMap.lookup "valid" fields @?= Just (Aeson.Bool True)
+            KeyMap.lookup "reloadRequired" fields @?= Nothing
+          other -> assertFailure (show other)
+        -- A state directory whose daemon runs another revision.
+        let state = fixtureRoot fixture
+        writeFile (state </> "policy-revision") ("sha256:" <> replicate 64 'b')
+        running <- either (assertFailure . Text.unpack) pure =<< checkPolicy path (Just state)
+        case Aeson.toJSON (policySummaryValue running) of
+          Aeson.Object fields -> KeyMap.lookup "reloadRequired" fields @?= Just (Aeson.Bool True)
+          other -> assertFailure (show other)
+        bare <- writeExpression fixture "L.Approvals::{ repositories = [ L.Repository::{ identity = \"mori://fixture/repo\", source = Some checkout } ] }"
+        checkPolicy bare Nothing >>= (@?= Left (renderPolicyError NoMachineSection)) . fmap (const ()),
+      testCase "a file with no machine section is NoMachineSection" $ withPolicyFixture \fixture -> do
         loaded <- loadExpression fixture "L.Approvals::{ repositories = [ L.Repository::{ identity = \"mori://fixture/repo\", source = Some checkout } ] }"
         either (@?= NoMachineSection) (assertFailure . ("expected NoMachineSection, got " <>) . show) loaded,
       testCase "a missing file is NoMachineSection" do

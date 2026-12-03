@@ -17,8 +17,9 @@ import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text.IO
-import Data.Time (UTCTime, addUTCTime, getCurrentTime)
+import Data.Time (NominalDiffTime, UTCTime, addUTCTime, getCurrentTime)
 import MachinePack.Bounds (offerMinutesRange)
+import MachinePack.Command.Inspect (runMachinesInspect, runMachinesList)
 import MachinePack.Store
 import MachinePack.Types
 import Options.Applicative
@@ -38,13 +39,18 @@ data MachinesCommand
   | Revoke !MachineName !Bool
   | -- | The explicit base for a transfer away from a machine that is gone.
     Relocate !OperationId !(WorkspaceCoordinate "git-object") !OperatorLabel !Bool
+  | -- | A page of machines after a name (plan 123).
+    List !(Maybe MachineName) !InspectionLimit
+  | -- | One machine and its outstanding work; with a threshold in seconds,
+    -- exit 2 when it has been disconnected for longer.
+    Inspect !MachineName !(Maybe MachineCommandId) !InspectionLimit !(Maybe NominalDiffTime)
   deriving stock (Eq, Show)
 
 machinesVerb :: AdminVerb
 machinesVerb =
   AdminVerb
     { name = "machines",
-      parser = info ((\command' context -> runMachinesCommand context command') <$> machinesParser <**> helper) (progDesc "Offer, approve and revoke enrolled machines, and relocate transfers away from absent ones")
+      parser = info ((\command' context -> runMachinesCommand context command') <$> machinesParser <**> helper) (progDesc "Offer, approve, revoke and inspect enrolled machines, and relocate transfers away from absent ones")
     }
 
 machinesParser :: Parser MachinesCommand
@@ -54,6 +60,8 @@ machinesParser =
         <> command "approve" (info (approveParser <**> helper) (progDesc "Approve a machine whose key fingerprint you compared with its owner"))
         <> command "revoke" (info (revokeParser <**> helper) (progDesc "Revoke a machine; revocation is terminal"))
         <> command "relocate" (info (relocateParser <**> helper) (progDesc "Let a session's transfer away from an unreachable machine start its successor in a new workspace at this commit"))
+        <> command "list" (info (listParser <**> helper) (progDesc "Print a page of machines with their connection, as JSON"))
+        <> command "inspect" (info (inspectParser <**> helper) (progDesc "Print one machine and its outstanding commands, fences and workspaces, as JSON"))
     )
   where
     offerParser =
@@ -74,6 +82,22 @@ machinesParser =
         <*> option (checked parseRelocationBase) (long "base" <> metavar "COMMIT" <> help "A full commit ID among the repository's approved revisions")
         <*> option (checked parseOperatorLabel) (long "operator" <> metavar "LABEL" <> help "Who relocates")
         <*> jsonSwitch
+    listParser =
+      List
+        <$> optional (option (checked parseMachineName) (long "after" <> metavar "NAME" <> help "Start after this machine name, the previous page's next"))
+        <*> limitOption
+        <* jsonSwitch
+    inspectParser =
+      Inspect
+        <$> argument (checked parseMachineName) (metavar "NAME")
+        <*> optional (option (checked parseMachineCommandId) (long "unresolved-after" <> metavar "COMMAND" <> help "Start the unresolved commands after this one, the previous page's unresolvedNext"))
+        <*> limitOption
+        <*> optional (option secondsReader (long "fail-when-disconnected" <> metavar "SECONDS" <> help "Exit 2 when the machine never connected or has been disconnected for longer"))
+        <* jsonSwitch
+    limitOption = option (eitherReader \raw -> maybe (Left "the limit must be a number") (either (Left . Text.unpack) Right . parseInspectionLimit) (readMaybe raw)) (long "limit" <> value defaultInspectionLimit <> showDefaultWith (show . inspectionLimitRows) <> metavar "N" <> help "At most this many rows, 1 to 100")
+    secondsReader = eitherReader \raw -> case readMaybe raw :: Maybe Double of
+      Just seconds | seconds >= 0 -> Right (realToFrac seconds)
+      _ -> Left "the threshold must be a nonnegative number of seconds"
     jsonSwitch = switch (long "json" <> help "Print one JSON object")
     checked parse = eitherReader (either (Left . Text.unpack) Right . parse . Text.pack)
     expiresReader = eitherReader \raw -> case readMaybe raw of
@@ -103,6 +127,8 @@ runMachinesCommand context = \case
     now <- getCurrentTime
     relocation <- store context (recordRelocationTx transfer base operator now)
     emit json (Aeson.toJSON relocation) ("relocated " <> operationIdText transfer <> " to " <> workspaceCoordinateText relocation.base)
+  List after limit -> runMachinesList after limit context
+  Inspect name after limit threshold -> runMachinesInspect name after limit threshold context
 
 -- | The offer as printed: the code appears here and nowhere else.
 offerView :: OfferRecord -> EnrollmentCode -> Value

@@ -39,6 +39,8 @@ import Data.Text.IO qualified as Text.IO
 import Data.Time (getCurrentTime)
 import GHC.IO.Handle.Lock (LockMode (..), hTryLock)
 import MachinePack.Client
+import MachinePack.Daemon.CheckPolicy (PolicySummary (..), checkPolicy, policySummaryValue)
+import MachinePack.Daemon.Status (DaemonStatus (..), StatusError (..), StatusRecorder, newStatusRecorder, readDaemonStatus, recordConnection, recordContainment, renderStatusError)
 import MachinePack.Durable (publishFile)
 import MachinePack.Handler
 import MachinePack.Host (Backend, HostEnv (..), logHostEvent, resendUnacknowledged, setSender, withHost)
@@ -82,6 +84,12 @@ data DaemonCommand
     -- daemon and whether the machine can contain processes; @--json@ prints
     -- JSON.
     Containment !Bool
+  | -- | Print this daemon's identity, connection and ledger counts (plan
+    -- 123); @--json@ prints JSON.
+    Status !Bool
+  | -- | Load an approvals file as @run@ would and summarize it (plan 123);
+    -- @--json@ prints JSON.
+    CheckPolicy !(Maybe FilePath) !Bool
   deriving stock (Eq, Show)
 
 -- | The gateway answered that the machine is revoked.
@@ -144,6 +152,8 @@ commandParser =
         <> command "run" (info (pure Run) (progDesc "Hold this machine's session with the gateway"))
         <> command "reload" (info (Reload <$> switch (long "json" <> help "Print the new revision as JSON")) (progDesc "Load the approvals file again in the running daemon"))
         <> command "containment" (info (Containment <$> switch (long "json" <> help "Print JSON")) (progDesc "Print the properties identity for a SystemdProcess approvals section, and check that this machine can contain processes"))
+        <> command "status" (info (Status <$> switch (long "json" <> help "Print JSON")) (progDesc "Print this machine's key fingerprint, pinned gateway, last connection, loaded policy and ledger counts, without connecting"))
+        <> command "check-policy" (info (CheckPolicy <$> optional (strOption (long "approvals" <> metavar "PATH" <> help "The approvals file; by default the one machines.daemon names")) <*> switch (long "json" <> help "Print JSON")) (progDesc "Load the approvals file as run would, and summarize it without its rules or paths"))
     )
   where
     offerOption = option (eitherReader (either (Left . Text.unpack) Right . parseEnrollmentOfferId . Text.pack)) (long "offer" <> metavar "OFFER_ID" <> help "The offer id printed by `machines offer`")
@@ -151,10 +161,16 @@ commandParser =
 -- | Reached only without a diagnostic flag: @--check-config@ alone needs no
 -- command, but acting does.
 missingCommand :: AppConfig -> IO ()
-missingCommand _ = refuse usageExitCode "a command is required: enroll, run, reload or containment"
+missingCommand _ = refuse usageExitCode "a command is required: enroll, run, reload, containment, status or check-policy"
 
 runDaemonCommand :: DaemonCommand -> AppConfig -> IO ()
 runDaemonCommand (Containment json) _ = printContainment json
+runDaemonCommand (CheckPolicy approvals json) config = do
+  -- The daemon's settings are optional here: they name the default file
+  -- and the state directory whose running revision to compare with.
+  let settings = daemonSettingsFrom config.packSettings
+  path <- maybe (maybe defaultApprovalsPath approvalsPath settings) pure approvals
+  printPolicyCheck json =<< checkPolicy path ((.stateDirectory) <$> settings)
 runDaemonCommand daemonCommand config = do
   settings <- maybe (refuse 4 "machines.daemon is required") pure (daemonSettingsFrom config.packSettings)
   logger <- Log.newStderrLogger Log.Info
@@ -163,6 +179,45 @@ runDaemonCommand daemonCommand config = do
     Enroll offer -> enroll logger settings target offer
     Run -> run logger settings target
     Reload json -> reload settings json
+    Status json -> printStatus settings json
+    CheckPolicy _ _ -> pure ()
+    Containment _ -> pure ()
+
+-- | @status@: read only the state directory.
+printStatus :: DaemonSettings -> Bool -> IO ()
+printStatus settings json =
+  readDaemonStatus settings.stateDirectory >>= \case
+    Left problem@(StatusLedger _) -> refuse ledgerExitCode (renderStatusError problem)
+    Left problem -> refuse 4 (renderStatusError problem)
+    Right status
+      | json -> ByteString.putStr (Lazy.toStrict (Aeson.encode status) <> "\n")
+      | otherwise -> do
+          Text.IO.putStrLn ("fingerprint " <> keyFingerprintText status.fingerprint)
+          Text.IO.putStrLn ("gateway " <> certificateFingerprintText status.gatewayPin)
+          Text.IO.putStrLn ("connection " <> connectionText status.connection)
+          Text.IO.putStrLn ("policy " <> maybe "none" policyRevisionText status.policyRevision)
+          Text.IO.putStrLn ("ledger " <> Text.Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode status.ledger)))
+  where
+    connectionText = \case
+      NeverConnected -> "never-connected"
+      Connected since _ -> "connected since " <> Text.pack (show since)
+      Disconnected since _ -> "disconnected since " <> Text.pack (show since)
+
+-- | @check-policy@: exit 0 with the summary, or 1 with the refusal.
+printPolicyCheck :: Bool -> Either Text PolicySummary -> IO ()
+printPolicyCheck json = \case
+  Right summary
+    | json -> ByteString.putStr (Lazy.toStrict (Aeson.encode (policySummaryValue summary)) <> "\n")
+    | otherwise -> do
+        Text.IO.putStrLn ("valid " <> policyRevisionText summary.policyRevision)
+        case summary.runningRevision of
+          Just running | running /= summary.policyRevision -> Text.IO.putStrLn ("reload required: the daemon runs " <> policyRevisionText running)
+          _ -> pure ()
+  Left problem -> do
+    if json
+      then ByteString.putStr (Lazy.toStrict (Aeson.encode (Aeson.object ["valid" .= False, "error" .= problem])) <> "\n")
+      else hPutStrLn stderr ("shikigami-machine: " <> Text.unpack problem)
+    exitWith (ExitFailure 1)
 
 -- | What a @SystemdProcess@ section needs, and whether @run@ would contain
 -- processes here. It reads nothing but the role's configuration check.
@@ -238,6 +293,7 @@ run logger settings target = do
   pid <- getProcessID
   publishFile settings.stateDirectory "daemon.pid" (Text.Encoding.encodeUtf8 (Text.pack (show pid)))
   recordRevision settings initial
+  recorder <- newStatusRecorder settings.stateDirectory (containmentProfile initial)
   Log.logInfo logger "machine.policy.loaded" ["revision" .= policyRevision initial]
   current <- newIORef initial
   lock <- newMVar ()
@@ -270,10 +326,10 @@ run logger settings target = do
           }
   stopped <- withHost hostEnv recovered.inProgress queue \host -> do
     let handlerFor client = (machineHandler (env client)) {onSessionOpened = void . resendUnacknowledged host}
-    client <- newMachineClient ClientSettings {target, secret = identity.secret, machine, facts, logger} handlerFor
+    client <- newMachineClient ClientSettings {target, secret = identity.secret, machine, facts, logger, connection = recordConnection recorder} handlerFor
     setSender host client.sendReceipt
     _ <- installHandler sigTERM (Catch (throwTo main' UserInterrupt)) Nothing
-    _ <- installHandler sigHUP (Catch (reloadRunning logger settings approvals (env client) client)) Nothing
+    _ <- installHandler sigHUP (Catch (reloadRunning logger settings approvals recorder (env client) client)) Nothing
     Log.logInfo logger "machine.daemon.started" ["machine" .= machine]
     (Right <$> client.sessions)
       `catch` ( \case
@@ -293,8 +349,8 @@ run logger settings target = do
 -- | The SIGHUP handler: load the approvals file again. A refused file keeps
 -- the old policy. A new policy is swapped under the handler's lock, then the
 -- session ends so the next Hello carries the new facts.
-reloadRunning :: Log.Logger -> DaemonSettings -> FilePath -> HandlerEnv -> MachineClient -> IO ()
-reloadRunning logger settings approvals env client = do
+reloadRunning :: Log.Logger -> DaemonSettings -> FilePath -> StatusRecorder -> HandlerEnv -> MachineClient -> IO ()
+reloadRunning logger settings approvals recorder env client = do
   previous <- readIORef env.policy
   loadMachinePolicy processCheckoutResolver approvals >>= \case
     Left problem ->
@@ -302,6 +358,7 @@ reloadRunning logger settings approvals env client = do
     Right next -> do
       reloadPolicy env next
       recordRevision settings next
+      recordContainment recorder (containmentProfile next)
       Log.logInfo logger "machine.policy.reloaded" ["previous" .= policyRevision previous, "revision" .= policyRevision next]
       endSession client
   where

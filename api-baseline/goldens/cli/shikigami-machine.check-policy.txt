@@ -1,0 +1,10 @@
+Usage: shikigami-machine check-policy [--approvals PATH] [--json]
+
+  Load the approvals file as run would, and summarize it without its rules or
+  paths
+
+Available options:
+  --approvals PATH         The approvals file; by default the one
+                           machines.daemon names
+  --json                   Print JSON
+  -h,--help                Show this help text

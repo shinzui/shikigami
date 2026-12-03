@@ -1,0 +1,14 @@
+Usage: shikigami-machine-admin machines relocate 
+         --transfer OPERATION --base COMMIT --operator LABEL [--json]
+
+  Let a session's transfer away from an unreachable machine start its successor
+  in a new workspace at this commit
+
+Available options:
+  --transfer OPERATION     The transfer's operation ID, as the session reports
+                           it
+  --base COMMIT            A full commit ID among the repository's approved
+                           revisions
+  --operator LABEL         Who relocates
+  --json                   Print one JSON object
+  -h,--help                Show this help text

@@ -49,7 +49,14 @@ The plan then closes the request. A harness, `tests/workspace/run-machines-apple
 
 ## Progress
 
-- [ ] Milestone 1: the `machines list|inspect` admin verbs and the daemon's `status` and `check-policy` commands exist, are bounded, leak no key, code, path or command body, and their help text extends EP-1's provisional `api-baseline` surfaces for `shikigami-machine-admin` and `shikigami-machine`.
+- [x] Milestone 1 (2026-12-03): the `machines list|inspect` admin verbs and the daemon's `status` and `check-policy` commands exist, are bounded, leak no key, code, path or command body, and their help text extends EP-1's provisional `api-baseline` surfaces for `shikigami-machine-admin` and `shikigami-machine`.
+  - `MachinePack.Store` gained `inspectMachineListTx` (keyset-paged by name, with `next`) and `inspectMachineWorkTx` (counts by state, unresolved commands paged by command ID, at most 100 pending fences and active workspaces). `MachinePack.Command.Inspect` holds the verbs.
+  - The daemon gained `status` (`MachinePack.Daemon.Status`, with `summarizeLedger` in `MachinePack.Ledger`) and `check-policy` (`MachinePack.Daemon.CheckPolicy`). The running daemon publishes `status.json` on every session transition and policy load.
+  - Help surfaces: `cli-shikigami-machine-admin` adds `machines relocate|list|inspect`, and `cli-shikigami-machine` adds `status` and `check-policy`. Both are re-pinned, and `just api-baseline` is clean.
+  - Evidence:
+    - `machine-pack-test` 147/147, with new cases in `CommandStoreSpec` (counts, the unresolved page boundary, fences, workspaces, corrupt-envelope refusal, list paging), `AdminSpec` (parsing, keys, no `publicKey`, `code`, `operation` or `receipt`, unknown name exits 1, both `disconnectedExitCode` branches), `LedgerSpec` (status keys, no key bytes, a corrupt record refused) and `PolicySpec` (summary without program or path, `reloadRequired`, no `machine` section refused).
+    - `cabal test machine-distribution-test` 6/6.
+    - Against a disposable migrated PostgreSQL with two offered machines, `shikigami-machine-admin machines list --json | jq '(.machines | length), .next'` printed `2` and `null`, and `kikan-shikigami machines list --json` printed the identical page. `machines inspect laptop-a --fail-when-disconnected 60` exited 2 for a machine that never connected.
 - [ ] Milestone 2: the pack's gauges and counters are recorded with closed attribute values only, `docs/operations/machines.md`, the configuration guide additions and a validated capability entry exist.
 - [ ] Milestone 3: `bash tests/workspace/run-machines-apple.sh --smoke` enrolls both machines across three guests on a dedicated network, runs one edit and commit on each backend, severs and restores one machine during a command, and tears everything down.
 - [ ] Milestone 4: `bash tests/workspace/run-machines-apple.sh --qualify` passes all nine IR-20 cases; evidence is under `docs/evidence/plan-123/`; IR-20 is `completed`; MasterPlan 21 is closed after its ADR distillation pass.
@@ -91,6 +98,25 @@ The plan then closes the request. A harness, `tests/workspace/run-machines-apple
   Rationale: The machine distribution composes only `machinePack`, needs no Kikan service settings, and is the composition EP-4 milestone 4 already qualifies in Linux guests, so the matrix reuses its Linux build.
   Date: 2026-12-01
 
+
+- Decision: Milestone 1 departs from the sketched interfaces in these ways.
+  - `--fail-when-disconnected` parses a `NominalDiffTime`, not `Duration "machine-disconnected"`. The pack's main library sees only the SDKs, which do not export `Shikigami.Duration`.
+  - `inspectMachineWorkTx` returns `CommandStoreError`, the error type of the command tables it reads. `machines inspect` prints `{"machine": <registry view>, "work": <MachineWork>}`. Workspaces and fences name the workspace as `provider/resource`, the key the relay tables use.
+  - `DaemonStatus.containment` is a `Maybe`, because a daemon that has not run since enrollment has written no status record.
+  - `status.json` holds only the connection and the containment. The loaded revision is the `policy-revision` file that `reload` already waits on.
+  - `summarizeLedger` counts a command directory with neither record yet as in progress, and skips a record the running daemon removes during the read. Recovery's own rule, refusing such a directory, is unchanged.
+  - `check-policy` does not need `machines.daemon`. Without it, `--approvals` or the default path is checked and there is no running revision.
+  - The verbs' JSON is built by `machinesListDocument` and `machinesInspectDocument`, which the tests call. Capturing standard output races with other cases that tasty runs concurrently.
+
+  Rationale: Each keeps a boundary another plan fixed (the SDK-only main library, the relay's error types and keys), or keeps a read safe beside a running daemon.
+  Date: 2026-12-03
+
+- Decision: The central guest runs the Kikan distribution's `kikan-shikigami-worker` beside the machine distribution's gateway and admin command. This supersedes the 2026-12-01 decision that it runs only the machine distribution.
+  - `machine-distribution` gained no worker. Plan 122 packages `kikan-shikigami-worker` with the other two as `packages.aarch64-linux.shikigami-machine-central`, which built in an Apple container on 2026-12-03, and `x86_64-linux` built on the configured remote builder.
+  - The guest therefore also needs the Kikan service settings.
+
+  Rationale: Plan 122's Decision Log (2026-12-03, packaging).
+  Date: 2026-12-03
 
 ## Outcomes & Retrospective
 

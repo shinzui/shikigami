@@ -6,7 +6,7 @@
 -- shape is memoized, so a property can visit the same policy many times
 -- while evaluating Dhall once per shape.
 module MachinePack.PolicyFixture
-  ( PolicyFixture,
+  ( PolicyFixture (..),
     withPolicyFixture,
     Shape (..),
     Entry (..),
@@ -14,6 +14,8 @@ module MachinePack.PolicyFixture
     fullShape,
     loadShape,
     loadExpression,
+    writeExpression,
+    render,
     narrowings,
     fixtureRepository,
     fixtureAgent,
@@ -130,11 +132,15 @@ loadShape fixture shape = do
 -- | Load an approvals file whose body is the given expression, with @L@
 -- bound to the schema and @checkout@ to the fixture checkout.
 loadExpression :: PolicyFixture -> String -> IO (Either PolicyError MachinePolicy)
-loadExpression fixture expression = do
+loadExpression fixture expression = loadMachinePolicy resolver =<< writeExpression fixture expression
+
+-- | Write an approvals file whose body is the expression, and return its path.
+writeExpression :: PolicyFixture -> String -> IO FilePath
+writeExpression fixture expression = do
   unique <- hashUnique <$> newUnique
   let path = fixture.root </> ("approvals-" <> show unique <> ".dhall")
   writeFile path (unlines ["let L = " <> fixture.schema, "let checkout = " <> show fixture.checkout, "in  " <> expression])
-  loadMachinePolicy resolver path
+  pure path
 
 render :: PolicyFixture -> Shape -> String
 render fixture shape =

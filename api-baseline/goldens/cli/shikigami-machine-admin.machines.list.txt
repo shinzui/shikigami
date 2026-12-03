@@ -1,0 +1,10 @@
+Usage: shikigami-machine-admin machines list [--after NAME] [--limit N] [--json]
+
+  Print a page of machines with their connection, as JSON
+
+Available options:
+  --after NAME             Start after this machine name, the previous page's
+                           next
+  --limit N                At most this many rows, 1 to 100 (default: 20)
+  --json                   Print one JSON object
+  -h,--help                Show this help text

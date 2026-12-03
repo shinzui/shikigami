@@ -1,0 +1,16 @@
+Usage: shikigami-machine-admin machines inspect 
+         NAME [--unresolved-after COMMAND] [--limit N] 
+         [--fail-when-disconnected SECONDS] [--json]
+
+  Print one machine and its outstanding commands, fences and workspaces, as JSON
+
+Available options:
+  --unresolved-after COMMAND
+                           Start the unresolved commands after this one, the
+                           previous page's unresolvedNext
+  --limit N                At most this many rows, 1 to 100 (default: 20)
+  --fail-when-disconnected SECONDS
+                           Exit 2 when the machine never connected or has been
+                           disconnected for longer
+  --json                   Print one JSON object
+  -h,--help                Show this help text

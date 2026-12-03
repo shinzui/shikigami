@@ -119,6 +119,48 @@ tests fixture =
         expectStored env (pendingFencesTx machine) >>= (@?= [fence])
         expectStored env (markFenceAppliedTx machine fence (at 20))
         expectStored env (pendingFencesTx machine) >>= (@?= []),
+      testCase "inspection counts commands by state, pages the unresolved ones, and lists pending fences and active workspaces" $ withMachine fixture \env machine secret -> do
+        f <- newFixture
+        delivered <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
+        uncertain <- envelopeFor f machine f.first (revisionAt 3) (GitDiff f.captured) 1
+        settled <- envelopeFor f machine f.second (revisionAt 3) GitStatus 2
+        refused <- envelopeFor f machine f.second (revisionAt 3) (GitDiff f.captured) 3
+        queued <- envelopeFor f machine f.first (revisionAt 4) GitStatus 4
+        superseded <- envelopeFor f machine f.second (revisionAt 3) GitStatus 5
+        mapM_ (\command -> expectStored env (enqueueCommandTx command Nothing)) [delivered, uncertain, settled, refused, queued, superseded]
+        session <- openSession env machine secret 10
+        expectStored env (markDeliveredTx session delivered.commandId (at 11))
+        let receiptOf command outcome = ReceiptEnvelope {commandId = command.commandId, binding = command.binding, outcome}
+        _ <- expectStored env (settleCommandTx machine (receiptOf uncertain Unresolved) (at 12))
+        _ <- expectStored env (settleCommandTx machine (receiptOf settled (GitObserved f.commitC [] Nothing)) (at 13))
+        _ <- expectStored env (settleCommandTx machine (receiptOf refused (RefusedByMachine StaleEpoch)) (at 14))
+        expectStored env (supersedeCommandsTx f.second (revisionAt 4)) >>= (@?= 1)
+        expectStored env (recordPendingFenceTx machine FenceEnvelope {workspace = f.first, fencedBelow = revisionAt 5, transfer = f.transferT} (at 15))
+        one <- either (assertFailure . show) pure (parseInspectionLimit 1)
+        firstPage <- expectStored env (inspectMachineWorkTx machine Nothing one)
+        firstPage.commands @?= CommandCounts {queued = 1, delivered = 1, settled = 1, refused = 1, unresolved = 1, superseded = 1}
+        map (\c -> (c.commandId, c.state, c.operationClass)) firstPage.unresolved @?= [(delivered.commandId, CommandDelivered, GitClass)]
+        firstPage.unresolvedNext @?= Just delivered.commandId
+        map (\fence -> (fence.workspace, fence.fencedBelow)) firstPage.pendingFences @?= [(f.first, revisionAt 5)]
+        -- The superseded workspace has nothing unsettled; the other is at its newest epoch.
+        map (\w -> (w.workspace, w.epoch)) firstPage.workspaces @?= [(f.first, revisionAt 4)]
+        secondPage <- expectStored env (inspectMachineWorkTx machine firstPage.unresolvedNext one)
+        map (.commandId) secondPage.unresolved @?= [uncertain.commandId]
+        secondPage.unresolvedNext @?= Nothing
+        -- A corrupt envelope among the unsettled commands refuses the whole read.
+        _ <- sql env "UPDATE shikigami.machine_commands SET envelope = '{}'::jsonb WHERE state = 'queued'"
+        corrupt <- transact env (inspectMachineWorkTx machine Nothing defaultInspectionLimit)
+        assertBool (show corrupt) (case corrupt of Left (CorruptCommandRow _) -> True; _ -> False),
+      testCase "the machine list pages by name with a cursor, and the limit is bounded" $ withRegistry fixture \env -> do
+        mapM_ (\name -> approveFixture env name) ["list-a", "list-b", "list-c"]
+        two <- either (assertFailure . show) pure (parseInspectionLimit 2)
+        (page, next) <- expectStored env (inspectMachineListTx Nothing two)
+        map (machineNameText . (.name) . fst) page @?= ["list-a", "list-b"]
+        machineNameText <$> next @?= Just "list-b"
+        (rest, after) <- expectStored env (inspectMachineListTx next two)
+        map (machineNameText . (.name) . fst) rest @?= ["list-c"]
+        after @?= Nothing
+        map (fmap inspectionLimitRows) [parseInspectionLimit 0, parseInspectionLimit 100, parseInspectionLimit 101] @?= [Left "the limit must be 1 to 100", Right 100, Left "the limit must be 1 to 100"],
       testCase "the origin key and request digest ignore the envelope's ID and times" do
         f <- newFixture
         machine <- newMachineId

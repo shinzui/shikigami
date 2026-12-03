@@ -50,6 +50,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (getCurrentTime)
 import Data.X509 (CertificateChain (..), encodeSignedObject)
 import Data.X509.Validation (FailedReason (..))
 import MachinePack.Bounds (backoffSecondsRange, frameBytes, handshakeSeconds, receiptQueueDepth)
@@ -96,7 +97,10 @@ data ClientSettings = ClientSettings
     -- | Read at every 'Hello', so a reloaded policy revision reaches the
     -- next session.
     facts :: !(IO MachineFacts),
-    logger :: !Log.Logger
+    logger :: !Log.Logger,
+    -- | Told when a session opens and when it closes; the daemon records it
+    -- for @shikigami-machine status@ (plan 123).
+    connection :: !(ConnectionState -> IO ())
   }
 
 -- | The one WebSocket path the gateway serves.
@@ -182,8 +186,10 @@ oneSession settings handler queue closeCurrent =
         handler.onSessionOpened welcome.session
         atomically (writeTVar closeCurrent (Just (void (trySync (WS.sendClose connection ("end" :: Text))))))
         Log.logInfo settings.logger "machine.daemon.session.opened" ["machine" .= settings.machine, "session" .= welcome.session]
+        settings.connection . (`Connected` welcome.session) =<< getCurrentTime
         let silence = 3 * heartbeatSecondsNumber welcome.heartbeatSeconds
-        finished <- race (receiving connection send silence) (sending send)
+        -- Recorded however the session ends, an interruption included.
+        finished <- race (receiving connection send silence) (sending send) `finally` (settings.connection . (`Disconnected` welcome.session) =<< getCurrentTime)
         Log.logInfo settings.logger "machine.daemon.session.closed" ["machine" .= settings.machine, "session" .= welcome.session]
         pure (either id id finished)
       Right other -> pure (EndedBeforeWelcome ("unexpected " <> frameTag other))

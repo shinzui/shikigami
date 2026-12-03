@@ -69,6 +69,7 @@ library
   exposed-modules:
     MachinePack
     MachinePack.Admin
+    MachinePack.Command.Inspect
     MachinePack.Setting
     MachinePack.Site
     MachinePack.Store
@@ -153,6 +154,8 @@ library daemon
     MachinePack.Admission
     MachinePack.Client
     MachinePack.Daemon
+    MachinePack.Daemon.CheckPolicy
+    MachinePack.Daemon.Status
     MachinePack.Durable
     MachinePack.Handler
     MachinePack.Host
@@ -224,6 +227,7 @@ test-suite machine-pack-test
     async,
     baikai,
     base,
+    base64-bytestring,
     bytestring,
     containers,
     crypton,

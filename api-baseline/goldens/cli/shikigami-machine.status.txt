@@ -1,0 +1,8 @@
+Usage: shikigami-machine status [--json]
+
+  Print this machine's key fingerprint, pinned gateway, last connection, loaded
+  policy and ledger counts, without connecting
+
+Available options:
+  --json                   Print JSON
+  -h,--help                Show this help text

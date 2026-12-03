@@ -14,6 +14,7 @@ module MachinePack.Policy
     policyRevision,
     containmentProfile,
     approvalOf,
+    approvedPrincipals,
     allowedClasses,
   )
 where
@@ -108,6 +109,10 @@ containmentProfile :: MachinePolicy -> ContainmentProfile
 containmentProfile policy = case policy.containment of
   Approvals.NoProcessTools -> NoProcessProfile
   Approvals.SystemdProcess properties _ -> SystemdCgroupV2 properties
+
+-- | How many distinct agents the file approves for any repository.
+approvedPrincipals :: MachinePolicy -> Int
+approvedPrincipals (MachinePolicy _ _ entries _) = Set.size (Set.map fst (Map.keysSet entries))
 
 approvalOf :: MachinePolicy -> AgentName -> RepositoryId -> Maybe Approvals.AgentApproval
 approvalOf (MachinePolicy _ _ entries _) agent repository = Map.lookup (agent, repository) entries

@@ -54,8 +54,8 @@ Available commands:
                            recurring authority
   record                   Read the action record of authority decisions and
                            effects
-  machines                 Offer, approve and revoke enrolled machines, and
-                           relocate transfers away from absent ones
+  machines                 Offer, approve, revoke and inspect enrolled machines,
+                           and relocate transfers away from absent ones
   wf                       Inspect and operate durable workflows
   timer                    Inspect and operate durable timers
   outbox                   Inspect and operate the transactional outbox

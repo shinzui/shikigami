@@ -185,7 +185,7 @@ lifecycle fixture = withShikigamiFreshDatabase fixture \connection -> withSystem
       page registry >>= (@?= before)
       -- endSession closes the session; the client reconnects with a fresh Hello.
       logger <- Log.newStderrLogger Log.Warn
-      client <- newMachineClient ClientSettings {target, secret = secretB, machine = machineB, facts = pure facts, logger} refusingHandler
+      client <- newMachineClient ClientSettings {target, secret = secretB, machine = machineB, facts = pure facts, logger, connection = const (pure ())} refusingHandler
       withAsync client.sessions \_ -> do
         ended <- eventually 15 (connectedSession registry nameB)
         endSession client

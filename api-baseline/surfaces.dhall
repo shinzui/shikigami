@@ -118,6 +118,9 @@ in  [ { name = "agent-declaration"
               , [ "machines", "offer" ]
               , [ "machines", "approve" ]
               , [ "machines", "revoke" ]
+              , [ "machines", "relocate" ]
+              , [ "machines", "list" ]
+              , [ "machines", "inspect" ]
               ]
             , goldens = "api-baseline/goldens/cli"
             }
@@ -134,7 +137,8 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.CliHelp
             { executable = "shikigami-machine"
-            , verbs = [ [] : List Text, [ "enroll" ], [ "run" ] ]
+            , verbs =
+              [ [] : List Text, [ "enroll" ], [ "run" ], [ "status" ], [ "check-policy" ] ]
             , goldens = "api-baseline/goldens/cli"
             }
       , freeze = S.Freeze.Declaration

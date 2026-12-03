@@ -28,3 +28,8 @@ Available commands:
   containment              Print the properties identity for a SystemdProcess
                            approvals section, and check that this machine can
                            contain processes
+  status                   Print this machine's key fingerprint, pinned gateway,
+                           last connection, loaded policy and ledger counts,
+                           without connecting
+  check-policy             Load the approvals file as run would, and summarize
+                           it without its rules or paths
