@@ -8,7 +8,7 @@ import Adaptive (adaptiveCase, adaptiveContract, liveControls, livePreflight)
 import Auth.Biscuit (toPublic)
 import Continuing (continuingCase)
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, SomeException, catch, fromException, throwIO)
+import Control.Exception (IOException, SomeException (..), catch, fromException, throwIO)
 import Control.Monad (forM_, unless, void)
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as Bytes
@@ -21,6 +21,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
 import Data.Time (addUTCTime, getCurrentTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
+import Data.Typeable (typeOf)
 import Durable (workflowCase)
 import Effectful (Eff)
 import En.Biscuit.Grant qualified as Grant
@@ -113,9 +114,10 @@ main :: IO ()
 main = catch dispatch \(failure :: SomeException) -> do
   -- Own IO failures contain static fixture labels/call sites, never payloads or
   -- authorization responses. Keep other exception representations protected.
+  -- Another exception is named by its type alone.
   case fromException @IOException failure of
     Just problem -> putStrLn (take 1024 (ioeGetErrorString problem))
-    Nothing -> pure ()
+    Nothing -> case failure of SomeException inner -> putStrLn ("exception of type " <> show (typeOf inner))
   putStrLn "FAIL workspace Linux fixture"
   exitFailure
   where
