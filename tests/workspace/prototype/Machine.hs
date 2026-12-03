@@ -14,6 +14,7 @@ import Control.Concurrent.STM (newTBQueueIO)
 import Control.Monad (forM_, unless, void)
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as Bytes
+import Data.Char (isHexDigit)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -98,7 +99,8 @@ machineCase prefix schema imageFile = do
       run h space Nothing site (Provision (either (error . Text.unpack) id (parseBaseSelector "main"))) >>= \case
         Provisioned commit (_ :: InstructionBundle) -> pure commit
         _ -> fail "not provisioned"
-    workspaces <- listDirectory (state </> "host" </> "contained")
+    -- The root also holds the backend's accounts/ and instructions/.
+    workspaces <- filter (\name -> length name == 64 && all isHexDigit name) <$> listDirectory (state </> "host" </> "contained")
     files <- case workspaces of
       [key] -> pure (state </> "host" </> "contained" </> key </> "files")
       _ -> fail "not one contained workspace"
