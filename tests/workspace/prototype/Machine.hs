@@ -51,6 +51,7 @@ import Shikigami.Workspace.Value
 import System.Directory (createDirectory, createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
 import System.Posix.Files (fileOwner, getFileStatus)
 import System.Process (readProcessWithExitCode)
 
@@ -71,7 +72,7 @@ machineCase prefix schema imageFile = do
     Approvals.SystemdProcess _ range -> pure range
     Approvals.NoProcessTools -> fail "the fixture policy declares no process tools"
   machine <- newMachineId
-  let settingsFor ledger = ContainedSettings {stateDirectory = state, ledger, machine, image, properties, identities}
+  let settingsFor ledger = ContainedSettings {stateDirectory = state, ledger, machine, image, properties, identities, report = \step reason -> hPutStrLn stderr ("unresolved " <> Text.unpack step <> ": " <> Text.unpack reason)}
       -- One daemon life: open the ledger, recover, run, stop. Stopping
       -- cancels the pool as a killed daemon would; contained processes keep
       -- running under systemd.

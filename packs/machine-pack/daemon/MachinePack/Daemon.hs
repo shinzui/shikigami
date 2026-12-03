@@ -211,7 +211,7 @@ chooseBackend logger settings ledger machine policy = case policy.containment of
       Nothing -> refuse policyExitCode "the approvals declare SystemdProcess, so machines.daemon.processImage is required"
       Just (Aeson.Error problem) -> refuse policyExitCode ("machines.daemon.processImage is not a process image: " <> Text.pack problem)
       Just (Aeson.Success image) -> pure image
-    containedBackend ContainedSettings {stateDirectory = settings.stateDirectory, ledger, machine, image, properties, identities} >>= \case
+    containedBackend ContainedSettings {stateDirectory = settings.stateDirectory, ledger, machine, image, properties, identities, report = \step reason -> Log.logWarn logger "machine.host.contained.unresolved" ["step" .= step, "reason" .= reason]} >>= \case
       Right backend -> pure backend
       Left problem -> do
         Log.logError logger "machine.host.containment_unavailable" ["check" .= containmentCheckText problem]

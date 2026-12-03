@@ -82,7 +82,10 @@ data ContainedSettings = ContainedSettings
     -- properties must match.
     properties :: !(WorkspaceCoordinate "process-properties"),
     -- | The policy's range of managed account ids.
-    identities :: !IdentityRange
+    identities :: !IdentityRange,
+    -- | Told the step and the error's constructor when an operation ends
+    -- 'Unresolved'; neither names a path or content.
+    report :: !(Text -> Text -> IO ())
   }
 
 -- | Why the machine cannot contain processes. The daemon refuses to start.
@@ -180,7 +183,7 @@ runContained settings accounts command = case envelope.operation of
       Left problem -> pure (RefusedByMachine (fileRefusal problem))
   ListFiles prefix captured -> finished $ withAccount \owner ->
     withContainedFile dirs.files anchorName (listContainedFiles owner.uid) >>= \case
-      Left _ -> pure Unresolved
+      Left problem -> unresolved "list" problem
       Right entries -> do
         let wanted = workspaceCoordinateText prefix
             names = sort [name | (name, _) <- entries, Text.null wanted || wanted == name || (wanted <> "/") `Text.isPrefixOf` name || (Text.isSuffixOf "/" wanted && wanted `Text.isPrefixOf` name)]
@@ -189,7 +192,7 @@ runContained settings accounts command = case envelope.operation of
         pure (FilesListed (workspaceCoordinate <$> kept) (outputTruncation (length kept < length names)))
   ReplaceFile replacement -> finished $ dispatched \operationId attemptId generation -> withAccount \owner ->
     retainedInstructions >>= \case
-      Nothing -> pure Unresolved
+      Nothing -> unresolved "instructions" ("missing" :: Text)
       Just instructionDigest -> do
         let wanted = Text.Encoding.encodeUtf8 replacement.content
             path = workspaceCoordinateText replacement.path
@@ -225,14 +228,14 @@ runContained settings accounts command = case envelope.operation of
   GitStatus -> finished $ withAccount \owner -> observed owner Nothing
   GitDiff captured -> finished $ withAccount \owner ->
     snapshot owner >>= \case
-      Left _ -> pure Unresolved
+      Left problem -> unresolved "snapshot" problem
       Right (_, headTree, captured') ->
         objectDiff dirs.metadata headTree captured'.tree >>= \case
-          Left _ -> pure Unresolved
+          Left problem -> unresolved "diff" problem
           Right bytes -> either (const (pure Unresolved)) (observed owner . Just) (boundedContent (ByteString.take (bound captured) bytes))
   GitCommit request -> finished $ dispatched \operationId _ _ -> withAccount \owner ->
     snapshot owner >>= \case
-      Left _ -> pure Unresolved
+      Left problem -> unresolved "snapshot" problem
       Right (headCommit, headTree, captured')
         | headCommit /= request.expectedParent -> observed owner Nothing
         | captured'.tree == headTree -> observed owner Nothing
@@ -244,8 +247,9 @@ runContained settings accounts command = case envelope.operation of
               (Right paths, Right result) ->
                 publishCommit dirs.metadata headCommit result >>= \case
                   Right () -> pure (GitCommitted GitCandidate {parent = headCommit, tree = captured'.tree, result, paths})
-                  Left _ -> pure Unresolved
-              _ -> pure Unresolved
+                  Left problem -> unresolved "publish-commit" problem
+              (Left problem, _) -> unresolved "changed-paths" problem
+              (_, Left problem) -> unresolved "store-commit" problem
   Integrate _ -> pure (Finished (RefusedByMachine (OutsidePolicy IntegrationClass)))
   Cleanup -> do
     settled <- settleWorkspace settings binding.workspace
@@ -354,16 +358,16 @@ runContained settings accounts command = case envelope.operation of
           readCommit dirs.metadata commit >>= \case
             Left problem -> pure (Left problem)
             Right (headTree, _) -> do
-              captured <- captureTreeAt (containedRoot settings.stateDirectory </> Text.unpack lay.key) dirs.files dirs.metadata owner.uid (workspaceCoordinate identity) (\_ -> pure (Right ()))
+              captured <- captureTreeAt lay.root dirs.files dirs.metadata owner.uid (workspaceCoordinate identity) (\_ -> pure (Right ()))
               pure ((commit,headTree,) <$> captured)
         _ -> pure (Left WorkspaceAllocationRefused)
 
     observed owner diff =
       snapshot owner >>= \case
-        Left _ -> pure Unresolved
+        Left problem -> unresolved "snapshot" problem
         Right (commit, headTree, captured) ->
           changedPaths dirs.metadata headTree captured.tree >>= \case
-            Left _ -> pure Unresolved
+            Left problem -> unresolved "changed-paths" problem
             Right paths -> pure (GitObserved commit paths diff)
 
     -- A replay reuses the recorded commit; an exact commit other than the
@@ -387,11 +391,11 @@ runContained settings accounts command = case envelope.operation of
           allocated <- allocateWorkspaceAt (pure ()) lay.root lay.key repository.source commit (Aeson.toJSON (versionedDigest "shikigami.machine-allocation/1" (binding.workspace, repository.identity, commit))) Reserved
           reserved <- reserveAccount
           case (allocated, reserved) of
-            (Left _, _) -> pure Unresolved
+            (Left problem, _) -> unresolved "allocate" problem
             (_, Left refusal) -> pure (RefusedByMachine refusal)
             (Right (), Right owner) ->
               createAccount (pure (Right ())) owner.account >>= \case
-                Left _ -> pure Unresolved
+                Left problem -> unresolved "account" problem
                 Right () -> do
                   owned <- traverse (\directory -> withContainedFile directory anchorName (provisionContainedRoot owner.uid True)) [dirs.files, dirs.scratch]
                   instructions <- instructionFilesAt machineGitOptions dirs.metadata commit
@@ -402,7 +406,15 @@ runContained settings accounts command = case envelope.operation of
                         createDirectoryIfMissing True instructionsDirectory
                         publishFile instructionsDirectory (Text.unpack lay.key) (Text.Encoding.encodeUtf8 (workspaceCoordinateText (bundleDigest bundle)))
                         pure (Provisioned (workspaceCoordinate commit) bundle)
-                    _ -> pure Unresolved
+                    (Left problem, _) -> unresolved "own-directories" problem
+                    (_, Left problem) -> unresolved "instructions" problem
+
+    -- Report the step and the error's constructor only: a shown error may
+    -- carry a path.
+    unresolved :: (Show e) => Text -> e -> IO MachineOutcome
+    unresolved step problem = do
+      settings.report step (Text.takeWhile (/= ' ') (Text.pack (show problem)))
+      pure Unresolved
 
     processDirectoryFor = processDirectory dirs.metadata
     readRecord = loadRecord dirs.metadata
@@ -448,7 +460,7 @@ runContained settings accounts command = case envelope.operation of
                 createDirectoryIfMissing True directory
                 _ <- ensurePrivateDirectory directory
                 retainPrivateRecord directory "record.json" 262144 record >>= \case
-                  Left _ -> pure (Finished Unresolved)
+                  Left problem -> Finished <$> unresolved "launch-record" problem
                   Right () -> do
                     collector <- startCollector profile directory record
                     ready <- waitReady directory (100 :: Int)

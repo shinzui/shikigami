@@ -383,6 +383,10 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.gateway.session.heartbeat-missed` | gateway | machine, session |
 | `machine.gateway.session.closed` | gateway | machine, session, reason: `superseded`, `revoked`, `heartbeat-missed`, `daemon-closed`, `gateway-stopping` |
 | `machine.gateway.stopped` | gateway | the number of sessions closed |
+| `machine.relay.delivered`, `machine.relay.settled` | gateway | machine, command, and a settlement's state |
+| `machine.relay.published` | gateway | command, and what its publication recorded |
+| `machine.relay.publication.failed` | gateway | command, and why it is tried again every `gateway_fallback_seconds` |
+| `machine.relay.delivery.unavailable`, `machine.relay.publication.unavailable` | gateway | the store's refusal; nothing is delivered or published until it reads again |
 | `machine.daemon.enrolled` | daemon | machine |
 | `machine.daemon.started`, `machine.daemon.stopped` | daemon | machine |
 | `machine.daemon.session.opened`, `machine.daemon.session.closed` | daemon | machine, session |
@@ -403,9 +407,14 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.host.resent`, `machine.host.recovered` | daemon | how many receipts were resent, or commands recovered at start |
 | `machine.host.containment_unavailable` | daemon | the failed `check` |
 | `machine.host.record_corrupt` | daemon | the path of a launch record it cannot read; the daemon stops |
+| `machine.host.contained.unresolved` | daemon | the step that left a contained operation unresolved, and the error's kind |
 
 Command and policy events never carry the approvals path, a checkout path or any
 command content.
+
+`machine.relay.delivery.unavailable` repeating for one machine usually means the
+gateway cannot read a queued command, for example because it is older than the
+central runtime that enqueued it. Run the gateway built with the central runtime.
 
 `machine.daemon.session.superseded` means another daemon holds the same identity,
 copied to another state directory or computer. Stop one of them.

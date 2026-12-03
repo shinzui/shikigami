@@ -47,7 +47,7 @@ import Kiroku.Store.Transaction (runTransaction)
 import MachinePack.Gateway (GatewayExtension, GatewayHooks (..))
 import MachinePack.Protocol
 import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
-import MachinePack.Site (machineRevision, refusalKind, toolOperation)
+import MachinePack.Site (machineRevision, refusalMessage, toolOperation)
 import MachinePack.Store
 import MachinePack.Types
 import Shikigami.Agent.Principal (AgentIdentity)
@@ -127,7 +127,12 @@ deliveryLoop relay machine session deliver = do
         case open of
           Right Nothing -> do
             atomically (modifyTVar' relay.queries (+ 1))
-            page <- either (const []) id <$> commands relay (deliverableCommandsTx machine session defaultCommandPage)
+            -- A page the store cannot read (an envelope this build cannot
+            -- decode, say) delivers nothing and is named, every time.
+            page <-
+              commands relay (deliverableCommandsTx machine session defaultCommandPage) >>= \case
+                Right found -> pure found
+                Left problem -> [] <$ Log.logWarn relay.logger "machine.relay.delivery.unavailable" ["machine" .= machine, "error" .= problem]
             forM_ page \envelope -> do
               deliver (Command envelope)
               now <- getCurrentTime
@@ -222,7 +227,7 @@ answer tool outcome = do
   if tool.binding.revision /= executionCoordinate (capability <> ":" <> machineRevision)
     then Nothing
     else case outcome of
-      RefusedByMachine refusal -> Just (failed logical ("the machine refused: " <> refusalKind refusal))
+      RefusedByMachine refusal -> Just (failed logical (refusalMessage refusal))
       Unresolved -> Nothing
       _ -> case toolOperation capability logical tool.invocation.arguments of
         Left problem -> Just (failed logical problem)
@@ -245,7 +250,10 @@ machineTool name = case Text.splitOn "__" name of
 -- settlement notification and at least every @gateway_fallback_seconds@.
 runPublication :: Relay -> IO ()
 runPublication relay = forever do
-  page <- either (const []) id <$> commands relay (unpublishedSettlementsTx defaultCommandPage)
+  page <-
+    commands relay (unpublishedSettlementsTx defaultCommandPage) >>= \case
+      Right found -> pure found
+      Left problem -> [] <$ Log.logWarn relay.logger "machine.relay.publication.unavailable" ["error" .= problem]
   waiting <- fmap or . traverse publishOne $ page
   unless (length page == commandPageRows defaultCommandPage && not waiting) (void (waitFor relay.settings.gatewayFallbackSeconds relay.publication))
   where

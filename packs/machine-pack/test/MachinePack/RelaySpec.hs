@@ -113,6 +113,9 @@ tests fixture =
         missing <- freshOrigin h.f
         relayCall machineRun binding missing "workspace.read" "read" (object ["path" .= ("secret-name.md" :: Text)])
           >>= (@?= Left "the path names no readable file in the workspace, names .git, or passes through a symbolic link")
+        -- A late receipt's publication says what the waiting tool said, or
+        -- it conflicts with the result recorded for the attempt.
+        refusalMessage PathUnavailable @?= "the path names no readable file in the workspace, names .git, or passes through a symbolic link"
         ids <- map fst <$> allRows h.env
         entries <- map (\event -> recordEntry event.entry) <$> events
         map (recordKindText . fst) entries @?= ["machine.provisioned", "machine.command.settled", "commit.created", "machine.command.refused"]

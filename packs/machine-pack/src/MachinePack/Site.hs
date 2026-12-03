@@ -45,6 +45,7 @@ module MachinePack.Site
     toolOperation,
     outcomeKind,
     refusalKind,
+    refusalMessage,
   )
 where
 
@@ -462,9 +463,7 @@ relayCall machineRun site origin capability name input = case toolOperation capa
           Left problem -> pure (Left problem)
           Right (CommandRefusedWith command refusal) -> do
             note machineRun "machine.command.refused" (object ["machine" .= machineRun.machine.name, "command" .= command, "capability" .= capability, "tool" .= name, "refusal" .= refusalKind refusal])
-            pure . Left $ case refusal of
-              PathUnavailable -> "the path names no readable file in the workspace, names .git, or passes through a symbolic link"
-              _ -> "the machine refused: " <> refusalKind refusal
+            pure (Left (refusalMessage refusal))
           Right (CommandPending command) -> throwIO (MachineCommandPending command)
           Right (CommandSettledWith command outcome) -> do
             -- The command and its outcome's kind, and a commit's id; never
@@ -486,6 +485,14 @@ relayCall machineRun site origin capability name input = case toolOperation capa
 
 -- | The operation a tool call sends, and how its receipt answers the model.
 -- The gateway answers a late receipt through the same function.
+-- | What a machine's refusal tells the model. The waiting tool and a late
+-- receipt's publication say the same, or the publication conflicts with
+-- the result already recorded for the attempt.
+refusalMessage :: MachineRefusal -> Text
+refusalMessage = \case
+  PathUnavailable -> "the path names no readable file in the workspace, names .git, or passes through a symbolic link"
+  refusal -> "the machine refused: " <> refusalKind refusal
+
 toolOperation :: Text -> Text -> Value -> Either Text (MachineOperation, MachineOutcome -> Either Text Value)
 toolOperation capability name input = case (capability, name) of
   (_, "read") -> do
