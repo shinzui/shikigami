@@ -299,7 +299,7 @@ envelope h workspace base origin operation = do
           CommandBinding
             { machine = h.machine,
               workspace,
-              bindingDigest = workspaceCoordinate "sha256:binding",
+              bindingDigest = workspaceCoordinate "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               repository = repositoryId "mori://fixture/repo",
               base,
               assignment,

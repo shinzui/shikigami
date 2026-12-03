@@ -4,10 +4,10 @@
 -- 'admitCommand' is pure and total. It runs these checks in this order, and
 -- the first that fails names the refusal (plan 122 relies on the order):
 --
---  1. 'MalformedCommand': @issuedAt@ after @deadline@; a 'Provision' with a
---     base, or any other operation without one; a tool dispatch whose claim
---     generation is not above the initial revision; a path that is not a
---     valid workspace path.
+--  1. 'MalformedCommand': @issuedAt@ after @deadline@; a binding digest that
+--     is not a SHA-256 digest; a 'Provision' with a base, or any other
+--     operation without one; a tool dispatch whose claim generation is not
+--     above the initial revision; a path that is not a valid workspace path.
 --  2. 'DeadlinePassed': @deadline <= now@.
 --  3. 'WrongMachine': the binding names another machine.
 --  4. 'StaleEpoch': the epoch is below the workspace's applied fence. A
@@ -65,6 +65,7 @@ import Shikigami.StateRevision (StateRevision, initialRevision)
 import Shikigami.Trust.LocalOperator.Approvals qualified as Approvals
 import Shikigami.WorkerSession.Transfer (TransferIntent (..))
 import Shikigami.Workspace.Instructions (validWorkspacePath)
+import Shikigami.Workspace.Process (digestText)
 import Shikigami.Workspace.Provider (Replacement (..))
 import Shikigami.Workspace.Reference (WorkspaceRef)
 import Shikigami.Workspace.Value (WorkspaceCoordinate, processOutputBytesNumber, processSecondsNumber, workspaceCoordinate, workspaceCoordinateText)
@@ -157,6 +158,9 @@ admitCommand policy state now envelope = do
       class' = operationClass operation
   -- 1
   when (envelope.issuedAt > envelope.deadline) (Left MalformedCommand)
+  -- A process receipt must repeat the digest, and one that is not a digest
+  -- could never be retained.
+  unless (digestText (workspaceCoordinateText binding.bindingDigest)) (Left MalformedCommand)
   unless (basePresenceValid operation binding.base) (Left MalformedCommand)
   case binding.origin of
     ToolDispatch _ _ _ generation -> unless (generation > initialRevision) (Left MalformedCommand)

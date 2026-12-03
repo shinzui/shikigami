@@ -32,7 +32,7 @@ side acknowledges its receipt
 - **Admission runs ten checks in a fixed order, and the first failure names the
   refusal.**
   1. `MalformedCommand`: the envelope is inconsistent. It was issued after its
-     deadline; a `Provision` carries a base or another operation lacks one; a tool
+     deadline; its binding digest is not a SHA-256 digest; a `Provision` carries a base or another operation lacks one; a tool
      dispatch's claim generation is not above the initial revision; or a path is not a
      valid workspace path.
   2. `DeadlinePassed`: the deadline is at or before now.

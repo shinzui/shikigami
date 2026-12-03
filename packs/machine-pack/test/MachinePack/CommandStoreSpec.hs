@@ -179,7 +179,7 @@ envelopeFor f machine workspace epoch operation offset = do
           CommandBinding
             { machine,
               workspace,
-              bindingDigest = workspaceCoordinate "sha256:binding",
+              bindingDigest = workspaceCoordinate "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               repository = repositoryId "mori://fixture/repo",
               base = Just f.commitC,
               assignment = either (error . show) id (parseAssignmentKey "assignment-1"),

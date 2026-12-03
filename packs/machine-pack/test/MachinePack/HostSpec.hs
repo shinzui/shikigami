@@ -493,7 +493,7 @@ atEpoch h epoch workspace base origin operation = do
           CommandBinding
             { machine = h.fixture.here,
               workspace,
-              bindingDigest = workspaceCoordinate "sha256:binding",
+              bindingDigest = workspaceCoordinate "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               repository = repositoryId fixtureRepository,
               base,
               assignment,

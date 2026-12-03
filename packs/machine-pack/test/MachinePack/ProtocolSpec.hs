@@ -226,7 +226,7 @@ sampleBinding = do
     CommandBinding
       { machine,
         workspace = WorkspaceRef {provider = workspaceCoordinate "machine", resource = workspaceCoordinate "w1"},
-        bindingDigest = workspaceCoordinate "sha256:binding",
+        bindingDigest = workspaceCoordinate "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         repository = repositoryId "shikigami",
         base = Just (workspaceCoordinate "0123456789abcdef0123456789abcdef01234567"),
         assignment,

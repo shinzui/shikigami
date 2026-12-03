@@ -136,6 +136,9 @@ enumerated =
       let edit = baseScenario fixture plainShape (ReplaceFile (replacement "a.txt"))
       refusedAs run edit {expiresOffset = 0} DeadlinePassed
       refusedAs run edit {expiresOffset = -10, sentOffset = -5} MalformedCommand,
+    case' "a binding digest that is not a digest is malformed" \run fixture -> do
+      let edit = baseScenario fixture plainShape (ReplaceFile (replacement "a.txt"))
+      refusedAs run edit {bindingDigest = workspaceCoordinate "sha256:binding"} MalformedCommand,
     case' "paths that leave the workspace are malformed" \run fixture -> do
       refusedAs run (baseScenario fixture plainShape (ReplaceFile (replacement "../x"))) MalformedCommand
       refusedAs run (baseScenario fixture plainShape (ReplaceFile (replacement ".git/config"))) MalformedCommand

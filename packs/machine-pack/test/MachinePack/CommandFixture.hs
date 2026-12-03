@@ -193,7 +193,8 @@ data Scenario = Scenario
     does :: !MachineOperation,
     -- | Seconds after the fixture clock.
     expiresOffset :: !Integer,
-    sentOffset :: !Integer
+    sentOffset :: !Integer,
+    bindingDigest :: !(WorkspaceCoordinate "binding-digest")
   }
   deriving stock (Show)
 
@@ -219,7 +220,8 @@ baseScenario fixture shape' operation =
       via = fixture.site,
       does = operation,
       expiresOffset = 3600,
-      sentOffset = 0
+      sentOffset = 0,
+      bindingDigest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "b")
     }
 
 -- | The enumerated cases' policy: read, edit and git, both rules, no process
@@ -258,7 +260,7 @@ envelopeOf fixture scenario =
         CommandBinding
           { machine = scenario.target,
             workspace = scenario.space,
-            bindingDigest = workspaceCoordinate "sha256:binding",
+            bindingDigest = scenario.bindingDigest,
             repository = repositoryId fixtureRepository,
             base = scenario.commit,
             assignment = either (error . Text.unpack) id (parseAssignmentKey "assignment-1"),

@@ -393,7 +393,7 @@ enqueue h epoch operation = do
         SiteBinding
           { machine = h.record.machine,
             workspace = h.f.first,
-            bindingDigest = workspaceCoordinate "sha256:binding",
+            bindingDigest = workspaceCoordinate "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             repository = repositoryId "mori://fixture/repo",
             base = Just h.f.commitC,
             assignment = h.assignment,
