@@ -26,6 +26,7 @@ module MachinePack.Host.Contained
     loadRecord,
     processDirectory,
     markCancelled,
+    abandonedLaunch,
   )
 where
 
@@ -41,7 +42,7 @@ import Data.Maybe (catMaybes, fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
-import Data.Time (addUTCTime, getCurrentTime)
+import Data.Time (UTCTime, addUTCTime, getCurrentTime)
 import MachinePack.Admission (AdmissionState (..), AdmittedCommand, Launch (..))
 import MachinePack.Bounds (contentBytes)
 import MachinePack.Durable (publishFile)
@@ -561,7 +562,13 @@ processView metadata record = do
     Right (Just _) -> pure (unresolvedProcess record)
     Right Nothing ->
       collectorFailed directory >>= \case
-        Right False -> pure (ProcessObserved (viewOf record ProcessRunning Nothing) noOutput)
+        Right False -> do
+          now <- getCurrentTime
+          boot <- either (const Nothing) Just <$> systemdBootIdentity
+          pure
+            if abandonedLaunch now boot record.bootId record.deadline
+              then unresolvedProcess record
+              else ProcessObserved (viewOf record ProcessRunning Nothing) noOutput
         _ -> pure (unresolvedProcess record)
     Left _ -> pure (unresolvedProcess record)
 
@@ -570,6 +577,17 @@ readOutput directory name record =
   withContainedFile directory name (readContainedFile (processOutputBytesNumber record.command.outputBytes)) >>= \case
     Right (Just bytes) -> pure bytes
     _ -> pure ByteString.empty
+
+-- | Whether a launch without collector evidence can no longer settle: it
+-- was launched in another boot than the current one, or its deadline is
+-- more than a minute past (the collector's own watchdog ends 40 seconds
+-- after it). A boot that cannot be read decides nothing.
+abandonedLaunch :: UTCTime -> Maybe (WorkspaceCoordinate "boot-id") -> Maybe (WorkspaceCoordinate "boot-id") -> UTCTime -> Bool
+abandonedLaunch now current launched deadline = earlierBoot || addUTCTime 60 deadline < now
+  where
+    earlierBoot = case (current, launched) of
+      (Just here, Just there) -> here /= there
+      _ -> False
 
 unresolvedProcess :: ProcessRecord -> MachineOutcome
 unresolvedProcess record = ProcessObserved (viewOf record ProcessUnresolved Nothing) noOutput

@@ -10,10 +10,11 @@ import Data.Either (isLeft)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Data.Text qualified as Text
+import Data.Time (addUTCTime)
 import Data.Unique (hashUnique, newUnique)
 import MachinePack.Admission (Launch (..))
 import MachinePack.Host (RecordCorrupt (..))
-import MachinePack.Host.Contained (loadRecord, markCancelled, processDirectory, ruleCommand)
+import MachinePack.Host.Contained (abandonedLaunch, loadRecord, markCancelled, processDirectory, ruleCommand)
 import MachinePack.Types (CeilingKind (..), MachineRefusal (..), OperationClass (..))
 import Shikigami.Execution.Identity (parseOperationId)
 import Shikigami.Trust.LocalOperator.Approvals (ApprovedRule (..), mkLaunchDeadline, mkOutputLimit, mkRuleName, resolveProgram)
@@ -72,6 +73,16 @@ tests =
         markCancelled directory >>= (@?= Right ())
         writeFile (directory </> "cancel") "other\n"
         markCancelled directory >>= assertBool "other content is refused" . isLeft,
+      testCase "a launch without collector evidence is abandoned after a reboot or a minute past its deadline, never before" $ do
+        let deadline = read "2026-12-03 08:00:00 UTC"
+            boot = Just (workspaceCoordinate "boot-a")
+            other = Just (workspaceCoordinate "boot-b")
+            at seconds = addUTCTime seconds deadline
+        abandonedLaunch (at (-30)) boot boot deadline @?= False
+        abandonedLaunch (at 59) boot boot deadline @?= False
+        abandonedLaunch (at 61) boot boot deadline @?= True
+        abandonedLaunch (at (-30)) other boot deadline @?= True
+        abandonedLaunch (at (-30)) Nothing boot deadline @?= False,
       testCase "a launch longer than a contained process may run is refused" $ withImage \image root -> do
         rule <- approved (root </> "bin" </> "probe") [] []
         let input = Launch {seconds = 3601, outputBytes = 2048}
