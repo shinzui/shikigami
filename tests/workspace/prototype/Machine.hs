@@ -242,7 +242,8 @@ withDaemon policy machine ledger inProgress backend use = do
           Ledger.KnownWithReceipt held | held == receipt -> pure ()
           _ -> fail "a receipt reached the session before the ledger held it"
         atomicModifyIORef' sent \held -> (held <> [receipt], ())
-      quiet = Logger {minLevel = Error, sink = const (pure ())}
+      -- The handler's admissions and refusals, at Info, on standard error.
+      handlerLog = Logger {minLevel = Info, sink = Bytes.hPutStr stderr . (<> "\n")}
       handlerEnv =
         HandlerEnv
           { policy = current,
@@ -251,8 +252,8 @@ withDaemon policy machine ledger inProgress backend use = do
             lock,
             admitted = queue,
             sendReceipt = sink,
-            fatal = fail . show,
-            logger = quiet
+            fatal = \problem -> hPutStrLn stderr ("handler fatal " <> show problem) >> fail (show problem),
+            logger = handlerLog
           }
       hostEnv =
         HostEnv
@@ -261,8 +262,11 @@ withDaemon policy machine ledger inProgress backend use = do
             ledger,
             backend,
             clock = getCurrentTime,
-            emit = const (pure ()),
-            fatal = fail . show,
+            -- Host events go to standard error, the fixture's private
+            -- machine.log; a fatal error is reported there before the worker
+            -- thread that met it fails.
+            emit = \event -> hPutStrLn stderr ("host " <> show event),
+            fatal = \problem -> hPutStrLn stderr ("host fatal " <> show problem) >> fail (show problem),
             afterRetained = const (pure ())
           }
   withHost hostEnv inProgress queue \host -> do
