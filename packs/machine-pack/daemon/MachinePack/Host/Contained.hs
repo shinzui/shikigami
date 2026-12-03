@@ -1,0 +1,561 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE MultiWayIf #-}
+
+-- | The contained backend (plan 121, Milestone 3): on a Linux machine whose
+-- approvals declare 'Approvals.SystemdProcess', workspaces are private
+-- copies under the state directory, owned by a managed account from the
+-- policy's identity range, and approved commands run as transient systemd
+-- units with the deadline guard in front and an independent output
+-- collector, all through the database-free steps of
+-- @shikigami-workers:physical@.
+--
+-- A workspace's directories are @<state>/host/contained/<key>@: @files@
+-- (the checkout the process sees as @/workspace@), @metadata@ (the private
+-- object store, with one directory per launched process) and @scratch@.
+-- A launch's record is written before anything starts and is never launched
+-- twice; its process is observed outside the workspace lock until the
+-- collector proves descendant settlement.
+module MachinePack.Host.Contained
+  ( ContainedSettings (..),
+    ContainmentError (..),
+    containedBackend,
+    containedRoot,
+    ruleCommand,
+  )
+where
+
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import Control.Exception (IOException, try)
+import Control.Monad (forM, unless)
+import Data.Aeson qualified as Aeson
+import Data.ByteString qualified as ByteString
+import Data.Either (rights)
+import Data.List (isPrefixOf, sort)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (catMaybes, fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
+import Data.Time (addUTCTime, getCurrentTime)
+import MachinePack.Admission (AdmissionState (..), AdmittedCommand)
+import MachinePack.Bounds (contentBytes)
+import MachinePack.Durable (publishFile)
+import MachinePack.Host (Backend (..), Execution (..))
+import MachinePack.Host.Local (machineGitOptions)
+import MachinePack.Ledger (Ledger, admissionState, workspaceKey)
+import MachinePack.Policy (HostedRepository (..))
+import MachinePack.Protocol
+import MachinePack.Types
+import Shikigami.Agent.Name (agentNameText)
+import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Trust.LocalOperator.Approvals (ApprovedRule (..), programPathText, ruleNameText)
+import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
+import Shikigami.Workspace.Instructions (bundleDigest, mkInstructionBundle)
+import Shikigami.Workspace.Local.Steps (instructionFilesAt, reachableFrom)
+import Shikigami.Workspace.Local.Worktree (gitWith)
+import Shikigami.Workspace.Physical
+import Shikigami.Workspace.Process
+import Shikigami.Workspace.ProcessPolicy (IdentityRange, ProcessImage, ProcessImageInput (..), processImageInput)
+import Shikigami.Workspace.Protocol (ProcessView (..))
+import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..), contentDigest)
+import Shikigami.Workspace.Reference (WorkspaceRef)
+import Shikigami.Workspace.Types (AllocationState (..), WorkspaceError (..))
+import Shikigami.Workspace.Value
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removePathForcibly)
+import System.Environment (getEnvironment)
+import System.FilePath ((</>))
+import System.Info qualified as Platform
+import System.Posix.User (getEffectiveUserID)
+
+data ContainedSettings = ContainedSettings
+  { stateDirectory :: !FilePath,
+    ledger :: !Ledger,
+    machine :: !MachineId,
+    -- | The immutable image the daemon was installed with: the process
+    -- root and the environment, deadline and collector helpers.
+    image :: !ProcessImage,
+    -- | The policy's systemd properties identity, which the compiled
+    -- properties must match.
+    properties :: !(WorkspaceCoordinate "process-properties"),
+    -- | The policy's range of managed account ids.
+    identities :: !IdentityRange
+  }
+
+-- | Why the machine cannot contain processes. The daemon refuses to start.
+data ContainmentError
+  = NotLinux
+  | NotRoot
+  | SystemdUnavailable
+  | CgroupUnavailable
+  | PropertiesMismatch
+  deriving stock (Eq, Show)
+
+-- | Where contained workspaces live, apart from the ledger's files.
+containedRoot :: FilePath -> FilePath
+containedRoot stateDirectory = stateDirectory </> "host" </> "contained"
+
+-- | The preconditions the stock supervisor has: Linux, root, a systemd boot
+-- identity, a writable cgroup v2 hierarchy and the policy's properties.
+containedBackend :: ContainedSettings -> IO (Either ContainmentError Backend)
+containedBackend settings
+  | Platform.os /= "linux" = pure (Left NotLinux)
+  | otherwise = do
+      uid <- getEffectiveUserID
+      boot <- systemdBootIdentity
+      cgroup <- doesFileExist "/sys/fs/cgroup/cgroup.controllers"
+      compiled <- systemdPropertiesIdentity
+      if
+        | uid /= 0 -> pure (Left NotRoot)
+        | Left _ <- boot -> pure (Left SystemdUnavailable)
+        | not cgroup -> pure (Left CgroupUnavailable)
+        | compiled /= settings.properties -> pure (Left PropertiesMismatch)
+        | otherwise -> do
+            accounts <- newMVar ()
+            pure
+              ( Right
+                  Backend
+                    { containment = SystemdCgroupV2 settings.properties,
+                      run = runContained settings accounts,
+                      settle = settleWorkspace settings
+                    }
+              )
+
+-- Workspace layout ---------------------------------------------------------------
+
+data Layout = Layout {root :: !FilePath, key :: !Text, directories :: !WorkspaceDirectories}
+
+layout :: ContainedSettings -> CommandEnvelope -> Layout
+layout settings envelope =
+  let root = containedRoot settings.stateDirectory
+      key = Text.pack (workspaceKey envelope.binding.workspace)
+      workspace = root </> Text.unpack key
+   in Layout {root, key, directories = WorkspaceDirectories {files = workspace </> "files", metadata = workspace </> "metadata", scratch = workspace </> "scratch"}}
+
+-- | The workspace's managed account: its uid is reserved in
+-- @<root>/accounts/<key>@ before the account is created and is reused on
+-- every retry.
+data Account = Account {uid :: !Int, account :: !ManagedAccount}
+
+-- The largest file a read loads to digest it.
+readableBytes :: Int
+readableBytes = 64 * 1048576
+
+runContained :: ContainedSettings -> MVar () -> AdmittedCommand -> IO Execution
+runContained settings accounts command = case envelope.operation of
+  Provision _ -> Finished <$> provision
+  ReadFile path captured -> finished $ withAccount \_ ->
+    withContainedFile dirs.files (workspaceCoordinateText path) (readContainedFile readableBytes) >>= \case
+      Right (Just bytes) -> do
+        let limit = bound captured
+        pure case boundedContent (ByteString.take limit bytes) of
+          Right content -> FileRead (contentDigest (Text.Encoding.decodeUtf8Lenient bytes)) content (outputTruncation (ByteString.length bytes > limit))
+          Left _ -> Unresolved
+      _ -> pure (RefusedByMachine PathUnavailable)
+  ListFiles prefix captured -> finished $ withAccount \owner ->
+    withContainedFile dirs.files anchorName (listContainedFiles owner.uid) >>= \case
+      Left _ -> pure Unresolved
+      Right entries -> do
+        let wanted = workspaceCoordinateText prefix
+            names = sort [name | (name, _) <- entries, Text.null wanted || wanted == name || (wanted <> "/") `Text.isPrefixOf` name || (Text.isSuffixOf "/" wanted && wanted `Text.isPrefixOf` name)]
+            limit = bound captured
+            kept = keepWithin limit names
+        pure (FilesListed (workspaceCoordinate <$> kept) (outputTruncation (length kept < length names)))
+  ReplaceFile replacement -> finished $ dispatched \operationId attemptId generation -> withAccount \owner ->
+    retainedInstructions >>= \case
+      Nothing -> pure Unresolved
+      Just instructionDigest -> do
+        let wanted = Text.Encoding.encodeUtf8 replacement.content
+            path = workspaceCoordinateText replacement.path
+        applied <- withContainedFile dirs.files path \file -> do
+          current <- readContainedFile readableBytes file
+          case current of
+            Left problem -> pure (Left problem)
+            Right old -> do
+              let currentDigest = contentDigest . Text.Encoding.decodeUtf8Lenient <$> old
+              if currentDigest /= replacement.expected && old /= Just wanted
+                then pure (Right (Just (fromMaybe (contentDigest "") currentDigest)))
+                else
+                  if old == Just wanted
+                    then pure (Right Nothing)
+                    else fmap (const Nothing) <$> replaceContainedFileOwned owner.uid dirs.files file old wanted
+        pure case applied of
+          Left _ -> RefusedByMachine PathUnavailable
+          Right conflict ->
+            FileReplaced
+              FileReceipt
+                { operationId,
+                  attemptId,
+                  generation,
+                  fingerprint = workspaceCoordinate (versionedDigest "shikigami.machine-replacement/1" (binding.bindingDigest, operationId, replacement)),
+                  bindingDigest = binding.bindingDigest,
+                  instructionDigest,
+                  path = replacement.path,
+                  target = workspaceCoordinate (workspaceCoordinateText replacement.path),
+                  expected = replacement.expected,
+                  result = fromMaybe (contentDigest replacement.content) conflict,
+                  state = maybe EditApplied (const EditRefused) conflict
+                }
+  GitStatus -> finished $ withAccount \owner -> observed owner Nothing
+  GitDiff captured -> finished $ withAccount \owner ->
+    snapshot owner >>= \case
+      Left _ -> pure Unresolved
+      Right (_, headTree, captured') ->
+        objectDiff dirs.metadata headTree captured'.tree >>= \case
+          Left _ -> pure Unresolved
+          Right bytes -> either (const (pure Unresolved)) (observed owner . Just) (boundedContent (ByteString.take (bound captured) bytes))
+  GitCommit request -> finished $ dispatched \operationId _ _ -> withAccount \owner ->
+    snapshot owner >>= \case
+      Left _ -> pure Unresolved
+      Right (headCommit, headTree, captured')
+        | headCommit /= request.expectedParent -> observed owner Nothing
+        | captured'.tree == headTree -> observed owner Nothing
+        | otherwise -> do
+            now <- getCurrentTime
+            changed <- changedPaths dirs.metadata headTree captured'.tree
+            committed <- storeCommit dirs.metadata headCommit captured'.tree author now operationId request.message
+            case (changed, committed) of
+              (Right paths, Right result) ->
+                publishCommit dirs.metadata headCommit result >>= \case
+                  Right () -> pure (GitCommitted GitCandidate {parent = headCommit, tree = captured'.tree, result, paths})
+                  Left _ -> pure Unresolved
+              _ -> pure Unresolved
+  Integrate _ -> pure (Finished (RefusedByMachine (OutsidePolicy IntegrationClass)))
+  Cleanup -> do
+    settled <- settleWorkspace settings binding.workspace
+    case settled of
+      Left _ -> pure (Finished Unresolved)
+      Right () -> do
+        removePathForcibly (lay.root </> Text.unpack lay.key)
+        removePathForcibly instructionsFile
+        pure (Finished CleanedUp)
+  LaunchProcess _ input -> dispatched' \operationId attemptId generation claimOwner -> withAccount' \owner -> launch owner input operationId attemptId generation claimOwner
+  ObserveProcess -> dispatched' \operationId _ _ _ ->
+    readRecord operationId >>= \case
+      Nothing -> pure (Finished (RefusedByMachine PathUnavailable))
+      Just record -> Finished <$> view record
+  CancelProcess -> dispatched' \operationId _ _ _ ->
+    readRecord operationId >>= \case
+      Nothing -> pure (Finished (RefusedByMachine PathUnavailable))
+      Just record -> do
+        _ <- stopProcess record
+        pure (Settling (awaitSettled record))
+  -- The host answers these itself.
+  FenceOwner _ -> pure (Finished (RefusedByMachine MalformedCommand))
+  AdmitWrite _ -> pure (Finished (RefusedByMachine MalformedCommand))
+  where
+    envelope = command.envelope
+    binding = envelope.binding
+    repository = command.repository
+    lay = layout settings envelope
+    dirs = lay.directories
+    anchorName = ".shikigami-git-target"
+    instructionsDirectory = containedRoot settings.stateDirectory </> "instructions"
+    instructionsFile = instructionsDirectory </> Text.unpack lay.key
+    accountFile = containedRoot settings.stateDirectory </> "accounts" </> Text.unpack lay.key
+    bound captured = fromIntegral (min (capturedBytesNumber captured) (fromIntegral contentBytes))
+    author = GitAuthor {name = workspaceCoordinate (agentNameText binding.principal), email = workspaceCoordinate (agentNameText binding.principal <> "@" <> machineIdText settings.machine <> ".machine.invalid")}
+    finished = fmap Finished
+
+    keepWithin limit = go 0
+      where
+        go _ [] = []
+        go used (name : rest)
+          | used + Text.length name + 1 > limit = []
+          | otherwise = name : go (used + Text.length name + 1) rest
+
+    dispatched use = case binding.origin of
+      ToolDispatch operationId attemptId _ generation -> use operationId attemptId generation
+      SiteControl _ -> pure (RefusedByMachine MalformedCommand)
+
+    dispatched' use = case binding.origin of
+      ToolDispatch operationId attemptId claimOwner generation -> use operationId attemptId generation claimOwner
+      SiteControl _ -> pure (Finished (RefusedByMachine MalformedCommand))
+
+    -- Every command after provisioning needs the workspace's account.
+    withAccount use =
+      readAccount >>= \case
+        Nothing -> pure (RefusedByMachine MalformedCommand)
+        Just owner -> use owner
+    withAccount' use =
+      readAccount >>= \case
+        Nothing -> pure (Finished (RefusedByMachine MalformedCommand))
+        Just owner -> use owner
+
+    readAccount = do
+      held <- try (ByteString.readFile accountFile)
+      pure case held of
+        Left (_ :: IOException) -> Nothing
+        Right bytes -> case reads (Text.unpack (Text.Encoding.decodeUtf8Lenient bytes)) of
+          [(uid, _)] -> Just Account {uid, account = accountFor uid}
+          _ -> Nothing
+
+    accountFor uid = ManagedAccount {userId = either (error . Text.unpack) id (parseWorkspaceIdentity uid), comment = "shikigami-ws-" <> Text.take 24 lay.key}
+
+    -- The lowest id of the range no other workspace holds, reserved before
+    -- the account exists and reused on retry.
+    reserveAccount =
+      readAccount >>= \case
+        Just owner -> pure (Right owner)
+        Nothing -> withMVar accounts \() -> do
+          let directory = containedRoot settings.stateDirectory </> "accounts"
+          createDirectoryIfMissing True directory
+          held <- listDirectory directory
+          taken <- fmap catMaybes . forM held $ \name -> do
+            bytes <- ByteString.readFile (directory </> name)
+            pure case reads (Text.unpack (Text.Encoding.decodeUtf8Lenient bytes)) of
+              [(uid :: Int, _)] -> Just uid
+              _ -> Nothing
+          let first = workspaceIdentityNumber settings.identities.firstId
+              lastId = workspaceIdentityNumber settings.identities.lastId
+          case filter (`notElem` taken) [first .. lastId] of
+            uid : _ -> do
+              publishFile directory (Text.unpack lay.key) (Text.Encoding.encodeUtf8 (Text.pack (show uid)))
+              pure (Right Account {uid, account = accountFor uid})
+            [] -> pure (Left (CeilingExceeded ConcurrentCommands))
+
+    retainedInstructions =
+      try (ByteString.readFile instructionsFile) >>= \case
+        Left (_ :: IOException) -> pure Nothing
+        Right held -> pure (either (const Nothing) (Just . workspaceCoordinate) (Text.Encoding.decodeUtf8' held))
+
+    -- HEAD, its tree, and the files captured as a tree.
+    snapshot owner = do
+      headCommit <- readHead dirs.metadata
+      target <- withContainedFile dirs.files anchorName containedTargetIdentity
+      case (headCommit, target) of
+        (Right commit, Right identity) ->
+          readCommit dirs.metadata commit >>= \case
+            Left problem -> pure (Left problem)
+            Right (headTree, _) -> do
+              captured <- captureTreeAt (containedRoot settings.stateDirectory </> Text.unpack lay.key) dirs.files dirs.metadata owner.uid (workspaceCoordinate identity) (\_ -> pure (Right ()))
+              pure ((commit,headTree,) <$> captured)
+        _ -> pure (Left WorkspaceAllocationRefused)
+
+    observed owner diff =
+      snapshot owner >>= \case
+        Left _ -> pure Unresolved
+        Right (commit, headTree, captured) ->
+          changedPaths dirs.metadata headTree captured.tree >>= \case
+            Left _ -> pure Unresolved
+            Right paths -> pure (GitObserved commit paths diff)
+
+    -- A replay reuses the recorded commit; an exact commit other than the
+    -- entry's base must be reachable from it in the machine's object store.
+    provision = do
+      state <- admissionState settings.ledger settings.machine
+      chosen <- case (Map.lookup binding.workspace state.provisioned, command.explicitBase, envelope.operation) of
+        (Just recorded, _, _) -> pure (Right (workspaceCoordinateText recorded))
+        (Nothing, Just exact, _) ->
+          reachableFrom machineGitOptions repository.source repository.base (workspaceCoordinateText exact) >>= \case
+            Right True -> pure (Right (workspaceCoordinateText exact))
+            _ -> pure (Left UnknownRepository)
+        (Nothing, Nothing, Provision selector) ->
+          gitWith machineGitOptions repository.source ["rev-parse", "--verify", "--end-of-options", baseSelectorText selector <> "^{commit}"] >>= \case
+            Right commit -> pure (Right commit)
+            Left _ -> pure (Left UnknownRepository)
+        _ -> pure (Left MalformedCommand)
+      case chosen of
+        Left refusal -> pure (RefusedByMachine refusal)
+        Right commit -> do
+          allocated <- allocateWorkspaceAt (pure ()) lay.root lay.key repository.source commit (Aeson.toJSON (versionedDigest "shikigami.machine-allocation/1" (binding.workspace, repository.identity, commit))) Reserved
+          reserved <- reserveAccount
+          case (allocated, reserved) of
+            (Left _, _) -> pure Unresolved
+            (_, Left refusal) -> pure (RefusedByMachine refusal)
+            (Right (), Right owner) ->
+              createAccount (pure (Right ())) owner.account >>= \case
+                Left _ -> pure Unresolved
+                Right () -> do
+                  owned <- traverse (\directory -> withContainedFile directory anchorName (provisionContainedRoot owner.uid True)) [dirs.files, dirs.scratch]
+                  instructions <- instructionFilesAt machineGitOptions dirs.metadata commit
+                  case (sequence owned, instructions) of
+                    (Right _, Right files) -> case mkInstructionBundle 65536 repository.identity (workspaceCoordinate commit) [(workspaceCoordinate name, text) | (name, text) <- files] of
+                      Left _ -> pure (RefusedByMachine (CeilingExceeded OutputBytes))
+                      Right bundle -> do
+                        createDirectoryIfMissing True instructionsDirectory
+                        publishFile instructionsDirectory (Text.unpack lay.key) (Text.Encoding.encodeUtf8 (workspaceCoordinateText (bundleDigest bundle)))
+                        pure (Provisioned (workspaceCoordinate commit) bundle)
+                    _ -> pure Unresolved
+
+    processDirectoryFor operationId = dirs.metadata </> Text.unpack ("process-" <> Text.drop 7 (versionedDigest "shikigami.machine-process-directory/1" operationId))
+
+    readRecord operationId = do
+      loaded <- readPrivateRecord (processDirectoryFor operationId) "record.json" 262144
+      pure case loaded of
+        Right (Just record) -> Just record
+        _ -> Nothing
+
+    profileFor owner = processProfile settings.image owner.uid
+
+    -- Write the record, start the collector, wait for it, start the
+    -- command; a record already present is observed, never relaunched.
+    launch owner input operationId attemptId generation claimOwner =
+      readRecord operationId >>= \case
+        Just record -> pure (Settling (awaitSettled record))
+        Nothing -> case command.rule of
+          Nothing -> pure (Finished (RefusedByMachine (OutsidePolicy ProcessClass)))
+          Just rule -> do
+            profile <- profileFor owner
+            identity <- systemdProfileIdentity profile
+            environment <- getEnvironment
+            boot <- systemdBootIdentity
+            instructions <- retainedInstructions
+            now <- getCurrentTime
+            case (ruleCommand settings.image identity environment rule input, boot, instructions) of
+              (Left refusal, _, _) -> pure (Finished (RefusedByMachine refusal))
+              (Right processCommand, Right bootId, Just instructionDigest) -> do
+                let deadline = min envelope.deadline (addUTCTime (fromIntegral (launchSeconds input)) now)
+                    fingerprint = workspaceCoordinate (versionedDigest "shikigami.machine-process/1" (binding.bindingDigest, operationId, attemptId, processCommand))
+                    record =
+                      ProcessRecord
+                        { operationId,
+                          attemptId,
+                          claimOwner,
+                          generation,
+                          bindingDigest = binding.bindingDigest,
+                          instructionDigest,
+                          fingerprint,
+                          command = processCommand,
+                          deadline,
+                          unit = processUnit operationId fingerprint,
+                          bootId = Just bootId,
+                          invocationId = Nothing,
+                          phase = ProcessLaunchRequested,
+                          receipt = Nothing,
+                          routing = Nothing
+                        }
+                    directory = processDirectoryFor operationId
+                createDirectoryIfMissing True directory
+                _ <- ensurePrivateDirectory directory
+                retainPrivateRecord directory "record.json" 262144 record >>= \case
+                  Left _ -> pure (Finished Unresolved)
+                  Right () -> do
+                    collector <- startCollector profile directory record
+                    ready <- waitReady directory (100 :: Int)
+                    started <- case (collector, ready) of
+                      (Right (), True) -> startProcess profile dirs.files dirs.scratch directory record
+                      _ -> pure (Left SystemdUncertain)
+                    pure case started of
+                      Right () -> Settling (awaitSettled record)
+                      -- The record stays; an observation reports what the
+                      -- collector proves, and nothing launches it again.
+                      Left _ -> Finished (unresolvedView record)
+              _ -> pure (Finished Unresolved)
+
+    waitReady directory remaining = do
+      ready <- withContainedFile directory "ready" (readContainedFile 2)
+      case ready of
+        Right (Just "1\n") -> pure True
+        Right Nothing | remaining > 0 -> threadDelay 50000 >> waitReady directory (remaining - 1)
+        _ -> pure False
+
+    awaitSettled record = do
+      outcome <- view record
+      case outcome of
+        ProcessObserved current _ | current.phase == ProcessRunning -> threadDelay 1000000 >> awaitSettled record
+        _ -> pure outcome
+
+    -- The current view: settled with its receipt and bounded output,
+    -- running, or unresolved when the collector failed.
+    view record = do
+      let directory = processDirectoryFor record.operationId
+      readCollectorReceipt directory record >>= \case
+        Right (Just receipt) | receipt.descendantsEmpty == DescendantsSettled -> do
+          out <- readOutput directory "stdout" record
+          err <- readOutput directory "stderr" record
+          pure (ProcessObserved (viewOf record ProcessSettled (Just receipt)) (boundedOutput (processOutputBytesNumber record.command.outputBytes) out err))
+        Right (Just _) -> pure (unresolvedView record)
+        Right Nothing ->
+          collectorFailed directory >>= \case
+            Right False -> pure (ProcessObserved (viewOf record ProcessRunning Nothing) noOutput)
+            _ -> pure (unresolvedView record)
+        Left _ -> pure (unresolvedView record)
+
+    readOutput directory name record =
+      withContainedFile directory name (readContainedFile (processOutputBytesNumber record.command.outputBytes)) >>= \case
+        Right (Just bytes) -> pure bytes
+        _ -> pure ByteString.empty
+
+    unresolvedView record = ProcessObserved (viewOf record ProcessUnresolved Nothing) noOutput
+
+    viewOf record phase receipt = ProcessView {operationId = record.operationId, attemptId = record.attemptId, generation = record.generation, bindingDigest = record.bindingDigest, phase, receipt}
+
+-- | Stop every launched process of the workspace that has not settled and
+-- wait until the collector proves each settled, bounded by the latest of
+-- their deadlines plus the collector's watchdog.
+settleWorkspace :: ContainedSettings -> WorkspaceRef -> IO (Either Text ())
+settleWorkspace settings workspace = do
+  let metadata = containedRoot settings.stateDirectory </> workspaceKey workspace </> "metadata"
+  exists <- doesDirectoryExist metadata
+  if not exists
+    then pure (Right ())
+    else do
+      names <- filter ("process-" `isPrefixOf`) <$> listDirectory metadata
+      records <- fmap rights . forM names $ \name -> do
+        loaded <- readPrivateRecord (metadata </> name) "record.json" 262144
+        pure ((name,) <$> (maybe (Left ()) Right =<< either (const (Left ())) Right loaded))
+      open <- fmap catMaybes . forM records $ \(name, record :: ProcessRecord) ->
+        readCollectorReceipt (metadata </> name) record >>= \case
+          Right (Just _) -> pure Nothing
+          _ -> pure (Just (name, record))
+      mapM_ (stopProcess . snd) open
+      now <- getCurrentTime
+      let limit = maximum (now : [addUTCTime (fromIntegral (processSecondsNumber record.command.timeoutSeconds) + 30) record.deadline | (_, record) <- open])
+      waitAll metadata limit open
+  where
+    waitAll metadata limit open = do
+      remaining <- fmap catMaybes . forM open $ \(name, record) ->
+        readCollectorReceipt (metadata </> name) record >>= \case
+          Right (Just receipt) | receipt.descendantsEmpty == DescendantsSettled -> pure Nothing
+          _ -> pure (Just (name, record))
+      now <- getCurrentTime
+      if
+        | null remaining -> pure (Right ())
+        | now > limit -> pure (Left "a process did not settle")
+        | otherwise -> threadDelay 1000000 >> waitAll metadata limit remaining
+
+-- | The systemd profile of a workspace's account under the image.
+processProfile :: ProcessImage -> Int -> IO SystemdProfile
+processProfile image uid = do
+  let input = processImageInput image
+      identity = either (error . Text.unpack) id (parseWorkspaceIdentity uid)
+  pure
+    SystemdProfile
+      { rootDirectory = input.rootDirectory,
+        rootIdentity = input.rootIdentity,
+        environmentExecutable = input.environmentExecutable,
+        deadlineExecutable = input.deadlineExecutable,
+        collectorExecutable = input.collectorExecutable,
+        userId = identity,
+        groupId = identity
+      }
+
+-- | An approved rule as the command a contained process runs. Its program
+-- must lie under the image root, where the process sees it at the same
+-- path relative to the root; its environment is the rule's inherited names
+-- among those a contained process may have, read from the daemon's
+-- environment; its timeout and output bound are the admitted input.
+ruleCommand :: ProcessImage -> WorkspaceCoordinate "process-profile" -> [(String, String)] -> ApprovedRule -> LaunchInput -> Either MachineRefusal ProcessCommand
+ruleCommand image profile environment rule input = do
+  let imageRoot = Text.pack (workspaceLocatorPath (processImageInput image).rootDirectory)
+      program = programPathText rule.program
+  executable <- maybe (Left (OutsidePolicy ProcessClass)) Right (Text.stripPrefix imageRoot program >>= \rest -> if "/" `Text.isPrefixOf` rest then Just rest else Nothing)
+  seconds <- either (const (Left (CeilingExceeded ProcessSeconds))) Right (parseProcessSeconds (fromIntegral (launchSeconds input)))
+  bytes <- either (const (Left (CeilingExceeded OutputBytes))) Right (parseProcessOutputBytes (fromIntegral (launchOutputBytes input)))
+  let allowed = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
+      inherited = Map.fromList [(workspaceCoordinate (Text.pack name), workspaceCoordinate (Text.pack value)) | (name, value) <- environment, Text.pack name `elem` rule.inherit, Text.pack name `elem` allowed]
+      processCommand =
+        ProcessCommand
+          { rule = workspaceCoordinate (ruleNameText rule.name),
+            profile,
+            executable = workspaceCoordinate executable,
+            arguments = workspaceCoordinate <$> rule.arguments,
+            directory = workspaceCoordinate "",
+            environment = inherited,
+            timeoutSeconds = seconds,
+            outputBytes = bytes
+          }
+  unless (all (`elem` allowed) rule.inherit) (Left (OutsidePolicy ProcessClass))
+  unless (validProcessCommand processCommand) (Left (OutsidePolicy ProcessClass))
+  pure processCommand

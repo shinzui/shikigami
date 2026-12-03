@@ -77,10 +77,14 @@ module Shikigami.Workspace.Physical
     objectDiff,
     CapturedTree (..),
     captureGitTree,
+    captureTreeAt,
     planIntegration,
 
     -- * Supervised processes
     SystemdError (..),
+    SystemdProfile (..),
+    systemdProfileIdentity,
+    systemdPropertiesIdentity,
     systemdBootIdentity,
     startCollector,
     startProcess,

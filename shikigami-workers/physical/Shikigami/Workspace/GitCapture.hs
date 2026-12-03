@@ -2,7 +2,7 @@
 
 -- | Capture inputs only after exact admission and settlement. This module is
 -- not a capability adapter and cannot publish a commit or grant a process fence.
-module Shikigami.Workspace.GitCapture (CapturedTree (..), captureGitTree) where
+module Shikigami.Workspace.GitCapture (CapturedTree (..), captureGitTree, captureTreeAt) where
 
 import Control.Exception (IOException, catch)
 import Control.Monad (foldM)
@@ -27,26 +27,41 @@ data CapturedTree = CapturedTree {target :: !(WorkspaceCoordinate "file-target")
 -- V1 requires whole-tree read scope; changed paths still need separate write
 -- admission before a commit is planned or HEAD can be published.
 captureGitTree :: WorkspaceBinding -> ProcessProfile -> WorkspaceCoordinate "file-target" -> (WorkspaceCoordinate "relative-path" -> IO (Either WorkspaceError ())) -> IO (Either WorkspaceError CapturedTree)
-captureGitTree binding profile expectedTarget admitPath = catch bounded (\(_ :: IOException) -> pure refused)
+captureGitTree binding profile expectedTarget admitPath
+  | not (validProcessProfile profile && profile.bindingDigest == workspaceBindingDigest binding && processPolicyIdentity profile.policy == binding.policyRevision && workspaceCoordinate "" `elem` profile.policy.readPaths) = pure (Left WorkspaceAllocationRefused)
+  | otherwise =
+      captureTreeAt
+        (workspaceLocatorPath binding.storageRoot)
+        (workspaceFiles (workspaceLocatorPath binding.storageRoot) binding)
+        (workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding)
+        (workspaceIdentityNumber profile.userId)
+        expectedTarget
+        admitPath
+
+-- | Capture the files under @files@, owned by @uid@, as a flat tree in the
+-- object store @metadata@, both private under @root@. The files root must
+-- still be @expectedTarget@ before and after; @admitPath@ admits each path
+-- before its content is read. The machine daemon calls this directly.
+captureTreeAt :: FilePath -> FilePath -> FilePath -> Int -> WorkspaceCoordinate "file-target" -> (WorkspaceCoordinate "relative-path" -> IO (Either WorkspaceError ())) -> IO (Either WorkspaceError CapturedTree)
+captureTreeAt storage files metadataPath uid expectedTarget admitPath = catch bounded (\(_ :: IOException) -> pure refused)
   where
     bounded = maybe refused id <$> timeout 60000000 capture
     capture = do
       host <- systemdBootIdentity
       case host of
         Left _ -> pure refused
-        Right _ | not (validProcessProfile profile && profile.bindingDigest == workspaceBindingDigest binding && processPolicyIdentity profile.policy == binding.policyRevision && workspaceCoordinate "" `elem` profile.policy.readPaths) -> pure refused
         Right _ -> do
-          root <- checkPrivateDirectory (workspaceLocatorPath binding.storageRoot)
-          metadata <- checkPrivateDirectory (workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding)
+          root <- checkPrivateDirectory storage
+          metadata <- checkPrivateDirectory metadataPath
           case root >> metadata of
             Left _ -> pure refused
-            Right () -> flatten <$> withContainedFile (workspaceFiles (workspaceLocatorPath binding.storageRoot) binding) ".shikigami-git-target" (\anchor -> Right <$> captureRoot anchor)
+            Right () -> flatten <$> withContainedFile files ".shikigami-git-target" (\anchor -> Right <$> captureRoot anchor)
     captureRoot anchor = do
       before <- containedTargetIdentity anchor
       if before /= Right (workspaceCoordinateText expectedTarget)
         then pure refused
         else do
-          listed <- listContainedFiles (workspaceIdentityNumber profile.userId) anchor
+          listed <- listContainedFiles uid anchor
           case listed of
             Left _ -> pure refused
             Right entries -> do
@@ -58,18 +73,18 @@ captureGitTree binding profile expectedTarget admitPath = catch bounded (\(_ :: 
                   case objects of
                     Left err -> pure (Left err)
                     Right (_, blobs) -> do
-                      after <- withContainedFile (workspaceFiles (workspaceLocatorPath binding.storageRoot) binding) ".shikigami-git-target" containedTargetIdentity
+                      after <- withContainedFile files ".shikigami-git-target" containedTargetIdentity
                       if after /= before
                         then pure refused
                         else do
-                          tree <- storeFlatTree (workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding) (reverse blobs)
+                          tree <- storeFlatTree metadataPath (reverse blobs)
                           pure ((\object -> CapturedTree expectedTarget object (map (workspaceCoordinate . fst) entries)) <$> tree)
     readEntry (Left err) _ = pure (Left err)
     readEntry (Right (total, previous)) (path, executable) = do
-      captured <- withContainedFile (workspaceFiles (workspaceLocatorPath binding.storageRoot) binding) path (readContainedGitBlob (min 16777216 (67108864 - total)))
+      captured <- withContainedFile files path (readContainedGitBlob (min 16777216 (67108864 - total)))
       case captured of
         Right (Just bytes) | total + Bytes.length bytes <= 67108864 -> do
-          blob <- storeBlob (workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding) bytes
+          blob <- storeBlob metadataPath bytes
           pure do
             object <- blob
             pure (total + Bytes.length bytes, GitEntry (workspaceCoordinate path) (if executable then GitExecutable else GitRegular) object : previous)

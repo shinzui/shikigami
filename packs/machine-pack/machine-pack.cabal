@@ -156,6 +156,7 @@ library daemon
     MachinePack.Durable
     MachinePack.Handler
     MachinePack.Host
+    MachinePack.Host.Contained
     MachinePack.Host.Local
     MachinePack.Identity
     MachinePack.Ledger
@@ -181,6 +182,7 @@ library daemon
     settei,
     shikigami-core,
     shikigami-core:local-host,
+    shikigami-workers:physical,
     stm,
     text,
     time,
@@ -198,6 +200,7 @@ test-suite machine-pack-test
     MachinePack.AdmissionSpec
     MachinePack.CommandFixture
     MachinePack.CommandStoreSpec
+    MachinePack.ContainedSpec
     MachinePack.HandlerSpec
     MachinePack.HostSpec
     MachinePack.LedgerSpec
