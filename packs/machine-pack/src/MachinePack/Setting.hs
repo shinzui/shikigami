@@ -85,23 +85,29 @@ data DaemonSettings = DaemonSettings
     gatewayHost :: !Text,
     gatewayPort :: !Int,
     -- | SHA-256 of the gateway's DER certificate.
-    gatewayFingerprint :: !CertificateFingerprint
+    gatewayFingerprint :: !CertificateFingerprint,
+    -- | The immutable process image installed with the daemon, as JSON
+    -- (@rootDirectory@, @rootIdentity@, @environmentExecutable@,
+    -- @deadlineExecutable@, @collectorExecutable@). The daemon decodes it,
+    -- and requires it, when the approvals declare @SystemdProcess@.
+    processImage :: !(Maybe Value)
   }
   deriving stock (Eq, Show)
 
 instance FromJSON DaemonSettings where
   parseJSON = withObject "machines.daemon" \fields -> do
-    unless (all (`elem` ["stateDirectory", "approvals", "gatewayHost", "gatewayPort", "gatewayFingerprint"]) (KeyMap.keys fields)) (fail "unknown machines.daemon field")
+    unless (all (`elem` ["stateDirectory", "approvals", "gatewayHost", "gatewayPort", "gatewayFingerprint", "processImage"]) (KeyMap.keys fields)) (fail "unknown machines.daemon field")
     stateDirectory <- fields .: "stateDirectory"
     approvals <- fields .:? "approvals"
     gatewayHost <- fields .: "gatewayHost"
     gatewayPort <- fields .:? "gatewayPort" .!= 8443
     gatewayFingerprint <- fields .: "gatewayFingerprint"
+    processImage <- fields .:? "processImage"
     unless (isAbsolute stateDirectory) (fail "stateDirectory must be an absolute path")
     unless (maybe True isAbsolute approvals) (fail "approvals must be an absolute path")
     when (Text.null gatewayHost) (fail "gatewayHost is empty")
     when (gatewayPort < 1 || gatewayPort > 65535) (fail "gatewayPort outside 1..65535")
-    pure DaemonSettings {stateDirectory, approvals, gatewayHost, gatewayPort, gatewayFingerprint}
+    pure DaemonSettings {stateDirectory, approvals, gatewayHost, gatewayPort, gatewayFingerprint, processImage}
 
 gatewaySetting :: PackSetting
 gatewaySetting =
@@ -123,7 +129,7 @@ daemonSetting =
     { key = machinesDaemonKey,
       environment = "SHIKIGAMI_MACHINES_DAEMON",
       description = "The machine daemon: state directory, approvals file, gateway host and port, and the pinned gateway certificate fingerprint",
-      expectation = "a JSON object with stateDirectory, gatewayHost and gatewayFingerprint and optional approvals and gatewayPort",
+      expectation = "a JSON object with stateDirectory, gatewayHost and gatewayFingerprint and optional approvals, gatewayPort and processImage",
       shape = JsonSetting,
       whenAbsent = Nothing,
       validate = \value -> case fromJSON value of

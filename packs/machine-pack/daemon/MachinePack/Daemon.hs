@@ -40,10 +40,11 @@ import GHC.IO.Handle.Lock (LockMode (..), hTryLock)
 import MachinePack.Client
 import MachinePack.Durable (publishFile)
 import MachinePack.Handler
-import MachinePack.Host (HostEnv (..), logHostEvent, resendUnacknowledged, setSender, withHost)
+import MachinePack.Host (Backend, HostEnv (..), logHostEvent, resendUnacknowledged, setSender, withHost)
+import MachinePack.Host.Contained (ContainedSettings (..), containedBackend)
 import MachinePack.Host.Local (LocalHostSettings (..), localHostBackend)
 import MachinePack.Identity
-import MachinePack.Ledger (LedgerError (..), LedgerState (..), closeLedger, openLedger, renderLedgerError)
+import MachinePack.Ledger (Ledger, LedgerError (..), LedgerState (..), closeLedger, openLedger, renderLedgerError)
 import MachinePack.Policy (MachinePolicy, PolicyError (..), containmentProfile, loadMachinePolicy, policyRevision, renderPolicyError)
 import MachinePack.Protocol (MachineFacts (..), SessionRefusal (..))
 import MachinePack.Setting (DaemonSettings (..), daemonSettingsFrom)
@@ -56,6 +57,7 @@ import Shikigami.App.Role (RoleInfo (..))
 import Shikigami.Flow.Pack (FlowPack (..))
 import Shikigami.Log qualified as Log
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
+import Shikigami.Trust.LocalOperator.Approvals qualified as Approvals
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import System.Directory (doesFileExist)
 import System.Exit (ExitCode (..), exitWith)
@@ -159,6 +161,24 @@ enroll logger settings target offer = do
     Right refusal -> refuse enrollmentExitCode ("the gateway refused the enrollment: " <> Text.pack (show refusal))
     Left reason -> refuse enrollmentExitCode ("the enrollment failed: " <> reason)
 
+-- | The backend the policy's containment calls for, chosen at start: the
+-- local-host backend for @NoProcessTools@, the contained backend for
+-- @SystemdProcess@. A machine that declares @SystemdProcess@ and cannot
+-- contain processes refuses to start; it never falls back.
+chooseBackend :: Log.Logger -> DaemonSettings -> Ledger -> MachineId -> MachinePolicy -> IO Backend
+chooseBackend logger settings ledger machine policy = case policy.containment of
+  Approvals.NoProcessTools -> pure (localHostBackend LocalHostSettings {stateDirectory = settings.stateDirectory, ledger, machine})
+  Approvals.SystemdProcess properties identities -> do
+    image <- case Aeson.fromJSON <$> settings.processImage of
+      Nothing -> refuse policyExitCode "the approvals declare SystemdProcess, so machines.daemon.processImage is required"
+      Just (Aeson.Error problem) -> refuse policyExitCode ("machines.daemon.processImage is not a process image: " <> Text.pack problem)
+      Just (Aeson.Success image) -> pure image
+    containedBackend ContainedSettings {stateDirectory = settings.stateDirectory, ledger, machine, image, properties, identities} >>= \case
+      Right backend -> pure backend
+      Left problem -> do
+        Log.logError logger "machine.host.containment_unavailable" ["check" .= Text.pack (show problem)]
+        refuse policyExitCode ("the approvals declare SystemdProcess, and this machine cannot contain processes: " <> Text.pack (show problem))
+
 run :: Log.Logger -> DaemonSettings -> GatewayTarget -> IO ()
 run logger settings target = do
   identity <- either (refuse 4 . identityErrorText) pure =<< loadIdentity settings.stateDirectory
@@ -176,6 +196,7 @@ run logger settings target = do
       Left problem -> do
         logLedgerError logger problem
         refuse ledgerExitCode (renderLedgerError problem)
+  backend <- chooseBackend logger settings ledger machine initial
   pid <- getProcessID
   publishFile settings.stateDirectory "daemon.pid" (Text.Encoding.encodeUtf8 (Text.pack (show pid)))
   recordRevision settings initial
@@ -203,7 +224,7 @@ run logger settings target = do
           { machine,
             policy = readIORef current,
             ledger,
-            backend = localHostBackend LocalHostSettings {stateDirectory = settings.stateDirectory, ledger, machine},
+            backend,
             clock = getCurrentTime,
             emit = logHostEvent logger,
             fatal = throwTo main' . LedgerFailure,
