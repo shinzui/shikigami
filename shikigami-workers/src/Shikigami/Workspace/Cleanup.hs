@@ -29,6 +29,7 @@ import Shikigami.Workspace.Physical
 import Shikigami.Workspace.ProcessPolicy (ProcessProfile (..))
 import Shikigami.Workspace.ProcessProfileStore (inspectProcessProfileTx)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.Site (isCentralSite)
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.TransferStore (currentWorkspaceRequestTx)
 import Shikigami.Workspace.Types
@@ -68,7 +69,8 @@ cleanupWorkspace runtime actor ref = protect do
   unless (ref.provider == workspaceCoordinate "shikigami.workspace/1" && validResource (workspaceCoordinateText ref.resource)) (abort CleanupRefused)
   grant runtime actor "inspect-cleanup" (toJSON ref)
   (binding, state) <- transact runtime (Store.inspectWorkspaceTx ref) >>= either (const (abort CleanupRefused)) pure >>= maybe (abort CleanupRefused) pure
-  unless (state == Ready && binding.storageRoot == runtime.storageRoot) (abort CleanupRefused)
+  -- A workspace a pack site hosts has no files here to remove.
+  unless (state == Ready && binding.storageRoot == runtime.storageRoot && isCentralSite binding.site) (abort CleanupRefused)
   let metadata = workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding
       directory = (workspaceLocatorPath binding.storageRoot) </> Text.unpack (workspaceCoordinateText binding.workspace.resource)
   needFile =<< checkPrivateDirectory (workspaceLocatorPath binding.storageRoot)

@@ -6,7 +6,7 @@ module Shikigami.Workers.Command.Worker
 where
 
 import Baikai.Trace.Sink.OpenTelemetry (otelSink)
-import Control.Monad (void)
+import Control.Monad (forM, forM_, void)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Either (rights)
@@ -63,7 +63,7 @@ import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCoding
 import Shikigami.Trust.Tier (TrustTier (..))
 import Shikigami.Workers.Config (WorkerEnv (..), configuredEvidenceHost, directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startProcessDirectory)
 import Shikigami.Workers.Registry (runWorkers)
-import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkspaceHostWithTransfers, configuredWorkspaceTransfers)
+import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkerWorkspaceHost, configuredWorkspaceTransfers)
 import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
 import System.Exit qualified as Exit
 
@@ -172,11 +172,16 @@ runWorkerCmdWith packs resumeBudget config = do
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
         startProcessDirectory logger registry ((.directorySettings) config)
       let appEnv = AppEnv {connectionSettings = settings, tracer = tr, metrics = keiroMetrics, store = Just st}
-      workspace <- case traverse (configuredWorkspaceHostWithTransfers WorkerSites {registrations = concatMap (.workspaceSites) packs, settings = config.packSettings, record = postgresRecord storePool} appEnv storePool directory actionAuthority) config.workspaceSettings of
-        Left _ -> do
-          Log.logError logger "worker.workspace.invalid" []
-          Exit.exitFailure
-        Right host -> pure host
+      -- A grant at a pack site is composed here, once; a site that refuses
+      -- leaves its agent's runs refused and the worker running.
+      workspace <- forM config.workspaceSettings \workspaceSettings ->
+        configuredWorkerWorkspaceHost WorkerSites {registrations = concatMap (.workspaceSites) packs, settings = config.packSettings, record = postgresRecord storePool} appEnv storePool directory actionAuthority workspaceSettings >>= \case
+          Left _ -> do
+            Log.logError logger "worker.workspace.invalid" []
+            Exit.exitFailure
+          Right (host, refusals) -> do
+            forM_ refusals \(agent, reason) -> Log.logError logger "worker.workspace.site.refused" ["agent" .= agent, "reason" .= reason]
+            pure host
       repositoryEvidence <- configuredEvidenceHost config >>= either (Exit.die . Text.unpack) pure
       TrackerRuntime.withTrackerProviders (concatMap (.trackerProviders) packs) httpLimits config.trackerSettings \available -> do
         providers <- either (const (Exit.die "shikigami-worker: invalid objective tracker provider configuration")) pure available

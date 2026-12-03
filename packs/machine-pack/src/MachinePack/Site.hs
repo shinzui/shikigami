@@ -91,10 +91,13 @@ import Shikigami.Repository (RepositoryId, repositoryIdText)
 import Shikigami.StateRevision (StateRevision, initialRevision)
 import Shikigami.Trust.LocalOperator.Approvals (mkRuleName)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
+import Shikigami.Workspace.Catalog (repositoryBase, repositoryIdentity)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleRepository, validWorkspacePath)
 import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
+import Shikigami.Workspace.Settings (WorkspaceGrant (..))
 import Shikigami.Workspace.Site
+import Shikigami.Workspace.Types (WorkspaceRequest (..), workspaceBindingDigest)
 import Shikigami.Workspace.Value (CapturedBytes, FilePolicy (LocalHostFilesV1), OutputTruncation (..), WorkspaceCoordinate, parseCapturedBytes, workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool (SomeTool, ToolError (..), mkDynTool)
 import Shikumi.Tool.Output (textToolOutput)
@@ -159,7 +162,8 @@ provisioningOperation workspace = SiteControl (operationIdWithPrefix ('m' :| "ac
 
 -- The host -----------------------------------------------------------------------
 
--- | What the site's tools act for in one local-operator run.
+-- | What the site's tools act for: one local-operator run, or one worker's
+-- grant, whose run is the snapshot's or the assignment's.
 data MachineRun = MachineRun
   { env :: !AppEnv,
     relay :: !RelaySettings,
@@ -173,7 +177,15 @@ data MachineRun = MachineRun
     -- | The approvals entry's base text, which the machine resolves.
     base :: !Text,
     machine :: !MachineRecord,
-    site :: !WorkspaceSite
+    site :: !WorkspaceSite,
+    -- | The tier its record entries carry.
+    tier :: !Text,
+    -- | The provider of the workspace refs this root admits: the machine's
+    -- own under the local-operator tier, the kernel's for a worker, which
+    -- keeps the central binding row.
+    workspaceProvider :: !Text,
+    -- | Before each tool call, the snapshot's identity still has authority.
+    active :: !(ExecutionSnapshot -> IO (Either Text ()))
   }
 
 -- | A workspace the machine provisioned: the commit it resolved, the
@@ -190,7 +202,33 @@ data ProvisionedWorkspace = ProvisionedWorkspace
 -- target.
 machineSiteHost :: SiteContext -> SiteTarget -> IO (Either Text SiteHost)
 machineSiteHost context target = case context.root of
-  WorkerRoot _ -> pure (Left "a machine site serves worker runs from plan 122's Milestone 4")
+  WorkerRoot run ->
+    admitMachine context.appEnv context.requested target >>= \case
+      Left problem -> pure (Left problem)
+      Right record -> do
+        let machineRun =
+              MachineRun
+                { env = context.appEnv,
+                  relay = relaySettingsFrom context.settings,
+                  authority = context.authority,
+                  principal = run.grant.principal,
+                  record = context.record,
+                  -- Each load and each tool call names its own run.
+                  runId = WorkflowId "",
+                  agent = run.grant.agent,
+                  repository = repositoryIdentity run.repository,
+                  base = workspaceCoordinateText (repositoryBase run.repository),
+                  machine = record,
+                  site = PackSite machinesProvider target,
+                  tier = "worker",
+                  -- The kernel's provider: the worker's reservation keeps the row.
+                  workspaceProvider = "shikigami.workspace/1",
+                  active = run.active
+                }
+            adapters = machineAdapters machineRun
+        pure case durableCapabilityRuntime adapters of
+          Left problem -> Left problem
+          Right capabilities -> Right SiteHost {host = WorkspaceHost {capabilities, load = provisionForWorker machineRun run}, adapters, transfers = Nothing}
   LocalOperatorRoot run ->
     admitMachine context.appEnv context.requested target >>= \case
       Left problem -> pure (Left problem)
@@ -207,7 +245,10 @@ machineSiteHost context target = case context.root of
                   repository = run.repository.identity,
                   base = run.repository.base,
                   machine = record,
-                  site = PackSite machinesProvider target
+                  site = PackSite machinesProvider target,
+                  tier = "local-operator",
+                  workspaceProvider = machineWorkspaceProvider,
+                  active = \_ -> pure (Right ())
                 }
             adapters = machineAdapters machineRun
         pure case durableCapabilityRuntime adapters of
@@ -259,6 +300,64 @@ provision machineRun assignment = case assignment.selection.rootId of
                     }
               )
   where
+    refused = pure . Left . ExecutionPolicyRefused
+
+-- | Provision a worker's workspace on the machine at the grant's approved
+-- commit, then have the worker reserve its central binding row. The
+-- workspace is the one the worker's reservation binds, so every command
+-- and the row name the same ref; the row's digest is the binding digest
+-- every later command carries.
+provisionForWorker :: MachineRun -> WorkerSiteRun -> SkillAssignment -> IO (Either ExecutionError WorkspaceAdmission)
+provisionForWorker template run assignment =
+  run.request assignment >>= \case
+    Left problem -> refused problem
+    Right planned -> case parseBaseSelector machineRun.base of
+      Left _ -> refused "the grant's base is not a base selector"
+      Right selector -> do
+        let request = planned.request
+            name = machineNameText machineRun.machine.name
+            site =
+              SiteBinding
+                { machine = machineRun.machine.machine,
+                  workspace = planned.workspace,
+                  bindingDigest = workspaceCoordinate (versionedDigest "shikigami.machine-provision/1" (object ["site" .= workspaceSiteText machineRun.site, "workspace" .= workspaceResource planned.workspace, "repository" .= repositoryIdText machineRun.repository, "selector" .= baseSelectorText selector, "owner" .= request.owner])),
+                  repository = machineRun.repository,
+                  base = Nothing,
+                  assignment = assignment.selection.assignmentId,
+                  principal = machineRun.agent,
+                  owner = request.owner,
+                  epoch = request.epoch
+                }
+        relayed machineRun site (provisioningOperation planned.workspace) (Provision selector) >>= \case
+          Left problem -> refused problem
+          Right (CommandSettledWith command (Provisioned commit instructions))
+            | workspaceCoordinateText commit /= machineRun.base -> refused "the machine provisioned another commit than the grant's base"
+            | otherwise ->
+                run.reserve assignment planned instructions >>= \case
+                  Left problem -> refused problem
+                  Right binding -> do
+                    note machineRun "machine.provisioned" (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource planned.workspace, "commit" .= commit])
+                    pure
+                      ( Right
+                          WorkspaceAdmission
+                            { workspace = planned.workspace,
+                              bindingDigest = workspaceBindingDigest binding,
+                              runId = assignment.runId,
+                              assignmentId = assignment.selection.assignmentId,
+                              rootId = request.rootId,
+                              owner = request.owner,
+                              epoch = request.epoch,
+                              instructions,
+                              filePolicy = Just LocalHostFilesV1,
+                              site = machineRun.site
+                            }
+                      )
+          Right (CommandSettledWith _ outcome) -> refused ("machine " <> name <> " answered provisioning with " <> outcomeKind outcome)
+          Right (CommandRefusedWith _ refusal) -> refused ("machine " <> name <> " refused to provision: " <> refusalKind refusal)
+          Right (CommandPending _) -> refused ("machine " <> name <> " did not provision in time")
+  where
+    machineRun :: MachineRun
+    machineRun = template {runId = assignment.runId}
     refused = pure . Left . ExecutionPolicyRefused
 
 -- | Enqueue the workspace's 'Provision' and wait for the machine to resolve
@@ -420,10 +519,10 @@ machineAdapters machineRun =
 
 -- | Refuse a snapshot this site did not admit, then build the named tool.
 prepare :: MachineRun -> Text -> [DurableToolContract] -> ExecutionSnapshot -> DispatchContext -> ExecutionCoordinate "tool-name" -> IO (Either ExecutionError SomeTool)
-prepare machineRun capability contracts snapshot dispatch requested = case snapshot.workspace of
+prepare template capability contracts snapshot dispatch requested = case snapshot.workspace of
   Just admitted
     | admitted.site == machineRun.site,
-      workspaceCoordinateText admitted.workspace.provider == machineWorkspaceProvider,
+      workspaceCoordinateText admitted.workspace.provider == machineRun.workspaceProvider,
       admitted.filePolicy == Just LocalHostFilesV1 -> case [c | c <- contracts, c.name == requested] of
         [] -> pure (Left (ExecutionPolicyRefused "unknown machine workspace tool"))
         DurableToolContract {description, schema} : _ -> do
@@ -444,11 +543,17 @@ prepare machineRun capability contracts snapshot dispatch requested = case snaps
           pure
             ( Right
                 ( mkDynTool name description schema \input -> unsafeEff_ do
-                    result <- relayCall machineRun site origin capability name input
+                    result <-
+                      machineRun.active snapshot >>= \case
+                        Left problem -> pure (Left problem)
+                        Right () -> relayCall machineRun site origin capability name input
                     pure (either (Left . ToolRunFailed name) (Right . textToolOutput . Text.Encoding.decodeUtf8 . ByteString.toStrict . Aeson.encode) result)
                 )
             )
   _ -> pure (Left (ExecutionPolicyRefused "the snapshot was not admitted by this machine site"))
+  where
+    machineRun :: MachineRun
+    machineRun = template {runId = snapshot.runId}
 
 -- | One tool call: authorize, relay, wait, and answer from the receipt. A
 -- command that does not settle in time throws 'MachineCommandPending'.
@@ -635,7 +740,7 @@ globMatches pattern' path = segments (Text.splitOn "/" pattern') (Text.splitOn "
 note :: MachineRun -> Text -> Value -> IO ()
 note machineRun kind payload = do
   at <- getCurrentTime
-  case (mkRecordKind kind, mkTierLabel "local-operator") of
+  case (mkRecordKind kind, mkTierLabel machineRun.tier) of
     (Right kind', Right tier) -> case mkRecordEntry kind' payload of
       Right entry -> void (machineRun.record.append RecordEvent {at, run = Just machineRun.runId, principal = declarationCoordinateText machineRun.principal, tier, agent = Just machineRun.agent, entry})
       Left _ -> pure ()

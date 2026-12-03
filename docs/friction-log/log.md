@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+* **Addition**: FRIC-145 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-workers: The workers suite still exhausts the PostgreSQL fixture's clients at default parallelism
+
+
 * **Update**: FRIC-143 accepted: Correction: it has recurred only under plan 121 so far; plan 122 Milestone 4's --machine-relay mode is exposed to it.
 
 

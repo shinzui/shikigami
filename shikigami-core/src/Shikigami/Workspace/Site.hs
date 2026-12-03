@@ -15,6 +15,7 @@ module Shikigami.Workspace.Site
     SiteRoot (..),
     LocalSiteRun (..),
     WorkerSiteRun (..),
+    WorkerWorkspace (..),
     SiteHost (..),
     WorkspaceSiteRegistration (..),
 
@@ -36,16 +37,20 @@ import Shikigami.Authority (Authority, Principal)
 import Shikigami.Capability.Overlay (CapabilityId)
 import Shikigami.Capability.Provider (DurableAdapter)
 import Shikigami.Directory (DirectoryHandle)
+import Shikigami.Execution.Start (SkillAssignment)
+import Shikigami.Execution.Transcript (ExecutionSnapshot)
 import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Record (ActionRecord)
 import Shikigami.Repository (RepositoryId, repositoryIdText)
 import Shikigami.Trust.LocalOperator.Approvals (LocalRepository)
 import Shikigami.Trust.LocalOperator.Grant (LocalGrant)
-import Shikigami.WorkerSession.Transfer (WorkspaceProvider)
+import Shikigami.WorkerSession.Transfer (WorkspaceProvider, WorkspaceRef)
 import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
+import Shikigami.Workspace.Instructions (InstructionBundle)
 import Shikigami.Workspace.Settings (WorkspaceGrant)
 import Shikigami.Workspace.SiteValue
+import Shikigami.Workspace.Types (WorkspaceBinding, WorkspaceRequest)
 
 -- | What a root tells a site provider about one run or one worker.
 data SiteContext = SiteContext
@@ -73,11 +78,34 @@ data LocalSiteRun = LocalSiteRun
     repository :: !LocalRepository
   }
 
--- | One worker serving the grant's workspaces.
+-- | One worker serving the grant's workspaces. The worker owns the central
+-- binding row of every workspace a site hosts for it, so a site prepares
+-- the workspace and then asks the worker to reserve it, and a later fence
+-- or transfer finds it where it finds a central one.
 data WorkerSiteRun = WorkerSiteRun
   { directory :: !DirectoryHandle,
     grant :: !WorkspaceGrant,
-    repository :: !ResolvedRepository
+    -- | The grant's repository at its approved base.
+    repository :: !ResolvedRepository,
+    -- | The workspace an assignment would reserve, after its resource root
+    -- and its agent's current authority are checked. Refuses a session's
+    -- successor or follow-up, which a site cannot yet take over.
+    request :: !(SkillAssignment -> IO (Either Text WorkerWorkspace)),
+    -- | Reserve the workspace at the grant's site once the site has
+    -- prepared it and read this instruction bundle there, which must be the
+    -- operator's approved bundle at the approved base; ask the allocation
+    -- action; mark it ready. A retry converges on the same row.
+    reserve :: !(SkillAssignment -> WorkerWorkspace -> InstructionBundle -> IO (Either Text WorkspaceBinding)),
+    -- | Before each tool call: the snapshot's identity still holds current
+    -- lifecycle and profile authority.
+    active :: !(ExecutionSnapshot -> IO (Either Text ()))
+  }
+
+-- | What a worker's reservation will bind, known before the site prepares
+-- it: the site names this workspace in every command it sends.
+data WorkerWorkspace = WorkerWorkspace
+  { request :: !WorkspaceRequest,
+    workspace :: !WorkspaceRef
   }
 
 -- | What a site provider returns: the host that admits and runs workspace

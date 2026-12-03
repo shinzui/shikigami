@@ -3,7 +3,7 @@
 
 -- | Reserve before filesystem effects. Matching duplicate requests converge;
 -- reservation metadata remains immutable after the workspace becomes ready.
-module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
+module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
 import Data.Aeson qualified as Aeson
@@ -61,7 +61,7 @@ reserveSiteWorkspaceTx storageRoot site request repository = do
               pure (Right pair)
             _ -> pure (Left WorkspaceBindingConflict)
     valid = validWorkspaceRequest storageRoot request
-    key = workspaceOriginKey (maybe (toJSON request.runId.unWorkflowId) toJSON request.assignment)
+    key = requestOriginKey request
     -- This is the provider address of the natural origin, not its entity ID.
     resource = workspaceCoordinateText (workspaceRefForKey key).resource
     bindingFor identifier = WorkspaceBinding identifier request (workspaceRefForKey key) (repositoryIdentity repository) (repositoryBase repository) (repositoryPolicyRevision repository) (workspaceLocator storageRoot) (repositorySource repository) site
@@ -78,6 +78,14 @@ validWorkspaceRequest storageRoot request =
 -- This is exactly the allocator's historical origin formula, not a new ID.
 workspaceRefForAssignment :: WorkerSessionId -> AssignmentId -> WorkspaceRef
 workspaceRefForAssignment session assignment = workspaceRefForKey (workspaceOriginKey (toJSON (session, assignment)))
+
+-- | The workspace ref a reservation of this request binds, known before it
+-- is reserved: a site that prepares the workspace first names this ref.
+workspaceRefForRequest :: WorkspaceRequest -> WorkspaceRef
+workspaceRefForRequest = workspaceRefForKey . requestOriginKey
+
+requestOriginKey :: WorkspaceRequest -> Text
+requestOriginKey request = workspaceOriginKey (maybe (toJSON request.runId.unWorkflowId) toJSON request.assignment)
 
 workspaceOriginKey :: Aeson.Value -> Text
 workspaceOriginKey = versionedDigest "shikigami.workspace-assignment/1"
@@ -99,7 +107,7 @@ inspectWorkspaceTx ref
 
 checkedBinding :: WorkspaceRef -> (WorkspaceBinding, AllocationState) -> Either Text (WorkspaceBinding, AllocationState)
 checkedBinding ref pair@(binding, _)
-  | binding.workspace == ref && workspaceRefForKey (workspaceOriginKey (maybe (toJSON binding.request.runId.unWorkflowId) toJSON binding.request.assignment)) == ref && validWorkspaceRequest (workspaceLocatorPath binding.storageRoot) binding.request = Right pair
+  | binding.workspace == ref && workspaceRefForRequest binding.request == ref && validWorkspaceRequest (workspaceLocatorPath binding.storageRoot) binding.request = Right pair
   | otherwise = Left "workspace address or request mismatch"
 
 -- A session with several workspace origins needs an explicit broader fencing

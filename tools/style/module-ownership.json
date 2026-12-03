@@ -296,10 +296,12 @@
         "Shikigami.Trigger.Schedule",
         "Shikigami.Trust.LocalOperator.Approvals",
         "Shikigami.WorkerSession.Transfer",
+        "Shikigami.Workspace.Catalog",
         "Shikigami.Workspace.GitTypes",
         "Shikigami.Workspace.Instructions",
         "Shikigami.Workspace.Protocol",
         "Shikigami.Workspace.Provider",
+        "Shikigami.Workspace.Settings",
         "Shikigami.Workspace.Site",
         "Shikigami.Workspace.Types",
         "Shikigami.Workspace.Value"

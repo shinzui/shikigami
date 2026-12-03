@@ -11,6 +11,7 @@
 -- disconnected and reconnected.
 module MachinePack.RelaySpec (tests) where
 
+import Baikai.Options (emptyOptions)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (Async, async, cancel, wait, withAsync)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, readTVarIO, writeTQueue, writeTVar)
@@ -21,6 +22,7 @@ import Data.Aeson (object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as Lazy
+import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -32,6 +34,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Workflow (WorkflowId (..))
+import Kioku.Id (genSessionId)
 import MachinePack.CommandFixture (Fixture (..), newFixture, revisionAt)
 import MachinePack.Gateway (GatewayHooks (..))
 import MachinePack.Protocol
@@ -44,25 +47,40 @@ import MachinePack.Types
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.App (AppEnv)
 import Shikigami.Authority (allowAllForTests)
-import Shikigami.Capability.Overlay (mkCapabilityId)
+import Shikigami.Behavior.Skill (SkillDir (..))
+import Shikigami.Behavior.StubProvider (stubModel)
+import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText, capabilityRevisionText, emptyResolvedCapabilitySet, mkCapabilityId)
+import Shikigami.Capability.Provider (DurableAdapter (..))
+import Shikigami.Decision.ModelCatalog (modelCatalog)
+import Shikigami.Directory (disabledDirectoryHandle)
 import Shikigami.Execution.AssignmentKey (AssignmentKey, parseAssignmentKey)
-import Shikigami.Execution.Identity (AttemptId, newAttemptId)
+import Shikigami.Execution.Identity (AttemptId, newAttemptId, newExecutionRootId)
+import Shikigami.Execution.Policy.Types (defaultHarnessPolicy)
+import Shikigami.Execution.Selection (ExecutionSelection (..), defaultBinding, resolveExecutionSelection)
+import Shikigami.Execution.Start (SkillAssignment (..))
+import Shikigami.Execution.Transcript (ExecutionError (..))
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
+import Shikigami.Pack.Setting (noPackSettings)
 import Shikigami.Record (RecordEvent (..), memoryRecord, recordEntry, recordKindText)
 import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (StateRevision, initialRevision, parseRevision)
 import Shikigami.Trust.LocalOperator.Approvals (ruleNameText)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
+import Shikigami.Workspace.Admission (WorkspaceHost (..))
+import Shikigami.Workspace.Catalog (RepositoryPolicy (..), mkWorkspaceCatalog, resolveRepository)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
-import Shikigami.Workspace.Instructions (InstructionBundle, mkInstructionBundle)
+import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), mkInstructionBundle)
 import Shikigami.Workspace.Process (ProcessPhase (..))
 import Shikigami.Workspace.Protocol (ProcessView (..))
 import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
-import Shikigami.Workspace.Site (WorkspaceSite (..), parseSiteTarget)
-import Shikigami.Workspace.Value (workspaceCoordinate)
+import Shikigami.Workspace.Settings (WorkspaceGrant (..))
+import Shikigami.Workspace.Site (SiteContext (..), SiteHost (..), SiteRoot (..), WorkerSiteRun (..), WorkerWorkspace (..), WorkspaceSite (..), parseSiteTarget, parseWorkspaceSite)
+import Shikigami.Workspace.Store (inspectWorkspaceTx, markWorkspaceReadyTx, reserveSiteWorkspaceTx, workspaceRefForRequest)
+import Shikigami.Workspace.Types (AllocationState (..), WorkspaceBinding (..), WorkspaceRequest (..), workspaceBindingDigest)
+import Shikigami.Workspace.Value (FilePolicy (LocalHostFilesV1), workspaceCoordinate, workspaceLocator)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -257,6 +275,46 @@ tests fixture =
           >>= (@?= Left "the machine cannot establish how the command ended")
         relayCall machineRun binding origin "workspace.exec" "run" (object ["rule" .= ("../build" :: Text)])
           >>= \result -> assertBool "an invalid rule name is refused before a command row" (either (const True) (const False) result),
+      testCase "a worker's workspace is provisioned on the machine first, then reserved centrally under the same ref" $ withRelay fixture True \h -> do
+        fake <- newFake h.f
+        (_, _) <- connect h fake
+        (run, reserved) <- workerRun h (\_ -> pure ())
+        site <- workerSite h run
+        assignment <- workerAssignment h "worker-run-a"
+        admission <- site.host.load assignment >>= either (assertFailure . show) pure
+        [(bundle, machineCalls, binding)] <- readIORef reserved
+        -- The machine had provisioned before the worker reserved.
+        machineCalls @?= 1
+        bundle @?= bundleOf h.f
+        (binding.site, binding.base) @?= (relaySite, h.f.commitC)
+        (admission.workspace, admission.bindingDigest, admission.site, admission.filePolicy) @?= (binding.workspace, workspaceBindingDigest binding, relaySite, Just LocalHostFilesV1)
+        admission.instructions @?= bundleOf h.f
+        stored <- transact h.env (inspectWorkspaceTx binding.workspace)
+        fmap (fmap snd) stored @?= Right (Just Ready)
+        -- The provisioning command names the reserved workspace.
+        rows <- allRows h.env
+        [command.envelope.binding.workspace | (_, command) <- rows] @?= [binding.workspace]
+        -- Loading again converges on the command and the row.
+        again <- site.host.load assignment >>= either (assertFailure . show) pure
+        again.bindingDigest @?= admission.bindingDigest
+        readTVarIO fake.calls >>= (@?= 1)
+        length <$> allRows h.env >>= (@?= 1),
+      testCase "a worker request the kernel refuses provisions nothing, and a refused reservation admits nothing" $ withRelay fixture True \h -> do
+        fake <- newFake h.f
+        (_, _) <- connect h fake
+        (run, _) <- workerRun h (\_ -> pure ())
+        refusing <- workerSite h run {request = \_ -> pure (Left "workspace root refused")}
+        assignment <- workerAssignment h "worker-run-b"
+        refusing.host.load assignment >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "workspace root refused")
+        allRows h.env >>= (@?= []) . map (const ())
+        unapproved <- workerSite h run {reserve = \_ _ _ -> pure (Left "the site's instruction bundle is not the one approved for this base")}
+        unapproved.host.load assignment >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "the site's instruction bundle is not the one approved for this base")
+        readTVarIO fake.calls >>= (@?= 1),
+      testCase "a worker's site on a machine without a containment profile offers read, edit and Git at the machine revision" $ withRelay fixture True \h -> do
+        (run, _) <- workerRun h (\_ -> pure ())
+        site <- workerSite h run
+        map (capabilityIdText . (.capability) . (.descriptor)) site.adapters @?= ["workspace.read", "workspace.edit", "workspace.git"]
+        map (capabilityRevisionText . (.revision) . (.descriptor)) site.adapters @?= replicate 3 machineRevision,
       testCase "without notifications, delivery waits at most five seconds, the tool at most two, and an idle session queries once per five seconds" $ withRelay fixture False \h -> do
         fake <- newFake h.f
         session <- openSession h
@@ -342,10 +400,61 @@ runOf h run = do
           repository = repositoryId "mori://fixture/repo",
           base = "HEAD",
           machine = h.record,
-          site = PackSite machinesProvider target
+          site = PackSite machinesProvider target,
+          tier = "local-operator",
+          workspaceProvider = machineWorkspaceProvider,
+          active = \_ -> pure (Right ())
         },
       events
     )
+
+relaySite :: WorkspaceSite
+relaySite = either (error . show) id (parseWorkspaceSite "machines:relay-a")
+
+-- | A worker's grant at @machines:relay-a@ whose callbacks are the kernel's
+-- reservation itself; the second result lists what each reservation was
+-- given and how many machine calls preceded it.
+workerRun :: Harness -> (SkillAssignment -> IO ()) -> IO (WorkerSiteRun, IORef [(InstructionBundle, Int, WorkspaceBinding)])
+workerRun h seen = do
+  agent <- pure h.f.agent
+  repository <- either (assertFailure . show) pure do
+    catalog <- mkWorkspaceCatalog [RepositoryPolicy (repositoryId "mori://fixture/repo") (workspaceLocator "/operator/repo") [h.f.commitC] h.f.commitC (workspaceCoordinate "policy-1")]
+    resolveRepository catalog (repositoryId "mori://fixture/repo") Nothing
+  reserved <- newIORef []
+  let grant = WorkspaceGrant agent (declarationCoordinate "agent_relay") (repositoryId "mori://fixture/repo") Nothing relaySite
+      request assignment = do
+        seen assignment
+        root <- maybe (assertFailure "no root") pure assignment.selection.rootId
+        let request' = WorkspaceRequest assignment.runId Nothing root assignment.identity assignment.identity initialRevision
+        pure (Right WorkerWorkspace {request = request', workspace = workspaceRefForRequest request'})
+      reserve _ planned bundle = do
+        result <- transact h.env (reserveSiteWorkspaceTx "/private/workspaces" relaySite planned.request repository)
+        case result of
+          Left problem -> pure (Left (Text.pack (show problem)))
+          Right (binding, state) -> do
+            when (state /= Ready) (transact h.env (markWorkspaceReadyTx binding) >>= either (assertFailure . show) pure)
+            calls <- countCalls
+            modifyIORef reserved (<> [(bundle, calls, binding)])
+            pure (Right binding)
+      countCalls = length . filter (\(_, command) -> command.state == CommandSettled) <$> allRows h.env
+  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ())}, reserved)
+
+-- | The machine site's host for a worker's grant.
+workerSite :: Harness -> WorkerSiteRun -> IO SiteHost
+workerSite h run = do
+  (record, _) <- memoryRecord
+  target <- either (assertFailure . show) pure (parseSiteTarget "relay-a")
+  let context = SiteContext {root = WorkerRoot run, appEnv = h.env, settings = noPackSettings, authority = allowAllForTests, record, requested = Set.empty}
+  machineSiteHost context target >>= either (assertFailure . Text.unpack) pure
+
+-- | One worker assignment of the fixture's agent, in a fresh resource root.
+workerAssignment :: Harness -> Text -> IO SkillAssignment
+workerAssignment h run = do
+  now <- getCurrentTime
+  root <- newExecutionRootId
+  session <- genSessionId
+  selection <- either (assertFailure . show) pure (resolveExecutionSelection h.assignment (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
+  pure (SkillAssignment (WorkflowId run) h.f.agent h.f.identity session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
 
 -- | A provisioned run and the binding its tool commands carry.
 provisionedRun :: Harness -> Text -> IO (MachineRun, SiteBinding)
