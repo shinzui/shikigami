@@ -67,7 +67,7 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 - [ ] Milestone 4: Supervised placement and partition. `shikigami-machine-worker` (added to `packs/machine-distribution`) places a grant's workspace on a machine through `ConfiguredHost`, reserving through the workspace stores; a transfer during a partition starts the successor in a new workspace on an explicit approved base and returns `SupersededAcrossPartition`; pending fences in `Welcome` are applied before anything else; late receipts settle only the former attempt; revocation refuses new commands and retries while unresolved ones stay inspectable. The Nix attributes `shikigami-machine-gateway`, `shikigami-machine-worker` and `shikigami-machine-admin` build for `aarch64-linux`, and the `--machine-relay` mode passes in Linux Apple containers. The initiative ADR is written and EP-2's ADR gains the central half of the unqualified-platform refusal.
   In progress. On 2026-12-03 the worker gained its first machine-site path (Decision Log, 2026-12-03).
   - `0fa59bfa` adds per-agent catalog descriptors and makes `resolveRunCapabilities` resolve with them.
-  - The next commit adds `WorkerSiteRun`'s `request`, `reserve` and `active` callbacks, `workspaceRefForRequest`, `configuredWorkerWorkspaceHost` (which the stock worker now calls) with one routing adapter per site descriptor, and `machineSiteHost`'s worker branch. In that branch the machine provisions at the grant's approved commit before the worker reserves the row, and the bundle must be the approved one.
+  - `7ef85a78` adds `WorkerSiteRun`'s `request`, `reserve` and `active` callbacks, `workspaceRefForRequest`, `configuredWorkerWorkspaceHost` (which the stock worker now calls) with one routing adapter per site descriptor, and `machineSiteHost`'s worker branch. In that branch the machine provisions at the grant's approved commit before the worker reserves the row, and the bundle must be the approved one.
   - The pack SDK now re-exports `Shikigami.Workspace.Catalog` and `Shikigami.Workspace.Settings`, whose types `WorkerSiteRun` already carried.
   - Evidence: three `machine relay` cases and two `worker workspace sites` cases pass. `just keiro-gate`, `just kernel-fitness` and `just api-baseline` pass.
   - Still to do: effects reserved through the process, file and Git stores; session successors and follow-ups (refused today); the transfer router and partition; pending fences; late receipts; the `shikigami-machine-worker` executable and the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
@@ -246,6 +246,14 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - **Not yet.** Session successors and follow-ups are refused in this step, `SiteHost.transfers` stays `Nothing`, and effects are not yet reserved through the process, file and Git stores.
 
   Rationale: This is the working local-operator path, extended with the central binding row that the transfer steps need. A Plan-agent design read on 2026-12-03 found the per-agent catalog to be the smallest change that leaves every central journal unchanged.
+  Date: 2026-12-03
+
+- Decision: The worker that serves machine sites is the Kikan distribution's `kikan-shikigami-worker`, not a new `shikigami-machine-worker`.
+  - Its `Packs.hs` already composes `machinePack`, so since `7ef85a78` it composes every machine-site grant at start.
+  - A `shikigami-machine-worker` composed as `workerRoleInfoWith [machinePack]` would have only the stock authority. That authority has decided nothing since the Kikan-En authority moved into `packs/kikan-shikigami-binding` on 2026-11-16, and plan 121 changed the Linux runner to the Kikan supervisor for the same reason.
+  - `machine-distribution` therefore gains no worker. The Linux packaging builds the Kikan worker beside the gateway and admin attributes, and `--machine-relay` runs it.
+
+  Rationale: A worker without the composed authority would refuse every allocation and tool action, so it could neither serve a run nor qualify one.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective
