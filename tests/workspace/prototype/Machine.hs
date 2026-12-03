@@ -385,7 +385,8 @@ expectSettled label termination = \case
   ProcessObserved view output
     | view.phase == ProcessSettled,
       Just receipt <- view.receipt -> do
-        unless (receipt.termination == termination) (fail (label <> " settled as " <> show receipt.termination))
+        unless (receipt.termination == termination) $
+          fail (label <> " settled as " <> show receipt.termination <> " with exit status " <> show (processExitStatusNumber <$> receipt.exitCode) <> " and stderr " <> show (Bytes.take 512 (boundedContentBytes output.stderr.bytes)))
         unless (outputBytes output <= 65536) (fail (label <> " output exceeds its bound"))
         pure (processExitStatusNumber <$> receipt.exitCode, boundedContentBytes output.stdout.bytes)
   ProcessObserved view _ -> fail (label <> " did not settle: " <> show view.phase)
