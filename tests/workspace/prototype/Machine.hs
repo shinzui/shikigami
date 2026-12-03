@@ -18,6 +18,7 @@ import Data.Char (isHexDigit)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (addUTCTime, getCurrentTime)
 import MachinePack.Client (MachineSessionHandler (..))
 import MachinePack.Handler (HandlerEnv (..), machineHandler)
@@ -99,7 +100,7 @@ machineCase prefix schema imageFile = do
     commit <-
       run h space Nothing site (Provision (either (error . Text.unpack) id (parseBaseSelector "main"))) >>= \case
         Provisioned commit (_ :: InstructionBundle) -> pure commit
-        _ -> fail "not provisioned"
+        other -> unexpected "not provisioned" other
     -- The root also holds the backend's accounts/ and instructions/.
     workspaces <- filter (\name -> length name == 64 && all isHexDigit name) <$> listDirectory (state </> "host" </> "contained")
     files <- case workspaces of
@@ -112,14 +113,14 @@ machineCase prefix schema imageFile = do
     dispatch <- dispatchFor "op-edit"
     run h space (Just commit) dispatch (ReplaceFile Replacement {path = workspaceCoordinate "src/notes.md", expected = Just (contentDigest "first\n"), content = "edited\n"}) >>= \case
       FileReplaced receipt | receipt.state == EditApplied -> pure ()
-      _ -> fail "the edit was not applied"
+      other -> unexpected "the edit was not applied" other
     validated <- launch h space commit "op-validate" 120
     expectSettled "validation" ProcessExited validated >>= \(exitCode, stdout) -> do
       unless (exitCode == Just 0) (fail ("validation exited " <> show exitCode))
       unless (stdout == "validated upgrade\n") (fail "validation output differs")
     run h space (Just commit) dispatch (GitCommit GitCommitRequest {expectedParent = commit, message = workspaceCoordinate "Edit notes"}) >>= \case
       GitCommitted candidate | candidate.parent == commit -> pure ()
-      _ -> fail "no commit on the provisioned base"
+      other -> unexpected "no commit on the provisioned base" other
     pass "a contained edit, a supervised validation with bounded output and a Git commit settle in order"
 
     setMode h space commit "slow"
@@ -386,3 +387,7 @@ expectSettled label termination = \case
   _ -> fail (label <> " was refused")
   where
     outputBytes output = Bytes.length (boundedContentBytes output.stdout.bytes) + Bytes.length (boundedContentBytes output.stderr.bytes)
+
+-- | Fail naming the outcome the machine answered instead.
+unexpected :: String -> MachineOutcome -> IO a
+unexpected label outcome = fail (label <> ": " <> Text.unpack (Text.Encoding.decodeUtf8Lenient (Bytes.toStrict (Aeson.encode (outcomeValue outcome)))))
