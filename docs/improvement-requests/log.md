@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-03
+
+* **Addition**: IR-29 — Gate the owner CI job on the real service and retain the service and fixture revisions.
+
 * **Update**: IR-20 status proposed -> in-progress: MasterPlan 21 children 119-121 are Complete, 122 is In Progress and 123 milestones 1-2 are done; cross-machine qualification (plan 123 M3-M4) remains open.
 
 ## 2026-12-01
