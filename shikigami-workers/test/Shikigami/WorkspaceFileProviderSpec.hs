@@ -361,6 +361,7 @@ tests fixture =
         run env (runTransaction (Store.checkWorkspaceOperationTx binding snapshot.identity (fixtureRevision 0) (fixtureOperationId "later"))) >>= (@?= Right ()),
       testCase "a worker site's replacement is reserved only for its accepted dispatch and input, under granted authority" (siteReplacement fixture),
       testCase "a worker site's commit is reserved only for its accepted dispatch and input, under granted authority" (siteCommit fixture),
+      testCase "a worker site's process is reserved only for its accepted dispatch and input, under granted authority" (siteProcess fixture),
       testCase "content conflicts and hostile accepted paths refuse without effects" $ do
         withEffect fixture \env binding snapshot _ reference runtime _ -> do
           let path = workspaceFiles (workspaceLocatorPath binding.storageRoot) binding </> "src/dependency.txt"
@@ -393,7 +394,7 @@ tests fixture =
 -- accepted attempt asks with a substituted input, another attempt's
 -- receipt, a denied grant, and then its own dispatch twice.
 siteReplacement :: DatabaseFixture -> IO ()
-siteReplacement fixture = withSiteTool fixture IdempotentEffect "replace" (const input) inside after
+siteReplacement fixture = withSiteTool fixture "workspace.edit" IdempotentEffect "replace" (const input) inside after
   where
     input = Aeson.toJSON (Replacement (workspaceCoordinate "src/dependency.txt") (Just (contentDigest "old dependency\n")) "SITE_REPLACEMENT\n")
     preparedFor :: WorkspaceAdmission -> DispatchContext -> FileReceipt
@@ -433,7 +434,7 @@ siteReplacement fixture = withSiteTool fixture IdempotentEffect "replace" (const
 -- substituted input and a denied grant, and reserves its own dispatch on
 -- the expected parent once.
 siteCommit :: DatabaseFixture -> IO ()
-siteCommit fixture = withSiteTool fixture UncertainEffect "commit" input inside after
+siteCommit fixture = withSiteTool fixture "workspace.git" UncertainEffect "commit" input inside after
   where
     input base = Aeson.object ["message" .= ("docs: site" :: Text), "expectedParent" .= base]
     inside _ granted refused snapshot dispatch accepted = do
@@ -452,6 +453,27 @@ siteCommit fixture = withSiteTool fixture UncertainEffect "commit" input inside 
       first' @?= Right retained
       again @?= Right retained
 
+-- | A process at a pack site: 'reserveProcess' refuses a substituted input
+-- and a denied grant, and reserves its own dispatch once.
+siteProcess :: DatabaseFixture -> IO ()
+siteProcess fixture = withSiteTool fixture "workspace.exec" UncertainEffect "run" (const input) inside after
+  where
+    input = Aeson.object ["rule" .= ("build" :: Text)]
+    inside _ granted refused snapshot dispatch accepted =
+      sequence
+        [ granted.reserveProcess snapshot dispatch (Aeson.object ["rule" .= ("other" :: Text)]),
+          refused.reserveProcess snapshot dispatch accepted,
+          granted.reserveProcess snapshot dispatch accepted,
+          granted.reserveProcess snapshot dispatch accepted
+        ]
+    after env admission dispatch answers = do
+      [substituted, denied, first', again] <- pure answers
+      refusedAll [("a substituted input", substituted), ("a denied grant", denied)]
+      Just (_, retained) <- right =<< run env (runTransaction (Store.inspectSiteProcessTx dispatch.operation.operationId))
+      (retained.phase, retained.operation, retained.instructionDigest) @?= (SiteProcessReserved, dispatch.operation, bundleDigest admission.instructions)
+      first' @?= Right retained
+      again @?= Right retained
+
 refusedAll :: [(String, Either Text a)] -> IO ()
 refusedAll = mapM_ (\(label, answer) -> assertBool (label <> " is refused") (either (const True) (const False) answer))
 
@@ -459,8 +481,8 @@ refusedAll = mapM_ (\(label, answer) -> assertBool (label <> " is refused") (eit
 -- workspace reserved there and ready, and one accepted call of a site tool
 -- with this recovery class. The tool runs @inside@ with a granted and a
 -- denying worker run; @after@ checks its answers once the attempt is done.
-withSiteTool :: DatabaseFixture -> RecoveryClass -> Text -> (WorkspaceCoordinate "git-object" -> Aeson.Value) -> (WorkspaceAdmission -> WorkerSiteRun -> WorkerSiteRun -> ExecutionSnapshot -> DispatchContext -> Aeson.Value -> IO [Either Text r]) -> (AppEnv -> WorkspaceAdmission -> DispatchContext -> [Either Text r] -> IO ()) -> IO ()
-withSiteTool fixture recovery toolName inputFor inside after = Fixture.withFixture fixture \env source root original -> do
+withSiteTool :: DatabaseFixture -> Text -> RecoveryClass -> Text -> (WorkspaceCoordinate "git-object" -> Aeson.Value) -> (WorkspaceAdmission -> WorkerSiteRun -> WorkerSiteRun -> ExecutionSnapshot -> DispatchContext -> Aeson.Value -> IO [Either Text r]) -> (AppEnv -> WorkspaceAdmission -> DispatchContext -> [Either Text r] -> IO ()) -> IO ()
+withSiteTool fixture capability recovery toolName inputFor inside after = Fixture.withFixture fixture \env source root original -> do
   let base = repositoryBase original
       site = either (error . show) id (parseWorkspaceSite "machines:relay-a")
       identity = CompatibilityIdentity (fixtureAgentName "worker")
@@ -488,7 +510,6 @@ withSiteTool fixture recovery toolName inputFor inside after = Fixture.withFixtu
         refused = workerSiteRun env pool disabledDirectoryHandle denying settings grant repository
         schema = Aeson.object ["type" .= ("object" :: Text)]
         contract = DurableToolContract (ExecutionValue.executionCoordinate toolName) "A site tool." schema recovery NoInvoiceCost
-        capability = if recovery == IdempotentEffect then "workspace.edit" else "workspace.git"
         descriptor = CapabilityDescriptor (must (mkCapabilityId capability)) (must (mkCapabilityRevision "site-1")) [CapabilityToolDescriptor (ExecutionValue.executionCoordinate toolName) IdempotentMutation]
         install _ =
           DurableAdapter descriptor [contract] \snapshot dispatch _ ->

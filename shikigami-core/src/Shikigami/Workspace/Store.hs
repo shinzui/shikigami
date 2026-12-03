@@ -3,7 +3,7 @@
 
 -- | Reserve before filesystem effects. Matching duplicate requests converge;
 -- reservation metadata remains immutable after the workspace becomes ready.
-module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, refuseSiteFileTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
+module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, refuseSiteFileTx, reserveSiteProcessTx, recordSiteProcessTx, inspectSiteProcessTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
 import Data.Aeson qualified as Aeson
@@ -28,7 +28,7 @@ import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.GitTypes qualified as Git
 import Shikigami.Workspace.Instructions (validWorkspacePath)
 import Shikigami.Workspace.Process (ProcessPhase (..), ProcessRecord (..), ProcessRouting (..), digestText, processUnit, validProcessCommand, validProcessReceipt, validProcessRouting)
-import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..))
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..), siteProcessFingerprint, validSiteProcess)
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
@@ -313,6 +313,44 @@ refuseSiteFileTx operation =
       | binding.site == CentralSite -> pure (Right Nothing)
       | otherwise -> let refused = registration.receipt & #state .~ EditRefused in fmap (const (Just refused)) <$> recordWorkspaceReceiptTx binding refused
 
+-- | Reserve a process a pack site will run for a worker (plan 122), under
+-- the owner and epoch, or answer the reservation already made for the
+-- operation. Like every effect it waits for the workspace's other effects
+-- to settle, and it blocks theirs until it settles.
+reserveSiteProcessTx :: WorkspaceBinding -> AgentIdentity -> StateRevision "worker-owner" -> SiteProcess -> Transaction (Either WorkspaceError SiteProcess)
+reserveSiteProcessTx binding owner epoch proposed
+  | not (binding.site /= CentralSite && validSiteProcess proposed && proposed.phase == SiteProcessReserved && proposed.bindingDigest == workspaceBindingDigest binding && proposed.routing.identity == owner) = pure (Left InvalidWorkspaceRequest)
+  | otherwise =
+      checkWorkspaceOperationTx binding owner epoch proposed.operation.operationId >>= \case
+        Left err -> pure (Left err)
+        Right () -> do
+          let key = operationIdText proposed.operation.operationId
+          Tx.statement (key, workspaceCoordinateText binding.workspace.resource, workspaceCoordinateText (siteProcessFingerprint proposed), proposed) insertSiteProcess
+          inspectSiteProcessTx proposed.operation.operationId <&> \case
+            Right (Just (_, actual)) | (actual & #phase .~ SiteProcessReserved) == proposed -> Right actual
+            Right _ -> Left WorkspaceBindingConflict
+            Left err -> Left err
+
+-- | Record how a site process ended: settled when the site reports it
+-- ended, refused when the site refused before launching. Answers 'Nothing'
+-- when no reservation names the operation. It needs no authority.
+recordSiteProcessTx :: OperationId -> SiteProcessPhase -> Transaction (Either WorkspaceError (Maybe SiteProcess))
+recordSiteProcessTx operation phase =
+  inspectSiteProcessTx operation >>= \case
+    Left err -> pure (Left err)
+    Right Nothing -> pure (Right Nothing)
+    Right (Just (binding, actual))
+      | binding.site == CentralSite -> pure (Right Nothing)
+      | actual.phase == phase -> pure (Right (Just actual))
+      | actual.phase == SiteProcessReserved && phase /= SiteProcessReserved -> do
+          let next = actual & #phase .~ phase
+          changed <- Tx.statement (operationIdText operation, actual, next) updateSiteProcess
+          pure (if changed then Right (Just next) else Left WorkspaceBindingConflict)
+      | otherwise -> pure (Left WorkspaceBindingConflict)
+
+inspectSiteProcessTx :: OperationId -> Transaction (Either WorkspaceError (Maybe (WorkspaceBinding, SiteProcess)))
+inspectSiteProcessTx (operationIdText -> key) = Tx.statement key selectSiteProcess >>= checkedRead . sequence
+
 -- Called in the reservation transaction before writing any private intent or
 -- repository bytes. A duplicate cannot replace the original actual routing.
 registerFileTx :: WorkspaceBinding -> FileRegistration -> Transaction (Either WorkspaceError ())
@@ -420,6 +458,18 @@ selectRegisteredFile = preparable "SELECT b.binding,r.registration,e.receipt,e.f
       unless (kind == Just "file" && state == Just "ready" && fingerprint == Just (workspaceCoordinateText original.fingerprint) && original.bindingDigest == workspaceBindingDigest binding && operationIdText original.operationId == operation && original.state == EditPrepared && original.generation > initialRevision && validWorkspacePath (workspaceCoordinateText original.path) && validProcessRouting registration.routing && registration.routing.executionId == registration.operation.executionId && registration.operation.operationId == original.operationId && maybe True (\value -> (value & #state .~ EditPrepared) == original) receipt) (Left "inconsistent file registration")
       pure (binding, registration, receipt)
 
+insertSiteProcess :: Statement (Text, Text, Text, SiteProcess) ()
+insertSiteProcess = preparable "INSERT INTO shikigami.workspace_effects(operation_id,resource,fingerprint,kind,receipt) VALUES($1,$2,$3,'site-process',$4) ON CONFLICT DO NOTHING" (contrazip4 (E.param (E.nonNullable E.text)) (E.param (E.nonNullable E.text)) (E.param (E.nonNullable E.text)) jsonParam) D.noResult
+
+updateSiteProcess :: Statement (Text, SiteProcess, SiteProcess) Bool
+updateSiteProcess = preparable "UPDATE shikigami.workspace_effects SET receipt=$3,settled=true WHERE operation_id=$1 AND kind='site-process' AND receipt=$2 AND NOT settled RETURNING true" (contrazip3 (E.param (E.nonNullable E.text)) jsonParam jsonParam) (maybe False id <$> D.rowMaybe (D.column (D.nonNullable D.bool)))
+
+selectSiteProcess :: Statement Text (Maybe (Either Text (WorkspaceBinding, SiteProcess)))
+selectSiteProcess = preparable "SELECT b.binding,e.receipt FROM shikigami.workspace_effects e JOIN shikigami.workspace_bindings b ON b.resource=e.resource WHERE e.operation_id=$1 AND e.kind='site-process'" (E.param (E.nonNullable E.text)) (D.rowMaybe ((\binding record -> (,) <$> binding <*> record) <$> json <*> json))
+  where
+    json :: (Aeson.FromJSON a) => D.Row (Either Text a)
+    json = decodeJSON <$> D.column (D.nonNullable D.jsonb)
+
 -- A workspace a pack site hosts has no files here: its gateway records its
 -- receipts (plan 122), so central recovery pages only central bindings,
 -- whose JSON names no site.
@@ -454,6 +504,10 @@ workspaceEffectsSettledTx binding = do
           value <- (maybe (Left "missing Git settlement") decodeJSON raw :: Either Text Git.GitRecord)
           unless (Git.validGitRecord value && operationIdText value.operation.operationId == operation && (workspaceCoordinateText value.fingerprint) == fingerprint && value.bindingDigest == workspaceBindingDigest binding) (Left "inconsistent Git settlement")
           pure (value.phase `elem` [Git.GitApplied, Git.GitRefused])
+        "site-process" -> do
+          value <- (maybe (Left "missing site process") decodeJSON raw :: Either Text SiteProcess)
+          unless (validSiteProcess value && operationIdText value.operation.operationId == operation && workspaceCoordinateText (siteProcessFingerprint value) == fingerprint && value.bindingDigest == workspaceBindingDigest binding) (Left "inconsistent site process settlement")
+          pure (value.phase /= SiteProcessReserved)
         _ -> Left "unknown workspace effect kind"
       unless (terminal == settled) (Left "inconsistent effect settlement flag")
       let allSettled = previous && terminal

@@ -78,7 +78,8 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
     - The gateway records the result through `GitStore.recordSiteGitTx` (planned under the name `recordRelayedGitTx`). A commit moves the record to applied. A commit that made nothing, or a machine refusal, moves it to refused, because the machine publishes in the same step it commits. A machine refusal of a reserved replacement records it refused (`refuseSiteFileTx`).
     - The central Git scanner skips a site's commits.
   - Evidence: `RelaySpec` gained three more cases, the machine pack passes 135 of 135, `WorkspaceFileProviderSpec` gained a commit case, and the workers pass 302 of 304 (the two FRIC-137 cases).
-  - Still to do: the exec effect, which needs the protocol decision (Decision Log, 2026-12-03), and a guard for the process scanner when it lands. Also: session successors and follow-ups (refused today); the transfer router and partition; late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
+  - A worker's `workspace.exec` run is now reserved as a `site-process` effect (Decision Log, 2026-12-03). `WorkerSiteRun.reserveProcess` authorizes `workspaceSiteProcessAction`, and the gateway records an ended or refused launch through `recordSiteProcessTx`. Evidence: two more `RelaySpec` cases (a refused launch is recorded; an unresolved one stays reserved and blocks), and a process case in `WorkspaceFileProviderSpec`.
+  - Still to do: session successors and follow-ups (refused today); the transfer router and partition; late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
 
 
 ## Surprises & Discoveries
@@ -286,6 +287,14 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - **Contracts stay fixed.** The `machine-1` contracts keep their bytes: names, schemas and recovery classes are part of journaled scope digests.
 
   Rationale: These rules make the machine's effects visible to the central stores, so observations, transfers and fences see unsettled work, without changing any workflow body or journaled contract.
+  Date: 2026-12-03
+
+- Decision: A worker's `workspace.exec` run at a site is reserved as a `workspace_effects` row of a new kind, `site-process` (migration `0058-site-process-effects.sql`). This replaces the earlier entry's plan to have the daemon echo its resolved command.
+  - The row holds a `SiteProcess`: the dispatch, the binding and instruction digests, the digest of the tool input and the routing.
+  - `reserveSiteProcessTx` waits for the workspace's other effects, as every effect does.
+  - The gateway records `SiteProcessSettled` when the machine reports that the process ended, and `SiteProcessRefused` when it refused to launch. An unresolved process stays reserved and blocks the workspace.
+
+  Rationale: A supervised `ProcessRecord` must carry the resolved `ProcessCommand`, which only the machine knows. Echoing it would change the daemon's protocol for plans 120 and 121. The central row needs only to show that the workspace has unsettled work and how that work ended, and the existing pending-effect checks already cover every kind. The machine's output stays in its command row.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

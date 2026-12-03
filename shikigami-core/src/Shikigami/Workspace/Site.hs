@@ -52,7 +52,7 @@ import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
 import Shikigami.Workspace.GitTypes (GitRecord)
 import Shikigami.Workspace.Instructions (InstructionBundle)
-import Shikigami.Workspace.Provider (FileReceipt, FileRegistration)
+import Shikigami.Workspace.Provider (FileReceipt, FileRegistration, SiteProcess)
 import Shikigami.Workspace.Settings (WorkspaceGrant)
 import Shikigami.Workspace.SiteValue
 import Shikigami.Workspace.Types (WorkspaceBinding, WorkspaceRequest)
@@ -115,7 +115,11 @@ data WorkerSiteRun = WorkerSiteRun
     -- | Before a commit is sent to the site, check the dispatch the same way
     -- and reserve a commit on the expected parent. Answers the reserved
     -- record, or the one already reserved or settled for the operation.
-    reserveGit :: !(ExecutionSnapshot -> DispatchContext -> Value -> WorkspaceCoordinate "git-object" -> IO (Either Text GitRecord))
+    reserveGit :: !(ExecutionSnapshot -> DispatchContext -> Value -> WorkspaceCoordinate "git-object" -> IO (Either Text GitRecord)),
+    -- | Before a process is sent to the site, check the dispatch the same way
+    -- and reserve the process. Answers the reserved record, or the one
+    -- already reserved or ended for the operation.
+    reserveProcess :: !(ExecutionSnapshot -> DispatchContext -> Value -> IO (Either Text SiteProcess))
   }
 
 -- | A worker site's replacement once reserved.

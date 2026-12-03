@@ -37,6 +37,57 @@ data Replacement = Replacement {path :: !(WorkspaceCoordinate "relative-path"), 
 
 instance Show Replacement where show _ = "Replacement <protected>"
 
+-- | A process a pack site runs for a worker (plan 122), reserved centrally
+-- before its command row exists. The site resolves the approved rule it
+-- names into its own command, so the record keeps the dispatch, the
+-- binding, the digest of what the run asked for and how the process ended,
+-- not a supervised 'ProcessRecord'.
+data SiteProcess = SiteProcess
+  { operation :: !OperationContext,
+    attemptId :: !AttemptId,
+    claimOwner :: !ClaimOwner,
+    generation :: !(StateRevision "execution-attempt"),
+    bindingDigest :: !(WorkspaceCoordinate "binding-digest"),
+    instructionDigest :: !(WorkspaceCoordinate "instructions-digest"),
+    -- | The digest of the tool input: the rule and the launch asked for.
+    input :: !(WorkspaceCoordinate "file-input"),
+    routing :: !ProcessRouting,
+    phase :: !SiteProcessPhase
+  }
+  deriving stock (Eq, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance Show SiteProcess where show _ = "SiteProcess <protected>"
+
+data SiteProcessPhase
+  = SiteProcessReserved
+  | -- | The site reported that the process ended, however it ended.
+    SiteProcessSettled
+  | -- | The site refused before launching anything.
+    SiteProcessRefused
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+-- | The fingerprint a site process is reserved under.
+siteProcessFingerprint :: SiteProcess -> WorkspaceCoordinate "file-fingerprint"
+siteProcessFingerprint record = workspaceCoordinate (versionedDigest "shikigami.workspace-site-process/1" (Aeson.toJSON (record.bindingDigest, record.instructionDigest, record.operation, record.input, record.routing)))
+
+-- | A reservation's shape: bounded, its routing valid and for its execution.
+validSiteProcess :: SiteProcess -> Bool
+validSiteProcess record = record.operation.idempotencyKey == record.operation.operationId && record.generation > initialRevision && validProcessRouting record.routing && record.routing.executionId == record.operation.executionId && not (Text.null (workspaceCoordinateText record.input)) && Text.length (workspaceCoordinateText record.input) <= 128
+
+-- | The exact action of one process a pack site runs (plan 122). It names
+-- the reserved record, which names the tool input; the site resolves the
+-- rule under its own approvals.
+workspaceSiteProcessAction :: WorkspaceBinding -> WorkspaceAdmission -> DispatchContext -> SiteProcess -> Either FileEffectError Action
+workspaceSiteProcessAction binding admission dispatch record = do
+  unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
+  unless (validSiteProcess record && record.phase == SiteProcessReserved && record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest admission.instructions && record.operation == dispatch.operation && record.attemptId == dispatch.attemptId && record.claimOwner == dispatch.owner && record.generation == dispatch.generation && record.routing.identity == admission.owner) (Left FileEffectRefused)
+  let coordinates = Aeson.object ["binding" .= workspaceBindingDigest binding, "site" .= binding.site, "instructions" .= bundleDigest admission.instructions, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "record" .= siteProcessFingerprint record, "run" .= admission.runId.unWorkflowId]
+      digest = Text.replace ":" "-" (versionedDigest "shikigami.workspace-site-process-action/1" coordinates)
+      revision = "process-site1-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
+  either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("run-" <> digest))
+
 data FileEffectError = FileEffectRefused | FileEffectConflict | FileEffectUnavailable | FileEffectUnresolved | FileEffectTooLarge
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)

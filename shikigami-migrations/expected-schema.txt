@@ -1225,7 +1225,7 @@ constraint	workspace_controls.workspace_controls_pkey	PRIMARY KEY (resource)
 constraint	workspace_controls.workspace_controls_resource_fkey	FOREIGN KEY (resource) REFERENCES shikigami.workspace_bindings(resource)
 constraint	workspace_controls.workspace_controls_resource_not_null	NOT NULL resource
 constraint	workspace_effects.workspace_effects_fingerprint_not_null	NOT NULL fingerprint
-constraint	workspace_effects.workspace_effects_kind_check	CHECK ((kind = ANY (ARRAY['file'::text, 'git'::text])))
+constraint	workspace_effects.workspace_effects_kind_check	CHECK ((kind = ANY (ARRAY['file'::text, 'git'::text, 'site-process'::text])))
 constraint	workspace_effects.workspace_effects_kind_not_null	NOT NULL kind
 constraint	workspace_effects.workspace_effects_operation_id_not_null	NOT NULL operation_id
 constraint	workspace_effects.workspace_effects_pkey	PRIMARY KEY (operation_id)

@@ -59,6 +59,9 @@ import Shikigami.Execution.Transcript (OperationOutcome (..), ReplayBlock (..), 
 import Shikigami.Log qualified as Log
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..))
 import Shikigami.Workspace.GitStore qualified as GitStore
+import Shikigami.Workspace.Process (ProcessPhase (..))
+import Shikigami.Workspace.Protocol (ProcessView (..))
+import Shikigami.Workspace.Provider (SiteProcessPhase (..))
 import Shikigami.Workspace.Publication (DispatchedTool (..), Publication (..), PublicationError, dispatchedToolRouting, publishToolResult)
 import Shikigami.Workspace.Store qualified as Workspace
 import Shikigami.Workspace.Types (WorkspaceError)
@@ -208,11 +211,17 @@ recordEffect envelope = case (envelope.binding.origin, envelope.outcome) of
   -- A commit that found nothing to commit, or a HEAD other than the expected
   -- parent; a status or diff reserved nothing.
   (ToolDispatch operation _ _ _, GitObserved {}) -> Just . fmap isJust <$> GitStore.recordSiteGitTx operation Nothing
+  -- A launch's receipt arrives once the process has ended; an unresolved
+  -- one stays reserved.
+  (ToolDispatch operation _ _ _, ProcessObserved view _)
+    | view.phase == ProcessSettled -> Just . fmap isJust <$> Workspace.recordSiteProcessTx operation SiteProcessSettled
+    | view.phase == ProcessRefused -> Just . fmap isJust <$> Workspace.recordSiteProcessTx operation SiteProcessRefused
   -- The machine refuses before it changes anything.
   (ToolDispatch operation _ _ _, RefusedByMachine _) -> do
     file <- Workspace.refuseSiteFileTx operation
     git <- GitStore.recordSiteGitTx operation Nothing
-    pure (Just ((||) <$> fmap isJust file <*> fmap isJust git))
+    process <- Workspace.recordSiteProcessTx operation SiteProcessRefused
+    pure (Just (or <$> sequence [isJust <$> file, isJust <$> git, isJust <$> process]))
   _ -> pure Nothing
 
 -- Publication ---------------------------------------------------------------------------

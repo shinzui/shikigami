@@ -48,7 +48,7 @@ import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Process (ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.ProcessProvider
 import Shikigami.Workspace.Profile (retainedFileProfile)
-import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), workspaceAllocationAction, workspaceSiteFileAction, workspaceSiteGitAction)
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..), workspaceAllocationAction, workspaceSiteFileAction, workspaceSiteGitAction, workspaceSiteProcessAction)
 import Shikigami.Workspace.Provision
 import Shikigami.Workspace.Settings
 import Shikigami.Workspace.Site
@@ -214,7 +214,7 @@ currentAuthority pool directory identity profile = currentExecutionAuthority (id
 -- | What one grant at a pack site is told about this worker: the callbacks
 -- by which the site's workspaces get their central binding rows.
 workerSiteRun :: AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> WorkspaceGrant -> ResolvedRepository -> WorkerSiteRun
-workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile, reserveGit}
+workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile, reserveGit, reserveProcess}
   where
     refused = Left "workspace operator policy refused"
     storageRoot = workspaceLocatorPath settings.storageRoot
@@ -353,6 +353,20 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
           Nothing ->
             granting principal (workspaceSiteGitAction bound admission dispatch proposed) `andThen` \() ->
               stored (GitStore.reserveGitTx bound proposed)
+    -- A process the site resolves from an approved rule; the exact site
+    -- action names the reserved record, which names the tool input.
+    reserveProcess snapshot dispatch input =
+      siteDispatch snapshot dispatch input UncertainEffect `andThen` \(admission, principal, bound, routing) -> do
+        let proposed = SiteProcess dispatch.operation dispatch.attemptId dispatch.owner dispatch.generation (workspaceBindingDigest bound) (bundleDigest admission.instructions) (workspaceCoordinate (versionedDigest "shikigami.workspace-site-process-input/1" input)) routing SiteProcessReserved
+        stored (Store.inspectSiteProcessTx dispatch.operation.operationId) `andThen` \case
+          -- A retry finds the first attempt's record, whose command the
+          -- relay converges on.
+          Just (_, existing)
+            | existing.operation == proposed.operation && existing.input == proposed.input && existing.bindingDigest == proposed.bindingDigest -> pure (Right existing)
+            | otherwise -> pure refused
+          Nothing ->
+            granting principal (workspaceSiteProcessAction bound admission dispatch proposed) `andThen` \() ->
+              stored (Store.reserveSiteProcessTx bound admission.owner admission.epoch proposed)
     owned :: Eff AppEffects (Either ExecutionError a) -> IO (Either Text a)
     owned action = runAppIO appEnv action <&> either (const (Left "execution storage unavailable")) (first (const "workspace operator policy refused"))
     stored :: Transaction (Either WorkspaceError a) -> IO (Either Text a)

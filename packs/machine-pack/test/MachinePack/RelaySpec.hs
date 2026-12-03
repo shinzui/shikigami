@@ -79,10 +79,10 @@ import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..), G
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, mkInstructionBundle)
 import Shikigami.Workspace.Process (ProcessPhase (..), ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.Protocol (ProcessView (..))
-import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), Replacement (..), contentDigest)
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), Replacement (..), SiteProcess (..), SiteProcessPhase (..), contentDigest)
 import Shikigami.Workspace.Settings (WorkspaceGrant (..))
 import Shikigami.Workspace.Site (SiteContext (..), SiteHost (..), SiteRoot (..), WorkerSiteRun (..), WorkerWorkspace (..), WorkspaceSite (..), parseSiteTarget, parseWorkspaceSite)
-import Shikigami.Workspace.Store (inspectFilePageTx, inspectRegisteredFileTx, inspectWorkspaceTx, markWorkspaceReadyTx, registerFileForOwnerTx, reserveSiteWorkspaceTx, reserveWorkspaceEffectTx, workspaceEffectsSettledTx, workspaceRefForRequest)
+import Shikigami.Workspace.Store (inspectFilePageTx, inspectRegisteredFileTx, inspectSiteProcessTx, inspectWorkspaceTx, markWorkspaceReadyTx, registerFileForOwnerTx, reserveSiteProcessTx, reserveSiteWorkspaceTx, reserveWorkspaceEffectTx, workspaceEffectsSettledTx, workspaceRefForRequest)
 import Shikigami.Workspace.Types (AllocationState (..), WorkspaceBinding (..), WorkspaceRequest (..), workspaceBindingDigest)
 import Shikigami.Workspace.Value (FilePolicy (LocalHostFilesV1), workspaceCoordinate, workspaceCoordinateText, workspaceLocator)
 import System.Timeout (timeout)
@@ -363,6 +363,21 @@ tests fixture =
         Just recorded <- expectStored h.env (inspectGitTx reserved.operation.operationId)
         recorded.phase @?= GitRefused
         expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= True),
+      testCase "a reserved process the machine refuses to launch is recorded refused; an unresolved one stays reserved" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f (launchAnswer h.f ProcessRefused)
+        (_, _) <- connect h fake
+        (binding, reserved, _) <- reservedProcess h "worker-run-j"
+        Just (_, recorded) <- expectStored h.env (inspectSiteProcessTx reserved.operation.operationId)
+        recorded.phase @?= SiteProcessRefused
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= True),
+      testCase "an unresolved reserved process stays reserved and blocks the workspace's other effects" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f (launchAnswer h.f ProcessUnresolved)
+        (_, _) <- connect h fake
+        (binding, reserved, result) <- reservedProcess h "worker-run-k"
+        result @?= Left "the machine cannot establish how the command ended"
+        Just (_, recorded) <- expectStored h.env (inspectSiteProcessTx reserved.operation.operationId)
+        recorded.phase @?= SiteProcessReserved
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= False),
       testCase "a worker's site on a machine without a containment profile offers read, edit and Git at the machine revision" $ withRelay fixture True \h -> do
         (run, _) <- workerRun h (\_ -> pure ())
         site <- workerSite h run
@@ -461,7 +476,8 @@ runOf h run = do
           workspaceProvider = machineWorkspaceProvider,
           active = \_ -> pure (Right ()),
           reserveFile = Nothing,
-          reserveGit = Nothing
+          reserveGit = Nothing,
+          reserveProcess = Nothing
         },
       events
     )
@@ -495,7 +511,7 @@ workerRun h seen = do
             modifyIORef reserved (<> [(bundle, calls, binding)])
             pure (Right binding)
       countCalls = length . filter (\(_, command) -> command.state == CommandSettled) <$> allRows h.env
-  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check")}, reserved)
+  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveProcess = \_ _ _ -> pure (Left "not reserved in this check")}, reserved)
 
 -- | A worker's workspace loaded on the machine, and one tool dispatch in
 -- it: the ready binding, the admission, the dispatch's origin and context,
@@ -579,6 +595,26 @@ reservedCommit h runName = do
   reserved <- expectStored h.env (reserveGitTx call.binding proposed)
   result <- relayCall call.run call.site call.origin "workspace.git" "commit" (object ["message" .= ("docs: notes" :: Text), "expectedParent" .= h.f.commitC])
   pure (call.binding, reserved, result)
+
+-- | Likewise for a process running the approved rule @build@, reserved as
+-- the worker's 'reserveProcess' would.
+reservedProcess :: Harness -> Text -> IO (WorkspaceBinding, SiteProcess, Either Text Aeson.Value)
+reservedProcess h runName = do
+  call <- workerCall h runName
+  routing <- callRouting call
+  let input = object ["rule" .= ("build" :: Text), "timeoutSeconds" .= (60 :: Int)]
+      proposed = SiteProcess call.dispatch.operation call.dispatch.attemptId call.dispatch.owner call.dispatch.generation (workspaceBindingDigest call.binding) (bundleDigest call.admission.instructions) (workspaceCoordinate "sha256:process-input") routing SiteProcessReserved
+  reserved <- expectStored h.env (reserveSiteProcessTx call.binding call.admission.owner call.admission.epoch proposed)
+  result <- relayCall call.run call.site call.origin "workspace.exec" "run" input
+  pure (call.binding, reserved, result)
+
+-- | A machine that answers a launch with a view in this phase.
+launchAnswer :: Fixture -> ProcessPhase -> CommandEnvelope -> MachineOperation -> MachineOutcome
+launchAnswer f phase envelope = \case
+  LaunchProcess _ _
+    | ToolDispatch operationId attemptId _ generation <- envelope.binding.origin ->
+        ProcessObserved ProcessView {operationId, attemptId, generation, bindingDigest = envelope.binding.bindingDigest, phase, receipt = Nothing} noOutput
+  operation -> cannedAnswer f envelope operation
 
 -- | A machine that answers a replacement as the daemon's hosts do, and
 -- everything else as 'cannedAnswer'.

@@ -96,7 +96,7 @@ import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.Workspace.Catalog (repositoryBase, repositoryIdentity)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..), GitRecord)
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, validWorkspacePath)
-import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..), contentDigest)
+import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..), SiteProcess, contentDigest)
 import Shikigami.Workspace.Settings (WorkspaceGrant (..))
 import Shikigami.Workspace.Site
 import Shikigami.Workspace.Types (WorkspaceRequest (..), workspaceBindingDigest)
@@ -192,7 +192,9 @@ data MachineRun = MachineRun
     -- centrally before the command row exists.
     reserveFile :: !(Maybe (ExecutionSnapshot -> DispatchContext -> Value -> FileReceipt -> IO (Either Text SiteFileEffect))),
     -- | For a worker: likewise for a commit.
-    reserveGit :: !(Maybe (ExecutionSnapshot -> DispatchContext -> Value -> WorkspaceCoordinate "git-object" -> IO (Either Text GitRecord)))
+    reserveGit :: !(Maybe (ExecutionSnapshot -> DispatchContext -> Value -> WorkspaceCoordinate "git-object" -> IO (Either Text GitRecord))),
+    -- | For a worker: likewise for a process.
+    reserveProcess :: !(Maybe (ExecutionSnapshot -> DispatchContext -> Value -> IO (Either Text SiteProcess)))
   }
 
 -- | A workspace the machine provisioned: the commit it resolved, the
@@ -232,7 +234,8 @@ machineSiteHost context target = case context.root of
                   workspaceProvider = "shikigami.workspace/1",
                   active = run.active,
                   reserveFile = Just run.reserveFile,
-                  reserveGit = Just run.reserveGit
+                  reserveGit = Just run.reserveGit,
+                  reserveProcess = Just run.reserveProcess
                 }
             adapters = machineAdapters machineRun
         pure case durableCapabilityRuntime adapters of
@@ -259,7 +262,8 @@ machineSiteHost context target = case context.root of
                   workspaceProvider = machineWorkspaceProvider,
                   active = \_ -> pure (Right ()),
                   reserveFile = Nothing,
-                  reserveGit = Nothing
+                  reserveGit = Nothing,
+                  reserveProcess = Nothing
                 }
             adapters = machineAdapters machineRun
         pure case durableCapabilityRuntime adapters of
@@ -566,8 +570,8 @@ prepare template capability contracts snapshot dispatch requested = case snapsho
     machineRun :: MachineRun
     machineRun = template {runId = snapshot.runId}
     -- A worker's replacement is reserved with the receipt the machine
-    -- will return, and its commit on the expected parent, before the
-    -- command row exists.
+    -- will return, its commit on the expected parent, and its process,
+    -- before the command row exists.
     reserveEffect admitted input = \case
       ReplaceFile replacement
         | Just reserve <- machineRun.reserveFile ->
@@ -575,6 +579,9 @@ prepare template capability contracts snapshot dispatch requested = case snapsho
       GitCommit request
         | Just reserve <- machineRun.reserveGit ->
             fmap (const ()) <$> reserve snapshot dispatch input request.expectedParent
+      LaunchProcess _ _
+        | Just reserve <- machineRun.reserveProcess ->
+            fmap (const ()) <$> reserve snapshot dispatch input
       _ -> pure (Right ())
 
 -- | The receipt a replacement's machine returns once applied, prepared: a

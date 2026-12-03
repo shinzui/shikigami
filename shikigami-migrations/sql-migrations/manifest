@@ -54,3 +54,4 @@
 0055-repository-evidence-reads.sql
 0056-machine-registry.sql
 0057-machine-commands.sql
+0058-site-process-effects.sql
