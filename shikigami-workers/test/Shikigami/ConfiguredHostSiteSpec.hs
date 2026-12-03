@@ -67,7 +67,7 @@ tests =
           Left detail -> assertFailure (Text.unpack detail),
       testCase "an agent granted at a site resolves the site's descriptors and loads there; another keeps the central catalog" $ withOffline \env pool -> do
         let sites = WorkerSites {registrations = [registration (\_ _ -> pure (Right siteHost))], settings = noPackSettings, record = noRecord}
-        (host, refusals) <- either (assertFailure . Text.unpack) pure =<< configuredWorkerWorkspaceHost sites env pool disabledDirectoryHandle allowAllForTests twoGrants
+        (host, refusals, _) <- either (assertFailure . Text.unpack) pure =<< configuredWorkerWorkspaceHost sites env pool disabledDirectoryHandle allowAllForTests twoGrants
         map (Text.unpack . fst) [(agentNameText agent, reason) | (agent, reason) <- refusals] @?= []
         central <- either (assertFailure . Text.unpack) pure (configuredWorkspaceHostWithTransfers noWorkerSites env pool disabledDirectoryHandle allowAllForTests twoGrants)
         listCapabilities (capabilitiesForAgent reviewer host.capabilities.catalog) @?= listCapabilities central.capabilities.catalog
@@ -77,7 +77,7 @@ tests =
         host.load assignment >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "loaded at the site"),
       testCase "a site that refuses at start is returned with its agent, which keeps the central catalog" $ withOffline \env pool -> do
         let sites = WorkerSites {registrations = [registration (\_ _ -> pure (Left "machine mac-b is not enrolled"))], settings = noPackSettings, record = noRecord}
-        (host, refusals) <- either (assertFailure . Text.unpack) pure =<< configuredWorkerWorkspaceHost sites env pool disabledDirectoryHandle allowAllForTests twoGrants
+        (host, refusals, _) <- either (assertFailure . Text.unpack) pure =<< configuredWorkerWorkspaceHost sites env pool disabledDirectoryHandle allowAllForTests twoGrants
         refusals @?= [(heartbeat, "the site provider \"machines\" refused: machine mac-b is not enrolled")]
         listCapabilities (capabilitiesForAgent heartbeat host.capabilities.catalog) @?= listCapabilities host.capabilities.catalog
         durableAdapterInstalled host.capabilities.providers siteDescriptor @?= False

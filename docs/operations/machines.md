@@ -22,9 +22,14 @@ A machine has an identity, a session and a local policy:
 A local-operator run reaches a machine through the `machines:<name>` workspace site. So does
 a worker run whose agent's workspace grant names that site. A follow-up in the same worker
 session resumes the session's workspace on the machine. It is admitted only after the
-session's earlier assignments and every effect in that workspace have settled. A session's
-successor, which takes the workspace over under another owner, is refused for now, and so is
-a transfer away from an absent machine
+session's earlier assignments and every effect in that workspace have settled.
+
+A session's transfer to another worker reaches a connected machine as a fence. The worker
+freezes the workspace centrally. The machine then settles the workspace, refuses every
+later command of the former owner, and answers. Once the machine's earlier answers have
+settled every effect, the fence is retained, and the successor resumes the same workspace on
+the machine. A transfer away from a machine that is not connected stays unresolved and
+changes nothing; moving the successor to a new workspace across a partition is still to come
 ([MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)).
 
 The machine pack ships in the `machine-distribution` package:

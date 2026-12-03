@@ -68,10 +68,10 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Pack.Setting (noPackSettings)
 import Shikigami.Record (RecordEvent (..), memoryRecord, recordEntry, recordKindText)
 import Shikigami.Repository (repositoryId)
-import Shikigami.StateRevision (StateRevision, initialRevision, parseRevision)
+import Shikigami.StateRevision (StateRevision, advanceRevision, initialRevision, parseRevision)
 import Shikigami.Trust.LocalOperator.Approvals (ruleNameText)
-import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
-import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
+import Shikigami.WorkerSession.Input (parseProviderReceipt, providerReceiptFor, workerCommitmentFor)
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..), FenceProof (..), PartitionProof (..), TransferIntent (..), WorkspaceProvider (..), transferFingerprint)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog (RepositoryPolicy (..), mkWorkspaceCatalog, resolveRepository)
 import Shikigami.Workspace.GitStore (inspectGitPageTx, inspectGitTx, reserveGitTx)
@@ -325,7 +325,7 @@ tests fixture =
         resumed <- newIORef []
         let resuming planned =
               run
-                { request = \_ -> pure (Right WorkerWorkspace {request = planned.request, workspace = planned.workspace, followup = Just planned}),
+                { request = \_ -> pure (Right WorkerWorkspace {request = planned.request, workspace = planned.workspace, resumed = Just planned}),
                   reserve = \_ _ bundle -> modifyIORef resumed (<> [bundle]) >> pure (Right planned)
                 }
         followup <- workerSite h (resuming binding)
@@ -343,6 +343,44 @@ tests fixture =
         orphan <- workerSite h (resuming unprovisioned)
         orphan.host.load next >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "machine relay-a never provisioned the session's workspace")
         readTVarIO fake.calls >>= (@?= 1),
+      testCase "a connected machine is fenced between the worker's freeze and its retained fence; one never connected leaves the transfer unresolved and unbegun" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f \envelope operation -> case operation of
+          FenceOwner intent -> Fenced (FencedAndSettled (machineProof intent))
+          _ -> cannedAnswer h.f envelope operation
+        (run, _) <- workerRun h (\_ -> pure ())
+        begun <- newIORef []
+        retained <- newIORef (0 :: Int)
+        let transferring binding =
+              run
+                { beginTransfer = \intent -> modifyIORef begun (<> [intent]) >> pure (Right (binding, Nothing)),
+                  retainFence = \intent -> modifyIORef retained (+ 1) >> pure (FencedAndSettled (machineProof intent))
+                }
+            isFence = \case FenceOwner _ -> True; _ -> False
+            fenceRows = filter (isFence . (.envelope.operation) . snd) <$> allRows h.env
+        -- Never connected: nothing is begun and nothing is sent.
+        absent <- workerSite h (transferring (error "never begun"))
+        Just absentRoute <- pure absent.transfers
+        absentRoute.reconcile h.f.intentT >>= (@?= FenceUnresolved)
+        readIORef begun >>= (@?= [])
+        fenceRows >>= (@?= []) . map (const ())
+        (_, _) <- connect h fake
+        site <- workerSite h run
+        admission <- site.host.load =<< workerAssignment h "worker-run-fence"
+        loaded <- either (assertFailure . show) pure admission
+        Right (Just (binding, Ready)) <- transact h.env (inspectWorkspaceTx loaded.workspace)
+        let base = h.f.intentT
+            intent = TransferIntent {format = base.format, sessionId = base.sessionId, objective = base.objective, actor = base.actor, operationId = base.operationId, expected = base.expected, oldOwner = loaded.owner, newOwner = base.newOwner, newWorker = base.newWorker, oldEpoch = loaded.epoch, newEpoch = advanceRevision loaded.epoch, rootId = base.rootId, workspace = binding.workspace}
+        fencing <- workerSite h (transferring binding)
+        Just route <- pure fencing.transfers
+        route.reconcile intent >>= (@?= FencedAndSettled (machineProof intent))
+        readIORef begun >>= (@?= [intent])
+        readIORef retained >>= (@?= 1)
+        -- The machine was asked under the old owner and epoch, at the
+        -- workspace's base; a retry converges on that command.
+        [(_, command)] <- fenceRows
+        (command.envelope.binding.workspace, command.envelope.binding.owner, command.envelope.binding.epoch, command.envelope.binding.base) @?= (binding.workspace, loaded.owner, loaded.epoch, Just binding.base)
+        route.reconcile intent >>= (@?= FencedAndSettled (machineProof intent))
+        length <$> fenceRows >>= (@?= 1),
       testCase "a worker's reserved replacement is recorded centrally when it settles, and central recovery never pages it" $ withRelay fixture True \h -> do
         fake <- newFakeWith h.f (daemonAnswer h.f)
         (_, _) <- connect h fake
@@ -511,6 +549,19 @@ runOf h run = do
       events
     )
 
+-- | The proof the daemon answers a fence with.
+machineProof :: TransferIntent -> FenceProof
+machineProof intent =
+  FenceProof
+    { format = V1,
+      workspace = intent.workspace,
+      operationId = intent.operationId,
+      fingerprint = transferFingerprint intent,
+      oldEpoch = intent.oldEpoch,
+      newEpoch = intent.newEpoch,
+      receipt = providerReceiptFor "shikigami.machine-fence/1" (Aeson.toJSON intent)
+    }
+
 relaySite :: WorkspaceSite
 relaySite = either (error . show) id (parseWorkspaceSite "machines:relay-a")
 
@@ -529,7 +580,7 @@ workerRun h seen = do
         seen assignment
         root <- maybe (assertFailure "no root") pure assignment.selection.rootId
         let request' = WorkspaceRequest assignment.runId Nothing root assignment.identity assignment.identity initialRevision
-        pure (Right WorkerWorkspace {request = request', workspace = workspaceRefForRequest request', followup = Nothing})
+        pure (Right WorkerWorkspace {request = request', workspace = workspaceRefForRequest request', resumed = Nothing})
       reserve _ planned bundle = do
         result <- transact h.env (reserveSiteWorkspaceTx "/private/workspaces" relaySite planned.request repository)
         case result of
@@ -540,7 +591,7 @@ workerRun h seen = do
             modifyIORef reserved (<> [(bundle, calls, binding)])
             pure (Right binding)
       countCalls = length . filter (\(_, command) -> command.state == CommandSettled) <$> allRows h.env
-  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveProcess = \_ _ _ -> pure (Left "not reserved in this check")}, reserved)
+  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveProcess = \_ _ _ -> pure (Left "not reserved in this check"), beginTransfer = \_ -> pure (Left FenceUnavailable), retainFence = \_ -> pure FenceUnavailable, admitWrite = \_ _ _ _ _ -> pure (Left "not admitted in this check")}, reserved)
 
 -- | A worker's workspace loaded on the machine, and one tool dispatch in
 -- it: the ready binding, the admission, the dispatch's origin and context,

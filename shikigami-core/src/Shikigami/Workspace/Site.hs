@@ -35,11 +35,13 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Keiro.Workflow (WorkflowId)
 import Shikigami.Agent.Name (AgentName)
+import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.App (AppEnv)
 import Shikigami.Authority (Authority, Principal)
 import Shikigami.Capability.Overlay (CapabilityId)
 import Shikigami.Capability.Provider (DurableAdapter)
 import Shikigami.Directory (DirectoryHandle)
+import Shikigami.Execution.Identity (OperationId)
 import Shikigami.Execution.Runner (DispatchContext)
 import Shikigami.Execution.Selection (ExecutionSelection (..))
 import Shikigami.Execution.Start (SkillAssignment (..))
@@ -47,9 +49,11 @@ import Shikigami.Execution.Transcript (ExecutionSnapshot)
 import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Record (ActionRecord)
 import Shikigami.Repository (RepositoryId, repositoryIdText)
+import Shikigami.StateRevision (StateRevision)
 import Shikigami.Trust.LocalOperator.Approvals (LocalRepository)
 import Shikigami.Trust.LocalOperator.Grant (LocalGrant)
-import Shikigami.WorkerSession.Transfer (WorkspaceProvider, WorkspaceRef)
+import Shikigami.WorkerSession.Transfer (FenceOutcome, FenceProof, TransferIntent, WorkspaceProvider, WorkspaceRef)
+import Shikigami.WorkerSession.Types (WorkerSessionId)
 import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
 import Shikigami.Workspace.GitTypes (GitRecord)
@@ -97,16 +101,17 @@ data WorkerSiteRun = WorkerSiteRun
     repository :: !ResolvedRepository,
     -- | The workspace an assignment would reserve, after its resource root
     -- and its agent's current authority are checked. A session's follow-up
-    -- names the session's earlier workspace at this site, which it resumes.
-    -- Refuses a session's successor, which a site cannot yet take over.
+    -- or successor names the session's workspace at this site, which it
+    -- resumes.
     request :: !(SkillAssignment -> IO (Either Text WorkerWorkspace)),
     -- | Reserve the workspace at the grant's site once the site has
     -- prepared it and read this instruction bundle there, which must be the
     -- operator's approved bundle at the approved base; ask the allocation
     -- action; mark it ready. A retry converges on the same row. For a
-    -- follow-up, admit the assignment to the earlier workspace once every
-    -- earlier assignment and effect there is settled, under the exact
-    -- follow-up action, and answer that workspace.
+    -- follow-up or a successor, admit the assignment to the workspace it
+    -- resumes once every earlier assignment and effect there is settled
+    -- (and, for a successor, its handoff is established), under the exact
+    -- follow-up or successor action, and answer that workspace.
     reserve :: !(SkillAssignment -> WorkerWorkspace -> InstructionBundle -> IO (Either Text WorkspaceBinding)),
     -- | Before each tool call: the snapshot's identity still holds current
     -- lifecycle and profile authority.
@@ -125,7 +130,19 @@ data WorkerSiteRun = WorkerSiteRun
     -- | Before a process is sent to the site, check the dispatch the same way
     -- and reserve the process. Answers the reserved record, or the one
     -- already reserved or ended for the operation.
-    reserveProcess :: !(ExecutionSnapshot -> DispatchContext -> Value -> IO (Either Text SiteProcess))
+    reserveProcess :: !(ExecutionSnapshot -> DispatchContext -> Value -> IO (Either Text SiteProcess)),
+    -- | Begin a transfer of one of this site's workspaces: it is ready at
+    -- this grant's site, the actor's authority is current, the exact
+    -- transfer action is granted, and it is frozen under the old owner.
+    -- Answers the binding, with the proof once the fence is retained; a
+    -- refusal answers the outcome to return.
+    beginTransfer :: !(TransferIntent -> IO (Either FenceOutcome (WorkspaceBinding, Maybe FenceProof))),
+    -- | Once the site has applied the transfer's fence: retain it, which
+    -- needs every effect in the workspace settled.
+    retainFence :: !(TransferIntent -> IO FenceOutcome),
+    -- | A write in one of this site's workspaces, by the session's current
+    -- owner under its current epoch, with the exact write action granted.
+    admitWrite :: !(WorkspaceRef -> WorkerSessionId -> AgentIdentity -> StateRevision "worker-owner" -> OperationId -> IO (Either Text ()))
   }
 
 -- | A worker site's replacement once reserved.
@@ -142,9 +159,11 @@ data SiteFileEffect
 data WorkerWorkspace = WorkerWorkspace
   { request :: !WorkspaceRequest,
     workspace :: !WorkspaceRef,
-    -- | For a session's follow-up, the session's earlier workspace at the
-    -- site, which the site has already prepared: @request@ is its request.
-    followup :: !(Maybe WorkspaceBinding)
+    -- | For a session's follow-up or successor, the session's workspace at
+    -- the site, which the site has already prepared. @request@ is then that
+    -- workspace's request under the owner and epoch the assignment is
+    -- admitted with.
+    resumed :: !(Maybe WorkspaceBinding)
   }
 
 -- | The admission a worker's site workspace gives an assignment: the

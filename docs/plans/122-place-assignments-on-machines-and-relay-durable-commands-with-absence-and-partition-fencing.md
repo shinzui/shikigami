@@ -80,7 +80,15 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - Evidence: `RelaySpec` gained three more cases, the machine pack passes 135 of 135, `WorkspaceFileProviderSpec` gained a commit case, and the workers pass 302 of 304 (the two FRIC-137 cases).
   - A worker's `workspace.exec` run is now reserved as a `site-process` effect (Decision Log, 2026-12-03). `WorkerSiteRun.reserveProcess` authorizes `workspaceSiteProcessAction`, and the gateway records an ended or refused launch through `recordSiteProcessTx`. Evidence: two more `RelaySpec` cases (a refused launch is recorded; an unresolved one stays reserved and blocks), and a process case in `WorkspaceFileProviderSpec`.
   - A session's follow-up now resumes the session's workspace at the site (Decision Log, 2026-12-03). `WorkerSiteRun.request` names the earlier workspace through `findFollowupWorkspaceTx`. The machine site answers from that workspace's settled provisioning (`MachinePack.Store.inspectOriginTx`) and sends nothing. `reserve` asks the allocation action and the new exact action `workspaceSiteFollowupAction`, then records the admission through `admitFollowupTx`, which already requires every earlier assignment and effect there to be settled. Evidence: a `RelaySpec` case (the follow-up sends nothing; a workspace never provisioned is refused) and a `WorkspaceTransferSpec` case over a real session (a live earlier execution, an unsettled effect and a denied action each refuse; then the follow-up is admitted, converges on retry, and its own tool call reserves a process).
-  - Still to do: session successors (refused today); the transfer router and partition; late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
+  - A connected machine's workspace now passes to a session's successor (Decision Log, 2026-12-03).
+    - `WorkerSiteRun` gained `beginTransfer`, `retainFence` and `admitWrite`, the central half of the supervisor's fence owner without its lock.
+    - `MachinePack.Site.machineTransfers` is the worker root's `SiteHost.transfers`. For a connected machine it freezes the workspace, relays `FenceOwner` under the old owner and epoch, and retains the fence. A machine that is not connected answers `FenceUnresolved` and nothing is begun.
+    - `routedWorkspaceTransfers` sends a site's workspace to its route and any other to the supervisor client. The worker installs it.
+    - A successor's `request` resumes the handoff's workspace through `successorWorkspaceTx`. Its `reserve` asks `workspaceSiteSuccessorAction` and records `admitSuccessorTx`.
+    - Evidence: a `RelaySpec` case and a `WorkspaceTransferSpec` case.
+      - `RelaySpec`: a machine never connected begins nothing; a connected one is fenced once, under the old owner and epoch, and a retry converges.
+      - `WorkspaceTransferSpec`, over a real session: a denied transfer freezes nothing; the freeze converges; an unsettled effect holds the fence back; the successor is admitted alone; the former owner's writes are refused; and the router.
+  - Still to do: the partition (`machines relocate`, `TransferRelocated`, `HandoffProof`, `SupersededAcrossPartition`); late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
 
 
 ## Surprises & Discoveries
@@ -305,6 +313,16 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - Kikan-En's authority must map the new control action `site-followup`, as it maps the other site actions.
 
   Rationale: The machine still holds the workspace, and the daemon admits a command by workspace, base and epoch, not by assignment. The follow-up therefore needs only the central admission, under the same settlement rules a central follow-up obeys.
+  Date: 2026-12-03
+
+- Decision: A transfer of a workspace on a connected machine keeps the central fence proof.
+  - The worker freezes the workspace centrally first (`beginTransferTx`). The machine's `FencedAndSettled` answer to `FenceOwner` is then a precondition for `retainFenceTx`, which still writes the central `shikigami.workspace-fence/1` proof once every effect there has settled. The machine's own proof is checked with `matchesFence` and is not stored.
+  - A machine that is not connected answers `FenceUnresolved` before anything is frozen or enqueued, so the partition step can begin from an unchanged workspace.
+  - A machine refusal of `MachineRevoked` answers `FenceUnresolved`; any other refusal answers `FenceConflict`.
+  - The worker keeps one transfer route per site. A transfer acts for the session's coordinator, so the route does not depend on which agent's grant composed it. The fence command names that agent as its principal, which the machine's approvals must allow.
+  - Another run's admission at a site carries `LocalHostFilesV1`, so `admitSuccessorTx` accepts it through `laterAdmissionPolicy`, as `admitFollowupTx` does. Kikan-En must map the new control action `site-successor`.
+
+  Rationale: The handoff's consumers (`Objective.Ownership`, `establishOwner` and `successorWorkspaceTx`) already accept the central proof, so a connected machine's transfer needs no new stage. The machine's fence is what stops the former writer, because it refuses every later command below the new epoch.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

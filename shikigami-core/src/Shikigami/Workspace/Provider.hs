@@ -96,6 +96,13 @@ workspaceSiteFollowupAction binding admission = do
   unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && admission.filePolicy == Just LocalHostFilesV1 && admission.runId /= binding.request.runId && admission.owner == binding.request.owner && admission.epoch == binding.request.epoch && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
   workspaceControlAction binding "site-followup" (toJSON (versionedDigest "shikigami.workspace-site-followup-admission/1" (toJSON admission)))
 
+-- | A session's successor admitted to the session's workspace at a site,
+-- under the epoch its established handoff gave it.
+workspaceSiteSuccessorAction :: WorkspaceBinding -> WorkspaceAdmission -> Either FileEffectError Action
+workspaceSiteSuccessorAction binding admission = do
+  unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && admission.filePolicy == Just LocalHostFilesV1 && admission.epoch > binding.request.epoch && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
+  workspaceControlAction binding "site-successor" (toJSON (versionedDigest "shikigami.workspace-site-successor-admission/1" (toJSON admission)))
+
 data FileEffectError = FileEffectRefused | FileEffectConflict | FileEffectUnavailable | FileEffectUnresolved | FileEffectTooLarge
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)

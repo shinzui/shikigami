@@ -1,8 +1,8 @@
 -- | Production composition of reviewed repository policy, exact agent grants,
 -- current principal/profile authority and exact retained workspace adapters.
-module Shikigami.Workspace.ConfiguredHost (configuredWorkspaceHost, configuredWorkspaceHostWithTransfers, configuredWorkerWorkspaceHost, configuredWorkspaceTransfers, WorkerSites (..), noWorkerSites, workerSiteRun) where
+module Shikigami.Workspace.ConfiguredHost (configuredWorkspaceHost, configuredWorkspaceHostWithTransfers, configuredWorkerWorkspaceHost, configuredWorkspaceTransfers, routedWorkspaceTransfers, WorkerSites (..), noWorkerSites, workerSiteRun) where
 
-import Control.Monad (foldM)
+import Control.Monad (foldM, mfilter)
 import Data.Bifunctor (first)
 import Data.Generics.Labels ()
 import Data.List (find)
@@ -37,6 +37,7 @@ import Shikigami.Pack.Setting (PackSettings, noPackSettings)
 import Shikigami.Prelude
 import Shikigami.Record (ActionRecord (..))
 import Shikigami.StateRevision (initialRevision)
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..), TransferIntent (..), WorkspaceProvider (..), matchesFence)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.FileProvider
@@ -48,7 +49,7 @@ import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Process (ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.ProcessProvider
 import Shikigami.Workspace.Profile (retainedFileProfile)
-import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..), workspaceAllocationAction, workspaceSiteFileAction, workspaceSiteFollowupAction, workspaceSiteGitAction, workspaceSiteProcessAction)
+import Shikigami.Workspace.Provider (FileReceipt (..), FileRegistration (..), ReceiptState (..), SiteProcess (..), SiteProcessPhase (..), workspaceAllocationAction, workspaceSiteFileAction, workspaceSiteFollowupAction, workspaceSiteGitAction, workspaceSiteProcessAction, workspaceSiteSuccessorAction, workspaceTransferAction, workspaceWriteAdmissionAction)
 import Shikigami.Workspace.Provision
 import Shikigami.Workspace.Settings
 import Shikigami.Workspace.Site
@@ -86,7 +87,7 @@ configuredWorkspaceHostWithTransfers = configuredWorkspaceHostFor True Map.empty
 -- workspaces there, and calls the site's adapters. A site that refuses is
 -- returned with its agent for the worker to log; that agent's runs are
 -- refused when they load. Enrolling a machine therefore takes a restart.
-configuredWorkerWorkspaceHost :: WorkerSites -> AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> IO (Either Text (WorkspaceHost, [(AgentName, Text)]))
+configuredWorkerWorkspaceHost :: WorkerSites -> AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> IO (Either Text (WorkspaceHost, [(AgentName, Text)], Map.Map WorkspaceSite WorkspaceProvider))
 configuredWorkerWorkspaceHost sites appEnv pool directory authorizer settings = case validateWorkspaceSettings settings of
   Left problem -> pure (Left problem)
   Right catalog -> do
@@ -105,9 +106,33 @@ configuredWorkerWorkspaceHost sites appEnv pool directory authorizer settings = 
         selectSite sites.registrations context grant.site <&> \case
           Left refusal -> (grant.agent, Left (renderSiteRefusal refusal))
           Right Nothing -> (grant.agent, Left "the grant's site is central")
-          Right (Just site) -> (grant.agent, Right site)
-    let hosts = Map.fromList [(agent, site) | (agent, Right site) <- selected]
-    pure ((,[(agent, problem) | (agent, Left problem) <- selected]) <$> configuredWorkspaceHostFor True hosts sites appEnv pool directory authorizer settings)
+          Right (Just site) -> (grant.agent, Right (grant.site, site))
+    let hosts = Map.fromList [(agent, site) | (agent, Right (_, site)) <- selected]
+        -- One transfer route per site: a transfer acts for the session's
+        -- coordinator, not for the agent whose grant composed the route.
+        transfers = Map.fromListWith (\_ first' -> first') [(site, route) | (_, Right (site, host)) <- selected, Just route <- [host.transfers]]
+    pure ((,[(agent, problem) | (agent, Left problem) <- selected],transfers) <$> configuredWorkspaceHostFor True hosts sites appEnv pool directory authorizer settings)
+
+-- | The worker's transfer services: a workspace at a pack site goes to its
+-- site's transfer route, any other to the central fence owner.
+routedWorkspaceTransfers :: AppEnv -> Map.Map WorkspaceSite WorkspaceProvider -> Maybe WorkspaceProvider -> Maybe WorkspaceProvider
+routedWorkspaceTransfers appEnv sites central
+  | Map.null sites = central
+  | otherwise = Just WorkspaceProvider {reconcile, admitWrite}
+  where
+    route workspace =
+      runAppIO appEnv (runTransaction (Store.inspectWorkspaceTx workspace)) <&> \case
+        Right (Right (Just (binding, _))) | not (isCentralSite binding.site) -> Right (Map.lookup binding.site sites)
+        Right (Right _) -> Right central
+        _ -> Left ()
+    reconcile intent =
+      route intent.workspace >>= \case
+        Right (Just provider) -> provider.reconcile intent
+        _ -> pure FenceUnavailable
+    admitWrite workspace session owner epoch operation =
+      route workspace >>= \case
+        Right (Just provider) -> provider.admitWrite workspace session owner epoch operation
+        _ -> pure (Left "workspace write admission refused")
 
 configuredWorkspaceHostFor :: Bool -> Map.Map AgentName SiteHost -> WorkerSites -> AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> Either Text WorkspaceHost
 configuredWorkspaceHostFor transferable siteHosts sites appEnv pool directory authorizer settings =
@@ -214,7 +239,7 @@ currentAuthority pool directory identity profile = currentExecutionAuthority (id
 -- | What one grant at a pack site is told about this worker: the callbacks
 -- by which the site's workspaces get their central binding rows.
 workerSiteRun :: AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> WorkspaceGrant -> ResolvedRepository -> WorkerSiteRun
-workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile, reserveGit, reserveProcess}
+workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile, reserveGit, reserveProcess, beginTransfer, retainFence, admitWrite}
   where
     refused = Left "workspace operator policy refused"
     storageRoot = workspaceLocatorPath settings.storageRoot
@@ -236,17 +261,22 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
       Just root -> do
         checked <- current assignment root
         looked <- runAppIO appEnv (runTransaction (Transfers.lookupSessionChildTx assignment.runId))
-        let fresh mapped epoch =
-              let request' = WorkspaceRequest assignment.runId mapped root assignment.identity assignment.identity epoch
-               in WorkerWorkspace {request = request', workspace = Store.workspaceRefForRequest request', followup = Nothing}
+        let fresh origin epoch =
+              let request' = WorkspaceRequest assignment.runId origin root assignment.identity assignment.identity epoch
+               in WorkerWorkspace {request = request', workspace = Store.workspaceRefForRequest request', resumed = Nothing}
         case (checked, looked) of
           (Left problem, _) -> pure (Left problem)
           (Right (), Right (Right Nothing)) -> pure (Right (fresh Nothing initialRevision))
           (Right (), Right (Right (Just child)))
             | child.owner /= assignment.identity || Just child.rootId /= assignment.selection.rootId -> pure (Left "workspace session admission refused")
-            -- A successor resumes a workspace the site would have to hand
-            -- over; that is plan 122's transfer step.
-            | child.epoch > initialRevision -> pure (Left "a site workspace cannot yet pass to a session's successor")
+            -- A successor resumes the workspace its established handoff
+            -- fenced, under its own owner and epoch.
+            | child.epoch > initialRevision ->
+                stored (Transfers.successorWorkspaceTx child) <&> \case
+                  Left problem -> Left problem
+                  Right binding
+                    | binding.site == grant.site -> Right WorkerWorkspace {request = binding.request & #owner .~ child.owner & #principal .~ child.owner & #epoch .~ child.epoch, workspace = binding.workspace, resumed = Just binding}
+                    | otherwise -> Left "workspace session admission refused"
             -- A follow-up resumes the session's earlier workspace at this
             -- site, or allocates its own when the session has none.
             | child.sequence > initialRevision ->
@@ -254,13 +284,13 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
                   Left problem -> Left problem
                   Right Nothing -> Right (fresh (Just (child.session, child.assignment)) child.epoch)
                   Right (Just binding)
-                    | binding.site == grant.site -> Right WorkerWorkspace {request = binding.request, workspace = binding.workspace, followup = Just binding}
+                    | binding.site == grant.site -> Right WorkerWorkspace {request = binding.request, workspace = binding.workspace, resumed = Just binding}
                     | otherwise -> Left "workspace session admission refused"
             | otherwise -> pure (Right (fresh (Just (child.session, child.assignment)) child.epoch))
           _ -> pure (Left "workspace session admission refused")
     reserve assignment planned bundle
       | not (approvedBundle settings repository bundle) = pure (Left "the site's instruction bundle is not the one approved for this base")
-      | Just binding <- planned.followup = admitFollowup assignment planned binding bundle
+      | Just binding <- planned.resumed = admitResumed assignment planned binding bundle
       | otherwise = do
           reserved <- runAppIO appEnv (runTransaction (Store.reserveSiteWorkspaceTx storageRoot grant.site planned.request repository))
           case (reserved, identityText assignment.identity) of
@@ -279,23 +309,80 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
                     _ -> pure refused
             (Left _, _) -> pure (Left "workspace storage unavailable")
             _ -> pure refused
-    -- The follow-up's admission to the session's earlier workspace: still
-    -- ready at this site, the allocation and the exact follow-up action
-    -- granted, the root current, and every earlier assignment and effect
-    -- there settled, which the store checks as it records the admission.
-    admitFollowup assignment planned binding bundle = case identityText assignment.identity of
+    -- A follow-up's or a successor's admission to the session's workspace:
+    -- still ready at this site, the allocation and the exact follow-up or
+    -- successor action granted, the root current, and every earlier
+    -- assignment and effect there settled, which the store checks as it
+    -- records the admission. A successor's admission also needs its
+    -- established handoff, and opens the workspace under its epoch.
+    admitResumed assignment planned binding bundle = case identityText assignment.identity of
       Left _ -> pure refused
       Right principal -> do
         let admission = workerSiteAdmission grant.site assignment planned binding bundle
+            successor = admission.epoch > binding.request.epoch
         stored (Store.inspectWorkspaceTx binding.workspace) `andThen` \case
           Just (bound, Ready)
             | bound == binding,
               bound.site == grant.site ->
                 granting principal (workspaceAllocationAction binding assignment.selection.assignmentId) `andThen` \() ->
-                  granting principal (workspaceSiteFollowupAction binding admission) `andThen` \() ->
+                  granting principal ((if successor then workspaceSiteSuccessorAction else workspaceSiteFollowupAction) binding admission) `andThen` \() ->
                     current assignment admission.rootId `andThen` \() ->
-                      fmap (const binding) <$> stored (Transfers.admitFollowupTx binding admission)
+                      fmap (const binding) <$> stored ((if successor then Transfers.admitSuccessorTx else Transfers.admitFollowupTx) binding admission)
           _ -> pure refused
+    -- The transfer's central half, as the supervisor's fence owner does it,
+    -- without its lock: the site holds the files, and its own fence stops
+    -- the former writer's commands.
+    beginTransfer intent =
+      stored (Store.inspectWorkspaceTx intent.workspace) >>= \case
+        Right (Just (binding, Ready))
+          | binding.site == grant.site ->
+              stored (Transfers.inspectTransferTx binding intent.oldEpoch) >>= \case
+                Left _ -> pure (Left FenceUnavailable)
+                Right (Just (original, proof))
+                  | original /= intent -> pure (Left FenceConflict)
+                  | otherwise -> pure (Right (binding, mfilter (matchesFence intent) proof))
+                Right Nothing -> case (identityText intent.actor, workspaceTransferAction binding intent) of
+                  (Right principal, Right action) ->
+                    actorAuthority intent.actor binding >>= \case
+                      Left _ -> pure (Left FenceUnavailable)
+                      Right () ->
+                        authorizer.decide (declarationCoordinate principal) action >>= \case
+                          Left _ -> pure (Left FenceUnavailable)
+                          Right _ ->
+                            actorAuthority intent.actor binding >>= \case
+                              Left _ -> pure (Left FenceUnavailable)
+                              Right () ->
+                                stored (Transfers.beginTransferTx binding intent) <&> \case
+                                  Right proof -> Right (binding, proof)
+                                  Left _ -> Left FenceConflict
+                  _ -> pure (Left FenceConflict)
+        Right _ -> pure (Left FenceUnavailable)
+        Left _ -> pure (Left FenceUnavailable)
+    retainFence intent =
+      stored (Store.inspectWorkspaceTx intent.workspace) >>= \case
+        Right (Just (binding, Ready))
+          | binding.site == grant.site -> stored (Transfers.retainFenceTx binding intent) <&> either (const FenceUnresolved) FencedAndSettled
+        _ -> pure FenceUnavailable
+    admitWrite workspace session owner epoch operation =
+      stored (Store.inspectWorkspaceTx workspace) >>= \case
+        Right (Just (binding, Ready))
+          | binding.site == grant.site,
+            Right principal <- identityText owner,
+            Right action <- workspaceWriteAdmissionAction binding workspace session owner epoch operation ->
+              actorAuthority owner binding `andThen` \() ->
+                granting principal (Right action) `andThen` \() ->
+                  actorAuthority owner binding `andThen` \() ->
+                    stored (Transfers.checkSessionWriteTx binding session owner epoch operation)
+        _ -> pure (Left "workspace write admission refused")
+    -- The identity's lifecycle admits it, and the workspace's root is current.
+    actorAuthority identity binding = do
+      lifecycle <- identityLifecycleAdmission directory identity
+      inspected <- runAppIO appEnv (Roots.inspectRoot binding.request.rootId)
+      now <- getCurrentTime
+      pure do
+        lifecycle
+        state <- either (const (Left "workspace resource storage unavailable")) (either (const (Left "workspace root unavailable")) Right) inspected
+        either (const (Left "workspace root refused")) Right (Resources.checkRoot now state.revision state)
     active snapshot
       | not (granted snapshot.agent snapshot.identity) = pure refused
       | otherwise = currentAuthority pool directory snapshot.identity snapshot.sanctionedProfile

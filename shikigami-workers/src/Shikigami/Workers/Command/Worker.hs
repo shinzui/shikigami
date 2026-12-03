@@ -11,6 +11,7 @@ import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Either (rights)
 import Data.Foldable (traverse_)
+import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Time (nominalDiffTimeToSeconds)
@@ -63,7 +64,7 @@ import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCoding
 import Shikigami.Trust.Tier (TrustTier (..))
 import Shikigami.Workers.Config (WorkerEnv (..), configuredEvidenceHost, directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startProcessDirectory)
 import Shikigami.Workers.Registry (runWorkers)
-import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkerWorkspaceHost, configuredWorkspaceTransfers)
+import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkerWorkspaceHost, configuredWorkspaceTransfers, routedWorkspaceTransfers)
 import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
 import System.Exit qualified as Exit
 
@@ -179,9 +180,9 @@ runWorkerCmdWith packs resumeBudget config = do
           Left _ -> do
             Log.logError logger "worker.workspace.invalid" []
             Exit.exitFailure
-          Right (host, refusals) -> do
+          Right (host, refusals, transfers) -> do
             forM_ refusals \(agent, reason) -> Log.logError logger "worker.workspace.site.refused" ["agent" .= agent, "reason" .= reason]
-            pure host
+            pure (host, transfers)
       repositoryEvidence <- configuredEvidenceHost config >>= either (Exit.die . Text.unpack) pure
       TrackerRuntime.withTrackerProviders (concatMap (.trackerProviders) packs) httpLimits config.trackerSettings \available -> do
         providers <- either (const (Exit.die "shikigami-worker: invalid objective tracker provider configuration")) pure available
@@ -215,10 +216,10 @@ runWorkerCmdWith packs resumeBudget config = do
                   decisions = decisionServices flows (either (error . show) id config.decisionModelCatalog),
                   flows,
                   actionAuthority,
-                  workspace,
+                  workspace = fst <$> workspace,
                   repositoryEvidence,
                   codingAgents,
-                  workspaceTransfers = config.workspaceSettings >>= configuredWorkspaceTransfers,
+                  workspaceTransfers = routedWorkspaceTransfers appEnv (maybe Map.empty snd workspace) (config.workspaceSettings >>= configuredWorkspaceTransfers),
                   runTimeout = (.runTimeout) config,
                   harness = (.harness) config,
                   capacity = config.capacity,

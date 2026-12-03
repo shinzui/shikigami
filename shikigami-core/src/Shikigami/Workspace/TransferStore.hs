@@ -161,7 +161,7 @@ admitSuccessorTx binding admission = do
   control <- Store.inspectWorkspaceControlTx binding
   child <- lookupSessionChildTx admission.runId
   case child of
-    Right (Just current) | current.owner == admission.owner && current.epoch == admission.epoch && current.rootId == admission.rootId && admission.epoch > binding.request.epoch && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && matchesAdmission binding admission && admission.filePolicy == Just transferableFilePolicy -> case current.handoff of
+    Right (Just current) | current.owner == admission.owner && current.epoch == admission.epoch && current.rootId == admission.rootId && admission.epoch > binding.request.epoch && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && matchesAdmission binding admission && laterAdmissionPolicy binding admission -> case current.handoff of
       Just progress | progress.stage == TransferEstablished && isJust progress.fence && isJust progress.checkpoint -> do
         transferred <- maybe (pure (Right Nothing)) (inspectTransferTx binding) (previousRevision admission.epoch)
         case transferred of

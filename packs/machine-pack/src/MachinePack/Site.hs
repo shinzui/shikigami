@@ -84,22 +84,22 @@ import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.App (AppEnv (..), runAppIO)
 import Shikigami.Authority (Authority, Principal, invokeToolAction)
 import Shikigami.Decision.Contract (versionedDigest)
-import Shikigami.Execution.AssignmentKey (AssignmentKey)
+import Shikigami.Execution.AssignmentKey (AssignmentKey, assignmentIdFor)
 import Shikigami.Execution.Coordinate (ExecutionCoordinate, executionCoordinate, executionCoordinateText)
-import Shikigami.Execution.Identity (operationIdWithPrefix)
+import Shikigami.Execution.Identity (operationIdText, operationIdWithPrefix)
 import Shikigami.Execution.Transcript (ExecutionSnapshot (..))
 import Shikigami.Pack.Sdk
 import Shikigami.Repository (RepositoryId, repositoryIdText)
 import Shikigami.StateRevision (StateRevision, initialRevision)
 import Shikigami.Trust.LocalOperator.Approvals (mkRuleName)
-import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..), TransferIntent (..), WorkspaceProvider (..), WorkspaceRef (..), matchesFence)
 import Shikigami.Workspace.Catalog (repositoryBase, repositoryIdentity)
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..), GitRecord)
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, validWorkspacePath)
 import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..), SiteProcess, contentDigest)
 import Shikigami.Workspace.Settings (WorkspaceGrant (..))
 import Shikigami.Workspace.Site
-import Shikigami.Workspace.Types (WorkspaceRequest (..), workspaceBindingDigest)
+import Shikigami.Workspace.Types (WorkspaceBinding (..), WorkspaceRequest (..), workspaceBindingDigest)
 import Shikigami.Workspace.Value (CapturedBytes, FilePolicy (LocalHostFilesV1), OutputTruncation (..), WorkspaceCoordinate, parseCapturedBytes, workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool (SomeTool, ToolError (..), mkDynTool)
 import Shikumi.Tool.Output (textToolOutput)
@@ -240,7 +240,7 @@ machineSiteHost context target = case context.root of
             adapters = machineAdapters machineRun
         pure case durableCapabilityRuntime adapters of
           Left problem -> Left problem
-          Right capabilities -> Right SiteHost {host = WorkspaceHost {capabilities, load = provisionForWorker machineRun run}, adapters, transfers = Nothing}
+          Right capabilities -> Right SiteHost {host = WorkspaceHost {capabilities, load = provisionForWorker machineRun run}, adapters, transfers = Just (machineTransfers machineRun run)}
   LocalOperatorRoot run ->
     admitMachine context.appEnv context.requested target >>= \case
       Left problem -> pure (Left problem)
@@ -329,7 +329,7 @@ provisionForWorker template run assignment =
     -- A follow-up resumes the session's workspace, which the machine
     -- provisioned for the session's first assignment: its settled
     -- provisioning answers the commit and bundle, and nothing is sent.
-    Right planned | Just _ <- planned.followup -> do
+    Right planned | Just _ <- planned.resumed -> do
       provisioned <- transact machineRun.env (inspectOriginTx (provisioningOperation planned.workspace))
       case provisioned of
         Right (Right (Just view))
@@ -374,6 +374,55 @@ provisionForWorker template run assignment =
             Right binding -> do
               note machineRun event (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource planned.workspace, "commit" .= commit])
               pure (Right (workerSiteAdmission machineRun.site assignment planned binding instructions))
+
+-- | The control operation that fences a workspace for one transfer: a
+-- retried transfer converges on its command.
+fenceOperation :: TransferIntent -> CommandOrigin
+fenceOperation intent = SiteControl (operationIdWithPrefix ('m' :| "achine-fence-") (operationIdText intent.operationId))
+
+-- | A worker's transfer route for its workspaces on this machine. A
+-- connected machine is fenced: the worker freezes the workspace centrally,
+-- the machine settles it and raises its fence for the new epoch, and the
+-- worker then retains the fence, once every effect there has settled. A
+-- machine that is not connected leaves the transfer unresolved and nothing
+-- changes; a transfer across a partition is plan 122's later step. A write
+-- is admitted centrally: the machine refuses every command below its fence.
+machineTransfers :: MachineRun -> WorkerSiteRun -> WorkspaceProvider
+machineTransfers machineRun run = WorkspaceProvider {reconcile, admitWrite = run.admitWrite}
+  where
+    reconcile intent =
+      transact machineRun.env (inspectMachineTx machineRun.machine.name) >>= \case
+        Right (Right (Just (_, Connected _ _))) -> fence intent
+        Right (Right _) -> pure FenceUnresolved
+        _ -> pure FenceUnavailable
+    fence intent =
+      run.beginTransfer intent >>= \case
+        Left outcome -> pure outcome
+        Right (_, Just proof) -> pure (FencedAndSettled proof)
+        Right (binding, Nothing) -> do
+          let site =
+                SiteBinding
+                  { machine = machineRun.machine.machine,
+                    workspace = binding.workspace,
+                    bindingDigest = workspaceBindingDigest binding,
+                    repository = machineRun.repository,
+                    base = Just binding.base,
+                    assignment = assignmentIdFor binding.request.runId.unWorkflowId,
+                    principal = machineRun.agent,
+                    owner = intent.oldOwner,
+                    epoch = intent.oldEpoch
+                  }
+          relayed machineRun site (fenceOperation intent) (FenceOwner intent) >>= \case
+            Right (CommandSettledWith command (Fenced (FencedAndSettled proof)))
+              | matchesFence intent proof -> do
+                  note machineRun "machine.fenced" (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource binding.workspace])
+                  run.retainFence intent
+            Right (CommandSettledWith _ (Fenced _)) -> pure FenceUnresolved
+            Right (CommandSettledWith _ _) -> pure FenceConflict
+            Right (CommandRefusedWith _ MachineRevoked) -> pure FenceUnresolved
+            Right (CommandRefusedWith _ _) -> pure FenceConflict
+            Right (CommandPending _) -> pure FenceUnresolved
+            Left _ -> pure FenceUnavailable
 
 -- | Enqueue the workspace's 'Provision' and wait for the machine to resolve
 -- the base. A refusal names its kind; a machine that does not answer in time
