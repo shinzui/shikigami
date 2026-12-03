@@ -26,6 +26,7 @@ module MachinePack.Host
   )
 where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (mapConcurrently_, replicateConcurrently_, withAsync)
 import Control.Concurrent.STM (TBQueue, TVar, atomically, check, modifyTVar', newTVarIO, readTBQueue, readTVar)
 import Control.Exception (Exception, SomeAsyncException, SomeException, bracket_, fromException, throwIO, try)
@@ -210,11 +211,12 @@ complete host envelope class' execution = do
     Settling wait ->
       guarded host envelope class' (Finished <$> wait) >>= \case
         Finished outcome -> pure outcome
-        Settling _ -> pure Unresolved
+        Settling hold -> hold
   finish host envelope class' outcome
 
--- | A failed execution is 'Unresolved'; a corrupt backend record stops the
--- daemon.
+-- | A failed execution is 'Unresolved'. A corrupt backend record stops the
+-- daemon and holds its command with no receipt: the record stays for the
+-- operator, and the command is examined again at the next start.
 guarded :: Host -> CommandEnvelope -> OperationClass -> IO Execution -> IO Execution
 guarded host envelope class' work =
   try work >>= \case
@@ -223,10 +225,14 @@ guarded host envelope class' work =
       | Just (_ :: SomeAsyncException) <- fromException problem -> throwIO problem
       | Just (RecordCorrupt path) <- fromException problem -> do
           corrupt host path
-          pure (Finished Unresolved)
+          pure (Settling untilStopped)
       | otherwise -> do
           host.env.emit (ExecutionFailed envelope.commandId class')
           pure (Finished Unresolved)
+
+-- | Never returns; 'withHost' cancels it when the daemon stops.
+untilStopped :: IO MachineOutcome
+untilStopped = forever (threadDelay maxBound)
 
 corrupt :: Host -> FilePath -> IO ()
 corrupt host path = do

@@ -215,6 +215,13 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   Rationale: The user chose real use before Milestone 4's hardening on 2026-12-02. A routine agent can now validate its edits on a Linux machine with the contained backend that plan 121 Milestone 3 added. `MachinePack.RelaySpec` covers admission, the relayed rule and limits, and the answer.
   Date: 2026-12-02
 
+- Decision: `workspace.exec` `run` no longer defaults to 300 seconds and 64 KiB. A launch's limits are optional on the wire (`LaunchInput`), and the site sends only a `timeoutSeconds` the model gives.
+  - Admission resolves an omitted limit to the smaller of the rule's and the machine's ceiling. It records the limits the launch runs with (`AdmittedCommand.launch`) and still refuses an explicit request above them (ADR 0139, amended).
+  - This revises the decision of 2026-12-02 above.
+
+  Rationale: The Linux rehearsal of 2026-12-03 showed that a fixed default refused every run of a rule shorter than 300 seconds or with less output, with `ceiling-exceeded`. The central side cannot pick a correct default: only the machine's approvals file knows the rule. The local supervisor's `workspace.exec` likewise takes only a rule.
+  Date: 2026-12-03
+
 ## Outcomes & Retrospective
 
 (To be filled during and after implementation.)

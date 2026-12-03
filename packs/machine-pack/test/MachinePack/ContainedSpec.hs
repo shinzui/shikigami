@@ -5,20 +5,24 @@
 -- itself needs a Linux guest and is qualified by @run-apple.sh --machine@.
 module MachinePack.ContainedSpec (tests) where
 
-import Control.Exception (bracket)
+import Control.Exception (bracket, try)
 import Data.Either (isLeft)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isNothing)
 import Data.Text qualified as Text
 import Data.Unique (hashUnique, newUnique)
-import MachinePack.Host.Contained (ruleCommand)
-import MachinePack.Protocol (mkLaunchInput)
+import MachinePack.Admission (Launch (..))
+import MachinePack.Host (RecordCorrupt (..))
+import MachinePack.Host.Contained (loadRecord, processDirectory, ruleCommand)
 import MachinePack.Types (CeilingKind (..), MachineRefusal (..), OperationClass (..))
+import Shikigami.Execution.Identity (parseOperationId)
 import Shikigami.Trust.LocalOperator.Approvals (ApprovedRule (..), mkLaunchDeadline, mkOutputLimit, mkRuleName, resolveProgram)
 import Shikigami.Workspace.Process (ProcessCommand (..))
 import Shikigami.Workspace.ProcessPolicy (ProcessImage, ProcessImageInput (..), mkProcessImage)
 import Shikigami.Workspace.Value
 import System.Directory (canonicalizePath, createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.FilePath (takeDirectory, (</>))
+import System.Posix.Files (setFileMode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -28,7 +32,7 @@ tests =
     "contained backend"
     [ testCase "a rule's program under the image runs at its path inside the image, with the image's environment" $ withImage \image root -> do
         rule <- approved (root </> "bin" </> "probe") ["validate"] ["PATH", "HOME"]
-        input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 30 2048)
+        let input = Launch {seconds = 30, outputBytes = 2048}
         case ruleCommand image profile rule input of
           Left refusal -> assertFailure (show refusal)
           Right command -> do
@@ -40,14 +44,27 @@ tests =
             processOutputBytesNumber command.outputBytes @?= 2048
             command.profile @?= profile,
       testCase "a program outside the image, or an environment a contained process may not have, is refused" $ withImage \image root -> do
-        input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 30 2048)
+        let input = Launch {seconds = 30, outputBytes = 2048}
         outside <- approved (takeDirectory root </> "elsewhere") [] []
         fmap (const ()) (ruleCommand image profile outside input) @?= Left (OutsidePolicy ProcessClass)
         secret <- approved (root </> "bin" </> "probe") [] ["SECRET"]
         fmap (const ()) (ruleCommand image profile secret input) @?= Left (OutsidePolicy ProcessClass),
+      testCase "a launch without a directory has no record, and an unreadable record is corrupt" $ withImage \_ root -> do
+        operation <- either (assertFailure . Text.unpack) pure (parseOperationId "op-record")
+        let metadata = takeDirectory root </> "metadata"
+        createDirectoryIfMissing True metadata
+        loadRecord metadata operation >>= assertBool "no record" . isNothing
+        let directory = processDirectory metadata operation
+        createDirectoryIfMissing True directory
+        setFileMode directory 0o700
+        writeFile (directory </> "record.json") "{\"not\": \"a record\"}"
+        corrupt <- try (loadRecord metadata operation)
+        case corrupt of
+          Left (RecordCorrupt path) -> path @?= directory </> "record.json"
+          Right _ -> assertFailure "an unreadable record was read",
       testCase "a launch longer than a contained process may run is refused" $ withImage \image root -> do
         rule <- approved (root </> "bin" </> "probe") [] []
-        input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 3601 2048)
+        let input = Launch {seconds = 3601, outputBytes = 2048}
         let refused = ruleCommand image profile rule input
         assertBool "refused" (isLeft refused)
         fmap (const ()) refused @?= Left (CeilingExceeded ProcessSeconds)

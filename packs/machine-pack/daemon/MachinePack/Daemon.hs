@@ -18,13 +18,14 @@ module MachinePack.Daemon
     unknownKeyExitCode,
     enrollmentExitCode,
     ledgerExitCode,
+    LedgerFailure (..),
   )
 where
 
 import Control.Concurrent (myThreadId, threadDelay, throwTo)
 import Control.Concurrent.MVar (newMVar)
 import Control.Concurrent.STM (newTBQueueIO)
-import Control.Exception (AsyncException (UserInterrupt), Exception, catch, throwIO, try)
+import Control.Exception (AsyncException (UserInterrupt), Exception (..), asyncExceptionFromException, asyncExceptionToException, catch, throwIO, try)
 import Control.Monad (void)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
@@ -115,7 +116,12 @@ containmentExitCode = 14
 newtype LedgerFailure = LedgerFailure LedgerError
   deriving stock (Show)
 
-instance Exception LedgerFailure
+-- | Asynchronous, so a session's handler of synchronous failures lets it
+-- through to 'run', which exits 13; as a synchronous exception it ended only
+-- the session, and the daemon reconnected.
+instance Exception LedgerFailure where
+  toException = asyncExceptionToException
+  fromException = asyncExceptionFromException
 
 machineDaemonRoleInfo :: [FlowPack] -> RoleInfo
 machineDaemonRoleInfo packs =

@@ -136,11 +136,12 @@ boundTests =
         outcomeContentBytes (GitObserved commit [] Nothing) @?= 0
         outcomeContentBytes (FileRead (workspaceCoordinate "d") empty OutputUntruncated) @?= 0,
       testCase "launch input is checked" do
-        assertBool "zero seconds" (isLeft (mkLaunchInput 0 1))
-        assertBool "zero bytes" (isLeft (mkLaunchInput 1 0))
-        assertBool "over the content bound" (isLeft (mkLaunchInput 1 (fromIntegral contentBytes + 1)))
-        fmap launchSeconds (mkLaunchInput 30 1024) @?= Right 30
-        fmap launchOutputBytes (mkLaunchInput 30 1024) @?= Right 1024,
+        assertBool "zero seconds" (isLeft (mkLaunchInput (Just 0) (Just 1)))
+        assertBool "zero bytes" (isLeft (mkLaunchInput (Just 1) (Just 0)))
+        assertBool "over the content bound" (isLeft (mkLaunchInput (Just 1) (Just (fromIntegral contentBytes + 1))))
+        fmap launchSeconds (mkLaunchInput (Just 30) (Just 1024)) @?= Right (Just 30)
+        fmap launchOutputBytes (mkLaunchInput (Just 30) (Just 1024)) @?= Right (Just 1024)
+        fmap launchSeconds (mkLaunchInput Nothing Nothing) @?= Right Nothing,
       testCase "process output is bounded with a fair share per stream" do
         let shown output = (boundedContentBytes output.stdout.bytes, output.stdout.truncation, boundedContentBytes output.stderr.bytes, output.stderr.truncation)
         shown noOutput @?= ("", OutputUntruncated, "", OutputUntruncated)
@@ -188,7 +189,7 @@ commandTests =
       testCase "every operation has its class" do
         selector <- either (assertFailure . Text.unpack) pure (parseBaseSelector "main")
         rule <- either (assertFailure . Text.unpack) pure (mkRuleName "test")
-        input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 30 1024)
+        input <- either (assertFailure . Text.unpack) pure (mkLaunchInput (Just 30) Nothing)
         limit <- either (assertFailure . Text.unpack) pure (parseCapturedBytes 1024)
         let workspace = WorkspaceRef {provider = workspaceCoordinate "machine", resource = workspaceCoordinate "w1"}
         fmap operationClass [Provision selector, ReadFile (workspaceCoordinate "a") limit, ListFiles (workspaceCoordinate "") limit, LaunchProcess rule input, ObserveProcess, CancelProcess, GitStatus, GitDiff limit, Integrate (workspace :| []), AdmitWrite (workerSessionId "s"), Cleanup]

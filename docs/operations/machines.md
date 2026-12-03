@@ -95,7 +95,8 @@ names the key. SIGTERM closes every open session, records the close reason
 
 On the central host, offer a name. The code is printed once and only its digest is
 stored. The offer expires after 15 minutes unless `--expires-minutes` (1 to 1440)
-says otherwise.
+says otherwise. If it expires unclaimed, offer the same name again: the new offer replaces
+it, and the old code stays refused. A name whose offer was claimed is not offered again.
 
 ```bash
 shikigami-machine-admin machines offer --name laptop-a --json
@@ -327,12 +328,21 @@ declare `SystemdProcess`, `run` refuses to start rather than fall back:
 
 **Use it from a run.** A local-operator run whose site is the machine
 (`machines:<name>`) and whose grant includes `workspace.exec` gets the tool
-`workspace.exec` `run`. It takes `{"rule": "test", "timeoutSeconds": 300}`; the timeout
-defaults to 300 and may not exceed the rule's deadline or the `processSeconds` ceiling.
-It answers with the rule, the outcome and up to 64 KiB of stdout and stderr. The outcome
-is an exit code, `deadline expired` or `cancelled`. The run's grant approves the
-capability; the machine's approvals file alone approves each rule. A rule the machine does
-not approve, or a timeout above its limit, comes back as the machine's refusal.
+`workspace.exec` `run`. It takes `{"rule": "test"}`, and optionally `timeoutSeconds`:
+
+- Without `timeoutSeconds` the command runs for the rule's `timeoutSeconds`, capped by
+  the machine's `processSeconds` ceiling.
+- A shorter `timeoutSeconds` stops it sooner. A longer one is refused as
+  `ceiling-exceeded`.
+
+The tool answers with the rule, the outcome, and stdout and stderr, each up to the rule's
+`outputBytes` (capped by the `outputBytes` ceiling). The outcome is an exit code,
+`deadline expired` or `cancelled`. The run's grant approves the capability; the machine's
+approvals file alone approves each rule. A rule the machine does not approve comes back as
+the machine's refusal.
+
+A file larger than 1 MiB cannot be read or edited on a contained machine: the machine
+refuses it as `ceiling-exceeded`.
 
 A command that outlives the tool's wait keeps running on the machine. Its receipt is
 published to the run when it settles, including after a disconnection. If the daemon

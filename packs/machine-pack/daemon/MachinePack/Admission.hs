@@ -38,6 +38,7 @@ module MachinePack.Admission
     -- * Admission
     AdmissionState (..),
     AdmittedCommand,
+    Launch (..),
     admitCommand,
     isWorkOperation,
     exactCommit,
@@ -48,7 +49,7 @@ import Control.Monad (forM_, unless, when)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -116,10 +117,15 @@ data AdmittedCommand
       !CommandEnvelope
       !OperationClass
       !HostedRepository
-      !(Maybe Approvals.ApprovedRule)
+      !(Maybe (Approvals.ApprovedRule, Launch))
       !Bool
       !(Maybe (WorkspaceCoordinate "git-object"))
       !UTCTime
+
+-- | The limits a launch runs with: what it asked for, or for a limit it
+-- left out, the smaller of its rule's and the machine's.
+data Launch = Launch {seconds :: !Natural, outputBytes :: !Natural}
+  deriving stock (Eq, Show)
 
 instance Show AdmittedCommand where
   show admitted = "AdmittedCommand " <> show admitted.operationClass <> " <protected>"
@@ -131,7 +137,10 @@ instance HasField "operationClass" AdmittedCommand OperationClass where getField
 instance HasField "repository" AdmittedCommand HostedRepository where getField (AdmittedCommand _ _ repository _ _ _ _) = repository
 
 -- | The approved rule, for a 'LaunchProcess' only.
-instance HasField "rule" AdmittedCommand (Maybe Approvals.ApprovedRule) where getField (AdmittedCommand _ _ _ rule _ _ _) = rule
+instance HasField "rule" AdmittedCommand (Maybe Approvals.ApprovedRule) where getField (AdmittedCommand _ _ _ rule _ _ _) = fst <$> rule
+
+-- | The limits an admitted 'LaunchProcess' runs with.
+instance HasField "launch" AdmittedCommand (Maybe Launch) where getField (AdmittedCommand _ _ _ rule _ _ _) = snd <$> rule
 
 -- | A 'FenceOwner' retried for the transfer that set the applied fence.
 instance HasField "retriedFence" AdmittedCommand Bool where getField (AdmittedCommand _ _ _ _ retried _ _) = retried
@@ -188,14 +197,15 @@ admitCommand policy state now envelope = do
   -- 10
   let ceilings = policy.ceilings
   when (isWorkOperation operation && state.inFlight >= Approvals.commandConcurrencyNumber ceilings.concurrentCommands) (Left (CeilingExceeded ConcurrentCommands))
-  case (operation, rule) of
+  launched <- case (operation, rule) of
     (LaunchProcess _ input, Just approved) -> do
       let seconds = min (Approvals.launchDeadlineSeconds approved.deadline) (fromIntegral (processSecondsNumber ceilings.processSeconds))
           bytes = min (Approvals.outputLimitBytes approved.outputLimit) (fromIntegral (processOutputBytesNumber ceilings.outputBytes))
-      when (launchSeconds input > seconds) (Left (CeilingExceeded ProcessSeconds))
-      when (launchOutputBytes input > bytes) (Left (CeilingExceeded OutputBytes))
-    _ -> pure ()
-  pure (AdmittedCommand envelope class' repository rule retried explicitBase now)
+      when (maybe False (> seconds) (launchSeconds input)) (Left (CeilingExceeded ProcessSeconds))
+      when (maybe False (> bytes) (launchOutputBytes input)) (Left (CeilingExceeded OutputBytes))
+      pure (Just (approved, Launch {seconds = fromMaybe seconds (launchSeconds input), outputBytes = fromMaybe bytes (launchOutputBytes input)}))
+    _ -> pure Nothing
+  pure (AdmittedCommand envelope class' repository launched retried explicitBase now)
   where
     provisionedAt workspace base = case (Map.lookup workspace state.provisioned, base) of
       (Just recorded, Just bound) -> recorded == bound

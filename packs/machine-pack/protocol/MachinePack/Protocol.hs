@@ -93,12 +93,13 @@ module MachinePack.Protocol
   )
 where
 
-import Control.Monad (when)
+import Control.Monad (unless, when)
 import Crypto.Error (CryptoFailable (..))
 import Crypto.PubKey.Ed25519 qualified as Ed25519
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, withScientific, withText, (.:), (.=))
+import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, withScientific, withText, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair, Parser, parseMaybe)
 import Data.Bifunctor (first)
 import Data.ByteArray qualified as ByteArray
@@ -448,26 +449,28 @@ instance FromJSON BoundedContent where
 
 -- | What a process launch asks for, checked by admission against the rule
 -- and the machine's ceilings (plan 120, check 10). It names no program and
--- no argument: the rule does. Plan 121 owns its meaning.
+-- no argument: the rule does. Plan 121 owns its meaning. An absent limit
+-- asks for the rule's, within the machine's ceiling; the central side does
+-- not know the rule's limits, which only the machine's approvals file holds.
 data LaunchInput = LaunchInput
   { -- | requested run time, 1 .. the ceiling's process seconds
-    seconds :: !Natural,
+    seconds :: !(Maybe Natural),
     -- | requested prefix bound, 1 .. 'contentBytes'
-    outputBytes :: !Natural
+    outputBytes :: !(Maybe Natural)
   }
   deriving stock (Eq, Show)
 
-mkLaunchInput :: Natural -> Natural -> Either Text LaunchInput
+mkLaunchInput :: Maybe Natural -> Maybe Natural -> Either Text LaunchInput
 mkLaunchInput seconds outputBytes
-  | seconds == 0 = Left "launch seconds must be positive"
-  | outputBytes == 0 = Left "launch output bytes must be positive"
-  | outputBytes > fromIntegral contentBytes = Left "launch output bytes exceed the receipt content bound"
+  | seconds == Just 0 = Left "launch seconds must be positive"
+  | outputBytes == Just 0 = Left "launch output bytes must be positive"
+  | maybe False (> fromIntegral contentBytes) outputBytes = Left "launch output bytes exceed the receipt content bound"
   | otherwise = Right (LaunchInput seconds outputBytes)
 
-launchSeconds :: LaunchInput -> Natural
+launchSeconds :: LaunchInput -> Maybe Natural
 launchSeconds input = input.seconds
 
-launchOutputBytes :: LaunchInput -> Natural
+launchOutputBytes :: LaunchInput -> Maybe Natural
 launchOutputBytes input = input.outputBytes
 
 -- | The bounded stdout and stderr prefixes of one process; together at most
@@ -822,13 +825,13 @@ parseOperation = withObject "machine operation" \fields -> do
     _ -> fail "unknown machine operation"
 
 launchInputValue :: LaunchInput -> Value
-launchInputValue input = object ["seconds" .= input.seconds, "outputBytes" .= input.outputBytes]
+launchInputValue input = object (["seconds" .= seconds | Just seconds <- [input.seconds]] <> ["outputBytes" .= bytes | Just bytes <- [input.outputBytes]])
 
 parseLaunchInput :: Value -> Parser LaunchInput
 parseLaunchInput = withObject "launch input" \fields -> do
-  exactKeys fields ["seconds", "outputBytes"]
-  seconds <- fields .: "seconds" >>= parseNatural
-  outputBytes <- fields .: "outputBytes" >>= parseNatural
+  unless (all (`elem` ["seconds", "outputBytes"]) (KeyMap.keys fields)) (fail "unexpected launch input keys")
+  seconds <- traverse parseNatural =<< fields .:? "seconds"
+  outputBytes <- traverse parseNatural =<< fields .:? "outputBytes"
   orFail (mkLaunchInput seconds outputBytes)
 
 receiptValue :: ReceiptEnvelope -> Value

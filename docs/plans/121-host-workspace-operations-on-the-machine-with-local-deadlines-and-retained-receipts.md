@@ -85,6 +85,12 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
 
 - 2026-12-02, while accepting Milestone 2. In the translated Apple guest, about one run in two loses one case to `proof_rejected`, at a different case each time. The binding now logs the reason, which is `restriction failed`. En authorizes a proof's restrictions with biscuit-haskell's default limits, whose time limit is 1 ms, and a translated guest sometimes exceeds it (FRIC-143). The fix belongs in En, `mori://shinzui/en`. Until then a failing gate run should be read for this reason before it is treated as a regression. Milestone 3's `--machine` mode is exposed to the same refusal.
 
+- A rehearsal of `workspace.exec` from a local-operator run on the Mac against a real Linux machine found four defects in the contained backend. The machine was a disposable Apple container running the Nix-built daemon as root under systemd, with a Nix-built arm64 process image (2026-12-03). None of the four showed in the macOS suite, and the in-process Linux fixture had not yet reached an edit or a launch after the changes that caused them. All four are fixed, with tests:
+  - **Every read and edit refused.** They asked the contained file layer for 64 MiB, above its 1 MiB ceiling for model reads, so all were refused as `path-unavailable`. They now read at most 1 MiB, and a larger file is refused as `ceiling-exceeded` (`ContainedSpec`, and the fixture's edit case).
+  - **Every first launch reported corrupt.** `loadRecord` treated an absent launch directory as a corrupt record, so every first launch reported `machine.host.record_corrupt`. An absent directory now means no launch; anything else unreadable, a symbolic link included, is still corrupt (`ContainedSpec`).
+  - **The daemon reconnected instead of stopping.** On a corrupt record, `LedgerFailure` was an ordinary exception, so the session loop's `trySync` caught it and the daemon reconnected. It is now asynchronous, so `run` exits 13 as documented.
+  - **A corrupt record settled its command.** The command was settled with an `unresolved` receipt. It is now held with no receipt until the daemon stops, and is examined again at the next start (`HostSpec`).
+
 ## Decision Log
 
 - Decision: `Shikigami.Workspace.Physical` is the single physical seam for the supervised Linux path. The stock supervisor, the file and Git adapters, the integration adapter and the contained backend all perform filesystem, Git object and systemd IO only through it; no second copy of a supervised physical step is written for the daemon.

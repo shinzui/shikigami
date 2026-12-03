@@ -52,7 +52,7 @@ import Control.Concurrent.Async (async, cancel)
 import Control.Concurrent.MVar (newEmptyMVar, takeMVar, tryPutMVar)
 import Control.Exception (Exception, SomeAsyncException, SomeException, bracket, fromException, throwIO, try)
 import Control.Monad (void, when)
-import Data.Aeson (Value (..), object, (.!=), (.:), (.:?), (.=))
+import Data.Aeson (Value (..), object, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -75,7 +75,6 @@ import MachinePack.Protocol
 import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
 import MachinePack.Store
 import MachinePack.Types
-import Numeric.Natural (Natural)
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
@@ -391,7 +390,7 @@ machineAdapters machineRun =
     runContract =
       contract
         "run"
-        "Run one command rule that the machine's operator approved for this agent, in the run's workspace on the machine, under the rule's deadline and containment. timeoutSeconds (default 300) may not exceed the rule's deadline. Returns the exit outcome and up to 64 KiB of stdout and stderr."
+        "Run one command rule that the machine's operator approved for this agent, in the run's workspace on the machine, under the rule's deadline and containment. Omit timeoutSeconds to use the rule's deadline; a shorter one stops the command sooner, and a longer one is refused. Returns the exit outcome and stdout and stderr, each up to the rule's output limit."
         ( object
             [ "type" .= ("object" :: Text),
               "properties" .= object ["rule" .= object ["type" .= ("string" :: Text)], "timeoutSeconds" .= object ["type" .= ("integer" :: Text), "minimum" .= (1 :: Int), "maximum" .= (86400 :: Int)]],
@@ -553,8 +552,8 @@ toolOperation capability name input = case (capability, name) of
   ("workspace.exec", "run") -> do
     rule <- field "rule"
     name' <- mkRuleName rule
-    seconds <- first Text.pack (parseEither (Aeson.withObject "input" (\o -> o .:? "timeoutSeconds" .!= 300)) input)
-    launch <- mkLaunchInput seconds processOutputBytes
+    seconds <- first Text.pack (parseEither (Aeson.withObject "input" (.:? "timeoutSeconds")) input)
+    launch <- mkLaunchInput seconds Nothing
     pure (LaunchProcess name' launch, processAnswer rule)
   _ -> Left "unknown tool"
   where
@@ -562,10 +561,6 @@ toolOperation capability name input = case (capability, name) of
     unexpected outcome = Left ("the machine answered with an unexpected receipt: " <> outcomeKind outcome)
     bytes :: Integer -> CapturedBytes
     bytes = either (error . show) id . parseCapturedBytes
-
--- | The output a run asks for: 64 KiB across stdout and stderr.
-processOutputBytes :: Natural
-processOutputBytes = 65536
 
 -- | A settled process's answer: its outcome and bounded output. The view
 -- is read through its wire form, which is all the SDK exposes of it.

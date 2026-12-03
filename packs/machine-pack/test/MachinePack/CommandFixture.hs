@@ -171,7 +171,7 @@ selector :: Text -> BaseSelector
 selector = either (error . Text.unpack) id . parseBaseSelector
 
 launch :: RuleName -> Natural -> Natural -> MachineOperation
-launch rule seconds bytes = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput seconds bytes))
+launch rule seconds bytes = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput (Just seconds) (Just bytes)))
 
 -- Scenarios -----------------------------------------------------------------------
 

@@ -23,12 +23,14 @@ module MachinePack.Host.Contained
     containedRoot,
     ruleCommand,
     containedEnvironment,
+    loadRecord,
+    processDirectory,
   )
 where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Exception (IOException, throwIO, try)
+import Control.Exception (IOException, catch, throwIO, try)
 import Control.Monad (forM, unless)
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as ByteString
@@ -39,7 +41,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (addUTCTime, getCurrentTime)
-import MachinePack.Admission (AdmissionState (..), AdmittedCommand)
+import MachinePack.Admission (AdmissionState (..), AdmittedCommand, Launch (..))
 import MachinePack.Bounds (contentBytes)
 import MachinePack.Durable (publishFile)
 import MachinePack.Host (Backend (..), Execution (..), RecordCorrupt (..))
@@ -64,7 +66,7 @@ import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replac
 import Shikigami.Workspace.Reference (WorkspaceRef)
 import Shikigami.Workspace.Types (AllocationState (..), WorkspaceError (..))
 import Shikigami.Workspace.Value
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removePathForcibly)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, listDirectory, pathIsSymbolicLink, removePathForcibly)
 import System.FilePath ((</>))
 import System.Info qualified as Platform
 import System.Posix.User (getEffectiveUserID)
@@ -152,9 +154,17 @@ layout settings envelope =
 -- every retry.
 data Account = Account {uid :: !Int, account :: !ManagedAccount}
 
--- The largest file a read loads to digest it.
+-- The largest file a read or an edit loads to digest it: the contained
+-- file layer's ceiling for model reads. A larger file is refused as an
+-- output ceiling; asking for more refused every read and edit.
 readableBytes :: Int
-readableBytes = 64 * 1048576
+readableBytes = 1048576
+
+-- | A refused contained read or edit.
+fileRefusal :: FileError -> MachineRefusal
+fileRefusal = \case
+  FileTooLarge -> CeilingExceeded OutputBytes
+  _ -> PathUnavailable
 
 runContained :: ContainedSettings -> MVar () -> AdmittedCommand -> IO Execution
 runContained settings accounts command = case envelope.operation of
@@ -166,7 +176,8 @@ runContained settings accounts command = case envelope.operation of
         pure case boundedContent (ByteString.take limit bytes) of
           Right content -> FileRead (contentDigest (Text.Encoding.decodeUtf8Lenient bytes)) content (outputTruncation (ByteString.length bytes > limit))
           Left _ -> Unresolved
-      _ -> pure (RefusedByMachine PathUnavailable)
+      Right Nothing -> pure (RefusedByMachine PathUnavailable)
+      Left problem -> pure (RefusedByMachine (fileRefusal problem))
   ListFiles prefix captured -> finished $ withAccount \owner ->
     withContainedFile dirs.files anchorName (listContainedFiles owner.uid) >>= \case
       Left _ -> pure Unresolved
@@ -195,7 +206,7 @@ runContained settings accounts command = case envelope.operation of
                     then pure (Right Nothing)
                     else fmap (const Nothing) <$> replaceContainedFileOwned owner.uid dirs.files file old wanted
         pure case applied of
-          Left _ -> RefusedByMachine PathUnavailable
+          Left problem -> RefusedByMachine (fileRefusal problem)
           Right conflict ->
             FileReplaced
               FileReceipt
@@ -244,7 +255,7 @@ runContained settings accounts command = case envelope.operation of
         removePathForcibly (lay.root </> Text.unpack lay.key)
         removePathForcibly instructionsFile
         pure (Finished CleanedUp)
-  LaunchProcess _ input -> dispatched' \operationId attemptId generation claimOwner -> withAccount' \owner -> launch owner input operationId attemptId generation claimOwner
+  LaunchProcess _ _ -> dispatched' \operationId attemptId generation claimOwner -> withAccount' \owner -> launch owner operationId attemptId generation claimOwner
   ObserveProcess -> dispatched' \operationId _ _ _ ->
     readRecord operationId >>= \case
       Nothing -> pure (Finished (RefusedByMachine PathUnavailable))
@@ -400,12 +411,11 @@ runContained settings accounts command = case envelope.operation of
 
     -- Write the record, start the collector, wait for it, start the
     -- command; a record already present is observed, never relaunched.
-    launch owner input operationId attemptId generation claimOwner =
+    launch owner operationId attemptId generation claimOwner =
       readRecord operationId >>= \case
         Just record -> pure (Settling (awaitSettled record))
-        Nothing -> case command.rule of
-          Nothing -> pure (Finished (RefusedByMachine (OutsidePolicy ProcessClass)))
-          Just rule -> do
+        Nothing -> case (command.rule, command.launch) of
+          (Just rule, Just input) -> do
             profile <- profileFor owner
             identity <- systemdProfileIdentity profile
             boot <- systemdBootIdentity
@@ -414,7 +424,7 @@ runContained settings accounts command = case envelope.operation of
             case (ruleCommand settings.image identity rule input, boot, instructions) of
               (Left refusal, _, _) -> pure (Finished (RefusedByMachine refusal))
               (Right processCommand, Right bootId, Just instructionDigest) -> do
-                let deadline = min envelope.deadline (addUTCTime (fromIntegral (launchSeconds input)) now)
+                let deadline = min envelope.deadline (addUTCTime (fromIntegral input.seconds) now)
                     fingerprint = workspaceCoordinate (versionedDigest "shikigami.machine-process/1" (binding.bindingDigest, operationId, attemptId, processCommand))
                     record =
                       ProcessRecord
@@ -451,6 +461,7 @@ runContained settings accounts command = case envelope.operation of
                       -- collector proves, and nothing launches it again.
                       Left _ -> Finished (unresolvedView record)
               _ -> pure (Finished Unresolved)
+          _ -> pure (Finished (RefusedByMachine (OutsidePolicy ProcessClass)))
 
     waitReady directory remaining = do
       ready <- withContainedFile directory "ready" (readContainedFile 2)
@@ -472,12 +483,20 @@ processDirectory metadata operationId = metadata </> Text.unpack ("process-" <> 
 -- | A launch's record, 'Nothing' when it never launched. A record that does
 -- not read or decode throws 'RecordCorrupt': the command may have started,
 -- so it is never launched again.
+-- | A launch's record. An absent launch directory means no launch was
+-- written; anything there that is not a readable record, a symbolic link
+-- included, is corrupt.
 loadRecord :: FilePath -> OperationId -> IO (Maybe ProcessRecord)
 loadRecord metadata operationId = do
   let directory = processDirectory metadata operationId
-  readPrivateRecord directory "record.json" 262144 >>= \case
-    Right loaded -> pure loaded
-    Left _ -> throwIO (RecordCorrupt (directory </> "record.json"))
+  link <- pathIsSymbolicLink directory `catch` \(_ :: IOError) -> pure False
+  present <- doesPathExist directory
+  if not link && not present
+    then pure Nothing
+    else
+      readPrivateRecord directory "record.json" 262144 >>= \case
+        Right loaded -> pure loaded
+        Left _ -> throwIO (RecordCorrupt (directory </> "record.json"))
 
 -- | The process a resumed command waits for: a 'LaunchProcess' whose record
 -- exists. Anything else runs again.
@@ -591,13 +610,13 @@ processProfile image uid = do
 containedEnvironment :: [(Text, Text)]
 containedEnvironment = [("PATH", "/bin"), ("HOME", "/scratch"), ("TMPDIR", "/scratch"), ("LANG", "C.UTF-8"), ("LC_ALL", "C.UTF-8")]
 
-ruleCommand :: ProcessImage -> WorkspaceCoordinate "process-profile" -> ApprovedRule -> LaunchInput -> Either MachineRefusal ProcessCommand
+ruleCommand :: ProcessImage -> WorkspaceCoordinate "process-profile" -> ApprovedRule -> Launch -> Either MachineRefusal ProcessCommand
 ruleCommand image profile rule input = do
   let imageRoot = Text.pack (workspaceLocatorPath (processImageInput image).rootDirectory)
       program = programPathText rule.program
   executable <- maybe (Left (OutsidePolicy ProcessClass)) Right (Text.stripPrefix imageRoot program >>= \rest -> if "/" `Text.isPrefixOf` rest then Just rest else Nothing)
-  seconds <- either (const (Left (CeilingExceeded ProcessSeconds))) Right (parseProcessSeconds (fromIntegral (launchSeconds input)))
-  bytes <- either (const (Left (CeilingExceeded OutputBytes))) Right (parseProcessOutputBytes (fromIntegral (launchOutputBytes input)))
+  seconds <- either (const (Left (CeilingExceeded ProcessSeconds))) Right (parseProcessSeconds (fromIntegral input.seconds))
+  bytes <- either (const (Left (CeilingExceeded OutputBytes))) Right (parseProcessOutputBytes (fromIntegral input.outputBytes))
   let allowed = map fst containedEnvironment
       inherited = Map.fromList [(workspaceCoordinate name, workspaceCoordinate value) | (name, value) <- containedEnvironment, name `elem` rule.inherit]
       processCommand =

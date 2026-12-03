@@ -247,6 +247,13 @@ tests =
           lookupCommand ledger pending.commandId >>= (@?= KnownInProgress)
         fatals @?= [LedgerCorrupt "process-x/record.json"]
         assertBool "the corrupt record is reported" (RecordCorrupted "process-x/record.json" `elem` events)
+        -- A record found corrupt while waiting stops the daemon and leaves
+        -- the command in progress, with no receipt to settle it.
+        (waitEvents, waitFatals) <- restart (\_ -> pure (Just (throwIO (RecordCorrupt "process-y/record.json")))) \ledger -> do
+          threadDelay 300000
+          lookupCommand ledger pending.commandId >>= (@?= KnownInProgress)
+        waitFatals @?= [LedgerCorrupt "process-y/record.json"]
+        assertBool "the corrupt record is reported" (RecordCorrupted "process-y/record.json" `elem` waitEvents)
         _ <- restart (\envelope -> pure (if envelope.commandId == pending.commandId then Just (threadDelay 100000 >> pure (WriteAdmitted True)) else Nothing)) \ledger ->
           eventually "the resumed outcome is the receipt" do
             lookupCommand ledger pending.commandId >>= \case
@@ -306,7 +313,7 @@ tests =
             GitCommitted _ -> pure ()
             _ -> assertFailure "not a commit"
           rule <- either (assertFailure . Text.unpack) pure (mkRuleName "build")
-          input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 60 4096)
+          input <- either (assertFailure . Text.unpack) pure (mkLaunchInput (Just 60) (Just 4096))
           launch <- command h setup.first (Just commit) (dispatchOf h) (LaunchProcess rule input)
           -- Admission refuses it under this policy; a policy with a process
           -- profile admits it, and the local backend still refuses.

@@ -233,8 +233,8 @@ tests fixture =
         fake <- newFakeWith h.f \envelope -> \case
           LaunchProcess rule input
             | ruleNameText rule == "build",
-              launchSeconds input == 60,
-              launchOutputBytes input == 65536,
+              launchSeconds input == Just 60,
+              launchOutputBytes input == Nothing,
               ToolDispatch operationId attemptId _ generation <- envelope.binding.origin ->
                 ProcessObserved ProcessView {operationId, attemptId, generation, bindingDigest = envelope.binding.bindingDigest, phase = ProcessUnresolved, receipt = Nothing} noOutput
             | otherwise -> RefusedByMachine MalformedCommand

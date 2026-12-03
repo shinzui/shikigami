@@ -49,6 +49,10 @@ side acknowledges its receipt
   9. `OutsidePolicy ProcessClass`: a launch names a rule the entry does not have.
   10. `CeilingExceeded`: work beyond the concurrency ceiling, then a launch beyond the
       smaller of its rule's and the machine's seconds, then output bytes.
+      A launch may leave either limit out. The central side does not know the rule,
+      which only the machine's approvals file holds. An omitted limit is the smaller of
+      the rule's and the machine's, and admission records the limits the launch runs
+      with (amended 2026-12-03, plan 122).
 
   The order is fixed so that the refusal a sender sees does not depend on
   implementation detail. It goes from what the envelope says about itself, through

@@ -126,7 +126,12 @@ enumerated =
       admitted run (launching fixture.short 60 65536)
       refusedAs run (launching fixture.short 60 65537) (CeilingExceeded OutputBytes)
       admitted run (launching fixture.build 60 262144)
-      refusedAs run (launching fixture.build 60 262145) (CeilingExceeded OutputBytes),
+      refusedAs run (launching fixture.build 60 262145) (CeilingExceeded OutputBytes)
+      -- An omitted limit is the rule's, within the machine's ceiling.
+      let asking rule seconds bytes = baseScenario fixture qualified (LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput seconds bytes)))
+      admittedWith run (asking fixture.build Nothing Nothing) \admitted' -> admitted'.launch @?= Just Launch {seconds = 600, outputBytes = 262144}
+      admittedWith run (asking fixture.short Nothing Nothing) \admitted' -> admitted'.launch @?= Just Launch {seconds = 300, outputBytes = 65536}
+      admittedWith run (asking fixture.short (Just 60) Nothing) \admitted' -> admitted'.launch @?= Just Launch {seconds = 60, outputBytes = 65536},
     case' "a deadline at now has passed, and malformation is checked first" \run fixture -> do
       let edit = baseScenario fixture plainShape (ReplaceFile (replacement "a.txt"))
       refusedAs run edit {expiresOffset = 0} DeadlinePassed
@@ -236,8 +241,8 @@ breaker fixture k scenario = case k of
        in Just $
             oneof
               [ busy,
-                (\s -> scenario {does = launch rule s (launchOutputBytes input)}) <$> chooseNat (secondsLimit + 1, secondsLimit + 300),
-                (\b -> scenario {does = launch rule (launchSeconds input) b}) <$> chooseNat (bytesLimit + 1, bytesLimit + 4096)
+                (\s -> scenario {does = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput (Just s) (launchOutputBytes input)))}) <$> chooseNat (secondsLimit + 1, secondsLimit + 300),
+                (\b -> scenario {does = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput (launchSeconds input) (Just b)))}) <$> chooseNat (bytesLimit + 1, bytesLimit + 4096)
               ]
     operation | isWorkOperation operation -> Just busy
     _ -> Nothing
@@ -350,8 +355,8 @@ precedence policies fixture =
               _ -> pure scenario
             _ -> case (ceilingKind, scenario.does) of
               (ConcurrentCommands, _) -> (\extra -> scenario {flight = 2 + extra}) <$> chooseNat (0, 20)
-              (ProcessSeconds, LaunchProcess rule input) -> (\s -> scenario {does = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput s (launchOutputBytes input)))}) <$> chooseNat (601, 900)
-              (OutputBytes, LaunchProcess rule input) -> (\b -> scenario {does = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput (launchSeconds input) b))}) <$> chooseNat (262145, 1048576)
+              (ProcessSeconds, LaunchProcess rule input) -> (\s -> scenario {does = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput (Just s) (launchOutputBytes input)))}) <$> chooseNat (601, 900)
+              (OutputBytes, LaunchProcess rule input) -> (\b -> scenario {does = LaunchProcess rule (either (error . Text.unpack) id (mkLaunchInput (launchSeconds input) (Just b)))}) <$> chooseNat (262145, 1048576)
               _ -> pure scenario
           -- Breaker 9 renames the rule, so apply it before 10 reads the
           -- launch; every breaker touches its own field.
@@ -422,11 +427,15 @@ soundness policies fixture =
                  in (text `elem` entryBase || isJust (exactCommit text))
                       && (isJust admitted'.explicitBase == (isJust (exactCommit text) && text `notElem` entryBase))
               _ -> isNothing admitted'.explicitBase,
-            counterexample "launch within the rule and the machine" case (envelope.operation, admitted'.rule) of
-              (LaunchProcess _ input, Just rule) ->
-                launchSeconds input <= min (launchDeadlineSeconds rule.deadline) (fromIntegral (processSecondsNumber ceilings.processSeconds))
-                  && launchOutputBytes input <= min (outputLimitBytes rule.outputLimit) (fromIntegral (processOutputBytesNumber ceilings.outputBytes))
-              (LaunchProcess _ _, Nothing) -> False
+            counterexample "launch within the rule and the machine" case (envelope.operation, admitted'.rule, admitted'.launch) of
+              (LaunchProcess _ input, Just rule, Just effective) ->
+                let seconds = min (launchDeadlineSeconds rule.deadline) (fromIntegral (processSecondsNumber ceilings.processSeconds))
+                    bytes = min (outputLimitBytes rule.outputLimit) (fromIntegral (processOutputBytesNumber ceilings.outputBytes))
+                 in effective.seconds <= seconds
+                      && effective.outputBytes <= bytes
+                      && maybe True (== effective.seconds) (launchSeconds input)
+                      && maybe True (== effective.outputBytes) (launchOutputBytes input)
+              (LaunchProcess _ _, _, _) -> False
               _ -> True,
             counterexample "work below the concurrency ceiling" (not (isWorkOperation envelope.operation) || state.inFlight < commandConcurrencyNumber ceilings.concurrentCommands),
             counterexample "approved class" (maybe False (\e -> operationClass envelope.operation `Set.member` allowedClasses e) entry')

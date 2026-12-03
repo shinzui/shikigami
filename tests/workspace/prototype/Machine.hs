@@ -347,7 +347,7 @@ validateRule :: RuleName
 validateRule = either (error . Text.unpack) id (Approvals.mkRuleName "validate")
 
 launchInput :: Integer -> LaunchInput
-launchInput seconds = either (error . Text.unpack) id (mkLaunchInput (fromInteger seconds) 65536)
+launchInput seconds = either (error . Text.unpack) id (mkLaunchInput (Just (fromInteger seconds)) (Just 65536))
 
 launch :: Harness -> WorkspaceRef -> WorkspaceCoordinate "git-object" -> Text -> Integer -> IO MachineOutcome
 launch h workspace commit name seconds = do
