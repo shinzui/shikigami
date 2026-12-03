@@ -92,8 +92,11 @@ side acknowledges its receipt
   process profile, lowering a ceiling, raising a fence or the in-flight count, or
   removing a provisioned workspace.
 - **A platform without a qualified process profile refuses process operations at
-  both admission points.** This record gives the machine half: check 8 refuses
-  `UnqualifiedContainment`. Plan 122 adds the central half to this record.
+  both admission points.** The machine half is check 8, which refuses
+  `UnqualifiedContainment`. The central half is site selection: `MachinePack.Site`
+  refuses a run whose grant requests `workspace.exec` on a machine that reported no
+  containment profile, before any reservation or command row exists. For such a
+  machine it also installs no `workspace.exec` adapter (amended 2026-12-03, plan 122).
 
 
 ## Alternatives rejected

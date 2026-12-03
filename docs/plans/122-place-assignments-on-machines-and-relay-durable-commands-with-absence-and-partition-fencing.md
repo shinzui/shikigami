@@ -103,7 +103,8 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
       - `WorkerSessionHandoffSpec`: `resumeHandoff` establishes through a partition and refuses a proof naming the same workspace.
       - `WorkspaceSiteSpec`: the `HandoffProof` encodings.
   - A fence recorded during a session now reaches the machine at once. Recording it notifies the machine's channel. The delivery loop sends each unsent pending fence as a `Fence` frame before any further command, and logs `machine.relay.fence.sent`. The gateway accepts a `FenceApplied` outside `Welcome` only for a fence still pending for that machine. A superseded command's late receipt is acknowledged and stored, and the command stays `CommandSuperseded` (Milestone 2's `settleCommandTx`). Its publication goes through `publishToolResult`, which records `AccountingOnly` for a superseded or committed attempt. No test publishes such a receipt into a real execution yet; that is `late-receipt-accounting` under `--machine-relay`. Evidence: `RelaySpec` (a live fence applied within three seconds; a late receipt in the partition case).
-  - Still to do: the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
+  - The initiative ADR is [ADR 0141](../adr/0141-machine-absence-is-a-queued-state-and-a-transfer-across-a-partition-starts-over-at-an-explicit-base.md). [ADR 0139](../adr/0139-a-machine-admits-a-command-only-within-the-intersection-of-its-binding-and-its-approvals-file.md) now records the central half of the unqualified-platform refusal (`admitMachine`, and no `workspace.exec` adapter). The plan named `0137`, which EP-1 had taken.
+  - Still to do: the `aarch64-linux` attributes; `--machine-relay`.
 
 
 ## Surprises & Discoveries
