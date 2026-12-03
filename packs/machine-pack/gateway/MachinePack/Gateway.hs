@@ -294,11 +294,18 @@ serveSession logger env hooks settings state connection machine session = do
             forM_ acknowledged (deliver . Ack)
           Right (FenceApplied fence) -> do
             pending <- readIORef awaiting
-            unless (fence `elem` pending) (violation "machine.gateway.session.unexpected-fence")
-            hooks.onFenceApplied machine session fence
-            let remaining = filter (/= fence) pending
-            writeIORef awaiting remaining
-            when (null remaining) (hooks.onSessionStarted machine session deliver)
+            if fence `elem` pending
+              then do
+                hooks.onFenceApplied machine session fence
+                let remaining = filter (/= fence) pending
+                writeIORef awaiting remaining
+                when (null remaining) (hooks.onSessionStarted machine session deliver)
+              else do
+                -- A fence recorded during the session, which the relay sent
+                -- as it was recorded; it is still pending for this machine.
+                live <- hooks.pendingFences machine
+                unless (null pending && fence `elem` live) (violation "machine.gateway.session.unexpected-fence")
+                hooks.onFenceApplied machine session fence
           _ -> do
             writeIORef reason ClosedByDaemon
             ioError (userError "unexpected frame")

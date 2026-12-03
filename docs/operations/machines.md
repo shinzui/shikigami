@@ -441,6 +441,7 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.relay.effect.mismatch` | gateway | command whose receipt does not answer its reservation; the command settles, the effect stays unsettled, and the workspace admits no other effect |
 | `machine.relay.publication.failed` | gateway | command, and why it is tried again every `gateway_fallback_seconds` |
 | `machine.relay.delivery.unavailable`, `machine.relay.publication.unavailable` | gateway | the store's refusal; nothing is delivered or published until it reads again |
+| `machine.relay.fence.sent` | gateway | machine, session, workspace, the epoch fenced below; a fence recorded while the machine was connected, sent before any further command |
 | `machine.relay.fence.applied` | gateway | machine, session, workspace, the epoch fenced below; the fence is recorded applied and no later `Welcome` sends it |
 | `machine.relay.fence.unrecorded` | gateway | machine, session, the store's refusal; the next `Welcome` sends the fence again |
 | `machine.daemon.enrolled` | daemon | machine |

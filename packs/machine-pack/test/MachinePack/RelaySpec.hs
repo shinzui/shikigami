@@ -24,6 +24,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -431,9 +432,25 @@ tests fixture =
         expectStored h.env (pendingFencesTx h.record.machine) >>= (@?= [pendingFence])
         -- Once the machine is back the transfer stays relocated: it is
         -- never fenced in place.
-        (_, _) <- connect h fake
+        (returned, _) <- connect h fake
         route.reconcile intent >>= (@?= expected)
-        fenceRows >>= (@?= []) . map (const ()),
+        fenceRows >>= (@?= []) . map (const ())
+        -- A receipt the machine sends late for the superseded command is
+        -- acknowledged and kept for accounting; the command stays superseded.
+        let late = ReceiptEnvelope {commandId = queued, binding = superseded.envelope.binding, outcome = cannedAnswer h.f superseded.envelope superseded.envelope.operation}
+        (relayHooks h.relay).onReceipt h.record.machine returned late >>= (@?= Just queued)
+        Just kept <- expectStored h.env (inspectCommandTx queued)
+        (kept.state, isJust kept.settledAt) @?= (CommandSuperseded, True)
+        (relayHooks h.relay).onReceipt h.record.machine returned late >>= (@?= Just queued),
+      testCase "a fence recorded while the machine is connected is sent to its session at once and recorded applied" $ withRelay fixture True \h -> do
+        fake <- newFake h.f
+        (_, _) <- connect h fake
+        call <- workerCall h "worker-run-live-fence"
+        let fence = FenceEnvelope {workspace = call.binding.workspace, fencedBelow = advanceRevision call.admission.epoch, transfer = h.f.intentT.operationId}
+        now <- getCurrentTime
+        expectStored h.env (recordPendingFenceTx h.record.machine fence now)
+        applied <- timeout 3000000 (untilApplied h)
+        applied @?= Just (),
       testCase "a worker's reserved replacement is recorded centrally when it settles, and central recovery never pages it" $ withRelay fixture True \h -> do
         fake <- newFakeWith h.f (daemonAnswer h.f)
         (_, _) <- connect h fake
@@ -934,6 +951,8 @@ serve h fake session = do
                 atomically (modifyTVar' fake.calls (+ 1) >> modifyTVar' fake.ledger (Map.insert envelope.commandId fresh))
                 pure fresh
             send receipt
+        -- The daemon applies a fence before anything else and answers it.
+        Fence fence -> hooks.onFenceApplied machine session fence
         _ -> pure ()
   unacknowledged <- atomically do
     held <- readTVar fake.ledger
@@ -993,3 +1012,9 @@ partitionProof f = do
         explicitBase = f.commitD,
         successor = f.second
       }
+
+-- | Wait until the machine has no fence left to apply.
+untilApplied :: Harness -> IO ()
+untilApplied h = do
+  pending <- expectStored h.env (pendingFencesTx h.record.machine)
+  unless (null pending) (threadDelay 50000 >> untilApplied h)

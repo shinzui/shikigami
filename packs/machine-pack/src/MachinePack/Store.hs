@@ -606,13 +606,15 @@ supersedeCommandsTx workspace epoch = atomic do
       (object ["resource" .= workspaceResource workspace, "epoch" .= epoch])
   pure (length changed)
 
--- | Record a fence for the machine to apply before anything else.
+-- | Record a fence for the machine to apply before anything else, and wake
+-- its open session, which sends it at once.
 recordPendingFenceTx :: MachineId -> FenceEnvelope -> UTCTime -> Transaction (Either CommandStoreError ())
 recordPendingFenceTx machine fence now = atomic do
   execute
     "INSERT INTO shikigami.machine_fences (workspace_resource, machine_id, fenced_below, transfer_operation_id, fence, recorded_at) \
     \VALUES ($1->>'resource', $1->>'machine', ($1->>'below')::bigint, $1->>'transfer', $1->'fence', ($1->>'now')::timestamptz) ON CONFLICT DO NOTHING"
     (fenceArgs machine fence now)
+  notify (machineIdText machine)
 
 -- | An operator's explicit base for a transfer away from a machine that is
 -- gone (plan 122): the successor works in a new workspace at this commit.
@@ -675,6 +677,7 @@ relocateAcrossPartitionTx machine fence now = atomic do
       "UPDATE shikigami.machine_commands SET state = 'superseded' WHERE workspace_resource = $1->>'resource' AND state IN ('queued', 'delivered') \
       \AND (envelope->'binding'->>'epoch')::bigint < ($1->>'epoch')::bigint RETURNING to_jsonb(command_id)"
       (object ["resource" .= workspaceResource fence.workspace, "epoch" .= fence.fencedBelow])
+  notify (machineIdText machine)
   pure (length changed)
 
 markFenceAppliedTx :: MachineId -> FenceEnvelope -> UTCTime -> Transaction (Either CommandStoreError ())

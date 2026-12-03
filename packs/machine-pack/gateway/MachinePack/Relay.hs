@@ -32,6 +32,7 @@ import Control.Monad (forM_, forever, unless, void, when)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as ByteString
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
@@ -139,6 +140,8 @@ runRelay relay = concurrently_ (runListener relay) (runPublication relay)
 deliveryLoop :: Relay -> MachineId -> MachineSessionId -> (MachineFrame -> IO ()) -> IO ()
 deliveryLoop relay machine session deliver = do
   wake <- newEmptyTMVarIO
+  -- Fences recorded after 'Welcome', sent once each, before any command.
+  sentFences <- newIORef []
   let register = atomically (modifyTVar' relay.sessions (Map.insertWith Map.union machine (Map.singleton session wake)))
       unregister = atomically (modifyTVar' relay.sessions (Map.update (nonEmpty . Map.delete session) machine))
       nonEmpty found = if Map.null found then Nothing else Just found
@@ -147,6 +150,12 @@ deliveryLoop relay machine session deliver = do
         case open of
           Right Nothing -> do
             atomically (modifyTVar' relay.queries (+ 1))
+            fences <- either (const []) id <$> commands relay (pendingFencesTx machine)
+            sent <- readIORef sentFences
+            forM_ (filter (`notElem` sent) fences) \fence -> do
+              deliver (Fence fence)
+              modifyIORef' sentFences (fence :)
+              Log.logInfo relay.logger "machine.relay.fence.sent" ["machine" .= machine, "session" .= session, "workspace" .= fence.workspace, "fencedBelow" .= fence.fencedBelow]
             -- A page the store cannot read (an envelope this build cannot
             -- decode, say) delivers nothing and is named, every time.
             page <-
