@@ -264,6 +264,7 @@ tests =
           launched <- command h setup.first (Just commit) (dispatchOf h) (LaunchProcess rule input)
           admitted <- either (assertFailure . ("not admitted: " <>) . show) pure (admitCommand setup.contained state now launched)
           (localHostBackend LocalHostSettings {stateDirectory = setup.state, ledger = h.ledger, machine = h.fixture.here}).run admitted
+            >>= finished
             >>= (@?= RefusedByMachine UnqualifiedContainment)
         doesFileExist ran >>= (@?= False),
       testCase "the daemon's sources import no store, database or application module" do
@@ -547,3 +548,9 @@ eventually label check = go (200 :: Int)
   where
     go 0 = assertFailure label
     go n = check >>= \done -> unless done (threadDelay 25000 >> go (n - 1))
+
+-- | A backend's answer, waiting for a launched process when there is one.
+finished :: Execution -> IO MachineOutcome
+finished = \case
+  Finished outcome -> pure outcome
+  Settling wait -> wait

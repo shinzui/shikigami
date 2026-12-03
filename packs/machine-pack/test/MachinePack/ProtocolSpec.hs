@@ -141,6 +141,24 @@ boundTests =
         assertBool "over the content bound" (isLeft (mkLaunchInput 1 (fromIntegral contentBytes + 1)))
         fmap launchSeconds (mkLaunchInput 30 1024) @?= Right 30
         fmap launchOutputBytes (mkLaunchInput 30 1024) @?= Right 1024,
+      testCase "process output is bounded with a fair share per stream" do
+        let shown output = (boundedContentBytes output.stdout.bytes, output.stdout.truncation, boundedContentBytes output.stderr.bytes, output.stderr.truncation)
+        shown noOutput @?= ("", OutputUntruncated, "", OutputUntruncated)
+        shown (boundedOutput 10 "abc" "de") @?= ("abc", OutputUntruncated, "de", OutputUntruncated)
+        shown (boundedOutput 10 "0123456789ab" "de") @?= ("01234567", OutputTruncated, "de", OutputUntruncated)
+        shown (boundedOutput 10 "abc" "0123456789ab") @?= ("abc", OutputUntruncated, "0123456", OutputTruncated)
+        shown (boundedOutput 10 "0123456789" "0123456789") @?= ("01234", OutputTruncated, "01234", OutputTruncated)
+        shown (boundedOutput 0 "a" "") @?= ("", OutputTruncated, "", OutputUntruncated)
+        let big = ByteString.replicate (contentBytes + 1) 0
+            clamped = boundedOutput (contentBytes * 2) big big
+        ByteString.length (boundedContentBytes clamped.stdout.bytes) + ByteString.length (boundedContentBytes clamped.stderr.bytes) @?= contentBytes
+        forM_ [(limit, o, e) | limit <- [0 .. 9], o <- [0 .. 9], e <- [0 .. 9]] \(limit, o, e) -> do
+          let output = boundedOutput limit (ByteString.replicate o 1) (ByteString.replicate e 2)
+              kept prefix = ByteString.length (boundedContentBytes prefix.bytes)
+          assertBool "within the limit" (kept output.stdout + kept output.stderr <= limit)
+          assertBool "uses the limit" (kept output.stdout + kept output.stderr == min limit (o + e))
+          assertBool "fair" (kept output.stdout >= min o (limit `div` 2) && kept output.stderr >= min e (limit - limit `div` 2))
+          assertBool "marked" ((output.stdout.truncation == OutputTruncated) == (kept output.stdout < o) && (output.stderr.truncation == OutputTruncated) == (kept output.stderr < e)),
       testCase "heartbeat seconds are within their range" do
         assertBool "4" (isLeft (parseHeartbeatSeconds 4))
         assertBool "301" (isLeft (parseHeartbeatSeconds 301))

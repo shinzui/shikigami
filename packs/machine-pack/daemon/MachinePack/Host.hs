@@ -13,6 +13,7 @@
 module MachinePack.Host
   ( HostEnv (..),
     Backend (..),
+    Execution (..),
     HostEvent (..),
     logHostEvent,
     Host,
@@ -66,10 +67,18 @@ data Backend = Backend
   { containment :: !ContainmentProfile,
     -- | Every operation but 'FenceOwner' and 'AdmitWrite'. Must be
     -- idempotent: recovery runs it again for a command without a receipt.
-    run :: !(AdmittedCommand -> IO MachineOutcome),
+    -- It runs under the workspace's lock; a launch returns 'Settling' so
+    -- that the wait for its process happens after the lock is released.
+    run :: !(AdmittedCommand -> IO Execution),
     -- | Settle every running process of the workspace before a fence.
     settle :: !(WorkspaceRef -> IO (Either Text ()))
   }
+
+-- | A backend's answer under the workspace lock: an outcome, or the wait
+-- that produces it, which the host runs after releasing the lock so other
+-- commands for the workspace (an observation, a cancellation, a fence) can
+-- proceed meanwhile.
+data Execution = Finished !MachineOutcome | Settling !(IO MachineOutcome)
 
 -- | What the host reports. None carries a path, content or argument.
 data HostEvent
@@ -143,24 +152,32 @@ process :: Host -> AdmittedCommand -> IO ()
 process host command = do
   let envelope = command.envelope
       workspace = envelope.binding.workspace
-  outcome <- exclusively host workspace do
+  execution <- exclusively host workspace do
     state <- admissionState host.env.ledger host.env.machine
     now <- host.env.clock
     let stale = case appliedFence workspace state.fences of
           Just applied -> envelope.binding.epoch < applied.fencedBelow && not command.retriedFence
           Nothing -> False
     if
-      | stale -> pure (RefusedByMachine StaleEpoch)
-      | envelope.deadline <= now -> pure (RefusedByMachine DeadlinePassed)
-      | otherwise ->
-          try (executeAdmitted host.env command) >>= \case
-            Right outcome -> pure outcome
-            Left (problem :: SomeException)
-              | Just (_ :: SomeAsyncException) <- fromException problem -> throwIO problem
-              | otherwise -> do
-                  host.env.emit (ExecutionFailed envelope.commandId command.operationClass)
-                  pure Unresolved
+      | stale -> pure (Finished (RefusedByMachine StaleEpoch))
+      | envelope.deadline <= now -> pure (Finished (RefusedByMachine DeadlinePassed))
+      | otherwise -> guarded (executeLocked host.env command)
+  outcome <- case execution of
+    Finished outcome -> pure outcome
+    Settling wait ->
+      guarded (Finished <$> wait) >>= \case
+        Finished outcome -> pure outcome
+        Settling _ -> pure Unresolved
   finish host envelope command.operationClass outcome
+  where
+    guarded work =
+      try work >>= \case
+        Right execution -> pure execution
+        Left (problem :: SomeException)
+          | Just (_ :: SomeAsyncException) <- fromException problem -> throwIO problem
+          | otherwise -> do
+              host.env.emit (ExecutionFailed command.envelope.commandId command.operationClass)
+              pure (Finished Unresolved)
 
 -- | Retain, then send.
 finish :: Host -> CommandEnvelope -> OperationClass -> MachineOutcome -> IO ()
@@ -186,11 +203,18 @@ exclusively host workspace =
     (atomically (readTVar host.busy >>= check . not . Set.member workspace >> modifyTVar' host.busy (Set.insert workspace)))
     (atomically (modifyTVar' host.busy (Set.delete workspace)))
 
--- | One admitted command to its outcome.
+-- | One admitted command to its outcome, including the wait for a launched
+-- process.
 executeAdmitted :: HostEnv -> AdmittedCommand -> IO MachineOutcome
-executeAdmitted env command = case command.envelope.operation of
-  FenceOwner intent -> fence env command intent
-  AdmitWrite _ -> pure (WriteAdmitted True)
+executeAdmitted env command =
+  executeLocked env command >>= \case
+    Finished outcome -> pure outcome
+    Settling wait -> wait
+
+executeLocked :: HostEnv -> AdmittedCommand -> IO Execution
+executeLocked env command = case command.envelope.operation of
+  FenceOwner intent -> Finished <$> fence env command intent
+  AdmitWrite _ -> pure (Finished (WriteAdmitted True))
   _ -> env.backend.run command
 
 -- | Settle the workspace, retain the fence, and answer with its proof. A

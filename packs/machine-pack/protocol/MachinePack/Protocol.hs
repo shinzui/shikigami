@@ -59,6 +59,8 @@ module MachinePack.Protocol
     launchOutputBytes,
     ProcessOutput (..),
     OutputPrefix (..),
+    noOutput,
+    boundedOutput,
     MachineOutcome (..),
     ReceiptEnvelope (..),
     outcomeContentBytes,
@@ -128,7 +130,7 @@ import Shikigami.Workspace.GitTypes (GitCandidate, GitCommitRequest)
 import Shikigami.Workspace.Instructions (InstructionBundle)
 import Shikigami.Workspace.Protocol (ProcessView, validView)
 import Shikigami.Workspace.Provider (FileReceipt, Replacement (..))
-import Shikigami.Workspace.Value (CapturedBytes, OutputTruncation, WorkspaceCoordinate)
+import Shikigami.Workspace.Value (CapturedBytes, OutputTruncation (..), WorkspaceCoordinate)
 
 -- Frames ---------------------------------------------------------------------
 
@@ -475,6 +477,31 @@ data ProcessOutput = ProcessOutput {stdout :: !OutputPrefix, stderr :: !OutputPr
 
 data OutputPrefix = OutputPrefix {bytes :: !BoundedContent, truncation :: !OutputTruncation}
   deriving stock (Eq, Show)
+
+-- | The output of a view that is not settled: both streams empty and whole.
+noOutput :: ProcessOutput
+noOutput = ProcessOutput {stdout = empty, stderr = empty}
+  where
+    empty = OutputPrefix {bytes = BoundedContent ByteString.empty, truncation = OutputUntruncated}
+
+-- | Bound a process's stdout and stderr to @limit@ bytes together, clamped to
+-- 'contentBytes'. Both streams stay whole when they fit; otherwise each gets
+-- at most half the limit plus whatever the other leaves unused, and a cut
+-- stream is marked 'OutputTruncated'.
+boundedOutput :: Int -> ByteString -> ByteString -> ProcessOutput
+boundedOutput requested out err =
+  ProcessOutput {stdout = prefix outShare out, stderr = prefix errShare err}
+  where
+    limit = max 0 (min contentBytes requested)
+    outHalf = limit `div` 2
+    errHalf = limit - outHalf
+    outShare = min (ByteString.length out) (outHalf + max 0 (errHalf - ByteString.length err))
+    errShare = min (ByteString.length err) (limit - outShare)
+    prefix share bytes =
+      OutputPrefix
+        { bytes = BoundedContent (ByteString.take share bytes),
+          truncation = if share < ByteString.length bytes then OutputTruncated else OutputUntruncated
+        }
 
 -- | Positional where a field would be partial.
 data MachineOutcome

@@ -26,7 +26,7 @@ import Data.Text.Encoding qualified as Text.Encoding
 import MachinePack.Admission (AdmissionState (..), AdmittedCommand)
 import MachinePack.Bounds (contentBytes)
 import MachinePack.Durable (publishFile)
-import MachinePack.Host (Backend (..))
+import MachinePack.Host (Backend (..), Execution (..))
 import MachinePack.Ledger (Ledger, admissionState, workspaceKey)
 import MachinePack.Policy (HostedRepository (..))
 import MachinePack.Protocol
@@ -65,7 +65,7 @@ readableBytes :: Int
 readableBytes = 64 * 1048576
 
 localHostBackend :: LocalHostSettings -> Backend
-localHostBackend settings = Backend {containment = NoProcessProfile, run = runLocal settings, settle = \_ -> pure (Right ())}
+localHostBackend settings = Backend {containment = NoProcessProfile, run = fmap Finished . runLocal settings, settle = \_ -> pure (Right ())}
 
 runLocal :: LocalHostSettings -> AdmittedCommand -> IO MachineOutcome
 runLocal settings command = case envelope.operation of
