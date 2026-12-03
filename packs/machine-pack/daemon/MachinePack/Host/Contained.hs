@@ -25,6 +25,7 @@ module MachinePack.Host.Contained
     containedEnvironment,
     loadRecord,
     processDirectory,
+    markCancelled,
   )
 where
 
@@ -264,12 +265,17 @@ runContained settings accounts command = case envelope.operation of
     readRecord operationId >>= \case
       Nothing -> pure (Finished (RefusedByMachine PathUnavailable))
       Just record -> Finished <$> view record
+  -- The private cancellation marker precedes the stop request, as in the
+  -- supervisor: the collector reads it to settle the launch as cancelled.
   CancelProcess -> dispatched' \operationId _ _ _ ->
     readRecord operationId >>= \case
       Nothing -> pure (Finished (RefusedByMachine PathUnavailable))
-      Just record -> do
-        _ <- stopProcess record
-        pure (Settling (awaitSettled record))
+      Just record ->
+        markCancelled (processDirectory dirs.metadata operationId) >>= \case
+          Left problem -> Finished <$> unresolved "cancel-marker" problem
+          Right () -> do
+            _ <- stopProcess record
+            pure (Settling (awaitSettled record))
   -- The host answers these itself.
   FenceOwner _ -> pure (Finished (RefusedByMachine MalformedCommand))
   AdmitWrite _ -> pure (Finished (RefusedByMachine MalformedCommand))
@@ -487,6 +493,18 @@ runContained settings accounts command = case envelope.operation of
     unresolvedView = unresolvedProcess
 
 -- Launch records ---------------------------------------------------------------------
+
+-- | Record that a launch was cancelled, in its private directory, before
+-- its unit is stopped. Writing it again is a no-op; any other content there
+-- is refused.
+markCancelled :: FilePath -> IO (Either FileError ())
+markCancelled directory =
+  withContainedFile directory "cancel" \file ->
+    readContainedFile 16 file >>= \case
+      Left problem -> pure (Left problem)
+      Right Nothing -> replaceContainedFile directory file Nothing "1\n"
+      Right (Just bytes) | bytes == "1\n" -> pure (Right ())
+      Right (Just _) -> pure (Left FilePathRefused)
 
 -- | A launch's private directory under the workspace's metadata.
 processDirectory :: FilePath -> OperationId -> FilePath

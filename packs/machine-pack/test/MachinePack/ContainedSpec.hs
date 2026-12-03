@@ -13,7 +13,7 @@ import Data.Text qualified as Text
 import Data.Unique (hashUnique, newUnique)
 import MachinePack.Admission (Launch (..))
 import MachinePack.Host (RecordCorrupt (..))
-import MachinePack.Host.Contained (loadRecord, processDirectory, ruleCommand)
+import MachinePack.Host.Contained (loadRecord, markCancelled, processDirectory, ruleCommand)
 import MachinePack.Types (CeilingKind (..), MachineRefusal (..), OperationClass (..))
 import Shikigami.Execution.Identity (parseOperationId)
 import Shikigami.Trust.LocalOperator.Approvals (ApprovedRule (..), mkLaunchDeadline, mkOutputLimit, mkRuleName, resolveProgram)
@@ -62,6 +62,16 @@ tests =
         case corrupt of
           Left (RecordCorrupt path) -> path @?= directory </> "record.json"
           Right _ -> assertFailure "an unreadable record was read",
+      testCase "cancellation leaves the marker the collector settles a cancelled launch by, once" $ withImage \_ root -> do
+        operation <- either (assertFailure . Text.unpack) pure (parseOperationId "op-cancel")
+        let directory = processDirectory (takeDirectory root </> "metadata") operation
+        createDirectoryIfMissing True directory
+        setFileMode directory 0o700
+        markCancelled directory >>= (@?= Right ())
+        readFile (directory </> "cancel") >>= (@?= "1\n")
+        markCancelled directory >>= (@?= Right ())
+        writeFile (directory </> "cancel") "other\n"
+        markCancelled directory >>= assertBool "other content is refused" . isLeft,
       testCase "a launch longer than a contained process may run is refused" $ withImage \image root -> do
         rule <- approved (root </> "bin" </> "probe") [] []
         let input = Launch {seconds = 3601, outputBytes = 2048}
