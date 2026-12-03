@@ -6,7 +6,7 @@ docId: "DOC-22"
 tags: ["tools", "local-operator", "authority", "record"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-11-15T20:10:00Z
+  at: 2026-12-03T12:00:00Z
 ---
 
 # Giving an agent your command-line tools
@@ -209,6 +209,11 @@ lets Shikigami reach the server; it never authorizes a tool on its own. A call i
 never retried. A call that times out, is cut short, returns too much, breaks its approved
 output schema or cannot finish ends the agent's run. The record shows that it was admitted
 and how it ended. A result the tool itself marks as an error goes back to the model.
+In a durable Skill a denied call is currently recorded as uncertain rather than refused: the
+execution retries it to its attempt limit, asking again and sending nothing each time, and then
+parks it unresolved for its owner
+([plan 142](../plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md)
+leaves this open for every overlay tool).
 
 The revision is `mcp-v2-…`. It digests the endpoint, profile, limits and approved tools, but
 not the credential references. Changing the endpoint or a schema publishes a new revision.
@@ -309,4 +314,6 @@ tool.called refused - gh pr list undeclared executable gh
 ```
 
 Under the `contained` and `multi-tenant` tiers a declaration with tools is refused before
-the run starts.
+the run starts. So is a run whose workspace is on an enrolled machine
+([Working on an enrolled machine](local-operator.md#working-on-an-enrolled-machine)): declared
+tools run only where the run itself runs.

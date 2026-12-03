@@ -14,6 +14,7 @@ okf_version: "0.2"
 - [Agent memory and sessions](agent-memory-and-sessions.md) - Recall prior agent learnings and record session outcomes with configurable automatic memory policy.
 - [Governed assignment execution selection](assignment-execution-selection.md) - Admit and retain exact provider, model and option bindings for whole assignments.
 - [Authorized sink delivery and outbox](authorized-sink-outbox.md) - Dispatch declared external outputs with permission checks, durable intents, retry classification, and delivery receipts.
+- [CLI sessions as governed Skill model providers](cli-session-model-providers.md) - Use the local operator's Claude Code or Codex login as a Skill's model while every action it takes stays a Shikigami tool call.
 - [Continuing worker session primitives](continuing-worker-primitives.md) - Retain ordered assignments, results and event cursors and admit scoped worker control with conditional ownership.
 - [Database migrations and bootstrap](database-migrations-and-bootstrap.md) - Apply a dependency-ordered database plan, reconcile memory read models, and refuse incompatible migration history at runtime startup.
 - [Declared-agent HTTP catalog](declared-agent-http-catalog.md) - Discover boot-loaded declarations and current lifecycle admission through authenticated HTTP, Relay pages, and a typed client.

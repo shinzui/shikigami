@@ -3,6 +3,11 @@
 ## 2026-12-03
 
 - Added CAP-39 for enrolled machine daemons: outbound daemons, durable relay, partition relocation, and operator inspection and metrics.
+- Added CAP-40 for Claude Code and Codex as governed Skill model providers through a per-run MCP bridge (plan 144). Local-operator only; the machine-site run (plan 144 Milestone 4) stays open. CAP-3 points to it.
+- Updated CAP-39 with the contained `SystemdProcess` backend for Linux machines and its evidence, and stated that the two-Mac real-use gate (plan 122) and the severable-machine qualification (plan 123 Milestones 3 and 4) remain open.
+- Updated CAP-35 with the stdio and remote MCP tests (plans 142 and 143) and the open limit that a denied durable overlay invocation parks as uncertain rather than being refused.
+- Updated CAP-17 with the inspection listener's Keiro UI path (plan 141); managed-console verification remains a MasterPlan 23 gate.
+- Evidence paths were opened and checked; runtime tests were not rerun for this documentation change.
 
 ## 2026-11-21
 

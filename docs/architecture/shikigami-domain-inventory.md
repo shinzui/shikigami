@@ -194,8 +194,11 @@ is repairable by command retry.
 
 The production worker installs the authoritative objective checkpoint, ownership
 and retained-scope providers from plan 99, behind explicit objective enablement.
-Workspace-dependent transfers still refuse without the separately owned IR-11
-provider. Deterministic handoff tests do not establish real late-process fencing. See ADRs 0061–0063 and
+Configured production workers install the peer-checked workspace transfer client,
+so a workspace-dependent transfer freezes and settles the workspace before a
+successor is admitted ([workspaces](../operations/workspaces.md)). A workspace on an
+enrolled machine is fenced on the machine, or started over at an explicit base after
+a partition ([ADR 0141](../adr/0141-machine-absence-is-a-queued-state-and-a-transfer-across-a-partition-starts-over-at-an-explicit-base.md)). Deterministic handoff tests do not establish real late-process fencing. See ADRs 0061–0063 and
 [ADR 0066](../adr/0066-worker-commands-require-retained-scopes-and-fresh-exact-authority.md).
 
 ## Run-job queue

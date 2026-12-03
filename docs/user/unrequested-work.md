@@ -6,7 +6,7 @@ docId: "DOC-18"
 tags: ["objectives", "proposals", "triggers"]
 generated:
   by: process:claude-code
-  at: 2026-11-04T18:45:00Z
+  at: 2026-12-03T12:00:00Z
 ---
 
 # Unrequested work
@@ -64,9 +64,12 @@ without an answer. You are told afterwards: the notice says nobody requested the
 names the proposal, the objective and the policy, with the commands to stop further
 admissions and to cancel the objective.
 
-An admitted objective has a coordinator and one assignment, and it ends at a reviewable
-artifact. Its instructions forbid merging, deploying and publishing, and the policy gives the
-coordinator no extra permissions, so a person still decides what happens to the result.
+An admitted objective has a coordinator and one assignment. Its instructions tell it to stop
+at a reviewable artifact and forbid merging, deploying and publishing, and the policy gives the
+coordinator no extra permissions, so a person still decides what happens to the result. The
+acceptance evidence so far ends at admission, with the assignment still pending; that an
+admitted objective reaches its artifact without publishing it is not yet shown
+([IR-21](../improvement-requests/propose-unrequested-work-from-observed-activity.md)).
 
 ## Related
 

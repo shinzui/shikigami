@@ -6,7 +6,7 @@ docId: "DOC-6"
 tags: ["flows", "workflows"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-03T12:00:00Z
 ---
 
 # Flows
@@ -102,7 +102,7 @@ builtin pack (`Shikigami.Flow.Builtin`), and that needs an ADR; today it holds
 
 This repository has four packs: `packs/flow-pack-examples` (the teaching flows
 `at-risk-customer`, `objective-example`, `shikumi-decision-example`,
-`shikumi-judgment-example` and `delegation-proof`), `packs/flow-pack-practice-review`,
+`shikumi-judgment-example`, `delegation-proof` and `repository-review`), `packs/flow-pack-practice-review`,
 `packs/flow-pack-initiative` and `packs/flow-pack-watchdog`. The walk-through below follows
 `at-risk-customer`. Its layout is the layout of every pack:
 
@@ -155,7 +155,8 @@ examplesPack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = []
+      conversationChannels = [],
+      workspaceSites = []
     }
 
 atRiskCustomerDefinition :: FlowDef
@@ -213,6 +214,41 @@ a pack holds no provider, registry or option of its own.
 
 `packs/flow-pack-practice-review` is the worked example: five capabilities in `bodies`,
 their interpreters in the library, and `interpretReview` installing them from the context.
+
+### Reading pinned repository evidence
+
+A Flow can read exact files of a repository at one commit and cite them. The kernel provides
+the capability; the pack declares where its body reads. Wrap the body with
+`repositoryEvidenceFlow` and list its read sites, stable labels that start with the pack's
+name:
+
+```haskell
+reviewSites :: [Text]
+reviewSites = ["examples-review-first", "examples-review-second", "examples-review-third"]
+
+repositoryReview :: (RepositoryEvidence :> es) => Value -> Eff es Value
+repositoryReview _ = do
+  first <- readRepositoryFile "examples-review-first" "reviews/first.md"
+  ...
+
+-- in the pack value's flows; the definition is a FlowDef as above
+repositoryEvidenceFlow repositoryReviewDefinition reviewSites repositoryReview
+```
+
+`readRepositoryFile site path` returns an `EvidenceFile` (its UTF-8 `content`, its `bytes`, and a
+`reference` naming the repository, the path and the SHA-256 of the raw bytes) or an
+`EvidenceRefusal` such as `PathDenied` or `FileMissing`. The path cannot choose the repository,
+the ref or a checkout. The agent's declaration names an operator policy with
+`repositoryEvidence = Some "review"`; the worker resolves that policy's ref to a commit when it
+admits the run, and every read in the run sees that commit. Each read is journaled under the
+step `repository-evidence-<site>`, so a replay returns the committed result. Exceeding the
+policy's file or byte limits, or reading an unlisted site, ends the run. Without a policy the
+read returns `EvidenceDisabled`.
+
+The operator allowlists paths, sets the limits and grants the agent in the worker
+configuration; see [Read committed repository evidence from a Flow](../operations/repository-evidence.md)
+and [ADR 0134](../adr/0134-durable-flows-read-repository-evidence-at-an-admitted-commit.md).
+`packs/flow-pack-examples` owns the `repository-review` example.
 
 ### A setting a pack owns
 
@@ -477,6 +513,7 @@ from an executable composed with that pack, such as the `kikan-shikigami` distri
 | `run-declared-tool` | kernel (builtin) | [Durable CLI steps](declared-tools.md#tools-as-durable-steps) | Local-operator grant, matching CLI tool and arguments, bounded deadline |
 | `adaptive-delivery` | kernel (builtin) | [Finite adaptive delivery](adaptive-delivery.md) | Objective/assignment association, finite root and cutoff, permitted worker catalog |
 | `shikumi-decision-example` | `flow-pack-examples` | [Typed decisions](typed-decisions.md) | Admitted model aliases and per-decision permissions |
+| `repository-review` | `flow-pack-examples` | [Repository evidence](../operations/repository-evidence.md) | Granted evidence policy, commit pinned at admission, path and byte limits |
 | `architecture-practice-router`, `opentelemetry-practice-review` | `flow-pack-practice-review` | [Architecture-practice reviews](architecture-practice-reviews.md) | Declared delegation catalog, sanctioned profile, pinned evidence |
 | `propose-work` | `flow-pack-initiative` | [Unrequested work](unrequested-work.md) | Verified observer, bounded source allowance, human acceptance or standing policy |
 | `watchdog-sweep` | `flow-pack-watchdog` | [Watchdog notices](watchdog.md) | Scheduled verified principal, bounded observation scope and independent allowance |

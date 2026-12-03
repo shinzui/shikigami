@@ -6,7 +6,7 @@ docId: "DOC-13"
 tags: ["cli", "commands"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-03T12:00:00Z
 ---
 
 # CLI Reference
@@ -55,6 +55,16 @@ kikan-shikigami watchdog episodes [--open] [--objective ID] [--after ID] [--limi
 kikan-shikigami watchdog findings EPISODE_ID [--after ID] [--limit N] [--json]
 ```
 
+The machine pack ships its own executables in `machine-distribution`. They are documented in
+[Enroll and run machines](../operations/machines.md):
+
+```text
+shikigami-machine-admin machines offer|approve|revoke|relocate|list|inspect ...
+shikigami-machine-gateway
+shikigami-machine enroll|run|reload|containment|status|check-policy ...
+shikigami-machine-agent-run --agent <NAME|FILE> --site machines:<NAME> ...
+```
+
 
 The administrative binary also mounts Keiro's `wf`, `timer`, `outbox`, `inbox`,
 `pgmq`, `projection`, `shard`, `snapshot`, and `stream` commands. See the
@@ -66,7 +76,7 @@ use just these:
 
 ```text
 shikigami-run-behavior --agent <FILE> [--payload <JSON>] [--workspace <DIR>]
-shikigami-agent-run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--resume <WORKFLOW_ID>]
+shikigami-agent-run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--site <PROVIDER:TARGET>] [--resume <WORKFLOW_ID>]
 ```
 
 **Long-running roles** — stock worker and scheduler, plus Kafka intake from the Kikan distribution:
@@ -261,7 +271,7 @@ the `Flow` behavior arm.
 ## `shikigami-agent-run`
 
 ```bash
-$ shikigami-agent-run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--resume <WORKFLOW_ID>]
+$ shikigami-agent-run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--site <PROVIDER:TARGET>] [--resume <WORKFLOW_ID>]
 ```
 
 Run an agent through the full **kioku** lifecycle — open session, recall prior learnings, run
@@ -291,6 +301,12 @@ Under `local-operator`, `--set behavior.provider=claude-code` or `codex` runs a 
 turns through your logged-in vendor CLI, which sees only the run's tools; the run then prints a
 `cli-session:` summary line. Any other tier refuses the setting before the run starts. See
 [Your Claude Code or Codex login as the model](./local-operator.md#your-claude-code-or-codex-login-as-the-model).
+
+`--site` says where the run's workspace lives: `central` (this host, the default) or a site a
+composed pack serves. The stock command composes no such pack. `shikigami-machine-agent-run`
+is the same command composed with the machine pack, and `--site machines:<NAME>` places a
+local-operator run's workspace on that enrolled machine. See
+[Working on an enrolled machine](./local-operator.md#working-on-an-enrolled-machine).
 
 → See [Memory & Sessions](./memory.md).
 
@@ -465,7 +481,7 @@ $ shikigami-local up [--for <MINUTES>]
 $ shikigami-local approvals
 $ shikigami-local approvals pending
 $ shikigami-local approvals resolve <REVIEW-ID> [--reject <REASON>]
-$ shikigami-local grant <AGENT> [--in <DIR|mori://…>] [--placement in-place|separate-worktree]
+$ shikigami-local grant <AGENT> [--in <DIR|mori://…>] [--placement in-place|separate-worktree] [--site <PROVIDER:TARGET>]
 $ shikigami-local revoke <DIGEST>
 $ shikigami-local ledger [--run <WORKFLOW-ID>] [--refusals] [--limit <N>] [--json]
 $ shikigami-local tools <AGENT.dhall> [--workspace <DIR|mori://…>]
@@ -490,7 +506,7 @@ others are skipped ([Routine agents](./routine-agents.md)). `approvals` validate
 approvals file and lists its repositories, approvals and every stored confirmation with its
 placement; `grant` confirms a declaration (a routine agent's name or a path) on a repository in a
 terminal without starting a run, under the placement `--placement` chooses, and its runs then work
-there; `revoke`
+there (`--site machines:<NAME>` confirms it for an enrolled machine instead of this computer); `revoke`
 deletes a stored confirmation (give at least eight characters of its digest); `ledger` prints the
 action record oldest first; `approvals pending` and `approvals resolve` list and answer the asks
 in the local approval inbox ([Where a run's result goes](./outputs.md)); `tools` checks a declaration's CLI tools without running it (exit 0

@@ -3,11 +3,11 @@ type: Use Case
 title: Adaptive autonomous delivery
 description: Deliver a verified outcome through a recoverable coordinator that adapts worker assignments, context, models, hierarchy, and concurrency within explicit authority and shared limits.
 generated:
-  by: process:codex
-  at: "2026-10-10T18:29:20Z"
+  by: process:claude-code
+  at: "2026-12-03T18:00:00Z"
 useCaseId: UC-1
 status: draft
-timestamp: "2026-11-02T09:53:52Z"
+timestamp: "2026-12-03T18:00:00Z"
 origin: mori://shinzui/shikigami
 tags: [autonomous-delivery, coordination, durable-agents, repository-work, recovery]
 themes: [autonomous-work]
@@ -54,14 +54,14 @@ features:
     improvementRequests: [mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-14]
   - name: propose-unrequested-work
     description: Observe activity under an allowance and propose actionable work through durable human acceptance, admitting bounded objectives only under an explicit, revocable standing policy.
-    status: delivered
+    status: in-progress
     owners: [mori://shinzui/shikigami]
     acceptance: The nine IR-21 cases pass through real intake, queue, approval and admission, with planted instructions changing no scope, repository, recipient or authority.
     jobs: [deliver-verified-outcome]
     improvementRequests: [mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-21]
   - name: continuing-worker-sessions
     description: Address workers across assignments, deliver follow-ups, consume progress events, and transfer ownership safely.
-    status: in-progress
+    status: delivered
     owners: [mori://shinzui/shikigami]
     acceptance: A worker handles a follow-up under the same session identity and an ownership transfer fences the previous writer after restart.
     jobs: [improve-work-organization, recover-continuing-work]
@@ -89,21 +89,21 @@ features:
     improvementRequests: [mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-12]
   - name: isolated-repository-work-and-integration
     description: Give coding assignments isolated recoverable workspaces, authorized edits/tests/Git, and integration evidence for exact artifacts.
-    status: in-progress
+    status: delivered
     owners: [mori://shinzui/shikigami]
     acceptance: Two worker artifacts are integrated in a separate workspace and validated together, with safe handoff and uncertain-operation recovery.
     jobs: [deliver-verified-outcome, recover-continuing-work]
     improvementRequests: [mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-11]
   - name: authoritative-objective-checkpoints
     description: Track acceptance, current assignments and owners, dependencies, evidence, and next actions across runs without requiring Rei.
-    status: planned
+    status: delivered
     owners: [mori://shinzui/shikigami]
     acceptance: A resumed coordinator reads current ownership and accepted artifact identities without relying on semantic memory recall.
     jobs: [deliver-verified-outcome, recover-continuing-work, supervise-recurring-objective]
     improvementRequests: [mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-13]
   - name: recurring-objective-supervision
     description: Resume authorized ongoing work through events and scheduled backstops with coalescing, watermarks, expiry, and explicit stopping.
-    status: planned
+    status: delivered
     owners: [mori://shinzui/shikigami]
     acceptance: Duplicate wakeups do not duplicate work, a successful ongoing cycle continues, and expiry or cancellation prevents new admission.
     jobs: [supervise-recurring-objective, recover-continuing-work]
@@ -117,6 +117,7 @@ improvementRequests:
   - mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-16
   - mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-17
   - mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-18
+  - mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-21
 ---
 
 # Adaptive autonomous delivery
@@ -135,10 +136,15 @@ adaptive coordination and periodic reflection rather than a mandatory delivery p
 This use case belongs to the [autonomous-work theme](themes/autonomous-work.md).
 No skill is installed and no recurring automation is started by this documentation.
 
-**Draft; not executable end to end today.** Existing primitives are implemented, but the
-recovery and model-selection foundations have landed while real checkpoint/workspace
-providers and integrated adaptive coordination remain incomplete. The feature
-states describe coverage, not a fresh live qualification. The source baseline is the 2026-10-29 working tree (audit started at `ac971c3`); this documentation change runs catalog checks, not runtime acceptance.
+**Draft; not qualified end to end with a real model.** Recovery, model selection,
+continuing workers, repository workspaces, objective checkpoints and recurring
+mandates are delivered. [Plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md)
+qualified the integrated adaptive scenario in a two-repository native fixture and
+delivered a guarded live adapter with key-free qualification. Its remaining milestone
+integrates trusted billing reconciliation and runs the bounded actual-model trial under
+production authority. The feature states describe coverage, not a fresh live
+qualification. This documentation change (2026-12-03, at `f09d4cea`) runs catalog
+checks, not runtime acceptance.
 
 ## User journey
 
@@ -168,14 +174,15 @@ states describe coverage, not a fresh live qualification. The source baseline is
 
 | Feature | Owning request | Coverage remaining |
 | --- | --- | --- |
-| Recoverable model/tool harness | [IR-14](../improvement-requests/record-durable-model-tool-turns-and-compose-harness-policies.md) | Plan 83 complete: accepted operations, protected transcripts, composed policies and recovery. Continuing/integrated acceptance remains in plans 84/86. |
-| Continuing workers | [IR-15](../improvement-requests/support-continuing-worker-sessions.md) | Plan 84 in progress: ordered assignments, event waits and governed commands landed; real IR-11/13 providers gate completion. |
-| Adaptive coordination and shared limits | [IR-16](../improvement-requests/support-adaptive-durable-orchestration.md) | Plan 81 root accounting complete; adaptive decisions and integrated proof remain in plans 85/86. |
-| Run/assignment model choices | [IR-17](../improvement-requests/select-governed-models-for-agent-runs.md) | Plan 82 complete: admitted assignment bindings retain model/provider/options. Later adaptations remain in plans 85/86. |
+| Recoverable model/tool harness | [IR-14](../improvement-requests/record-durable-model-tool-turns-and-compose-harness-policies.md) | Plans 83 and 84 complete. The request stays open only for plan 86's billing reconciliation and actual-model trial. |
+| Continuing workers | [IR-15](../improvement-requests/support-continuing-worker-sessions.md) | Completed 2026-11-03 under plan 84, with real workspace and objective providers ([acceptance](../evidence/plan-84/acceptance.md)). |
+| Adaptive coordination and shared limits | [IR-16](../improvement-requests/support-adaptive-durable-orchestration.md) | Plans 81 and 85 complete ([plan 85 acceptance](../evidence/plan-85/acceptance.md)). Plan 86 qualified the integrated native fixture; its Milestone 3 (trusted billing and the actual-model trial) remains. |
+| Run/assignment model choices | [IR-17](../improvement-requests/select-governed-models-for-agent-runs.md) | Plans 82 and 85 complete, including escalation to the actual specialist model. The live trial remains in plan 86. |
 | Typed Flow decisions | [IR-12](../improvement-requests/compose-shikumi-decisions-in-durable-flows.md) | MasterPlan 13 and plans 73–76 complete; scope remains per decision invocation. |
-| Repository work and integration | [IR-11](../improvement-requests/provide-governed-mutable-repository-workspaces.md) | Plan 96 started with pure repository admission; durable allocation, mutations, recovery and fencing remain unimplemented. |
-| Goal and checkpoint continuity | [IR-13](../improvement-requests/support-optional-major-task-tracking.md) | MasterPlan 17, plans 98–102, accepted and not started. Plan 97 is superseded; real checkpoint providers remain a gate. |
-| Optional ongoing supervision | [IR-18](../improvement-requests/support-recurring-objective-supervision.md) | Plan 87 not started; consumes coordinator and real checkpoint providers. |
+| Repository work and integration | [IR-11](../improvement-requests/provide-governed-mutable-repository-workspaces.md) | Completed 2026-11-02 under plan 96: durable allocation, authorized edits, tests and Git, recovery and fencing. Plan 86 integrated exact worker artifacts in a separate workspace. |
+| Goal and checkpoint continuity | [IR-13](../improvement-requests/support-optional-major-task-tracking.md) | Completed 2026-11-02 under MasterPlan 17, plans 98–102. Plan 97 is superseded. |
+| Optional ongoing supervision | [IR-18](../improvement-requests/support-recurring-objective-supervision.md) | Completed 2026-11-09 under plan 87. |
+| Proposing unrequested work | [IR-21](../improvement-requests/propose-unrequested-work-from-observed-activity.md) | MasterPlan 20, plans 114–118, implemented. Reopened 2026-11-23: [case 3](../evidence/plan-118/case-3.json) ends at admission with a pending assignment, and still needs evidence that the admitted objective reaches a reviewable artifact without publishing it. |
 
 Frontmatter request references mirror this table and the feature-level union. Body links
 provide navigation to owning requests; the current bundle graph connects the local use case
@@ -190,10 +197,10 @@ The canonical use-case identity is
 | [Durable Flows](../capabilities/durable-agent-flows.md), [routing/delegation](../capabilities/governed-routing-and-delegation.md), completed plans [9](../plans/9-multi-agent-delegation-primitive.md) and [42](../plans/42-execute-replay-safe-typed-routing-and-delegation.md) | Compiled lifecycle, child identities, lineage, bounded fan-out, waits and cancellation. | Continuing mailboxes, adaptive organization, or simultaneous useful execution merely from child count. |
 | [Exact authorization](../capabilities/exact-action-authorization.md), [human approval](../capabilities/durable-human-approval.md), [principal continuity](../capabilities/principal-lifecycle-and-continuity.md) | Enforcing authority, lifecycle and parked human decisions. | Permission acquired solely from installing a skill or assigning a role. Live services remain deployment prerequisites. |
 | [MasterPlan 13](../masterplans/13-compose-shikumi-decisions-in-durable-flows.md), plans [73](../plans/73-define-typed-decision-programs-and-authorized-model-catalogs.md), [74](../plans/74-run-shikumi-decisions-through-governed-provider-calls.md), [75](../plans/75-persist-decision-call-evidence-across-retries-and-restarts.md), [76](../plans/76-compose-and-verify-typed-shikumi-decisions-in-durable-flows.md) | Implemented typed program/model catalog, governed execution, evidence store, and Flow decision composition. | All four are complete with deterministic providers and real journals. Their finite example does not deliver a continuing coordinator, worker model selection, or Skill transcript recovery. |
-| [Plan 48](../plans/48-add-a-portable-one-off-repository-agent-harness.md) and completed read-only slice [59](../plans/59-adopt-capability-overlays-in-the-portable-one-off-repository-harness.md) | Workspace containment/provider seams and future one-off editing/command design. | Remaining writable/command/executable milestones are unchecked. The worker installs no provider; one-off commands deny acquisition. This is not durable IR-11 delivery. |
+| [Plan 48](../plans/48-add-a-portable-one-off-repository-agent-harness.md) and completed read-only slice [59](../plans/59-adopt-capability-overlays-in-the-portable-one-off-repository-harness.md) | Workspace containment/provider seams and future one-off editing/command design. | Its remaining writable/command/executable milestones are unchecked. Durable repository workspaces come from plan 96 instead. |
 | [Plan 78](../plans/78-run-external-operations-from-durable-flows-through-idempotent-shiki-jobs.md) | Optional generic quick submit/observe executor and durable child-job polling. | All implementation milestones are unchecked; it neither retains coding sessions nor integrates workspaces. Production authorization depends on `mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-4`; repeat-safe shiki submission needs `mori://shinzui/shiki/okf/improvement-requests/concepts/IR-1`. These are conditional on backend selection. |
-| [Plan 80](../plans/80-configure-model-providers-and-agent-launches-through-baikai.md) and [foreground launch capability](../capabilities/foreground-agent-launches.md) | Implemented HTTP transport/options and foreground vendor-agent launches with operator ceilings. | Background CLI response adapters require enforced deadlines, bounded output and descendant confinement. A foreground unattended process result is not a durable worker job. |
-| [Plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | Optional planned MCP tool transport. | Still unfinished; MCP configuration alone supplies neither coordination semantics nor mutation authority. It is not mandatory for a native capability first slice. |
+| [Plan 80](../plans/80-configure-model-providers-and-agent-launches-through-baikai.md) and [foreground launch capability](../capabilities/foreground-agent-launches.md) | Implemented HTTP transport/options and foreground vendor-agent launches with operator ceilings. | Background batch CLI response adapters still require enforced deadlines, bounded output and descendant confinement. A foreground unattended process result is not a durable worker job. A local-operator Skill can use a Claude Code or Codex login as its model through [plan 144](../plans/144-run-claude-code-and-codex-as-governed-skill-model-providers-through-a-per-run-mcp-bridge.md)'s per-run MCP bridge ([CAP-40](../capabilities/cli-session-model-providers.md)); workers refuse it. |
+| [Declared MCP tools](../capabilities/declared-tools.md) (plans 128, 142 and 143) and [plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | Approved stdio and remote MCP tools on a declaration, with authority checked before every send and durable replay. | Declared tools run only under the local-operator tier; plan 12, MCP for the other tiers, is not started. MCP configuration alone supplies neither coordination semantics nor mutation authority. |
 | [Plan 79](../plans/79-qualify-local-agent-execution-and-prioritize-production-readiness.md) | Packaging and bounded service-health qualification work. | Its supervised deployment and live/fault milestones remain unfinished; the tool-free reporter does not qualify autonomous coding. |
 
 Current runtime boundaries remain material. Ordinary Skills with delegates take the
@@ -201,12 +208,12 @@ fixed supervisor path; admitted `CoordinatingSkill` supplies a dedicated governe
 worker-control tool. Leaf Skills use the durable execution child, with accepted
 model/tool operations and a protected transcript; the no-database command uses an
 ephemeral recording. See [execution policies](../operations/durable-execution.md).
-The default worker still installs no mutable repository provider. The pure
-repository catalog admits exact identities and bases but performs no filesystem
-I/O. The objective checkpoint, ownership and retained-scope providers are installed
-and qualified by [plan 99](../plans/99-supply-trusted-objective-associations-and-the-real-checkpoint-ownership-and-scope-providers.md).
-The real workspace fence and joint handoff/restart qualification remain open
-completion gates. Objective tracking, the API/CLI and native cross-run/conversation
+Configured production workers install the governed workspace host and its transfer
+client ([plan 96](../plans/96-provide-governed-mutable-repository-workspaces-for-durable-agents.md));
+the pure repository catalog admits exact identities and bases without filesystem I/O.
+The objective checkpoint, ownership and retained-scope providers are installed
+and qualified by [plan 99](../plans/99-supply-trusted-objective-associations-and-the-real-checkpoint-ownership-and-scope-providers.md),
+and plan 84 qualified fenced handoff and restart with them. Objective tracking, the API/CLI and native cross-run/conversation
 capabilities are described in [the objective guide](../user/objectives.md). Library fixtures do not establish integrated coding delivery.
 
 ## Acceptance scenarios
@@ -250,8 +257,11 @@ work when choosing a Flow coordinator; specify session, ownership, model-catalog
 interfaces before integrating their implementations. Add recurring mandates only for an
 explicit ongoing objective. IR-16 owns the final adaptive integration/qualification.
 
-An optional external executor can build on plan 78; native repository tools can build on
-IR-11. Neither requires Shikigami to depend on a particular vendor CLI or on shiki. A
+An optional external executor can build on plan 78; native repository tools build on
+IR-11. A worker's workspace can also live on an enrolled machine
+([IR-20](../improvement-requests/execute-governed-work-through-machine-daemons.md),
+[CAP-39](../capabilities/enrolled-machine-daemons.md)); its two-Mac real-use gate and
+severable-machine qualification are still open. Neither requires Shikigami to depend on a particular vendor CLI or on shiki. A
 single-agent research case needs only its admitted evidence tools, not repository mutation.
 
 Public callers may additionally need [IR-8](../improvement-requests/expose-addressed-agent-runs-over-http.md)

@@ -11,8 +11,8 @@ packages: ["shikigami-core", "shikigami-agent"]
 interface: ["Shikigami.Behavior.Run", "Shikigami.Program.Registry", "shikigami-run-behavior"]
 tags: ["program-and-skill-execution"]
 generated:
-  by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:55:22Z"
+  by: "process:claude-code"
+  at: "2026-12-03T18:00:00Z"
 requires: ["CAP-1"]
 evidence:
   - kind: module
@@ -56,6 +56,6 @@ the synchronous behavior task registry. Intermediate Skill model/tool turns now 
 [recoverable execution capability](recoverable-skill-execution.md) in durable runs;
 the synchronous command uses an ephemeral recording.
 
-The built-in researcher programs return fixed proof findings; they do not perform live research. Skill `allowed-tools` is not enforced and Skill scripts are not executed. Tools require an installed registry and authorization. Flow and durable supervisor behavior require the workflow path. Vendor CLI execution in a durable run uses the separate [CodingAgent behavior](durable-coding-agents.md).
+The built-in researcher programs return fixed proof findings; they do not perform live research. Skill `allowed-tools` is not enforced and Skill scripts are not executed. Tools require an installed registry and authorization. Flow and durable supervisor behavior require the workflow path. Vendor CLI execution in a durable run uses the separate [CodingAgent behavior](durable-coding-agents.md). A local-operator Skill can instead use a Claude Code or Codex login as its model while keeping its tools; see [CLI session providers](cli-session-model-providers.md).
 
 The available implementation is unreleased. No Shikigami release tags or published releases were present when this catalog was authored; the Cabal package version alone does not establish a released compatibility promise.

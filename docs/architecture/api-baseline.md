@@ -68,6 +68,13 @@ surface now enforces, and the pre-release exception of ADR-27 has ended
 A surface registered later starts in report mode and enforces once its owner promises its
 shape.
 
+The kernel freeze covered 19 surfaces. The inventory now has 21: 13 stable and 8
+provisional, all enforcing. The two added since the freeze are the machine pack's commands,
+`cli-shikigami-machine-admin` and `cli-shikigami-machine`
+([plan 119](../plans/119-enroll-machines-and-hold-outbound-daemon-sessions-with-revocable-identities.md)).
+Both are provisional `CliHelp` surfaces in the declaration freeze, and both enforce: a
+command that existed keeps its name and meaning, and new ones may be added.
+
 
 ## Running it
 

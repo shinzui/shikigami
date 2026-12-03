@@ -195,7 +195,8 @@ is unknown is never retried automatically.*
   records the per-repository evidence and exceptions.
 
 All eleven children of [MasterPlan 22](../masterplans/22-rebuild-shikigami-as-a-kernel-where-use-cases-are-declared-not-coded.md#progress)
-are complete. The [v1 API baseline](api-baseline.md) enforces 19 surfaces. The portability
+are complete. The [v1 API baseline](api-baseline.md) froze 19 enforcing surfaces at
+`api-baseline-v1`; the inventory has since grown to 21, all enforcing. The portability
 runs used fixture Kikan authority. The local-operator restriction on declared tools and the missing
 Kikan-En launch action still limit organizational adoption.
 

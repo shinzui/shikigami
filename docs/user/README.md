@@ -3,7 +3,7 @@ type: "Navigation"
 title: "Shikigami — User Guide"
 description: "Find the right guide for declaring, running, and operating Shikigami agents."
 docId: "DOC-1"
-timestamp: "2026-11-06T18:18:06Z"
+timestamp: "2026-12-03T12:00:00Z"
 tags: ["navigation", "agents"]
 generated:
   by: process:shikigami-user-docs-okf-migration
@@ -42,10 +42,14 @@ up PostgreSQL, use [Getting Started](getting-started.md).
 | --- | --- |
 | Write a declaration or understand its defaults | [Writing agents](writing-agents.md), [behaviors](behaviors.md), [triggers](triggers.md), [outputs](outputs.md) |
 | Let an agent use my checkout or commands | [Local operator](local-operator.md), [declared CLI and MCP tools](declared-tools.md), [authoring Skills](skills.md) |
+| Use my Claude Code or Codex login as a Skill's model | [CLI login as the model](local-operator.md#your-claude-code-or-codex-login-as-the-model) |
+| Call an approved tool on a remote HTTPS MCP server | [Remote MCP servers](declared-tools.md#remote-mcp-servers) |
+| Run an agent's workspace on another computer | [Working on an enrolled machine](local-operator.md#working-on-an-enrolled-machine), [enrolled machines](../operations/machines.md) |
 | Automate a multi-repository procedure | [Playbooks](playbooks.md) and the [modernization campaign](../../agents/campaigns/keiro-modernization/keiro-modernization.dhall) |
 | Extend an executable with compiled behavior | [Flow packs](flows.md#flow-packs), [typed decisions](typed-decisions.md), [package architecture](../architecture/packages.md) |
+| Let a Flow cite committed repository files | [Reading pinned repository evidence](flows.md#reading-pinned-repository-evidence), [operator setup](../operations/repository-evidence.md) |
 | Run a Kikan integration | [Kikan outputs and grants](sinks.md), [stream detectors](detectors.md), [living-loop walkthrough](living-loop.md) |
-| Operate or inspect runs | [CLI reference](cli.md), [HTTP API](http-api.md), [configuration](../operations/configuration.md), [memory and sessions](memory.md) |
+| Operate or inspect runs | [CLI reference](cli.md), [HTTP API](http-api.md), [configuration](../operations/configuration.md), [memory and sessions](memory.md), [Keiro UI inspection](../operations/inspection.md#connect-keiro-ui) |
 | Track longer work | [Objectives](objectives.md), [external trackers](objective-trackers.md), [adaptive delivery](adaptive-delivery.md) |
 | Use the organizational packs | [Practice reviews](architecture-practice-reviews.md), [watchdog](watchdog.md), [unrequested work](unrequested-work.md) |
 
@@ -58,9 +62,11 @@ digest for the same declaration. A declaration that explicitly requests a
 Kikan output or Flow needs an executable composed with its pack. Use
 `shikigami flows` or `kikan-shikigami flows` to inspect the composition.
 
-Durable coding-agent launches and declared CLI/MCP tools currently require
-local-operator authority. The deployed Kikan binding also needs a new action
-to authorize coding-agent launches. The [portability example](outputs.md#one-declaration-two-compositions)
+Durable coding-agent launches, declared CLI/MCP tools and the Claude Code or
+Codex model providers currently require local-operator authority. The Kikan
+binding still refuses coding-agent launches: Kikan-En released a launch action
+([IR-5](mori://shinzui/kikan-en/improvement-requests/IR-5)) on 2026-12-03, and
+the binding has not adopted it yet. The [portability example](outputs.md#one-declaration-two-compositions)
 shows the common subset, and the [invariant audit](../architecture/kernel-invariants.md)
 records what was checked under each composition.
 
@@ -90,7 +96,9 @@ follow-ups and recover governed handoffs. See [durable objectives](objectives.md
 [workspace operations](../operations/workspaces.md) and
 [finite adaptive delivery](adaptive-delivery.md).
 
-The native adaptive repository and recovery fixture passes; its actual-model trial
-still requires production authorization and approved live limits. Recurring supervision requires an explicit [mandate](../operations/recurring-objectives.md). The independently scheduled [watchdog](watchdog.md) provides
+The native adaptive repository and recovery fixture passes, and so does the
+key-free qualification of its guarded live adapter. Its actual-model trial still
+requires production authorization, approved live limits and trusted billing
+reconciliation. Recurring supervision requires an explicit [mandate](../operations/recurring-objectives.md). The independently scheduled [watchdog](watchdog.md) provides
 advisory observation, and [unrequested work](unrequested-work.md) requires its own
 observer allowance and acceptance or standing policy.

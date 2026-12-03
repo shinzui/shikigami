@@ -1,5 +1,13 @@
 # Bundle Update Log
 
+## 2026-12-03
+* **Addition**: DOC-21 explains working on an enrolled machine: `shikigami-local grant --site machines:<name>`, `shikigami-machine-agent-run`, the machine's own approvals, what a machine site refuses, and the open two-Mac gate of plan 122.
+* **Addition**: DOC-6 explains reading pinned repository evidence from a Flow (`repositoryEvidenceFlow`, `readRepositoryFile`, `repositoryEvidence` in the declaration), lists the `repository-review` example and adds `workspaceSites` to the pack value (plan 138, ADR 0134).
+* **Update**: DOC-13 adds `--site` to `shikigami-agent-run` and `shikigami-local grant` and points to the machine pack's executables. DOC-22 says a durable denied overlay call is parked as uncertain (plan 142) and that a machine site refuses declared tools.
+* **Update**: DOC-1 routes to the CLI-login model providers, remote MCP servers, enrolled machines, repository evidence and Keiro UI inspection; it names the CLI-login providers as local-operator only and notes that Kikan-En released its launch action (`mori://shinzui/kikan-en/improvement-requests/IR-5`) but the binding has not adopted it.
+* **Correction**: DOC-18 no longer says an admitted unrequested objective reaches its artifact; IR-21 was reopened for that evidence. DOC-19 and DOC-1 credit the guarded live adapter's key-free qualification and name trusted billing reconciliation beside the open actual-model trial (plan 86).
+* **Validation scope**: Checked against plans 86, 122, 138, 142, 143 and 144, ADR 0134, IR-21 and the command parsers. No runtime test was rerun.
+
 ## 2026-11-21
 
 - Clarified which local-operator features need a new Kikan-En launch action.

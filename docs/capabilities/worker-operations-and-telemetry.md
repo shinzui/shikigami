@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-workers", "shikigami-server", "shikigami-core"]
-interface: ["shikigami-worker", "shikigami runs", "shikigami wf", "--check-config", "--explain-config"]
+interface: ["shikigami-worker", "shikigami runs", "shikigami wf", "--check-config", "--explain-config", "SHIKIGAMI_INSPECTION"]
 tags: ["worker-operations-and-telemetry"]
 generated:
-  by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:55:22Z"
+  by: "process:claude-code"
+  at: "2026-12-03T18:00:00Z"
 evidence:
   - kind: module
     resource: "shikigami-server/src/Shikigami/Server/Command/Runs.hs"
@@ -32,6 +32,15 @@ evidence:
   - kind: test
     resource: "shikigami-workers/test/Shikigami/TelemetrySpec.hs"
     proves: "Force-flush exports all run/queue/consumer metrics and independent sampling survives a failed target."
+  - kind: test
+    resource: "shikigami-server/test/Shikigami/InspectionHttpSpec.hs"
+    proves: "The authenticated inspection listener serves the canonical topology, resolves topology categories to the same redacted aggregate displays, and refuses protected history and raw payloads under the read credential."
+  - kind: test
+    resource: "shikigami-workers/test/Shikigami/Inspection/ConsumerSpec.hs"
+    proves: "A worker's inspection host inspects its own Shibuya master."
+  - kind: guide
+    resource: "docs/operations/inspection.md"
+    proves: "Per-role inspection listeners, the packaged topology asset and the Keiro UI gateway routes."
   - kind: guide
     resource: "docs/operations/configuration.md"
     proves: "Per-binary settings, sources, redacted explanation, and check-only diagnostics."
@@ -76,3 +85,13 @@ and `workers inspect`, plus governed worker control verbs. See
 [continuing sessions](continuing-worker-primitives.md) and the
 [operator guide](../operations/operator-cli.md). Inspection excludes protected
 transcript/instruction bodies. Missing real providers refuse new dependent work.
+
+## Administrative inspection and Keiro UI
+
+Each role can run an optional, separately authenticated inspection listener (`SHIKIGAMI_INSPECTION`). It mounts `/keiro`, `/kiroku` and `/pgmq`, and a consumer process adds its own `/shibuya`. The listener serves the service topology generated from the checked workflow declarations and installed with the role, and enabled startup fails on a missing or mismatched asset. [Keiro UI](mori://shinzui/keiro-ui) connects through a gateway that authenticates the operator, holds each process's read credential and routes each worker's `/shibuya` to that worker. An operator follows the topology to redacted aggregate displays and reads queue metadata and each worker's processor rows. The read grant refuses raw snapshots, workflow journals, raw Kiroku events and PGMQ message bodies. See [Administrative inspection](../operations/inspection.md#connect-keiro-ui).
+
+- [InspectionHttpSpec.hs](../../shikigami-server/test/Shikigami/InspectionHttpSpec.hs) covers the topology, category aliases and refusals over the real listener.
+- [ConsumerSpec.hs](../../shikigami-workers/test/Shikigami/Inspection/ConsumerSpec.hs) covers a worker's host inspecting its own master.
+- [inspection.md](../../docs/operations/inspection.md) gives the listener settings, the gateway routes and the browser checks.
+
+The repository supplies a local gateway example and a catalog entry. Verification of a managed console deployment, owned by `mori://tan/tan-app-infrastructure/packages/tan-keiro-ui`, is still a MasterPlan 23 integration gate.

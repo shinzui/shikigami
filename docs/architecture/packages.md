@@ -34,7 +34,11 @@ and scheduler. `shikigami-local run` selects local-operator authority, resolves 
 grant for this declaration and repository, and writes a report. Durable runs use
 PostgreSQL. `shikigami-run-behavior` can execute a synchronous behavior without
 a database. The local host machinery used by the agent and worker lives in the
-[local-host component](../../shikigami-core/shikigami-core.cabal).
+[local-host component](../../shikigami-core/shikigami-core.cabal). That component also holds
+the per-run MCP bridge that lets a local-operator Skill use a Claude Code or Codex login as its
+model (`Shikigami.Behavior.CliSession.Bridge`); the vendor CLI reaches it through the
+`shikigami-local mcp-bridge` relay
+([ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)).
 
 The **Kikan distribution** composes the same kernel with the Kikan binding
 and four use-case packs. It provides both one-off and deployed roles. The
@@ -164,23 +168,30 @@ Kikan module ([ADR-131](../adr/0131-one-kernel-is-composed-two-ways-and-kikan-se
 [ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md)).
 It has four libraries:
 
-- Its main library (the settings, the registry store and the `machines` admin verb) is
-  held to the SDK rule like any pack library.
+- Its main library (the settings, the registry and command store, the `machines:<name>`
+  workspace site, inspection, metrics and the `machines` admin verb) is held to the SDK
+  rule like any pack library.
 - `machine-pack:protocol` holds the shared vocabulary and wire protocol. It is SDK-only
   too, and the boundary check holds every sublibrary the main library reaches to the
   same rule.
-- `machine-pack:gateway` is the gateway role. It links `shikigami-workers` for probes,
-  telemetry and the observed store, and serves TLS through `warp-tls`.
-- `machine-pack:daemon` is the daemon's identity, session client and role. It links
-  `shikigami-core` and the pack only, never `shikigami-workers` or `shikigami-server`,
-  because the daemon holds no central credential
+- `machine-pack:gateway` is the gateway role and the durable command relay. It links
+  `shikigami-workers` for probes, telemetry and the observed store, and serves TLS through
+  `warp-tls`.
+- `machine-pack:daemon` is the daemon's identity, session client, admission, ledger and
+  hosts (the local-host backend and the contained `SystemdProcess` backend). It links
+  `shikigami-core`, `shikigami-core:local-host`, the database-free
+  `shikigami-workers:physical` sublibrary and the pack, never the workers main library or
+  `shikigami-server`, because the daemon holds no central credential
   ([ADR 0138](../adr/0138-the-machine-daemon-is-a-thin-executor-that-holds-no-central-credential.md)).
 
 The main library depends on neither role sublibrary. `packs/machine-distribution` holds
-the executables: `shikigami-machine-admin`, `shikigami-machine-gateway` and
-`shikigami-machine`. Its `machine-distribution-test` runs the gateway and the daemon as
+the executables: `shikigami-machine-admin`, `shikigami-machine-gateway`,
+`shikigami-machine` and `shikigami-machine-agent-run`, a foreground agent run that can use a
+`machines:<name>` site. Its `machine-distribution-test` runs the gateway and the daemon as
 separate processes. The Kikan distribution also composes `machinePack` into its pack
-list. See [enrolled machines](../operations/machines.md).
+list, and its `kikan-shikigami-worker` is the worker that serves machine sites
+([plan 122](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md)).
+See [enrolled machines](../operations/machines.md).
 
 A pack contributes these through its one `FlowPack` value: `flows`, with decision
 programs and tasks; `settings`, the configuration keys it owns; `triggers`, its say over
@@ -201,8 +212,10 @@ the two flows that are kernel primitives, `run-declared-tool` and `adaptive-deli
 frozen Nix closure of
 [ADR-39](../adr/0039-deployment-roles-share-a-frozen-cabal-source-closure.md) and the light
 one-off package of ADR-3 are unchanged. The Nix role packages in `flake.module.nix` are built
-from the stock executables and therefore offer none of the packs below; the distribution has
-no Nix role package yet. `packs/flow-pack-examples` and `packs/examples-distribution` were the
+from the stock executables and therefore offer none of the packs below. The exceptions are the
+machine attributes: `shikigami-machine` (the daemon), `shikigami-machine-gateway`,
+`shikigami-machine-admin` and the Kikan distribution's `kikan-shikigami-worker`, built from
+the same frozen source for Linux hosts. `packs/flow-pack-examples` and `packs/examples-distribution` were the
 first pair.
 
 [ADR 0130](../adr/0130-use-case-subsystems-leave-the-kernel-by-recorded-disposition.md)
@@ -218,7 +231,7 @@ is a new capability, not a subsystem that left the core.
 | `flow-pack-practice-review` | `architecture-practice-router`, `opentelemetry-practice-review` | `practice_review.attention_recipients` | `shikigami.practice_review_attention`, `shikigami.practice_review_attention_reviews` (migration `0012`), `shikigami.practice_review_identities` (`0032`) |
 | `flow-pack-initiative` | `propose-work` | `initiatives` | `shikigami.initiative_candidates`, `shikigami.initiative_proposals` and the other tables of migrations `0043` and `0044` |
 | `flow-pack-watchdog` | `watchdog-sweep` | `watchdog` | the `shikigami.watchdog_*` tables |
-| `machine-pack` | none (role code: the machine gateway and daemon, MasterPlan 21) | `machines.gateway`, `machines.daemon` | `shikigami.machines`, `shikigami.machine_enrollments`, `shikigami.machine_sessions` (migration `0056`) |
+| `machine-pack` | none (role code: the machine gateway and daemon, MasterPlan 21) | `machines.gateway`, `machines.daemon` | `shikigami.machines`, `shikigami.machine_enrollments`, `shikigami.machine_sessions` (migration `0056`), `shikigami.machine_commands`, `shikigami.machine_fences`, `shikigami.machine_relocations` (`0057`) |
 
 A pack's tables stay in `shikigami-migrations/sql-migrations/`: migrations are one ordered,
 locked chain for one schema, and this table records which pack reads and writes each.
@@ -239,6 +252,13 @@ in. This preserves all seven package arrows and keeps the one-off agent main
 library free of listeners, inspection providers, exporters and queue interpreters.
 The worker still supplies its actual Shibuya master and owns its lifetime; no
 public Servant routes or second consumer enter this component.
+
+The service topology that [Keiro UI](../operations/inspection.md#connect-keiro-ui) draws
+is a Cabal data file of `shikigami-core`, `data/shikigami.topology.json`, generated from
+`domain/shikigami.keiro-workspace` by `just keiro-scaffold` and checked by
+`just keiro-topology-check`. The inspection component loads the installed copy and refuses
+to start when its bytes differ from the copy embedded at build time
+([plan 141](../plans/141-expose-shikigami-inspection-to-keiro-ui-with-the-ops-blueprint.md)).
 
 Pure aggregate display descriptions and the Settei inspection settings remain
 in the domain main library. Browser authority excludes raw workflow journals,
@@ -353,7 +373,7 @@ their role and live in the package that owns that role.
 | `shikigami-scheduler` | `shikigami-workers` | Arms Schedule triggers and drives keiro timer firing. |
 | `shikigami-run-behavior` | `shikigami-agent` | Runs a registered program or Skill without a database; the provider defaults to a stub. Local-operator grants can authorize workspace tools. |
 | `shikigami-agent-run` | `shikigami-agent` | Runs or resumes a durable agent with memory, tier-specific authority and outputs. |
-| `shikigami-local` | `shikigami-agent` | Scaffolds, grants, runs and schedules local agents. Inspects the record, tools, playbooks and approval inbox. |
+| `shikigami-local` | `shikigami-agent` | Scaffolds, grants, runs and schedules local agents. Inspects the record, tools, playbooks and approval inbox. Its `mcp-bridge` verb is the MCP server a governed Claude Code or Codex session runs. |
 | `shikigami-agent-launch` | `shikigami-agent` | Runs a foreground vendor CLI or mounts the unattended Baikai launcher used by durable coding steps. |
 | `shikigami-workspace-supervisor`, `shikigami-workspace-collector` | `shikigami-workers` | Supervise contained workspace processes and collect bounded output. |
 | `shikigami-migrate` | `shikigami-migrations` | Applies database migrations. |

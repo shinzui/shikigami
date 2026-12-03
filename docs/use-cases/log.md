@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-03
+
+* **Correction**: Reconcile UC-1 with completed IR-11 (plan 96), IR-13 (MasterPlan 17), IR-15 (plan 84) and IR-18 (plan 87): their features are now delivered. Plan 86's native fixture and guarded live adapter are recorded; trusted billing reconciliation and the actual-model trial remain, so UC-1 stays draft. The proposal feature returns to in-progress because IR-21 was reopened on 2026-11-23, and IR-21 joins the request list. The plan table now reflects declared MCP tools, CLI-session model providers (plan 144) and enrolled machine workspaces (IR-20). Catalog checks only; runtime tests were not rerun.
+
 ## 2026-11-02
 
 * **Update**: UC-1 records the installed objective providers and durable adapters, preserving real workspace and joint handoff gates.

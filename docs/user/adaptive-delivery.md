@@ -6,7 +6,7 @@ docId: "DOC-19"
 tags: ["objectives", "flows", "adaptive-delivery"]
 generated:
   by: process:claude-code
-  at: 2026-11-04T18:45:00Z
+  at: 2026-12-03T12:00:00Z
 ---
 
 # Finite adaptive delivery
@@ -68,9 +68,11 @@ The [native qualification](../evidence/adaptive-delivery/native-qualification.md
 passes the full repository, recovery and refusal matrix using deterministic model
 providers. Both exact combined repository trees pass their checks and the returned
 pair's user journey; terminal replay preserves model bindings, call receipts and
-settled root accounting. The separate actual-model trial under production
-authorization and approved live limits remains open in
-[plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md).
+settled root accounting. The guarded live adapter is delivered, and its
+[key-free qualification](../evidence/adaptive-delivery/live-adapter-qualification.md)
+passes without calling a model. The actual-model trial under production
+authorization and approved live limits, and trusted billing reconciliation,
+remain open in [plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md).
 
 An independently scheduled [watchdog](watchdog.md) can report quiet work or drift
 using its own allowance. It has no authority to cancel or reorganize your workers.

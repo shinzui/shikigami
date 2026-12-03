@@ -6,7 +6,7 @@ docId: "DOC-21"
 tags: ["local-operator", "trust", "authority", "record"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-11-15T16:40:00Z
+  at: 2026-12-03T12:00:00Z
 ---
 
 # Running agents on your own machine
@@ -170,11 +170,45 @@ records the starting commit, so `git reset --hard <base>` undoes it. A run that 
 repository spends under a resource root sized by the grant's budget; tokens are bounded only when
 `behavior.options.max_tokens` is set.
 
+## Working on an enrolled machine
+
+A run's workspace can live on another computer enrolled as a machine
+([enrolled machines](../operations/machines.md)). The model calls, the durable workflow and the
+database stay on your computer. The checkout, the edits and the commit are on the machine, made
+by its `shikigami-machine` daemon. Confirm the declaration for the machine's site once, then run
+it with `shikigami-machine-agent-run`, the run command composed with the machine pack:
+
+```bash
+shikigami-local grant agents/local-maintainer.dhall --in mori://shinzui/fsrs-hs --site machines:mac-b
+shikigami-machine-agent-run --set trust.tier=local-operator \
+  --set behavior.provider=openai --set behavior.model=gpt-5.4-mini \
+  --agent agents/local-maintainer.dhall --workspace mori://shinzui/fsrs-hs --site machines:mac-b \
+  --payload '{"task":"Append the line `machine run` to NOTES.md and commit."}'
+```
+
+The confirmation shows the usual request plus a `site machines:mac-b` line. A grant for your own
+computer does not cover the machine: without the site grant the run refuses before calling the
+model. The machine's approvals file must also admit the agent and the repository (see
+[Serving a machine](#serving-a-machine)); a command runs only where both allow it. The run's last
+lines name the site, and the commit exists only on the machine:
+
+```text
+local-operator: repository mori://shinzui/fsrs-hs at site machines:mac-b
+local-operator: commit cb7c59f at site machines:mac-b
+```
+
+A machine site takes a Skill with workspace capabilities. A declaration with declared tools, a
+`CodingAgent` or a `Playbook` is refused before anything is asked. `workspace.exec` works only on
+a Linux machine whose approvals declare `SystemdProcess`; a Mac runs no process tools. The
+operator's gate for this path, a run between two real Macs, is still open in
+[plan 122](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md);
+it has been rehearsed on one Mac, including with Claude Code as the model.
+
 ## What you granted, and what happened
 
 ```bash
 shikigami-local approvals                 # the approvals file and every stored grant, with its placement
-shikigami-local grant <AGENT> --in <REPO> # confirm without a run (--placement in-place|separate-worktree)
+shikigami-local grant <AGENT> --in <REPO> # confirm without a run (--placement in-place|separate-worktree, --site machines:<NAME>)
 shikigami-local revoke 7a43f1bf4d53       # delete a stored confirmation (8+ digest characters)
 shikigami-local ledger --run <workflow-id> [--refusals] [--limit N] [--json]
 ```
