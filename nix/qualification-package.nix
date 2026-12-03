@@ -95,7 +95,7 @@ let
   buildTargets =
     # The machine daemon is a pack distribution, outside the seven
     # application packages and the fixture's executables (plan 121).
-    if machineDaemon then [ "exe:shikigami-machine" ]
+    if machineDaemon then [ "exe:shikigami-machine" "exe:shikigami-workspace-collector" ]
     # The production runtime builds only the application packages; the
     # fixture's dependency build also names the packs it links, so Cabal
     # can build only their dependencies.
@@ -162,6 +162,10 @@ pkgs.stdenv.mkDerivation {
       runHook preInstall
       mkdir -p "$out/bin" "$out/share/shikigami/schema"
       cp "$(cabal list-bin --offline exe:shikigami-machine)" "$out/bin/shikigami-machine"
+      # A process image names the collector (run on the host) and the
+      # deadline guard (copied into the image root with its closure).
+      cp "$(cabal list-bin --offline exe:shikigami-workspace-collector)" "$out/bin/shikigami-workspace-collector"
+      ln -s ${deadlineGuard}/bin/shikigami-workspace-deadline "$out/bin/shikigami-workspace-deadline"
       cp ${source}/schema/LocalOperator.dhall "$out/share/shikigami/schema/LocalOperator.dhall"
       cp cohort.json "$out/share/shikigami/cohort.json"
       runHook postInstall

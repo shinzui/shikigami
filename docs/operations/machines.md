@@ -8,16 +8,20 @@ machine proves its key at every session
 and the daemon holds no central credential
 ([ADR 0138](../adr/0138-the-machine-daemon-is-a-thin-executor-that-holds-no-central-credential.md)).
 
-In this delivery a machine has an identity, a session and a local policy:
+A machine has an identity, a session and a local policy:
 
 - It can be offered, enrolled, approved, connected and revoked.
 - Its daemon admits or refuses each command against the machine's approvals file
   ([ADR 0139](../adr/0139-a-machine-admits-a-command-only-within-the-intersection-of-its-binding-and-its-approvals-file.md))
-  and records every decision in a ledger under its state directory.
-- It executes nothing yet: admitted commands wait for the workspace host. Later
-  children of
-  [MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)
-  add workspace operations and the central relay.
+  and records every decision and every receipt in a ledger under its state directory.
+- It provisions a private copy of an approved repository per workspace, and reads, edits,
+  diffs and commits in it.
+- A Linux machine whose approvals declare `SystemdProcess` also runs approved command
+  rules in contained units (section 6).
+
+A local-operator run reaches a machine through the `machines:<name>` workspace site. Placing
+supervised worker runs on machines is still to come
+([MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)).
 
 The machine pack ships in the `machine-distribution` package:
 
@@ -188,8 +192,8 @@ For real use, run it under `launchd` or `systemd --user`. List only the daemon's
 variables in the unit (`SHIKIGAMI_MACHINES_DAEMON`, and `HOME` if needed). Do not
 inherit a login environment.
 
-Distributions have no Nix package yet. Build the daemon on the machine from a
-checkout:
+On Linux, `nix build .#packages.<system>.shikigami-machine` builds the daemon (section 6).
+On macOS, build it on the machine from a checkout:
 
 ```bash
 cabal install machine-distribution:exe:shikigami-machine
@@ -197,7 +201,8 @@ cabal install machine-distribution:exe:shikigami-machine
 cabal build machine-distribution:exe:shikigami-machine && cabal list-bin shikigami-machine
 ```
 
-The daemon links neither `shikigami-workers` nor `shikigami-server`.
+The daemon links `shikigami-workers`' containment library only; it links neither
+`shikigami-server` nor any store.
 
 
 ## 5. Revoke
@@ -215,6 +220,125 @@ Revocation is terminal:
   directory.
 
 
+## 6. Run commands on a Linux machine
+
+A Linux machine can also run commands: an agent's `workspace.exec` tool runs a rule the
+machine's operator approved, in the run's workspace on the machine. Each command runs as a
+systemd unit under an unprivileged account of its own, inside an immutable image, with no
+network. Only the workspace (`/workspace`) and a scratch directory (`/scratch`) are
+writable. A local deadline guard stops it, and every process it started, at its deadline,
+whether or not the machine is connected. A machine without this profile keeps serving edits
+and Git and refuses `workspace.exec`.
+
+The machine needs Linux with systemd and a writable cgroup v2 hierarchy, and the daemon
+runs as root.
+
+**Install the daemon.** `packages.shikigami-machine` builds `shikigami-machine`, the output
+collector and the deadline guard together:
+
+```bash
+nix build .#packages.x86_64-linux.shikigami-machine     # or aarch64-linux
+```
+
+**Check containment.** `containment` prints the properties identity this daemon enforces,
+which the approvals file must name, and checks the machine. Run it as root, with the
+daemon's configuration:
+
+```bash
+machine_env shikigami-machine containment
+```
+
+```text
+properties sha256:4f6f…
+check ready
+```
+
+`check` is `ready`, `not-linux`, `not-root`, `systemd-unavailable` or
+`cgroup-unavailable`. Any value but `ready` exits 14. `--json` prints
+`{"properties": …, "check": …}`.
+
+**Build an image.** The image is the root a command runs in, so it must hold every
+program and dependency a rule needs: a contained command cannot download anything.
+Build one with Nix from this repository's flake, naming the tools:
+
+```nix
+# image.nix
+let
+  shikigami = builtins.getFlake "git+file:///path/to/shikigami";   # a checkout of this repository
+  pkgs = import shikigami.inputs.nixpkgs { system = "x86_64-linux"; };
+in shikigami.legacyPackages.x86_64-linux.shikigamiProcessImage {
+  tools = [ pkgs.bash pkgs.coreutils (pkgs.haskellPackages.ghcWithPackages (p: [ p.aeson ])) pkgs.cabal-install ];
+}
+```
+
+```bash
+nix build --impure -f image.nix && cat result/image.json
+```
+
+The image links each tool's executables into its `/bin`. `result/image.json` is the
+daemon's `processImage` setting:
+
+```json
+{"stateDirectory": "/var/lib/shikigami-machine", "gatewayHost": "central.example", "gatewayFingerprint": "…",
+ "processImage": {"rootDirectory": "/nix/store/…-shikigami-process-image/root", "rootIdentity": "sha256:…",
+                  "environmentExecutable": "/bin/env", "deadlineExecutable": "/nix/store/…/bin/shikigami-workspace-deadline",
+                  "collectorExecutable": "/nix/store/…/bin/shikigami-workspace-collector"}}
+```
+
+**Approve the rules.** In the machine's approvals file, declare `SystemdProcess` with the
+printed properties and a range of user ids that no other account uses. Then approve each
+rule for the agent. A rule's first argument is the program's path under the image's
+`root`; it runs as that path inside the image, with the workspace as its working
+directory:
+
+```dhall
+, agents =
+  [ L.AgentApproval::{
+    , agent = "routine-maintainer"
+    , repository = "mori://shinzui/fsrs-hs"
+    , capabilities = [ "workspace.read", "workspace.edit", "workspace.git", "workspace.exec" ]
+    , rules =
+      [ L.Rule::{
+        , name = "test"
+        , argv = [ "/nix/store/…-shikigami-process-image/root/bin/cabal", "test", "--offline" ]
+        , inherit = [ "PATH", "HOME", "TMPDIR", "LANG" ]
+        , timeoutSeconds = 600
+        , outputBytes = 262144
+        }
+      ]
+    }
+  ]
+, machine = Some L.Machine::{
+  , containment = L.Containment.SystemdProcess
+      { properties = "sha256:4f6f…", identities = { first = 61000, count = 100 } }
+  }
+```
+
+`inherit` chooses among the image's own values, never the daemon's environment:
+`PATH=/bin`, `HOME=/scratch`, `TMPDIR=/scratch`, `LANG=C.UTF-8` and `LC_ALL=C.UTF-8`.
+Any other name refuses the launch.
+
+**Run the daemon as root.** Use a system unit, not `systemd --user`. When the approvals
+declare `SystemdProcess`, `run` refuses to start rather than fall back:
+
+- Without `processImage`, it exits 2.
+- On a machine that fails a containment check, it exits 14 and logs
+  `machine.host.containment_unavailable` with the check.
+
+**Use it from a run.** A local-operator run whose site is the machine
+(`machines:<name>`) and whose grant includes `workspace.exec` gets the tool
+`workspace.exec` `run`. It takes `{"rule": "test", "timeoutSeconds": 300}`; the timeout
+defaults to 300 and may not exceed the rule's deadline or the `processSeconds` ceiling.
+It answers with the rule, the outcome and up to 64 KiB of stdout and stderr. The outcome
+is an exit code, `deadline expired` or `cancelled`. The run's grant approves the
+capability; the machine's approvals file alone approves each rule. A rule the machine does
+not approve, or a timeout above its limit, comes back as the machine's refusal.
+
+A command that outlives the tool's wait keeps running on the machine. Its receipt is
+published to the run when it settles, including after a disconnection. If the daemon
+restarts while a command runs, it waits for that command again and never launches it a
+second time.
+
 ## Exit statuses
 
 `shikigami-machine`:
@@ -222,13 +346,14 @@ Revocation is terminal:
 | Status | Meaning |
 | --- | --- |
 | 0 | `enroll` claimed the offer; `run` was stopped by SIGINT or SIGTERM |
-| 2 | Usage error, no command given, or an approvals file that is refused: no `machine` section, or invalid |
+| 2 | Usage error, no command given, or an approvals file that is refused: no `machine` section, invalid, or `SystemdProcess` without `machines.daemon.processImage` |
 | 3 | `reload` found no running daemon, or the daemon did not report the new policy within 10 seconds |
 | 4 | Configuration refused: a missing `machines.daemon`, a forbidden key, an unsafe or incomplete state directory, or a gateway fingerprint that differs from the one pinned at enrollment |
 | 10 | The gateway answered that this machine is revoked |
 | 11 | The gateway knows no machine with this key |
 | 12 | `enroll` was refused, or the code is malformed |
-| 13 | The ledger is corrupt, held by another daemon, or cannot be written |
+| 13 | The ledger or a launch record is corrupt, or the ledger is held by another daemon or cannot be written |
+| 14 | `containment` found a check unmet, or `run` found one under a `SystemdProcess` policy |
 
 `shikigami-machine-gateway` exits 4 for a configuration refusal, such as a missing
 `machines.gateway` or an unreadable certificate.
@@ -263,6 +388,11 @@ signatures, enrollment codes, code digests or certificate material.
 | `machine.fence.applied` | daemon | the epoch |
 | `machine.ledger.corrupt` | daemon | the path of the record it cannot read |
 | `machine.ledger.error` | daemon | `kind`: `busy`, `unavailable`, `full` or `record-too-large` |
+| `machine.host.receipt_retained`, `machine.host.receipt_sent` | daemon | command, `operation.class`, the outcome's kind |
+| `machine.host.refused` | daemon | command, `operation.class`, refusal |
+| `machine.host.resent`, `machine.host.recovered` | daemon | how many receipts were resent, or commands recovered at start |
+| `machine.host.containment_unavailable` | daemon | the failed `check` |
+| `machine.host.record_corrupt` | daemon | the path of a launch record it cannot read; the daemon stops |
 
 Command and policy events never carry the approvals path, a checkout path or any
 command content.

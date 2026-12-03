@@ -19,8 +19,10 @@ module MachinePack.Host.Contained
   ( ContainedSettings (..),
     ContainmentError (..),
     containedBackend,
+    containmentReadiness,
     containedRoot,
     ruleCommand,
+    containedEnvironment,
   )
 where
 
@@ -63,7 +65,6 @@ import Shikigami.Workspace.Reference (WorkspaceRef)
 import Shikigami.Workspace.Types (AllocationState (..), WorkspaceError (..))
 import Shikigami.Workspace.Value
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removePathForcibly)
-import System.Environment (getEnvironment)
 import System.FilePath ((</>))
 import System.Info qualified as Platform
 import System.Posix.User (getEffectiveUserID)
@@ -95,32 +96,45 @@ data ContainmentError
 containedRoot :: FilePath -> FilePath
 containedRoot stateDirectory = stateDirectory </> "host" </> "contained"
 
+-- | The compiled properties identity an approvals file declares for this
+-- daemon, and the first precondition this machine fails, if any.
+containmentReadiness :: IO (WorkspaceCoordinate "process-properties", Maybe ContainmentError)
+containmentReadiness = do
+  compiled <- systemdPropertiesIdentity
+  failed <-
+    if Platform.os /= "linux"
+      then pure (Just NotLinux)
+      else do
+        uid <- getEffectiveUserID
+        boot <- systemdBootIdentity
+        cgroup <- doesFileExist "/sys/fs/cgroup/cgroup.controllers"
+        pure
+          if
+            | uid /= 0 -> Just NotRoot
+            | Left _ <- boot -> Just SystemdUnavailable
+            | not cgroup -> Just CgroupUnavailable
+            | otherwise -> Nothing
+  pure (compiled, failed)
+
 -- | The preconditions the stock supervisor has: Linux, root, a systemd boot
 -- identity, a writable cgroup v2 hierarchy and the policy's properties.
 containedBackend :: ContainedSettings -> IO (Either ContainmentError Backend)
-containedBackend settings
-  | Platform.os /= "linux" = pure (Left NotLinux)
-  | otherwise = do
-      uid <- getEffectiveUserID
-      boot <- systemdBootIdentity
-      cgroup <- doesFileExist "/sys/fs/cgroup/cgroup.controllers"
-      compiled <- systemdPropertiesIdentity
-      if
-        | uid /= 0 -> pure (Left NotRoot)
-        | Left _ <- boot -> pure (Left SystemdUnavailable)
-        | not cgroup -> pure (Left CgroupUnavailable)
-        | compiled /= settings.properties -> pure (Left PropertiesMismatch)
-        | otherwise -> do
-            accounts <- newMVar ()
-            pure
-              ( Right
-                  Backend
-                    { containment = SystemdCgroupV2 settings.properties,
-                      run = runContained settings accounts,
-                      settle = settleWorkspace settings,
-                      resume = resumeContained settings
-                    }
-              )
+containedBackend settings = do
+  (compiled, failed) <- containmentReadiness
+  if
+    | Just problem <- failed -> pure (Left problem)
+    | compiled /= settings.properties -> pure (Left PropertiesMismatch)
+    | otherwise -> do
+        accounts <- newMVar ()
+        pure
+          ( Right
+              Backend
+                { containment = SystemdCgroupV2 settings.properties,
+                  run = runContained settings accounts,
+                  settle = settleWorkspace settings,
+                  resume = resumeContained settings
+                }
+          )
 
 -- Workspace layout ---------------------------------------------------------------
 
@@ -394,11 +408,10 @@ runContained settings accounts command = case envelope.operation of
           Just rule -> do
             profile <- profileFor owner
             identity <- systemdProfileIdentity profile
-            environment <- getEnvironment
             boot <- systemdBootIdentity
             instructions <- retainedInstructions
             now <- getCurrentTime
-            case (ruleCommand settings.image identity environment rule input, boot, instructions) of
+            case (ruleCommand settings.image identity rule input, boot, instructions) of
               (Left refusal, _, _) -> pure (Finished (RefusedByMachine refusal))
               (Right processCommand, Right bootId, Just instructionDigest) -> do
                 let deadline = min envelope.deadline (addUTCTime (fromIntegral (launchSeconds input)) now)
@@ -571,15 +584,22 @@ processProfile image uid = do
 -- path relative to the root; its environment is the rule's inherited names
 -- among those a contained process may have, read from the daemon's
 -- environment; its timeout and output bound are the admitted input.
-ruleCommand :: ProcessImage -> WorkspaceCoordinate "process-profile" -> [(String, String)] -> ApprovedRule -> LaunchInput -> Either MachineRefusal ProcessCommand
-ruleCommand image profile environment rule input = do
+-- | The environment a contained process may have, with the values it has
+-- inside the image: the image's @/bin@, and @/scratch@, the workspace's
+-- only writable place besides its files. A rule's @inherit@ names which of
+-- them it gets; the daemon's own environment never reaches the process.
+containedEnvironment :: [(Text, Text)]
+containedEnvironment = [("PATH", "/bin"), ("HOME", "/scratch"), ("TMPDIR", "/scratch"), ("LANG", "C.UTF-8"), ("LC_ALL", "C.UTF-8")]
+
+ruleCommand :: ProcessImage -> WorkspaceCoordinate "process-profile" -> ApprovedRule -> LaunchInput -> Either MachineRefusal ProcessCommand
+ruleCommand image profile rule input = do
   let imageRoot = Text.pack (workspaceLocatorPath (processImageInput image).rootDirectory)
       program = programPathText rule.program
   executable <- maybe (Left (OutsidePolicy ProcessClass)) Right (Text.stripPrefix imageRoot program >>= \rest -> if "/" `Text.isPrefixOf` rest then Just rest else Nothing)
   seconds <- either (const (Left (CeilingExceeded ProcessSeconds))) Right (parseProcessSeconds (fromIntegral (launchSeconds input)))
   bytes <- either (const (Left (CeilingExceeded OutputBytes))) Right (parseProcessOutputBytes (fromIntegral (launchOutputBytes input)))
-  let allowed = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
-      inherited = Map.fromList [(workspaceCoordinate (Text.pack name), workspaceCoordinate (Text.pack value)) | (name, value) <- environment, Text.pack name `elem` rule.inherit, Text.pack name `elem` allowed]
+  let allowed = map fst containedEnvironment
+      inherited = Map.fromList [(workspaceCoordinate name, workspaceCoordinate value) | (name, value) <- containedEnvironment, name `elem` rule.inherit]
       processCommand =
         ProcessCommand
           { rule = workspaceCoordinate (ruleNameText rule.name),

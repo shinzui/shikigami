@@ -190,6 +190,22 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
   Rationale: The real-use gate and the routine agents use only edits, Git and validation commands. The user's standing priority is the thinnest working path. A refusal is safe because `Integrate` reserves nothing on refusal.
   Date: 2026-12-02
 
+- Decision: A contained process's environment comes from the image, never from the daemon's own environment.
+  - A rule's `inherit` chooses among `PATH=/bin`, `HOME=/scratch`, `TMPDIR=/scratch`, `LANG=C.UTF-8` and `LC_ALL=C.UTF-8`, which `MachinePack.Host.Contained.containedEnvironment` defines. Any other name refuses the launch.
+  - Previously, `ruleCommand` copied the named variables from the root daemon's environment. Those values described the host, not the image, so `PATH` named host directories that do not exist inside the `RootDirectory`. It was also a path for host state into the process.
+
+  Rationale: The image is the whole world a contained process sees. Its environment should describe that world.
+  Date: 2026-12-02
+
+- Decision: An operator gets three pieces for a real contained machine.
+  - **`shikigami-machine containment`** (exit 14 when a check fails) prints the compiled properties identity that a `SystemdProcess` section must name, and checks Linux, root, systemd and cgroup v2. `run` now exits 14 for the same failures, not 2. The approvals-file refusal (2) stays separate from a machine that cannot contain processes.
+  - **`packages.<system>.shikigami-machine`** now also carries the collector and the deadline guard.
+  - **`legacyPackages.<system>.shikigamiProcessImage { tools }`** (`nix/machine-image.nix`) builds an immutable root. It holds the tools' closure, busybox `env` and `sh`, the guard, and an `image.json` that is the daemon's `processImage` setting.
+  - `docs/operations/machines.md` section 6 walks through all of this.
+
+  Rationale: Without them, using the contained backend for real meant copying the fixture's shell. The order the user chose on 2026-12-02 puts real use first.
+  Date: 2026-12-02
+
 ## Outcomes & Retrospective
 
 (To be filled during and after implementation.)

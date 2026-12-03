@@ -41,7 +41,7 @@ import MachinePack.Client
 import MachinePack.Durable (publishFile)
 import MachinePack.Handler
 import MachinePack.Host (Backend, HostEnv (..), logHostEvent, resendUnacknowledged, setSender, withHost)
-import MachinePack.Host.Contained (ContainedSettings (..), containedBackend)
+import MachinePack.Host.Contained (ContainedSettings (..), ContainmentError (..), containedBackend, containmentReadiness)
 import MachinePack.Host.Local (LocalHostSettings (..), localHostBackend)
 import MachinePack.Identity
 import MachinePack.Ledger (Ledger, LedgerError (..), LedgerState (..), closeLedger, openLedger, renderLedgerError)
@@ -59,6 +59,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
 import Shikigami.Trust.LocalOperator.Approvals qualified as Approvals
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
+import Shikigami.Workspace.Value (workspaceCoordinateText)
 import System.Directory (doesFileExist)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
@@ -76,6 +77,10 @@ data DaemonCommand
   | -- | Ask the running daemon to load the approvals file again; @--json@
     -- prints the new revision as JSON.
     Reload !Bool
+  | -- | Print the properties identity an approvals file declares for this
+    -- daemon and whether the machine can contain processes; @--json@ prints
+    -- JSON.
+    Containment !Bool
   deriving stock (Eq, Show)
 
 -- | The gateway answered that the machine is revoked.
@@ -101,6 +106,10 @@ policyExitCode = 2
 -- | @reload@ found no running daemon, or it did not take the new policy.
 reloadExitCode :: Int
 reloadExitCode = 3
+
+-- | @containment@ found a precondition of process containment unmet.
+containmentExitCode :: Int
+containmentExitCode = 14
 
 -- | Raised in the main thread when a handler meets a ledger error.
 newtype LedgerFailure = LedgerFailure LedgerError
@@ -128,6 +137,7 @@ commandParser =
     ( command "enroll" (info (Enroll <$> offerOption) (progDesc "Claim an enrollment offer; the code is read from standard input"))
         <> command "run" (info (pure Run) (progDesc "Hold this machine's session with the gateway"))
         <> command "reload" (info (Reload <$> switch (long "json" <> help "Print the new revision as JSON")) (progDesc "Load the approvals file again in the running daemon"))
+        <> command "containment" (info (Containment <$> switch (long "json" <> help "Print JSON")) (progDesc "Print the properties identity for a SystemdProcess approvals section, and check that this machine can contain processes"))
     )
   where
     offerOption = option (eitherReader (either (Left . Text.unpack) Right . parseEnrollmentOfferId . Text.pack)) (long "offer" <> metavar "OFFER_ID" <> help "The offer id printed by `machines offer`")
@@ -135,9 +145,10 @@ commandParser =
 -- | Reached only without a diagnostic flag: @--check-config@ alone needs no
 -- command, but acting does.
 missingCommand :: AppConfig -> IO ()
-missingCommand _ = refuse usageExitCode "a command is required: enroll, run or reload"
+missingCommand _ = refuse usageExitCode "a command is required: enroll, run, reload or containment"
 
 runDaemonCommand :: DaemonCommand -> AppConfig -> IO ()
+runDaemonCommand (Containment json) _ = printContainment json
 runDaemonCommand daemonCommand config = do
   settings <- maybe (refuse 4 "machines.daemon is required") pure (daemonSettingsFrom config.packSettings)
   logger <- Log.newStderrLogger Log.Info
@@ -146,6 +157,27 @@ runDaemonCommand daemonCommand config = do
     Enroll offer -> enroll logger settings target offer
     Run -> run logger settings target
     Reload json -> reload settings json
+
+-- | What a @SystemdProcess@ section needs, and whether @run@ would contain
+-- processes here. It reads nothing but the role's configuration check.
+printContainment :: Bool -> IO ()
+printContainment json = do
+  (properties, failed) <- containmentReadiness
+  let check = maybe "ready" containmentCheckText failed
+  if json
+    then Text.IO.putStrLn (Text.Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode (Aeson.object ["properties" .= properties, "check" .= check]))))
+    else do
+      Text.IO.putStrLn ("properties " <> workspaceCoordinateText properties)
+      Text.IO.putStrLn ("check " <> check)
+  maybe (pure ()) (const (exitWith (ExitFailure containmentExitCode))) failed
+
+containmentCheckText :: ContainmentError -> Text
+containmentCheckText = \case
+  NotLinux -> "not-linux"
+  NotRoot -> "not-root"
+  SystemdUnavailable -> "systemd-unavailable"
+  CgroupUnavailable -> "cgroup-unavailable"
+  PropertiesMismatch -> "properties-mismatch"
 
 enroll :: Log.Logger -> DaemonSettings -> GatewayTarget -> EnrollmentOfferId -> IO ()
 enroll logger settings target offer = do
@@ -176,8 +208,8 @@ chooseBackend logger settings ledger machine policy = case policy.containment of
     containedBackend ContainedSettings {stateDirectory = settings.stateDirectory, ledger, machine, image, properties, identities} >>= \case
       Right backend -> pure backend
       Left problem -> do
-        Log.logError logger "machine.host.containment_unavailable" ["check" .= Text.pack (show problem)]
-        refuse policyExitCode ("the approvals declare SystemdProcess, and this machine cannot contain processes: " <> Text.pack (show problem))
+        Log.logError logger "machine.host.containment_unavailable" ["check" .= containmentCheckText problem]
+        refuse containmentExitCode ("the approvals declare SystemdProcess, and this machine cannot contain processes: " <> containmentCheckText problem <> "; run `shikigami-machine containment`")
 
 run :: Log.Logger -> DaemonSettings -> GatewayTarget -> IO ()
 run logger settings target = do

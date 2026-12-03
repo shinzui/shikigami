@@ -26,29 +26,29 @@ tests :: TestTree
 tests =
   testGroup
     "contained backend"
-    [ testCase "a rule's program under the image runs at its path inside the image" $ withImage \image root -> do
+    [ testCase "a rule's program under the image runs at its path inside the image, with the image's environment" $ withImage \image root -> do
         rule <- approved (root </> "bin" </> "probe") ["validate"] ["PATH", "HOME"]
         input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 30 2048)
-        case ruleCommand image profile [("PATH", "/usr/bin"), ("HOME", "/home/operator"), ("SECRET", "x")] rule input of
+        case ruleCommand image profile rule input of
           Left refusal -> assertFailure (show refusal)
           Right command -> do
             workspaceCoordinateText command.executable @?= "/bin/probe"
             map workspaceCoordinateText command.arguments @?= ["validate"]
             workspaceCoordinateText command.directory @?= ""
-            Map.toList (Map.mapKeys workspaceCoordinateText (Map.map workspaceCoordinateText command.environment)) @?= [("HOME", "/home/operator"), ("PATH", "/usr/bin")]
+            Map.toList (Map.mapKeys workspaceCoordinateText (Map.map workspaceCoordinateText command.environment)) @?= [("HOME", "/scratch"), ("PATH", "/bin")]
             processSecondsNumber command.timeoutSeconds @?= 30
             processOutputBytesNumber command.outputBytes @?= 2048
             command.profile @?= profile,
       testCase "a program outside the image, or an environment a contained process may not have, is refused" $ withImage \image root -> do
         input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 30 2048)
         outside <- approved (takeDirectory root </> "elsewhere") [] []
-        fmap (const ()) (ruleCommand image profile [] outside input) @?= Left (OutsidePolicy ProcessClass)
+        fmap (const ()) (ruleCommand image profile outside input) @?= Left (OutsidePolicy ProcessClass)
         secret <- approved (root </> "bin" </> "probe") [] ["SECRET"]
-        fmap (const ()) (ruleCommand image profile [("SECRET", "x")] secret input) @?= Left (OutsidePolicy ProcessClass),
+        fmap (const ()) (ruleCommand image profile secret input) @?= Left (OutsidePolicy ProcessClass),
       testCase "a launch longer than a contained process may run is refused" $ withImage \image root -> do
         rule <- approved (root </> "bin" </> "probe") [] []
         input <- either (assertFailure . Text.unpack) pure (mkLaunchInput 3601 2048)
-        let refused = ruleCommand image profile [] rule input
+        let refused = ruleCommand image profile rule input
         assertBool "refused" (isLeft refused)
         fmap (const ()) refused @?= Left (CeilingExceeded ProcessSeconds)
     ]
