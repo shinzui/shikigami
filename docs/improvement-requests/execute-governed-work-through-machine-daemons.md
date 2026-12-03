@@ -7,7 +7,7 @@ generated:
   by: process:claude-code
   at: "2026-11-04T04:09:59Z"
 requestId: IR-20
-status: proposed
+status: in-progress
 targetPlan: mori://shinzui/shikigami/masterplans/21-execute-governed-work-through-enrolled-machine-daemons
 origin: mori://shinzui/shikigami
 ---
@@ -16,10 +16,14 @@ origin: mori://shinzui/shikigami
 
 ## Status
 
-**Proposed.** [MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)
+**In progress.** [MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)
 owns delivery through plans 119–123, covering enrollment, local policy, workspace
-hosting, durable command relay and qualification across severable machines. All
-five plans are unstarted.
+hosting, durable command relay and qualification across severable machines. As of the
+2026-12-03 audit, plans 119, 120 and 121 are Complete, plan 122 (placement, relay and
+absence/partition fencing) is In Progress, and plan 123 has its operator-observability
+milestones 1 and 2 done while its qualification milestones 3 and 4 wait for plan 122. The
+request is not complete: the nine acceptance cases have not been qualified across
+severable machines.
 
 This request adopts the machine-daemon element
 of DeepSeek Harness's "Exploring Super-agent Design" notes (1 November 2026), read from a

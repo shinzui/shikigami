@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-03
+* **Update**: IR-20 status proposed -> in-progress: MasterPlan 21 children 119-121 are Complete, 122 is In Progress and 123 milestones 1-2 are done; cross-machine qualification (plan 123 M3-M4) remains open.
+
 ## 2026-12-01
 * **Addition**: IR-28 requests that `just haskell-conventions` pass at HEAD, promoted from FRIC-135 after it recurred under plans 119 and 120.
 
