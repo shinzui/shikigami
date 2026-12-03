@@ -566,7 +566,9 @@ resolveRunCapabilities installed CapabilityRuntime {catalog, authorize} decl@Age
   | otherwise =
       Capability.resolveGovernedCapabilityOverlays
         installed
-        catalog
+        -- An agent whose workspace grant is at a pack site resolves that
+        -- site's descriptors; every other agent the catalog unchanged.
+        (Capability.capabilitiesForAgent decl.name catalog)
         authorize
         Capability.ResolutionSubject
           { Capability.principal = declared <$> identity,

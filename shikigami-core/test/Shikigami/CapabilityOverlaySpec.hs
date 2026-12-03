@@ -4,11 +4,11 @@ import Control.Lens ((&), (.~))
 import Data.Aeson (eitherDecode, encode, object, toJSON, (.=))
 import Data.Foldable (traverse_)
 import Data.Generics.Labels ()
-import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Decl (Behavior (..))
 import Shikigami.Agent.DeclarationValue
+import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Capability.Catalog
 import Shikigami.Capability.Overlay
 import Shikigami.Execution.Coordinate (executionCoordinate, executionCoordinateText)
@@ -66,6 +66,20 @@ tests =
         let catalog = expectRight (mkCapabilityCatalog [workspaceReadDescriptor, repositorySearchDescriptor])
         lookupCapability catalog workspaceReadId @?= Just workspaceReadDescriptor
         listCapabilities catalog @?= [repositorySearchDescriptor, workspaceReadDescriptor],
+      testCase "an agent's own descriptors replace the operator's for that agent only" do
+        let catalog = expectRight (mkCapabilityCatalog [workspaceReadDescriptor, repositorySearchDescriptor])
+            site = workspaceReadDescriptor & #revision .~ expectRight (mkCapabilityRevision "machine-1")
+            sited = expectRight (mkAgentName "sited")
+            central = expectRight (mkAgentName "central")
+            overridden = expectRight (withAgentCapabilities sited [site] catalog)
+        -- Every other agent resolves exactly the operator's catalog.
+        capabilitiesForAgent central overridden @?= catalog
+        capabilitiesForAgent central catalog @?= catalog
+        resolveCapabilityOverlays (capabilitiesForAgent central overridden) allow durableSkillSubject [workspaceReadId, repositorySearchId]
+          @?= resolveCapabilityOverlays catalog allow durableSkillSubject [workspaceReadId, repositorySearchId]
+        listCapabilities overridden @?= [repositorySearchDescriptor, workspaceReadDescriptor]
+        listCapabilities (capabilitiesForAgent sited overridden) @?= [repositorySearchDescriptor, site]
+        withAgentCapabilities sited [site, site] catalog @?= Left DuplicateCapability {capability = workspaceReadId},
       testCase "empty resolution needs no identity, behavior compatibility, or policy call" do
         let catalog = expectRight (mkCapabilityCatalog [])
             incompatible = ResolutionSubject {principal = Nothing, mode = Durable, behavior = Flow {name = declarationCoordinate "test-flow"}, profile = Nothing}

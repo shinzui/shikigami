@@ -223,6 +223,25 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   Rationale: The Linux rehearsal of 2026-12-03 showed that a fixed default refused every run of a rule shorter than 300 seconds or with less output, with `ceiling-exceeded`. The central side cannot pick a correct default: only the machine's approvals file knows the rule. The local supervisor's `workspace.exec` likewise takes only a rule.
   Date: 2026-12-03
 
+- Decision: Milestone 4 starts with the worker-side site, in this order:
+  1. per-agent capability overrides in the catalog;
+  2. one line in the agent workflow;
+  3. `workspaceRefForRequest`;
+  4. `WorkerSiteRun` callbacks;
+  5. `ConfiguredHost` and the worker;
+  6. the pack's worker branch;
+  7. an in-process test.
+
+  Partition, pending fences, packaging and `--machine-relay` follow.
+  - **Descriptors per agent.** `CapabilityCatalog` holds one revision per capability, so a machine grant's agent gets its own descriptors (`workspace.*:machine-1`) through `withAgentCapabilities` and `capabilitiesForAgent` in `Shikigami.Capability.Catalog`. `resolveRunCapabilities` passes `capabilitiesForAgent decl.name catalog`. `validateWorkspaceSettings` allows one grant per agent, so the agent decides the site.
+  - **Workflow versioning.** No step is added, removed, renamed or reordered. An agent without an override resolves the same catalog, and a golden test holds its resolved JSON byte-identical. A site-grant run journaled before the change holds central descriptors, which the central adapters refuse for a non-central grant, so it fails closed. That is rule 4's test, and no patch is needed. `just keiro-gate` must pass.
+  - **Startup.** `configuredWorkspaceHostWithSites` runs `selectSite` once per pack-site grant at worker start. The pure core routes `load` to the site host by agent and installs one routing adapter per site descriptor, which picks the site host by the snapshot's agent. A refused grant is logged and refused at load; the worker does not exit. Enrolling a machine or changing its containment profile needs a worker restart.
+  - **Load.** It provisions first, then reserves. The kernel derives the workspace ref (`workspaceRefForRequest`, extracted from `reserveSiteWorkspaceTx` without changing its bytes). The site provisions that ref at the approved commit as an exact selector. Only after `Provisioned` settles does it call `WorkerSiteRun.reserve`, which checks the commit and instruction digest against the approved revision, reserves with `reserveSiteWorkspaceTx` at the grant's site, asks the allocation action and marks the binding ready. So the relay's commands and the binding row name the same ref.
+  - **Not yet.** Session successors and follow-ups are refused in this step, `SiteHost.transfers` stays `Nothing`, and effects are not yet reserved through the process, file and Git stores.
+
+  Rationale: This is the working local-operator path, extended with the central binding row that the transfer steps need. A Plan-agent design read on 2026-12-03 found the per-agent catalog to be the smallest change that leaves every central journal unchanged.
+  Date: 2026-12-03
+
 ## Outcomes & Retrospective
 
 (To be filled during and after implementation.)

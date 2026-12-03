@@ -11,6 +11,8 @@ module Shikigami.Capability.Catalog
     emptyCapabilityCatalog,
     lookupCapability,
     listCapabilities,
+    withAgentCapabilities,
+    capabilitiesForAgent,
     ExecutionMode (..),
     ResolutionSubject (..),
     CapabilityResolutionError (..),
@@ -29,12 +31,16 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Shikigami.Agent.Decl (Behavior (..))
 import Shikigami.Agent.DeclarationValue (DeclarationCoordinate)
+import Shikigami.Agent.Name (AgentName)
 import Shikigami.Attestation.Resolve (ResolvedProfile)
 import Shikigami.Capability.Overlay
 import Shikigami.Execution.Coordinate (ExecutionCoordinate, executionCoordinateText)
 import Shikigami.Prelude hiding ((.=))
 
-newtype CapabilityCatalog = CapabilityCatalog (Map CapabilityId CapabilityDescriptor)
+-- | The operator's descriptors, and the descriptors that replace them for
+-- one agent (an agent whose workspace grant is at a pack site sees that
+-- site's revisions). Only 'capabilitiesForAgent' reads the second map.
+data CapabilityCatalog = CapabilityCatalog !(Map CapabilityId CapabilityDescriptor) !(Map AgentName (Map CapabilityId CapabilityDescriptor))
   deriving stock (Eq, Show)
 
 data CapabilityCatalogError
@@ -45,7 +51,7 @@ data CapabilityCatalogError
   deriving stock (Eq, Show, Generic)
 
 mkCapabilityCatalog :: [CapabilityDescriptor] -> Either CapabilityCatalogError CapabilityCatalog
-mkCapabilityCatalog descriptors = CapabilityCatalog <$> foldl' addDescriptor (Right Map.empty) descriptors
+mkCapabilityCatalog descriptors = (`CapabilityCatalog` Map.empty) <$> foldl' addDescriptor (Right Map.empty) descriptors
   where
     addDescriptor accumulated descriptor@CapabilityDescriptor {capability} = do
       catalog <- accumulated
@@ -55,7 +61,21 @@ mkCapabilityCatalog descriptors = CapabilityCatalog <$> foldl' addDescriptor (Ri
         Nothing -> Right (Map.insert capability descriptor catalog)
 
 emptyCapabilityCatalog :: CapabilityCatalog
-emptyCapabilityCatalog = CapabilityCatalog Map.empty
+emptyCapabilityCatalog = CapabilityCatalog Map.empty Map.empty
+
+-- | Give one agent its own descriptors, validated as a catalog of their own.
+-- Each replaces the operator's descriptor for its capability, for that agent
+-- only; a later call for the same agent replaces the earlier one.
+withAgentCapabilities :: AgentName -> [CapabilityDescriptor] -> CapabilityCatalog -> Either CapabilityCatalogError CapabilityCatalog
+withAgentCapabilities agent descriptors (CapabilityCatalog base agents) = do
+  CapabilityCatalog own _ <- mkCapabilityCatalog descriptors
+  pure (CapabilityCatalog base (Map.insert agent own agents))
+
+-- | The catalog one agent resolves against: the operator's, with the
+-- agent's own descriptors in place of theirs. An agent without its own is
+-- given the operator's catalog unchanged.
+capabilitiesForAgent :: AgentName -> CapabilityCatalog -> CapabilityCatalog
+capabilitiesForAgent agent (CapabilityCatalog base agents) = CapabilityCatalog (maybe base (`Map.union` base) (Map.lookup agent agents)) Map.empty
 
 validateDescriptor :: CapabilityDescriptor -> Either CapabilityCatalogError ()
 validateDescriptor CapabilityDescriptor {capability, tools}
@@ -73,10 +93,10 @@ validateToolNames capability = go Set.empty
       | otherwise = go (Set.insert name seen) rest
 
 lookupCapability :: CapabilityCatalog -> CapabilityId -> Maybe CapabilityDescriptor
-lookupCapability (CapabilityCatalog catalog) capability = Map.lookup capability catalog
+lookupCapability (CapabilityCatalog catalog _) capability = Map.lookup capability catalog
 
 listCapabilities :: CapabilityCatalog -> [CapabilityDescriptor]
-listCapabilities (CapabilityCatalog catalog) = Map.elems catalog
+listCapabilities (CapabilityCatalog catalog _) = Map.elems catalog
 
 data ExecutionMode = Durable | OneOff
   deriving stock (Eq, Ord, Show, Generic)
