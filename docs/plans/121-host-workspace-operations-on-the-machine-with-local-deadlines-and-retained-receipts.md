@@ -172,6 +172,24 @@ Milestone 2, **the `Physical` extraction**, moves the database-free physical ste
   Rationale: Approvals are resolved on the machine's own filesystem at load (`resolveProgram`), so naming the program by its host path under the image keeps that check meaningful, and the image is a runtime artifact of the daemon's installation, not a central or policy fact.
   Date: 2026-12-02
 
+- Decision: Milestone 3's Linux qualification follows Milestone 1's accepted precedent.
+  - The `machine` arm of the workspace fixture, `tests/workspace/prototype/Machine.hs`, drives the daemon's real handler, host, ledger and contained backend in one process as root in the guest. It does not start the daemon executable against the fixture driver.
+  - So `run-apple.sh --machine` copies no daemon closure, and the fixture depends on `machine-pack:daemon` and `machine-pack:protocol` instead of the `test-support` sublibrary, which does not exist.
+  - The `run-linux.sh --machine` mode reuses the stock image and native payload. The arm writes its own `SystemdProcess` approvals with the guest's compiled properties identity and identity range 61000 to 61099.
+  - The `NoProcessTools` file is not written. The arm instead proves that a policy whose properties differ is refused.
+  - `packages.shikigami-machine` builds the daemon from the frozen lock through `nix/qualification-package.nix`'s `machineDaemon` mode, which reuses the fixture's dependency cache.
+
+  Rationale: The user's standing priority is real use over qualification. The driver and the executable-level restart were deferred in Milestone 1 for the same reason. An in-process arm qualifies what Milestone 3 adds, which is containment, local deadlines and whole-cgroup cancellation. Starting the executable adds only the session transport, which EP-1 and the real-use gate already exercise.
+  Date: 2026-12-02
+
+- Decision: `Integrate` is deferred from Milestone 3. Both backends answer it with `RefusedByMachine (OutsidePolicy IntegrationClass)`, a refusal the central side already handles before anything is reserved.
+  - The stock planner, `Shikigami.Workspace.Integration.planIntegration`, takes `WorkspaceBinding`s and `GitRecord`s from the database.
+  - On a machine, each named workspace's committed candidate would come from the ledger's `GitCommitted` receipts. That needs an explicit-input planner, like the Milestone 2 split, and a rule for which candidate a workspace contributes.
+  - Integration returns as its own follow-up when plan 122 places a multi-workspace assignment on one machine. Until then plan 122 must expect the refusal.
+
+  Rationale: The real-use gate and the routine agents use only edits, Git and validation commands. The user's standing priority is the thinnest working path. A refusal is safe because `Integrate` reserves nothing on refusal.
+  Date: 2026-12-02
+
 ## Outcomes & Retrospective
 
 (To be filled during and after implementation.)

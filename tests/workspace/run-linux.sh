@@ -5,7 +5,7 @@ set -eEuo pipefail
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 mode=${1:-}
 runtime=${2:-}
-[[ $# == 2 && ( "$mode" == --prototype || "$mode" == --provision || "$mode" == --git || "$mode" == --workflow || "$mode" == --workflow-only || "$mode" == --workspace-gates || "$mode" == --qualify || "$mode" == --continuing-only || "$mode" == --handoff-only || "$mode" == --ownership-only || "$mode" == --adaptive-only || "$mode" == --adaptive-transfer-only || "$mode" == --adaptive-live-only ) && "$runtime" == /nix/store/* ]] || { echo 'Usage: run-linux.sh MODE RUNTIME'; exit 64; }
+[[ $# == 2 && ( "$mode" == --prototype || "$mode" == --provision || "$mode" == --git || "$mode" == --workflow || "$mode" == --workflow-only || "$mode" == --workspace-gates || "$mode" == --qualify || "$mode" == --continuing-only || "$mode" == --handoff-only || "$mode" == --ownership-only || "$mode" == --adaptive-only || "$mode" == --adaptive-transfer-only || "$mode" == --adaptive-live-only || "$mode" == --machine ) && "$runtime" == /nix/store/* ]] || { echo 'Usage: run-linux.sh MODE RUNTIME'; exit 64; }
 [[ $(uname -s) == Linux && $(id -u) == 0 && -f /run/shikigami-workspace-prototype.disposable ]] || { echo 'REFUSED: a marked disposable Linux guest running as root is required'; exit 78; }
 [[ $(ps -p 1 -o comm=) == systemd && $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]]
 sudo -n true
@@ -142,6 +142,19 @@ if [[ "$mode" == --adaptive-only || "$mode" == --adaptive-transfer-only || "$mod
   chmod 555 "$prefix/root/bin/adaptive-check"
 fi
 image_digest=$( { printf '%s\n' "$tool" "$guard"; sha256sum "$prefix/root/bin/probe"; if [[ "$mode" == --adaptive-only || "$mode" == --adaptive-transfer-only || "$mode" == --adaptive-live-only ]]; then sha256sum "$prefix/root/bin/adaptive-check"; fi; } | sha256sum | cut -d ' ' -f1)
+if [[ "$mode" == --machine ]]; then
+  # The machine daemon's contained backend, driven in-process as root over the
+  # same image and native payload; it needs no gateway, issuer or database.
+  python3 - "$prefix" "$runtime" "$guard" "$image_digest" <<'PY'
+import json,sys
+from pathlib import Path
+prefix,runtime,guard,digest=sys.argv[1:]
+p=Path(prefix)
+(p/'machine-image.json').write_text(json.dumps({'rootDirectory':str(p/'root'),'rootIdentity':'sha256:'+digest,'environmentExecutable':'/bin/env','deadlineExecutable':guard+'/bin/shikigami-workspace-deadline','collectorExecutable':runtime+'/bin/shikigami-workspace-collector'}))
+PY
+  "$prototype" machine "$prefix" "$repo/schema/LocalOperator.dhall" "$prefix/machine-image.json" 2>"$prefix/machine.log"
+  exit 0
+fi
 if [[ "$mode" == --adaptive-live-only ]]; then
   authority_port=0
   oauth_port=0

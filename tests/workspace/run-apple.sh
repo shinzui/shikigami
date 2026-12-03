@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:---prototype}
-[[ "$mode" == --prototype || "$mode" == --provision || "$mode" == --git || "$mode" == --workflow || "$mode" == --workflow-only || "$mode" == --workspace-gates || "$mode" == --qualify || "$mode" == --continuing-only || "$mode" == --handoff-only || "$mode" == --ownership-only || "$mode" == --adaptive-only || "$mode" == --adaptive-transfer-only || "$mode" == --adaptive-live-only ]] || { echo 'Usage: run-apple.sh MODE [RUNTIME] [STAGED_LIVE_CONFIG]'; exit 64; }
+[[ "$mode" == --prototype || "$mode" == --provision || "$mode" == --git || "$mode" == --workflow || "$mode" == --workflow-only || "$mode" == --workspace-gates || "$mode" == --qualify || "$mode" == --continuing-only || "$mode" == --handoff-only || "$mode" == --ownership-only || "$mode" == --adaptive-only || "$mode" == --adaptive-transfer-only || "$mode" == --adaptive-live-only || "$mode" == --machine ]] || { echo 'Usage: run-apple.sh MODE [RUNTIME] [STAGED_LIVE_CONFIG]'; exit 64; }
 live_config=${3:-}
 if [[ "$mode" == --adaptive-live-only ]]; then
   [[ $# == 3 && -d "$live_config" ]] || { echo 'REFUSED: live mode needs explicitly staged private configuration'; exit 64; }
@@ -110,7 +110,7 @@ export NIX_SSHOPTS="-F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -
 target="ssh-ng://root@127.0.0.1:$port?ssh-key=$taskdir/key"
 nix copy --no-check-sigs --to "$target" "$runtime" >"$taskdir/copy.log" 2>&1
 # Copy only explicit fixture sources; no host directories or credentials mount.
-tar --exclude='__pycache__' -cf - tests/workspace/run-linux.sh tests/workspace/fixture-oauth.py tests/workspace/prototype-payload.c tests/adaptive-delivery nix/workspace-deadline.nix shikigami-workers/cbits/workspace-deadline.c schema/Agent.dhall packs/kikan-shikigami-binding/dhall/Outputs.dhall agents/triage-note.dhall agents/skills/triage-note | container exec --interactive "$name" tar -xf - -C /var/lib/shikigami-workspace-fixture-code
+tar --exclude='__pycache__' -cf - tests/workspace/run-linux.sh tests/workspace/fixture-oauth.py tests/workspace/prototype-payload.c tests/adaptive-delivery nix/workspace-deadline.nix shikigami-workers/cbits/workspace-deadline.c schema/Agent.dhall schema/LocalOperator.dhall packs/kikan-shikigami-binding/dhall/Outputs.dhall agents/triage-note.dhall agents/skills/triage-note | container exec --interactive "$name" tar -xf - -C /var/lib/shikigami-workspace-fixture-code
 if [[ "$mode" == --adaptive-live-only ]]; then
   container exec "$name" install -d -m 700 /run/shikigami-live-config
   tar -C "$live_config" -cf - application.json limits.json | container exec --interactive "$name" tar -xf - -C /run/shikigami-live-config

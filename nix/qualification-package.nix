@@ -1,6 +1,6 @@
 # Build one frozen Cabal graph, including all seven application packages. The
 # source lock is generated from the qualified solve, not an independent Nix solve.
-{ pkgs, lib, source, gitRev, workspaceFixture ? null, dependenciesOnly ? false, buildCache ? null }:
+{ pkgs, lib, source, gitRev, workspaceFixture ? null, dependenciesOnly ? false, buildCache ? null, machineDaemon ? false }:
 let
   effectiveRev = if dependenciesOnly then "dependencies" else gitRev;
   lock = builtins.fromJSON (builtins.readFile ./qualification/cohort.json);
@@ -93,17 +93,20 @@ let
   # authority, which the stock supervisor no longer composes.
   prototypeExecutables = [ "shikigami" "shikigami-migrate" "shikigami-workspace-collector" "shikigami-workspace-supervisor" "kikan-shikigami-workspace-supervisor" ];
   buildTargets =
+    # The machine daemon is a pack distribution, outside the seven
+    # application packages and the fixture's executables (plan 121).
+    if machineDaemon then [ "exe:shikigami-machine" ]
     # The production runtime builds only the application packages; the
     # fixture's dependency build also names the packs it links, so Cabal
     # can build only their dependencies.
-    if workspaceFixture == null then applicationPackages
+    else if workspaceFixture == null then applicationPackages
     else if dependenciesOnly then localPackages ++ [ "workspace-linux-fixture" ]
     else map (name: "exe:${name}") (prototypeExecutables ++ [ "shikigami-workspace-prototype" ]);
 in
 assert lock.compiler == "ghc-9.12.4";
 assert builtins.length applicationPackages == 7;
 pkgs.stdenv.mkDerivation {
-  pname = if dependenciesOnly then "shikigami-qualification-dependencies" else if workspaceFixture == null then "shikigami-runtime" else "shikigami-workspace-prototype";
+  pname = if machineDaemon then "shikigami-machine" else if dependenciesOnly then "shikigami-qualification-dependencies" else if workspaceFixture == null then "shikigami-runtime" else "shikigami-workspace-prototype";
   version = "0.1.0.0-${effectiveRev}";
   dontUnpack = true;
   # Match mori://NixOS/nixpkgs, path
@@ -155,7 +158,14 @@ pkgs.stdenv.mkDerivation {
     runHook postBuild
   '';
   installPhase =
-    if dependenciesOnly then ''
+    if machineDaemon then ''
+      runHook preInstall
+      mkdir -p "$out/bin" "$out/share/shikigami/schema"
+      cp "$(cabal list-bin --offline exe:shikigami-machine)" "$out/bin/shikigami-machine"
+      cp ${source}/schema/LocalOperator.dhall "$out/share/shikigami/schema/LocalOperator.dhall"
+      cp cohort.json "$out/share/shikigami/cohort.json"
+      runHook postInstall
+    '' else if dependenciesOnly then ''
       runHook preInstall
       mkdir -p "$out"
       tar -czf "$out/build-cache.tar.gz" packages dist-newstyle cabal home metadata

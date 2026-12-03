@@ -11,6 +11,7 @@ executable shikigami-workspace-prototype
     Continuing
     Durable
     FixtureIdentity
+    Machine
     Qualification
 
   main-is: Main.hs
@@ -54,11 +55,16 @@ executable shikigami-workspace-prototype
     kioku-api,
     kioku-core,
     kiroku-store,
+    machine-pack:daemon,
+    machine-pack:protocol,
     process,
     shikigami-core,
+    shikigami-core:local-host,
     shikigami-server,
     shikigami-workers,
+    shikigami-workers:physical,
     shikumi-tools,
+    stm,
     text,
     time,
     unix,

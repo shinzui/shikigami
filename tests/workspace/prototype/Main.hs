@@ -39,6 +39,7 @@ import Kikan.En.Action qualified as Kikan
 import Kikan.Shikigami.Binding.Authority (KikanEnSettings (..), authoritySettings, kikanAuthorityAdapter, loadKikanEnSettings)
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Kiroku.Store.Transaction (runTransaction)
+import Machine (machineCase)
 import Network.HTTP.Types (status200, status403, status404)
 import Network.Wai (Application, pathInfo, requestHeaders, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (defaultSettings, runSettings, setHost, setPort)
@@ -135,6 +136,7 @@ main = catch dispatch \(failure :: SomeException) -> do
         ["integration", config, prefix] -> checkPrefix prefix >> integrationCase config prefix
         ["workflow", config, prefix, stage] -> checkPrefix prefix >> workflowCase config prefix stage
         ["native-provision", config, spec] -> nativeProvision config spec
+        ["machine", prefix, schema, image] -> checkPrefix prefix >> machineCase prefix schema image
         ["prepare", config, prefix, name, mode] -> prepareCase config prefix name (Text.pack mode)
         ["prepare-upgrade", config, prefix, name] -> prepareCase config prefix name "upgrade"
         ["advance-upgrade", config, prefix, name] -> withCase config prefix name \env _ current _ item -> do
