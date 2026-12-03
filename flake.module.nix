@@ -48,6 +48,13 @@
         source = runtimeSource;
         gitRev = builtins.substring 0 7 (inputs.self.rev or "dirty");
       };
+      packExecutables = names: import ./nix/qualification-package.nix {
+        inherit pkgs lib;
+        source = runtimeSource;
+        gitRev = builtins.substring 0 7 (inputs.self.rev or "dirty");
+        buildCache = config.packages.shikigami-qualification-dependencies;
+        packExecutables = names;
+      };
       role = binary: pkgs.runCommand binary { } ''
         mkdir -p "$out/bin"
         ln -s ${runtime}/bin/${binary} "$out/bin/${binary}"
@@ -125,6 +132,16 @@
         buildCache = config.packages.shikigami-qualification-dependencies;
         machineDaemon = true;
       };
+
+      # The central machine executables (plan 122) for Linux hosts, from the
+      # same frozen source and lock: the gateway the daemons connect to, the
+      # admin command, and the Kikan distribution's worker, which composes
+      # the machine pack and the Kikan-En authority and serves machine sites.
+      # shikigami-machine-central builds the three in one Cabal build.
+      packages.shikigami-machine-gateway = packExecutables [ "shikigami-machine-gateway" ];
+      packages.shikigami-machine-admin = packExecutables [ "shikigami-machine-admin" ];
+      packages.kikan-shikigami-worker = packExecutables [ "kikan-shikigami-worker" ];
+      packages.shikigami-machine-central = packExecutables [ "shikigami-machine-gateway" "shikigami-machine-admin" "kikan-shikigami-worker" ];
 
       # A process image for a contained machine: call it with the tools the
       # machine's rules run, e.g.

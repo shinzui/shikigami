@@ -36,6 +36,11 @@ provenance:
       at: 2026-12-03T01:50:49Z
       mode: "implement"
       note: "EP-3 M2 done; qualification repair and FRIC-143 recorded across children"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-03T13:39:13Z
+      mode: "implement"
+      note: "EP-4 M4: partition relocation, live fences, Linux packaging, ADR 0141; native relay cases moved to plan 123"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -440,7 +445,14 @@ done: the daemon executes admitted provisioning, reads, edits and Git in private
 retaining each receipt before sending it. The EP-4 M3 real-use gate was rehearsed on one
 Mac. Loopback stood in for the second Mac, and a scripted endpoint for the model. The
 rehearsal found five defects across plans 119, 121 and 122, and each is fixed with a test.
-The gate itself, run on two real Macs with a real model, is the operator's next action. On 2026-12-02 EP-3 M2 was done: the physical workspace steps are in the database-free sublibrary `shikigami-workers:physical`, and the Linux qualification passes again (10, 13 and 22 cases). It had not built since the Kikan authority moved into the binding pack. The repair added the Kikan supervisor, the packs and `shikigami-machine` to the frozen Nix cohort. On 2026-12-03 EP-3 was Complete (`50ff26f6`). The contained backend passes the Linux qualification (8 cases) and the existing matrices still pass (10, 13 and 22). A local-operator run on the Mac used a contained Linux machine through the gateway. It edited, ran approved rules in the image and committed only on the machine. That rehearsal and the qualification found eight contained-backend defects and four more across the relay, the site and enrollment, each fixed with a test. EP-4 M4 can start, and the operator's two-Mac gate (EP-4 M3) is still open. The reconciliation
+The gate itself, run on two real Macs with a real model, is the operator's next action. On 2026-12-02 EP-3 M2 was done: the physical workspace steps are in the database-free sublibrary `shikigami-workers:physical`, and the Linux qualification passes again (10, 13 and 22 cases). It had not built since the Kikan authority moved into the binding pack. The repair added the Kikan supervisor, the packs and `shikigami-machine` to the frozen Nix cohort. On 2026-12-03 EP-3 was Complete (`50ff26f6`). The contained backend passes the Linux qualification (8 cases) and the existing matrices still pass (10, 13 and 22). A local-operator run on the Mac used a contained Linux machine through the gateway. It edited, ran approved rules in the image and committed only on the machine. That rehearsal and the qualification found eight contained-backend defects and four more across the relay, the site and enrollment, each fixed with a test. EP-4 M4 can start, and the operator's two-Mac gate (EP-4 M3) is still open. On 2026-12-03 EP-4 M4 was done.
+- Assignments are placed on a machine, and a transfer reaches a connected machine as a fence.
+- A transfer away from an absent machine relocates the successor to a new workspace at an operator's explicit base (ADR 0141).
+- A fence recorded during a session reaches the machine at once.
+- The central executables build for `aarch64-linux`.
+- Plan 122's native relay cases moved to plan 123's matrix, because Apple `container` has no network-disconnect verb.
+
+EP-4 is Complete once the operator's two-Mac gate passes. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
 2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
 revised for every finding. Cross-plan gates:
@@ -844,6 +856,15 @@ decision 3.
 
   Rationale: The user's standing priority is the thinnest working path before more hardening.
   Date: 2026-12-02
+
+- Decision: EP-4's native relay cases are proved only by EP-5's three-guest matrix, and EP-4 builds no `--machine-relay` mode.
+  - EP-4's mode severed the daemon's network with `container network disconnect`, a verb Apple `container` 1.5.0 does not have.
+  - EP-5's `run-machines-apple.sh` severs a machine with `iptables` inside the guests. Its cases 1, 4, 5 and 7 cover every EP-4 relay case.
+  - EP-4 Milestone 4 is accepted on PostgreSQL cases against the in-process fake daemon, the `aarch64-linux` packaging and ADR 0141. EP-5's start gate no longer waits for a native partition run in EP-4.
+  - The central guest's worker is `kikan-shikigami-worker`, and `packages.<system>.shikigami-machine-central` builds it with the gateway and admin command.
+
+  Rationale: One severable-machine harness instead of two, built on a mechanism that exists. See plan 122's Decision Log (2026-12-03).
+  Date: 2026-12-03
 
 ## Outcomes & Retrospective
 

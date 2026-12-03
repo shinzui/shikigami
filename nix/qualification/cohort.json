@@ -979,6 +979,19 @@
       },
       "version": "0.7.2"
     },
+    "crypto-token": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-2jk8J0Fa/3CtxSRkV4Amhx7IRea4zCNw+8sGY43gaL4=",
+        "metadata_hash": "sha256-crle/TbiXcH30ZJk4/Y1/Vupyt5nHAaokusTkxZaE98=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/crypto-token-0.2.2/crypto-token-0.2.2.tar.gz"
+      },
+      "version": "0.2.2"
+    },
     "cryptohash-md5": {
       "components": [
         "lib"
@@ -2541,6 +2554,7 @@
     },
     "kikan-shikigami": {
       "components": [
+        "exe:kikan-shikigami-worker",
         "exe:kikan-shikigami-workspace-supervisor"
       ],
       "flags": {},
@@ -2777,7 +2791,9 @@
     },
     "machine-distribution": {
       "components": [
-        "exe:shikigami-machine"
+        "exe:shikigami-machine",
+        "exe:shikigami-machine-admin",
+        "exe:shikigami-machine-gateway"
       ],
       "flags": {},
       "source": {
@@ -2790,6 +2806,7 @@
       "components": [
         "lib",
         "lib:daemon",
+        "lib:gateway",
         "lib:protocol"
       ],
       "flags": {},
@@ -4773,6 +4790,19 @@
       },
       "version": "2.4.4"
     },
+    "tls-session-manager": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-I8ZCeAVHYDw3+2+oZnlnNcE/aF7da4PSJ2AVhfPanNs=",
+        "metadata_hash": "sha256-smMtddGgy4Vjidf3e5yiPiv+b3JERMLOpXEZ7DBAkeU=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/tls-session-manager-0.1.1/tls-session-manager-0.1.1.tar.gz"
+      },
+      "version": "0.1.1"
+    },
     "transformers-base": {
       "components": [
         "lib"
@@ -5188,6 +5218,19 @@
         "url": "https://hackage.haskell.org/package/warp-3.4.16/warp-3.4.16.tar.gz"
       },
       "version": "3.4.16"
+    },
+    "warp-tls": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-lVTAjEUJGw2oU2TTDzCxPzM6/OnhRqfTVZ2w26q5txM=",
+        "metadata_hash": "sha256-hjLfsv3ePFxojAK8x3oC2gdqnIUph6Fr8yHfqD1dZsE=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/warp-tls-3.4.14/warp-tls-3.4.14.tar.gz"
+      },
+      "version": "3.4.14"
     },
     "websockets": {
       "components": [

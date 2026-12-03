@@ -1,6 +1,6 @@
 # Build one frozen Cabal graph, including all seven application packages. The
 # source lock is generated from the qualified solve, not an independent Nix solve.
-{ pkgs, lib, source, gitRev, workspaceFixture ? null, dependenciesOnly ? false, buildCache ? null, machineDaemon ? false }:
+{ pkgs, lib, source, gitRev, workspaceFixture ? null, dependenciesOnly ? false, buildCache ? null, machineDaemon ? false, packExecutables ? [ ] }:
 let
   effectiveRev = if dependenciesOnly then "dependencies" else gitRev;
   lock = builtins.fromJSON (builtins.readFile ./qualification/cohort.json);
@@ -96,6 +96,9 @@ let
     # The machine daemon is a pack distribution, outside the seven
     # application packages and the fixture's executables (plan 121).
     if machineDaemon then [ "exe:shikigami-machine" "exe:shikigami-workspace-collector" ]
+    # Central executables of the pack distributions (plan 122): the machine
+    # gateway and admin command, and the Kikan distribution's worker.
+    else if packExecutables != [ ] then map (name: "exe:${name}") packExecutables
     # The production runtime builds only the application packages; the
     # fixture's dependency build also names the packs it links, so Cabal
     # can build only their dependencies.
@@ -106,7 +109,7 @@ in
 assert lock.compiler == "ghc-9.12.4";
 assert builtins.length applicationPackages == 7;
 pkgs.stdenv.mkDerivation {
-  pname = if machineDaemon then "shikigami-machine" else if dependenciesOnly then "shikigami-qualification-dependencies" else if workspaceFixture == null then "shikigami-runtime" else "shikigami-workspace-prototype";
+  pname = if machineDaemon then "shikigami-machine" else if packExecutables != [ ] then (if builtins.length packExecutables == 1 then builtins.head packExecutables else "shikigami-machine-central") else if dependenciesOnly then "shikigami-qualification-dependencies" else if workspaceFixture == null then "shikigami-runtime" else "shikigami-workspace-prototype";
   version = "0.1.0.0-${effectiveRev}";
   dontUnpack = true;
   # Match mori://NixOS/nixpkgs, path
@@ -167,6 +170,19 @@ pkgs.stdenv.mkDerivation {
       cp "$(cabal list-bin --offline exe:shikigami-workspace-collector)" "$out/bin/shikigami-workspace-collector"
       ln -s ${deadlineGuard}/bin/shikigami-workspace-deadline "$out/bin/shikigami-workspace-deadline"
       cp ${source}/schema/LocalOperator.dhall "$out/share/shikigami/schema/LocalOperator.dhall"
+      cp cohort.json "$out/share/shikigami/cohort.json"
+      runHook postInstall
+    '' else if packExecutables != [ ] then ''
+      runHook preInstall
+      mkdir -p "$out/bin" "$out/share/shikigami"
+      # A worker reads the runtime topology from the core data directory,
+      # as the stock worker does.
+      cp ${source}/shikigami-core/data/shikigami.topology.json "$out/share/shikigami/"
+      for executable in ${lib.concatStringsSep " " packExecutables}; do
+        cp "$(cabal list-bin --offline exe:$executable)" "$out/bin/$executable"
+        wrapProgram "$out/bin/$executable" --set-default shikigami_core_datadir "$out/share/shikigami"
+      done
+      cp -R ${source}/schema "$out/share/shikigami/schema"
       cp cohort.json "$out/share/shikigami/cohort.json"
       runHook postInstall
     '' else if dependenciesOnly then ''

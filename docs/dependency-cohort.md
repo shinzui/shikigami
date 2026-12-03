@@ -730,3 +730,20 @@ Both packages enter only the machine pack's `gateway` sublibrary. Packs are not 
 `nix/qualification/cohort.json`, which exports the closure of the seven stock packages
 (`tools/qualification/export-cohort.py`), so the cohort export does not change.
 
+## Central machine executables — 2026-12-03
+
+[Plan 122](plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md)
+builds the central machine executables for Linux. The cohort export's extra roots
+(`EXTRA_ROOTS` in `tools/qualification/export-cohort.py`) now also name
+`machine-distribution:exe:shikigami-machine-gateway`,
+`machine-distribution:exe:shikigami-machine-admin` and
+`kikan-shikigami:exe:kikan-shikigami-worker`. Three Hackage packages enter
+`nix/qualification/cohort.json`, and with it the Nix build, through these roots only:
+
+- `warp-tls` 3.4.14 and `tls-session-manager` 0.1.1, at the versions pinned above
+- `crypto-token` 0.2.2, which `tls-session-manager` requires
+
+Every other package's version and every immutable repository selection is unchanged.
+`packages.aarch64-linux.shikigami-machine-central` built in an Apple container
+(`tests/workspace/build-apple.sh`).
+

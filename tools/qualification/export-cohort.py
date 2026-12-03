@@ -25,10 +25,12 @@ FIXTURE = "workspace-linux-fixture"
 
 # Executables outside the seven application packages that Linux
 # qualification runs: the Kikan distribution's workspace supervisor, whose
-# authority the fixture exercises, and the machine daemon (plan 121).
+# authority the fixture exercises, and the machine daemon (plan 121); and
+# the central machine executables (plan 122): the gateway, the admin
+# command and the Kikan distribution's worker, which serves machine sites.
 EXTRA_ROOTS = {
-    "kikan-shikigami": {"exe:kikan-shikigami-workspace-supervisor"},
-    "machine-distribution": {"exe:shikigami-machine"},
+    "kikan-shikigami": {"exe:kikan-shikigami-workspace-supervisor", "exe:kikan-shikigami-worker"},
+    "machine-distribution": {"exe:shikigami-machine", "exe:shikigami-machine-gateway", "exe:shikigami-machine-admin"},
 }
 
 # Local packages inside this repository are staged from the source tree by
