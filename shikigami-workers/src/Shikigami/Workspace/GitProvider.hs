@@ -58,21 +58,20 @@ import Shikigami.Execution.ToolPosition
 import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
-import Shikigami.Workspace.Allocation (workspaceFiles, workspaceMetadata)
-import Shikigami.Workspace.ContainedFile
 import Shikigami.Workspace.FileProvider (FileRuntime (..))
-import Shikigami.Workspace.GitCapture
-import Shikigami.Workspace.GitObjects qualified as Objects
 import Shikigami.Workspace.GitStore qualified as Git
 import Shikigami.Workspace.GitTypes
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Integration qualified as Integration
+import Shikigami.Workspace.Physical hiding (GitAuthor (..), GitEntry (..), SystemdError (..), changedPaths, objectDiff, planIntegration, publishCommit, readBlob, readCommit, readFlatTree, readHead, storeBlob, storeCommit, storeFlatTree, storeTree, systemdBootIdentity, verifyPublishedCommit)
+import Shikigami.Workspace.Physical qualified as Objects (GitAuthor (..), changedPaths, objectDiff, publishCommit, readCommit, readHead, storeCommit, verifyPublishedCommit)
+import Shikigami.Workspace.Physical qualified as Physical (planIntegration)
+import Shikigami.Workspace.Physical qualified as Systemd (SystemdError, systemdBootIdentity)
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Profile (retainedFileProfile)
 import Shikigami.Workspace.Provider
 import Shikigami.Workspace.Publication (Publication (..), PublicationError (..), ToolRouting (..), publishToolResult)
 import Shikigami.Workspace.Store qualified as Workspaces
-import Shikigami.Workspace.Systemd qualified as Systemd
 import Shikigami.Workspace.TransferStore qualified as Transfers
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
@@ -524,7 +523,7 @@ integration backend runtime snapshot dispatch name input = do
                     captured <- capture backend runtime accepted profile target
                     (headTree, _) <- Objects.readCommit metadata headId >>= either (const (abort FileEffectRefused)) pure
                     unless (captured.tree == headTree) (abort FileEffectConflict)
-                    result <- Integration.planIntegration binding request sources (admitPath runtime accepted profile "replace") >>= either (const (abort FileEffectRefused)) pure
+                    result <- Physical.planIntegration binding request sources (admitPath runtime accepted profile "replace") >>= either (const (abort FileEffectRefused)) pure
                     current runtime accepted
                     bounded result
               )

@@ -9,9 +9,8 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
 import Shikigami.Execution.AssignmentKey (AssignmentKey)
-import Shikigami.Workspace.Allocation (workspaceMetadata)
-import Shikigami.Workspace.Git (runWorkspaceGit)
 import Shikigami.Workspace.Instructions
+import Shikigami.Workspace.Physical (runWorkspaceGit, workspaceMetadata)
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
 import Text.Read (readMaybe)

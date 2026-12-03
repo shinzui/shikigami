@@ -22,12 +22,11 @@ import Shikigami.Execution.Transcript (ExecutionError (..))
 import Shikigami.Prelude
 import Shikigami.StateRevision (initialRevision)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
-import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog (ResolvedRepository, repositoryBase, repositoryIdentity, repositoryPolicyRevision, repositorySource)
-import Shikigami.Workspace.ContainedFile (checkPrivateDirectory, withWorkspaceLock)
 import Shikigami.Workspace.FileProvider
 import Shikigami.Workspace.InstructionLoader
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), bundleFiles, transferableFilePolicy)
+import Shikigami.Workspace.Physical
 import Shikigami.Workspace.Profile (retainedFileProfile)
 import Shikigami.Workspace.Provider
 import Shikigami.Workspace.Store qualified as Store

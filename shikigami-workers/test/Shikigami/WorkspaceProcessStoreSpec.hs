@@ -43,6 +43,7 @@ import Shikigami.Workspace.ContainedFile (ensurePrivateDirectory)
 import Shikigami.Workspace.Process
 import Shikigami.Workspace.ProcessStore
 import Shikigami.Workspace.Store qualified as Store
+import Shikigami.Workspace.Supervisor (reconcileCollector)
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
 import Shikigami.WorkspaceStoreSpec qualified as Fixture

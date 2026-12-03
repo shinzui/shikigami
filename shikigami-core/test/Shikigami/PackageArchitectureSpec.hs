@@ -122,7 +122,9 @@ tests =
         mapM_
           ( \(package, allowed) -> do
               libraryDeps <- productionLibraryDeps package stanzas
-              let siblings = filter (`elem` expectedPackages) (fmap dropSublibrary libraryDeps)
+              -- A package's own sublibrary, such as shikigami-workers:physical,
+              -- is not a sibling.
+              let siblings = filter (\sibling -> sibling `elem` expectedPackages && sibling /= package) (fmap dropSublibrary libraryDeps)
                   illegal = filter (`notElem` allowed) siblings
               assertBool
                 ( Text.unpack package
@@ -242,8 +244,47 @@ tests =
                 pure (any (\line -> any (`Text.isPrefixOf` Text.strip line) ["import Kikan.En.", "import qualified Kikan.En.", "import Shomei.", "import qualified Shomei."]) (Text.lines contents))
             )
             sources
-        assertBool ("stock modules import Kikan-En or Shomei; they belong in packs/kikan-shikigami-binding: " <> show offenders) (null offenders)
+        assertBool ("stock modules import Kikan-En or Shomei; they belong in packs/kikan-shikigami-binding: " <> show offenders) (null offenders),
+      -- The machine daemon links the supervised path's physical steps through
+      -- this sublibrary (plan 121, M2). It must not reach the database: no
+      -- database package in its stanza, and, because shikigami-core itself
+      -- exposes stores, no import of a store, the application environment
+      -- or the authority in its sources.
+      testCase "the workers' physical sublibrary cannot reach the database" do
+        stanzas <- allStanzas
+        case lookup "shikigami-workers" stanzas of
+          Nothing -> assertFailure "workers package missing"
+          Just components -> case filter (\component -> component.kind == "library" && component.name == "physical") components of
+            [component] -> do
+              assertBool "the physical stanza parsed with dependencies" ("shikigami-core" `elem` component.dependencies)
+              let reached = filter ((`elem` databasePackages) . dropSublibrary) component.dependencies
+              assertBool ("the physical sublibrary depends on " <> show reached) (null reached)
+            _ -> assertFailure "exactly one physical sublibrary is required"
+        root <- repositoryRoot
+        sources <- haskellSources (root </> "shikigami-workers" </> "physical")
+        assertBool "the walk found the physical sources" (length sources >= 9)
+        offenders <- filterM (fmap (any (maybe False databaseModule . importedModule) . Text.lines) . TIO.readFile) sources
+        assertBool ("physical modules import a database, store, application or authority module: " <> show offenders) (null offenders)
     ]
+
+-- | The packages that reach PostgreSQL or its queues.
+databasePackages :: [Text]
+databasePackages = ["hasql", "hasql-pool", "hasql-transaction", "kiroku-store", "pgmq-hasql", "keiro-pgmq", "shikigami-migrations"]
+
+-- | The module a source line imports, if it is an import.
+importedModule :: Text -> Maybe Text
+importedModule line = case Text.words (Text.strip line) of
+  ("import" : "qualified" : name : _) -> Just name
+  ("import" : name : _) -> Just name
+  _ -> Nothing
+
+-- | A module that reaches the database or the run's authority: Hasql,
+-- Kiroku, the application environment, the authority, or any store.
+databaseModule :: Text -> Bool
+databaseModule name =
+  any (`Text.isPrefixOf` name) ["Hasql.", "Kiroku."]
+    || any (\root -> name == root || (root <> ".") `Text.isPrefixOf` name) ["Shikigami.App", "Shikigami.Authority"]
+    || "Store" `Text.isSuffixOf` name
 
 -- | Every @.hs@ file below a directory, or nothing when it does not exist.
 haskellSources :: FilePath -> IO [FilePath]

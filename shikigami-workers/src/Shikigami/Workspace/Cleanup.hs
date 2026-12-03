@@ -24,9 +24,8 @@ import Shikigami.App (AppEnv, runAppIO)
 import Shikigami.Authority (Action, Authority, invokeToolAction)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Prelude hiding ((.=))
-import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.CleanupStore
-import Shikigami.Workspace.ContainedFile
+import Shikigami.Workspace.Physical
 import Shikigami.Workspace.ProcessPolicy (ProcessProfile (..))
 import Shikigami.Workspace.ProcessProfileStore (inspectProcessProfileTx)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))

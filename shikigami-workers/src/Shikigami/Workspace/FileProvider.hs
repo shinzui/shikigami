@@ -56,9 +56,8 @@ import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
-import Shikigami.Workspace.Allocation (workspaceFiles, workspaceMetadata)
-import Shikigami.Workspace.ContainedFile
 import Shikigami.Workspace.Instructions
+import Shikigami.Workspace.Physical
 import Shikigami.Workspace.Process (ProcessRouting (..), ProcessRoutingFormat (..), validProcessRouting)
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Profile (retainedFileProfile)
@@ -443,28 +442,14 @@ flattenFile = (>>= id) . mapFile
 
 readPrivateReceipt :: FilePath -> Text -> IO (Either FileEffectError (Maybe FileReceipt))
 readPrivateReceipt metadata name =
-  flattenFile
-    <$> withContainedFile
-      metadata
-      name
-      ( \file ->
-          Right <$> do
-            bytes <- readContainedFile 65536 file
-            pure (mapFile bytes >>= traverse (either (const (Left FileEffectUnresolved)) Right . Aeson.eitherDecodeStrict))
-      )
+  readPrivateRecord metadata name 65536 <&> \case
+    Left (RecordFile err) -> mapFile (Left err)
+    Left RecordUndecodable -> Left FileEffectUnresolved
+    Right receipt -> Right receipt
 
 writePrivateReceipt :: FilePath -> Text -> FileReceipt -> IO (Either FileEffectError ())
 writePrivateReceipt metadata name receipt =
-  either (const (Left FileEffectUnresolved)) Right
-    <$> withContainedFile
-      metadata
-      name
-      ( \file -> do
-          previous <- readContainedFile 65536 file
-          case previous of
-            Left err -> pure (Left err)
-            Right old -> replaceContainedFile metadata file old (Lazy.toStrict (Aeson.encode receipt))
-      )
+  either (const (Left FileEffectUnresolved)) Right <$> retainPrivateRecord metadata name 65536 receipt
 
 data FilePublication = AwaitingFileReceipt | AwaitingFileExecutionExpiry | FileReceiptAcknowledged deriving stock (Eq, Show)
 

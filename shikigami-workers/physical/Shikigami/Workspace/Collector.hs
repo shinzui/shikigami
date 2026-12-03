@@ -8,7 +8,6 @@ module Shikigami.Workspace.Collector
     runCollector,
     readCollectorReceipt,
     readCollectorIdentity,
-    reconcileCollector,
     collectorFailed,
   )
 where
@@ -19,13 +18,10 @@ import Data.ByteString qualified as Bytes
 import Data.Generics.Labels ()
 import Data.Text qualified as Text
 import Foreign.C
-import Kiroku.Store.Transaction (runTransaction)
-import Shikigami.App (AppEnv, runAppIO)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Prelude
 import Shikigami.Workspace.ContainedFile
 import Shikigami.Workspace.Process
-import Shikigami.Workspace.ProcessStore qualified as Store
 import Shikigami.Workspace.Value
 
 data CollectorError = CollectorUnsupported | CollectorUnavailable | CollectorEvidenceConflict
@@ -124,28 +120,6 @@ readCollectorReceipt directory record = do
 -- authority: revocation must not prevent original-attempt settlement. This
 -- returns metadata only. Reading output for a caller still needs fresh access.
 -- The directory must be derived from retained provider coordinates.
-reconcileCollector :: AppEnv -> FilePath -> ProcessRecord -> IO (Either CollectorError (Maybe ProcessReceipt))
-reconcileCollector env directory record = do
-  identity <- readCollectorIdentity directory record
-  receipt <- readCollectorReceipt directory record
-  case (identity, receipt) of
-    (Right observed, Right completed)
-      | maybe True (\done -> maybe True (== (done.bootId, done.invocationId)) observed) completed -> do
-          let coordinates = observed <|> ((\done -> (done.bootId, done.invocationId)) <$> completed)
-          retained <- runAppIO env $ runTransaction do
-            pinned <- case coordinates of
-              Nothing -> pure (Right ())
-              Just (boot, invocation) -> Store.observeProcessInvocationTx record boot invocation
-            case pinned of
-              Left err -> pure (Left err)
-              Right () -> case completed of
-                Nothing -> pure (Right Nothing)
-                Just done -> Store.recordProcessReceiptTx done <&> fmap (const (Just done))
-          pure (either (const (Left CollectorUnavailable)) (either (const (Left CollectorEvidenceConflict)) Right) retained)
-    (Left err, _) -> pure (Left err)
-    (_, Left err) -> pure (Left err)
-    _ -> pure (Left CollectorEvidenceConflict)
-
 readPrivate :: FilePath -> Text -> Int -> IO (Either CollectorError (Maybe Bytes.ByteString))
 readPrivate directory path limit = catch work (\(_ :: IOException) -> pure (Left CollectorUnavailable))
   where

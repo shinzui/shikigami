@@ -16,6 +16,7 @@ module Shikigami.Workspace.Supervisor
     workspaceExecBinding,
     superviseProcess,
     reconcileProcess,
+    reconcileCollector,
     ProcessPublication (..),
     publishProcessReceipt,
     processToolResult,
@@ -60,10 +61,9 @@ import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
-import Shikigami.Workspace.Allocation (workspaceFiles, workspaceMetadata, workspaceScratch)
-import Shikigami.Workspace.Collector
-import Shikigami.Workspace.ContainedFile
 import Shikigami.Workspace.Instructions
+import Shikigami.Workspace.Physical hiding (SystemdError (..), collectorActive, startCollector, startProcess, stopProcess, systemdBootIdentity)
+import Shikigami.Workspace.Physical qualified as Systemd (SystemdError (..), collectorActive, startCollector, startProcess, stopProcess, systemdBootIdentity)
 import Shikigami.Workspace.Process
 import Shikigami.Workspace.ProcessStore qualified as Processes
 import Shikigami.Workspace.Protocol (SupervisorError (..), SupervisorRequest (..))
@@ -72,7 +72,7 @@ import Shikigami.Workspace.Publication (PublicationError (..), ToolRouting (..),
 import Shikigami.Workspace.Publication qualified as Publication
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Store qualified as Workspaces
-import Shikigami.Workspace.Systemd qualified as Systemd
+import Shikigami.Workspace.Systemd qualified as Systemd (SystemdProfile, processArguments, systemdProfileIdentity)
 import Shikigami.Workspace.TransferStore qualified as Transfers
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
@@ -454,3 +454,27 @@ abort = throwIO . SupervisorAbort
 
 protect :: IO a -> IO (Either SupervisorError a)
 protect work = catch (catch (Right <$> work) (\(SupervisorAbort err) -> pure (Left err))) (\(_ :: IOException) -> pure (Left SupervisorUnavailable))
+
+-- | Pin the collector's invocation and retain its receipt, once both agree
+-- with the record.
+reconcileCollector :: AppEnv -> FilePath -> ProcessRecord -> IO (Either CollectorError (Maybe ProcessReceipt))
+reconcileCollector env directory record = do
+  identity <- readCollectorIdentity directory record
+  receipt <- readCollectorReceipt directory record
+  case (identity, receipt) of
+    (Right observed, Right completed)
+      | maybe True (\done -> maybe True (== (done.bootId, done.invocationId)) observed) completed -> do
+          let coordinates = observed <|> ((\done -> (done.bootId, done.invocationId)) <$> completed)
+          retained <- runAppIO env $ runTransaction do
+            pinned <- case coordinates of
+              Nothing -> pure (Right ())
+              Just (boot, invocation) -> Processes.observeProcessInvocationTx record boot invocation
+            case pinned of
+              Left err -> pure (Left err)
+              Right () -> case completed of
+                Nothing -> pure (Right Nothing)
+                Just done -> Processes.recordProcessReceiptTx done <&> fmap (const (Just done))
+          pure (either (const (Left CollectorUnavailable)) (either (const (Left CollectorEvidenceConflict)) Right) retained)
+    (Left err, _) -> pure (Left err)
+    (_, Left err) -> pure (Left err)
+    _ -> pure (Left CollectorEvidenceConflict)

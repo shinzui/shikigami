@@ -15,10 +15,9 @@ import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Prelude
 import Shikigami.WorkerSession.Transfer
-import Shikigami.Workspace.Allocation (workspaceMetadata)
-import Shikigami.Workspace.ContainedFile
 import Shikigami.Workspace.FileProvider (publishFileReceipt)
 import Shikigami.Workspace.GitProvider (publishGitReceipt)
+import Shikigami.Workspace.Physical
 import Shikigami.Workspace.Provider
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Supervisor

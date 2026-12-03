@@ -84,6 +84,17 @@ operator transfer control does not introduce a server-to-workers dependency.
 test suites in any package may depend on the public `shikigami-migrations:test-support`
 sublibrary; production libraries may not.
 
+`shikigami-workers:physical` is a public sublibrary holding the database-free physical
+steps of the supervised Linux workspace path: `Shikigami.Workspace.Physical` and the
+contained-file, Git-object, systemd unit and collector modules it exposes. It depends on
+`shikigami-core` and base libraries only, never on `hasql`, `hasql-pool`,
+`hasql-transaction`, `kiroku-store`, `pgmq-hasql`, `keiro-pgmq` or `shikigami-migrations`,
+and its modules import no `Shikigami.App`, `Shikigami.Authority`, Hasql, Kiroku or store
+module. The workers main library re-exports its modules, so their importers are unchanged,
+and a machine daemon can link the same steps without the worker's queue and database stack
+([plan 121](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md)).
+`PackageArchitectureSpec` checks both rules.
+
 
 ## Flow packs
 

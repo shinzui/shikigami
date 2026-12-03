@@ -31,10 +31,7 @@ common common
 
 library
   import: common
-  c-sources:
-    cbits/workspace-collector.c
-    cbits/workspace-files.c
-    cbits/workspace-socket.c
+  c-sources: cbits/workspace-socket.c
 
   if os(linux)
     pkgconfig-depends: libsystemd
@@ -59,20 +56,13 @@ library
     Shikigami.Workers.Config
     Shikigami.Workers.Registry
     Shikigami.Workers.Shutdown
-    Shikigami.Workspace.Allocation
     Shikigami.Workspace.Cleanup
-    Shikigami.Workspace.Collector
     Shikigami.Workspace.ConfiguredHost
-    Shikigami.Workspace.ContainedFile
     Shikigami.Workspace.Daemon
     Shikigami.Workspace.FileProvider
-    Shikigami.Workspace.Git
-    Shikigami.Workspace.GitCapture
-    Shikigami.Workspace.GitObjects
     Shikigami.Workspace.GitProvider
     Shikigami.Workspace.Host
     Shikigami.Workspace.InstructionLoader
-    Shikigami.Workspace.Integration
     Shikigami.Workspace.Maintenance
     Shikigami.Workspace.ProcessProvider
     Shikigami.Workspace.Profile
@@ -81,8 +71,19 @@ library
     Shikigami.Workspace.Rpc
     Shikigami.Workspace.Service
     Shikigami.Workspace.Supervisor
-    Shikigami.Workspace.Systemd
     Shikigami.Workspace.Transfer
+
+  -- The physical modules moved to the physical sublibrary (plan 121, M2);
+  -- re-exported so their importers are unchanged.
+  reexported-modules:
+    Shikigami.Workspace.Allocation,
+    Shikigami.Workspace.Collector,
+    Shikigami.Workspace.ContainedFile,
+    Shikigami.Workspace.Git,
+    Shikigami.Workspace.GitCapture,
+    Shikigami.Workspace.GitObjects,
+    Shikigami.Workspace.Integration,
+    Shikigami.Workspace.Systemd,
 
   build-depends:
     aeson >=2.2,
@@ -127,6 +128,7 @@ library
     shikigami-core:inspection,
     shikigami-core:local-host,
     shikigami-migrations,
+    shikigami-workers:physical,
     shikumi-tools,
     text >=2.1,
     time >=1.12,
@@ -134,6 +136,48 @@ library
     uuid,
     wai,
     warp,
+
+-- | The database-free physical steps of the supervised Linux workspace path:
+-- contained files, Git objects, systemd units and the independent collector.
+-- It must not depend on hasql, hasql-pool, hasql-transaction, kiroku-store,
+-- pgmq-hasql, keiro-pgmq or shikigami-migrations (plan 121, M2;
+-- PackageArchitectureSpec checks it).
+library physical
+  import: common
+  visibility: public
+  c-sources:
+    cbits/workspace-collector.c
+    cbits/workspace-files.c
+
+  if os(linux)
+    pkgconfig-depends: libsystemd
+  hs-source-dirs: physical
+  exposed-modules:
+    Shikigami.Workspace.Allocation
+    Shikigami.Workspace.Collector
+    Shikigami.Workspace.ContainedFile
+    Shikigami.Workspace.Git
+    Shikigami.Workspace.GitCapture
+    Shikigami.Workspace.GitObjects
+    Shikigami.Workspace.Integration
+    Shikigami.Workspace.Physical
+    Shikigami.Workspace.Systemd
+
+  build-depends:
+    aeson >=2.2,
+    async,
+    base >=4.21 && <5,
+    bytestring,
+    containers >=0.6,
+    directory,
+    filepath,
+    generic-lens,
+    process,
+    shikigami-core,
+    text >=2.1,
+    time >=1.12,
+    unix,
+    uuid,
 
 executable shikigami-workspace-supervisor
   import: common
