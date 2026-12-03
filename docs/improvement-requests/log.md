@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+* **Addition**: IR-31 — Bind human and machine requests to verified identities and authorize each addressed operation.
+
+
 * **Addition**: IR-30 — Expose the existing parked workflow and notifier through authorized list and resolution operations.
 
 

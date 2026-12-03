@@ -38,3 +38,4 @@ okf_version: "0.2"
 - [Support recurring objective supervision with durable checkpoints](support-recurring-objective-supervision.md) - Resume an explicitly authorized ongoing objective from authoritative checkpoints and events, coalesce overlapping wakeups, and enforce cadence, shared limits, expiry, and stop conditions.
 - [Verify composed agent action authorization in CI](run-kikan-checkaction-conformance-in-ci.md) — IR-29. Gate the owner CI job on the real service and retain the service and fixture revisions.
 - [Serve pending approvals and resolve them once](serve-durable-approval-requests-and-resolution.md) — IR-30. Expose the existing parked workflow and notifier through authorized list and resolution operations.
+- [Verify Shomei callers on the agent and approval API](verify-shomei-callers-on-the-agent-and-approval-api.md) — IR-31. Bind human and machine requests to verified identities and authorize each addressed operation.
