@@ -66,7 +66,7 @@ tests fixture =
         expectStored env (recordSessionClosedTx session ClosedByDaemon (at 31))
         expectStored env (recordSessionClosedTx session ClosedHeartbeatMissed (at 32))
         expectStored env (sessionIsOpenTx session) >>= (@?= Just ClosedByDaemon),
-      testCase "offers refuse a taken name, a wrong code, an expired or missing offer and an enrolled key" $ withRegistry fixture \env -> do
+      testCase "offers refuse a taken name, a wrong code, an expired or missing offer and an enrolled key, and renew a name whose offers expired" $ withRegistry fixture \env -> do
         (offer, code) <- offerFixture env "laptop-d"
         machine <- newMachineId
         offerId <- newEnrollmentOfferId
@@ -82,6 +82,20 @@ tests fixture =
         Just (unchanged, _) <- expectStored env (inspectMachineTx offer.name)
         unchanged.status @?= Offered
         (_, secret, _) <- claimFixture env "laptop-f"
+        -- An offer that expired unclaimed frees its name for a new offer of
+        -- the same machine; the expired code stays refused.
+        renewedId <- newEnrollmentOfferId
+        renewedCode <- generateEnrollmentCode
+        transact env (offerEnrollmentTx machine renewedId offer.name (enrollmentCodeDigest renewedCode) (at 10) (at 900)) >>= (@?= Left NameTaken)
+        renewed <- expectStored env (offerEnrollmentTx machine renewedId offer.name (enrollmentCodeDigest renewedCode) (at 1000) (at 1900))
+        renewed.machine @?= offer.machine
+        transact env (claimEnrollmentTx offer.offer (enrollmentCodeDigest code) key facts (at 1010)) >>= (@?= Left OfferExpired)
+        claimedAgain <- expectStored env (claimEnrollmentTx renewedId (enrollmentCodeDigest renewedCode) key facts (at 1010))
+        claimedAgain.machine @?= offer.machine
+        claimedAgain.status @?= AwaitingApproval
+        -- A claimed machine keeps its name, whatever its offers' expiry.
+        laterId <- newEnrollmentOfferId
+        transact env (offerEnrollmentTx machine laterId offer.name (enrollmentCodeDigest otherCode) (at 5000) (at 5900)) >>= (@?= Left NameTaken)
         (second', secondCode) <- offerFixture env "laptop-g"
         transact env (claimEnrollmentTx second'.offer (enrollmentCodeDigest secondCode) (machinePublicKeyFrom secret) facts (at 10)) >>= (@?= Left KeyAlreadyEnrolled),
       testCase "approval requires a machine awaiting approval with exactly that fingerprint" $ withRegistry fixture \env -> do

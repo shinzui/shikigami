@@ -212,13 +212,26 @@ data SessionAdmission
 -- Transactions -------------------------------------------------------------------
 
 -- | Insert an 'Offered' machine and its offer in one transaction.
+--
+-- A name whose machine is still 'Offered', and whose every offer expired
+-- unclaimed, is offered again: the new offer joins the same machine, which
+-- keeps its ID, and the expired offers stay unclaimable. Any other machine
+-- with the name refuses with 'NameTaken'.
 offerEnrollmentTx :: MachineId -> EnrollmentOfferId -> MachineName -> EnrollmentCodeDigest -> UTCTime -> UTCTime -> Transaction (Either MachineStoreError OfferRecord)
-offerEnrollmentTx machine offer name digest now expiresAt = atomic do
+offerEnrollmentTx candidate offer name digest now expiresAt = atomic do
   when (expiresAt <= now) (throwE OfferExpired)
-  let args = object ["machine" .= machine, "offer" .= offer, "name" .= name, "digest" .= enrollmentCodeDigestText digest, "expiresAt" .= expiresAt]
+  let args = object ["machine" .= candidate, "offer" .= offer, "name" .= name, "digest" .= enrollmentCodeDigestText digest, "expiresAt" .= expiresAt, "now" .= now]
   inserted <- row "INSERT INTO shikigami.machines (machine_id, name, status) VALUES ($1->>'machine', $1->>'name', 'offered') ON CONFLICT DO NOTHING RETURNING to_jsonb(true)" args
-  unless (isJust inserted) (throwE NameTaken)
-  offered <- row "INSERT INTO shikigami.machine_enrollments (offer_id, name, code_digest, expires_at, machine_id) VALUES ($1->>'offer', $1->>'name', $1->>'digest', ($1->>'expiresAt')::timestamptz, $1->>'machine') ON CONFLICT DO NOTHING RETURNING to_jsonb(true)" args
+  machine <-
+    if isJust inserted
+      then pure candidate
+      else
+        row
+          "SELECT to_jsonb(m.machine_id) FROM shikigami.machines m WHERE m.name = $1->>'name' AND m.status = 'offered' \
+          \AND NOT EXISTS (SELECT 1 FROM shikigami.machine_enrollments e WHERE e.machine_id = m.machine_id AND (e.claimed_at IS NOT NULL OR e.expires_at > ($1->>'now')::timestamptz)) FOR UPDATE"
+          args
+          >>= maybe (throwE NameTaken) decoded
+  offered <- row "INSERT INTO shikigami.machine_enrollments (offer_id, name, code_digest, expires_at, machine_id) VALUES ($1->>'offer', $1->>'name', $1->>'digest', ($1->>'expiresAt')::timestamptz, $1->>'machine') ON CONFLICT DO NOTHING RETURNING to_jsonb(true)" (withMachine machine args)
   unless (isJust offered) (throwE (MachineCorrupt "enrollment offer collision"))
   pure OfferRecord {offer, machine, name, expiresAt}
 
