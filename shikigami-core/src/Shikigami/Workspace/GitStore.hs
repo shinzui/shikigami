@@ -13,6 +13,7 @@ module Shikigami.Workspace.GitStore
     recordGitAppliedTx,
     markGitUnresolvedTx,
     refuseGitBeforePublicationTx,
+    recordSiteGitTx,
     inspectGitTx,
     inspectRegisteredGitTx,
     inspectGitPageTx,
@@ -36,6 +37,7 @@ import Shikigami.Workspace.GitTypes
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..))
 import Shikigami.Workspace.ProcessStore (inspectProcessTx)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
+import Shikigami.Workspace.SiteValue (isCentralSite)
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.TransferStore qualified as Transfers
 import Shikigami.Workspace.Types
@@ -136,6 +138,29 @@ refuseGitBeforePublicationTx expected = factual expected \actual ->
     then save actual (actual & #phase .~ GitRefused)
     else if actual.phase == GitRefused then pure (Right actual) else pure (Left WorkspaceBindingConflict)
 
+-- | Record what a pack site answered for a commit a worker reserved there
+-- (plan 122): the commit it made, or 'Nothing' when it made none (it
+-- refused, or HEAD was not the expected parent, or nothing changed). The
+-- site publishes in the same step it commits, so a reserved record moves
+-- straight to applied or refused. Answers 'Nothing' when no reservation
+-- names the operation, or when it is at the central site. Like the other
+-- factual transitions it needs no authority.
+recordSiteGitTx :: OperationId -> Maybe GitCandidate -> Transaction (Either WorkspaceError (Maybe GitRecord))
+recordSiteGitTx operation answered =
+  inspectRegisteredGitTx operation >>= \case
+    Left err -> pure (Left err)
+    Right Nothing -> pure (Right Nothing)
+    Right (Just (binding, actual))
+      | isCentralSite binding.site -> pure (Right Nothing)
+      | otherwise ->
+          fmap Just <$> case (actual.phase, answered) of
+            (GitReserved, Just candidate)
+              | validGitCandidate candidate && candidate.parent == actual.expectedParent -> save actual (actual & #phase .~ GitApplied & #candidate .~ Just candidate)
+            (GitReserved, Nothing) -> save actual (actual & #phase .~ GitRefused)
+            (GitApplied, Just candidate) | actual.candidate == Just candidate -> pure (Right actual)
+            (GitRefused, Nothing) -> pure (Right actual)
+            _ -> pure (Left WorkspaceBindingConflict)
+
 inspectGitTx :: OperationId -> Transaction (Either WorkspaceError (Maybe GitRecord))
 inspectGitTx (operationIdText -> key) = readRows key selectGit
 
@@ -201,8 +226,10 @@ selectGit = preparable "SELECT receipt FROM shikigami.workspace_effects WHERE op
 selectRegisteredGit :: Statement Text (Maybe (Either () (WorkspaceBinding, GitRecord)))
 selectRegisteredGit = preparable "SELECT b.binding,e.receipt FROM shikigami.workspace_effects e JOIN shikigami.workspace_bindings b ON b.resource=e.resource WHERE e.operation_id=$1 AND e.kind='git' AND b.state='ready'" textParam (D.rowMaybe ((\binding record -> (,) <$> binding <*> record) <$> jsonRow <*> jsonRow))
 
+-- A site's commits are recorded by its gateway (plan 122); central recovery
+-- pages only central bindings, whose JSON names no site.
 selectGitPage :: Statement Text [OperationId]
-selectGitPage = preparable "SELECT operation_id FROM shikigami.workspace_effects WHERE kind='git' AND operation_id>$1 ORDER BY operation_id LIMIT 64" textParam (D.rowList (D.column (D.nonNullable (D.refine parseOperationId D.text))))
+selectGitPage = preparable "SELECT e.operation_id FROM shikigami.workspace_effects e LEFT JOIN shikigami.workspace_bindings b ON b.resource=e.resource WHERE e.kind='git' AND e.operation_id>$1 AND NOT COALESCE(b.binding ? 'site', false) ORDER BY e.operation_id LIMIT 64" textParam (D.rowList (D.column (D.nonNullable (D.refine parseOperationId D.text))))
 
 updateGit :: Statement (Text, GitRecord, GitRecord) Bool
 updateGit = preparable "UPDATE shikigami.workspace_effects SET receipt=$3,settled=($3->>'phase' IN ('GitApplied','GitRefused')) WHERE operation_id=$1 AND kind='git' AND receipt=$2 RETURNING true" (contrazip3 textParam jsonParam jsonParam) (maybe False id <$> D.rowMaybe (D.column (D.nonNullable D.bool)))

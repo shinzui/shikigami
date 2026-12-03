@@ -23,6 +23,7 @@ import Shikigami.StateRevision
 import Shikigami.Workspace.Instructions (validWorkspacePath)
 import Shikigami.Workspace.Process (bounded, digestText)
 import Shikigami.Workspace.ProcessPolicy (ProcessProfile)
+import Shikigami.Workspace.SiteValue (WorkspaceSite)
 import Shikigami.Workspace.Types (WorkspaceBinding, workspaceBindingDigest)
 import Shikigami.Workspace.Value
 
@@ -113,6 +114,11 @@ validGitRecord record = bounded operation && bounded execution && bounded attemp
 -- observes the original record; it never rewrites its attempt or creation time.
 gitFingerprint :: WorkspaceBinding -> GitRecord -> WorkspaceCoordinate "git-fingerprint"
 gitFingerprint binding record = workspaceCoordinate (versionedDigest "shikigami.workspace-git-effect/1" (toJSON (workspaceBindingDigest binding, record.instructionDigest, record.profileDigest, record.operation, record.target, record.expectedParent, record.routing)))
+
+-- | The profile a commit at a pack site is reserved under: the site itself,
+-- which commits under its own rules (plan 122).
+siteGitProfileDigest :: WorkspaceSite -> WorkspaceCoordinate "git-profile"
+siteGitProfileDigest = workspaceCoordinate . versionedDigest "shikigami.workspace-site-git-profile/1" . toJSON
 
 gitProfileDigest :: ProcessProfile -> WorkspaceCoordinate "git-profile"
 gitProfileDigest = workspaceCoordinate . versionedDigest "shikigami.workspace-git-profile/1" . toJSON

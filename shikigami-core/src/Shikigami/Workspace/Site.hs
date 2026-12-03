@@ -50,11 +50,13 @@ import Shikigami.Trust.LocalOperator.Grant (LocalGrant)
 import Shikigami.WorkerSession.Transfer (WorkspaceProvider, WorkspaceRef)
 import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
+import Shikigami.Workspace.GitTypes (GitRecord)
 import Shikigami.Workspace.Instructions (InstructionBundle)
 import Shikigami.Workspace.Provider (FileReceipt, FileRegistration)
 import Shikigami.Workspace.Settings (WorkspaceGrant)
 import Shikigami.Workspace.SiteValue
 import Shikigami.Workspace.Types (WorkspaceBinding, WorkspaceRequest)
+import Shikigami.Workspace.Value (WorkspaceCoordinate)
 
 -- | What a root tells a site provider about one run or one worker.
 data SiteContext = SiteContext
@@ -109,7 +111,11 @@ data WorkerSiteRun = WorkerSiteRun
     -- one at its owner and epoch, and the exact action is authorized), then
     -- reserve the effect with this prepared receipt, which must be the one
     -- the site will return. Answers how the effect stands.
-    reserveFile :: !(ExecutionSnapshot -> DispatchContext -> Value -> FileReceipt -> IO (Either Text SiteFileEffect))
+    reserveFile :: !(ExecutionSnapshot -> DispatchContext -> Value -> FileReceipt -> IO (Either Text SiteFileEffect)),
+    -- | Before a commit is sent to the site, check the dispatch the same way
+    -- and reserve a commit on the expected parent. Answers the reserved
+    -- record, or the one already reserved or settled for the operation.
+    reserveGit :: !(ExecutionSnapshot -> DispatchContext -> Value -> WorkspaceCoordinate "git-object" -> IO (Either Text GitRecord))
   }
 
 -- | A worker site's replacement once reserved.

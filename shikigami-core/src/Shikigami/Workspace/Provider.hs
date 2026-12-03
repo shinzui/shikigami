@@ -271,6 +271,18 @@ workspaceGitActionFor transferable binding admission dispatch profile record = d
       revision = (if transferable then "git2-" else "git1-") <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("commit-" <> digest))
 
+-- | The exact action of one commit in a workspace a pack site hosts
+-- (plan 122). The record's profile names the site, not a process profile:
+-- the site holds the repository and commits under its own rules.
+workspaceSiteGitAction :: WorkspaceBinding -> WorkspaceAdmission -> DispatchContext -> Git.GitRecord -> Either FileEffectError Action
+workspaceSiteGitAction binding admission dispatch record = do
+  unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
+  unless (Git.validGitRecord record && record.phase == Git.GitReserved && record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest admission.instructions && record.profileDigest == Git.siteGitProfileDigest binding.site && record.fingerprint == Git.gitFingerprint binding record && record.operation == dispatch.operation && record.attemptId == dispatch.attemptId && record.claimOwner == dispatch.owner && record.generation == dispatch.generation && record.routing.identity == admission.owner) (Left FileEffectRefused)
+  let coordinates = Aeson.object ["binding" .= workspaceBindingDigest binding, "site" .= binding.site, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "record" .= Git.gitActionIdentity record, "run" .= admission.runId.unWorkflowId]
+      digest = Text.replace ":" "-" (versionedDigest "shikigami.workspace-git-action/3" coordinates)
+      revision = "git3-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
+  either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("commit-" <> digest))
+
 workspaceGitObservationAction :: WorkspaceBinding -> WorkspaceAdmission -> DispatchContext -> ProcessProfile -> Text -> PayloadDigest -> WorkspaceCoordinate "file-target" -> Either FileEffectError Action
 workspaceGitObservationAction = workspaceGitObservationActionFor False
 

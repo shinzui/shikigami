@@ -3,7 +3,7 @@
 
 -- | Reserve before filesystem effects. Matching duplicate requests converge;
 -- reservation metadata remains immutable after the workspace becomes ready.
-module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
+module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, refuseSiteFileTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
 import Data.Aeson qualified as Aeson
@@ -300,6 +300,18 @@ recordSiteFileReceiptTx answered =
           | binding.site /= CentralSite && same && prepared.state == EditPrepared ->
               fmap (const (Just receipt)) <$> recordWorkspaceReceiptTx binding receipt
         _ -> pure (Left WorkspaceBindingConflict)
+
+-- | Record that a pack site refused a replacement a worker reserved there
+-- before changing anything: the prepared receipt, refused. Answers
+-- 'Nothing' when no registration names the operation.
+refuseSiteFileTx :: OperationId -> Transaction (Either WorkspaceError (Maybe FileReceipt))
+refuseSiteFileTx operation =
+  inspectRegisteredFileTx operation >>= \case
+    Left err -> pure (Left err)
+    Right Nothing -> pure (Right Nothing)
+    Right (Just (binding, registration, _))
+      | binding.site == CentralSite -> pure (Right Nothing)
+      | otherwise -> let refused = registration.receipt & #state .~ EditRefused in fmap (const (Just refused)) <$> recordWorkspaceReceiptTx binding refused
 
 -- Called in the reservation transaction before writing any private intent or
 -- repository bytes. A duplicate cannot replace the original actual routing.

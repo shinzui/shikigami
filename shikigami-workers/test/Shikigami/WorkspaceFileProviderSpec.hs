@@ -8,6 +8,7 @@ import Control.Exception (bracket, throwIO)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as AesonKeyMap
+import Data.Aeson.Types qualified as Aeson
 import Data.Generics.Labels ()
 import Data.IORef
 import Data.Map.Strict qualified as Map
@@ -81,6 +82,8 @@ import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.ConfiguredHost (workerSiteRun)
 import Shikigami.Workspace.ContainedFile (withWorkspaceLock)
 import Shikigami.Workspace.FileProvider
+import Shikigami.Workspace.GitStore qualified as GitStore
+import Shikigami.Workspace.GitTypes (GitPhase (..), GitRecord (..), siteGitProfileDigest)
 import Shikigami.Workspace.InstructionLoader
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Process
@@ -357,6 +360,7 @@ tests fixture =
         readFile (workspaceFiles (workspaceLocatorPath binding.storageRoot) binding </> "src/dependency.txt") >>= (@?= "old dependency\n")
         run env (runTransaction (Store.checkWorkspaceOperationTx binding snapshot.identity (fixtureRevision 0) (fixtureOperationId "later"))) >>= (@?= Right ()),
       testCase "a worker site's replacement is reserved only for its accepted dispatch and input, under granted authority" (siteReplacement fixture),
+      testCase "a worker site's commit is reserved only for its accepted dispatch and input, under granted authority" (siteCommit fixture),
       testCase "content conflicts and hostile accepted paths refuse without effects" $ do
         withEffect fixture \env binding snapshot _ reference runtime _ -> do
           let path = workspaceFiles (workspaceLocatorPath binding.storageRoot) binding </> "src/dependency.txt"
@@ -389,7 +393,74 @@ tests fixture =
 -- accepted attempt asks with a substituted input, another attempt's
 -- receipt, a denied grant, and then its own dispatch twice.
 siteReplacement :: DatabaseFixture -> IO ()
-siteReplacement fixture = Fixture.withFixture fixture \env source root original -> do
+siteReplacement fixture = withSiteTool fixture IdempotentEffect "replace" (const input) inside after
+  where
+    input = Aeson.toJSON (Replacement (workspaceCoordinate "src/dependency.txt") (Just (contentDigest "old dependency\n")) "SITE_REPLACEMENT\n")
+    preparedFor :: WorkspaceAdmission -> DispatchContext -> FileReceipt
+    preparedFor admission dispatch =
+      FileReceipt
+        { operationId = dispatch.operation.operationId,
+          attemptId = dispatch.attemptId,
+          generation = dispatch.generation,
+          fingerprint = workspaceCoordinate "sha256:site-fingerprint",
+          bindingDigest = admission.bindingDigest,
+          instructionDigest = bundleDigest admission.instructions,
+          path = workspaceCoordinate "src/dependency.txt",
+          target = workspaceCoordinate "src/dependency.txt",
+          expected = Just (contentDigest "old dependency\n"),
+          result = contentDigest "SITE_REPLACEMENT\n",
+          state = EditPrepared
+        }
+    inside admission granted refused snapshot dispatch accepted = do
+      let prepared = preparedFor admission dispatch
+      sequence
+        [ granted.reserveFile snapshot dispatch (Aeson.object ["path" .= ("src/other.txt" :: Text)]) prepared,
+          granted.reserveFile snapshot dispatch accepted (prepared & #attemptId .~ fixtureAttemptId "another-attempt"),
+          refused.reserveFile snapshot dispatch accepted prepared,
+          granted.reserveFile snapshot dispatch accepted prepared,
+          granted.reserveFile snapshot dispatch accepted prepared
+        ]
+    after env admission dispatch answers = do
+      [substituted, otherAttempt, denied, first', again] <- pure answers
+      refusedAll [("a substituted input", substituted), ("another attempt's receipt", otherAttempt), ("a denied grant", denied)]
+      Just (_, registration, recorded) <- right =<< run env (runTransaction (Store.inspectRegisteredFileTx dispatch.operation.operationId))
+      registration.receipt @?= preparedFor admission dispatch
+      recorded @?= Nothing
+      first' @?= Right (FileEffectReserved registration)
+      again @?= Right (FileEffectReserved registration)
+
+-- | A commit in a workspace a pack site hosts: 'reserveGit' refuses a
+-- substituted input and a denied grant, and reserves its own dispatch on
+-- the expected parent once.
+siteCommit :: DatabaseFixture -> IO ()
+siteCommit fixture = withSiteTool fixture UncertainEffect "commit" input inside after
+  where
+    input base = Aeson.object ["message" .= ("docs: site" :: Text), "expectedParent" .= base]
+    inside _ granted refused snapshot dispatch accepted = do
+      let parent = either (error . show) id (Aeson.parseEither (Aeson.withObject "input" (Aeson..: "expectedParent")) accepted)
+      sequence
+        [ granted.reserveGit snapshot dispatch (Aeson.object ["message" .= ("other" :: Text)]) parent,
+          refused.reserveGit snapshot dispatch accepted parent,
+          granted.reserveGit snapshot dispatch accepted parent,
+          granted.reserveGit snapshot dispatch accepted parent
+        ]
+    after env admission dispatch answers = do
+      [substituted, denied, first', again] <- pure answers
+      refusedAll [("a substituted input", substituted), ("a denied grant", denied)]
+      Just retained <- right =<< run env (runTransaction (GitStore.inspectGitTx dispatch.operation.operationId))
+      (retained.phase, retained.operation, retained.profileDigest, retained.instructionDigest) @?= (GitReserved, dispatch.operation, siteGitProfileDigest admission.site, bundleDigest admission.instructions)
+      first' @?= Right retained
+      again @?= Right retained
+
+refusedAll :: [(String, Either Text a)] -> IO ()
+refusedAll = mapM_ (\(label, answer) -> assertBool (label <> " is refused") (either (const True) (const False) answer))
+
+-- | A worker's grant at @machines:relay-a@ for the fixture repository, its
+-- workspace reserved there and ready, and one accepted call of a site tool
+-- with this recovery class. The tool runs @inside@ with a granted and a
+-- denying worker run; @after@ checks its answers once the attempt is done.
+withSiteTool :: DatabaseFixture -> RecoveryClass -> Text -> (WorkspaceCoordinate "git-object" -> Aeson.Value) -> (WorkspaceAdmission -> WorkerSiteRun -> WorkerSiteRun -> ExecutionSnapshot -> DispatchContext -> Aeson.Value -> IO [Either Text r]) -> (AppEnv -> WorkspaceAdmission -> DispatchContext -> [Either Text r] -> IO ()) -> IO ()
+withSiteTool fixture recovery toolName inputFor inside after = Fixture.withFixture fixture \env source root original -> do
   let base = repositoryBase original
       site = either (error . show) id (parseWorkspaceSite "machines:relay-a")
       identity = CompatibilityIdentity (fixtureAgentName "worker")
@@ -409,56 +480,28 @@ siteReplacement fixture = Fixture.withFixture fixture \env source root original 
   _ <- right =<< run env Catalog.registerProjectionCatalog
   run env (Roots.enrollRoot rootId (Resources.Envelope (Map.fromList [(dimension, Resources.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]) (addUTCTime 3600 now))) >>= (@?= Right Resources.Accepted)
   let settings = settingsFor (bundleDigest admission.instructions)
-      input = Aeson.toJSON (Replacement (workspaceCoordinate "src/dependency.txt") (Just (contentDigest "old dependency\n")) "SITE_REPLACEMENT\n")
-      preparedFor :: DispatchContext -> FileReceipt
-      preparedFor dispatch =
-        FileReceipt
-          { operationId = dispatch.operation.operationId,
-            attemptId = dispatch.attemptId,
-            generation = dispatch.generation,
-            fingerprint = workspaceCoordinate "sha256:site-fingerprint",
-            bindingDigest = admission.bindingDigest,
-            instructionDigest = bundleDigest admission.instructions,
-            path = workspaceCoordinate "src/dependency.txt",
-            target = workspaceCoordinate "src/dependency.txt",
-            expected = Just (contentDigest "old dependency\n"),
-            result = contentDigest "SITE_REPLACEMENT\n",
-            state = EditPrepared
-          }
       denying = Action.authority Action.DecidedByFixture (\_ _ -> pure (Left (PolicyDenied "fixture denies")))
-  answers <- newIORef ([] :: [Either Text SiteFileEffect])
+  answers <- newIORef []
   seen <- newIORef Nothing
   bracket (Pool.acquire (Pool.Config.settings [Pool.Config.staticConnectionSettings "host=/nonexistent dbname=shikigami_no_such_database", Pool.Config.size 1, Pool.Config.acquisitionTimeout 1])) Pool.release \pool -> do
     let granted = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings grant repository
         refused = workerSiteRun env pool disabledDirectoryHandle denying settings grant repository
-        contract = DurableToolContract (ExecutionValue.executionCoordinate "replace") "Replace a file at the site." (Aeson.object ["type" .= ("object" :: Text)]) IdempotentEffect NoInvoiceCost
-        descriptor = CapabilityDescriptor (must (mkCapabilityId "workspace.edit")) (must (mkCapabilityRevision "site-1")) [CapabilityToolDescriptor (ExecutionValue.executionCoordinate "replace") IdempotentMutation]
+        schema = Aeson.object ["type" .= ("object" :: Text)]
+        contract = DurableToolContract (ExecutionValue.executionCoordinate toolName) "A site tool." schema recovery NoInvoiceCost
+        capability = if recovery == IdempotentEffect then "workspace.edit" else "workspace.git"
+        descriptor = CapabilityDescriptor (must (mkCapabilityId capability)) (must (mkCapabilityRevision "site-1")) [CapabilityToolDescriptor (ExecutionValue.executionCoordinate toolName) IdempotentMutation]
         install _ =
           DurableAdapter descriptor [contract] \snapshot dispatch _ ->
-            pure . Right $ mkDynTool "replace" "Replace a file at the site." (Aeson.object ["type" .= ("object" :: Text)]) \accepted -> unsafeEff_ do
+            pure . Right $ mkDynTool toolName "A site tool." schema \accepted -> unsafeEff_ do
               writeIORef seen (Just dispatch)
-              let prepared = preparedFor dispatch
-              results <-
-                sequence
-                  [ granted.reserveFile snapshot dispatch (Aeson.object ["path" .= ("src/other.txt" :: Text)]) prepared,
-                    granted.reserveFile snapshot dispatch accepted (prepared & #attemptId .~ fixtureAttemptId "another-attempt"),
-                    refused.reserveFile snapshot dispatch accepted prepared,
-                    granted.reserveFile snapshot dispatch accepted prepared,
-                    granted.reserveFile snapshot dispatch accepted prepared
-                  ]
-              writeIORef answers results
+              inside admission granted refused snapshot dispatch accepted >>= writeIORef answers
               pure (Right (textToolOutput "reserved"))
         runtime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ _ _ -> pure (Right ()))
-    withAcceptedWorkspaceTool 1 install (fixtureAgentName "worker") "overlay__workspace-edit__replace" UUID.nil env admission runtime input \snapshot _ reference -> do
+        wire = "overlay__" <> Text.replace "." "-" capability <> "__" <> toolName
+    withAcceptedWorkspaceTool 1 install (fixtureAgentName "worker") wire UUID.nil env admission runtime (inputFor base) \snapshot _ reference -> do
       Executor.executeAcceptedAttempt (executorForAdapter install runtime) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
       Just dispatch <- readIORef seen
-      [substituted, otherAttempt, denied, first', again] <- readIORef answers
-      mapM_ (\(label, answer) -> assertBool (label <> " is refused") (either (const True) (const False) answer)) [("a substituted input", substituted), ("another attempt's receipt", otherAttempt), ("a denied grant", denied)]
-      Just (_, registration, recorded) <- right =<< run env (runTransaction (Store.inspectRegisteredFileTx dispatch.operation.operationId))
-      registration.receipt @?= preparedFor dispatch
-      recorded @?= Nothing
-      first' @?= Right (FileEffectReserved registration)
-      again @?= Right (FileEffectReserved registration)
+      readIORef answers >>= after env admission dispatch
 
 withEffect :: DatabaseFixture -> (AppEnv -> WorkspaceBinding -> ExecutionSnapshot -> Execution.ReplayAccess -> Attempt.JobReference -> FileRuntime -> Aeson.Value -> IO a) -> IO a
 withEffect = withEffectFor "replace" Nothing

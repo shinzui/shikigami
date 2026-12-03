@@ -58,7 +58,7 @@ import Shikigami.Execution.Coordinate (ToolResultState (..), executionCoordinate
 import Shikigami.Execution.Transcript (OperationOutcome (..), ReplayBlock (..), ToolBinding (..), ToolInvocation (..), ToolOperationInput (..), captureToolOutput)
 import Shikigami.Log qualified as Log
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..))
-import Shikigami.Workspace.Provider (FileReceipt)
+import Shikigami.Workspace.GitStore qualified as GitStore
 import Shikigami.Workspace.Publication (DispatchedTool (..), Publication (..), PublicationError, dispatchedToolRouting, publishToolResult)
 import Shikigami.Workspace.Store qualified as Workspace
 import Shikigami.Workspace.Types (WorkspaceError)
@@ -178,7 +178,7 @@ receive relay machine _ envelope = case envelope.outcome of
       Right (NewlySettled state, recorded) -> do
         Log.logInfo relay.logger "machine.relay.settled" ["machine" .= machine, "command" .= envelope.commandId, "state" .= commandStateText state]
         case recorded of
-          Just (Right (Just _)) -> Log.logInfo relay.logger "machine.relay.effect.recorded" ["machine" .= machine, "command" .= envelope.commandId]
+          Just (Right True) -> Log.logInfo relay.logger "machine.relay.effect.recorded" ["machine" .= machine, "command" .= envelope.commandId]
           Just (Left _) -> Log.logWarn relay.logger "machine.relay.effect.mismatch" ["machine" .= machine, "command" .= envelope.commandId]
           _ -> pure ()
         when (state /= CommandUnresolved) (void (atomically (tryPutTMVar relay.publication ())))
@@ -188,19 +188,32 @@ receive relay machine _ envelope = case envelope.outcome of
         Log.logWarn relay.logger "machine.relay.refused" ["machine" .= machine, "command" .= envelope.commandId, "error" .= problem]
         pure Nothing
 
--- | Settle a command and, in the same transaction, record a replacement's
--- receipt against the effect a worker reserved for it. A receipt that does
--- not answer its reservation still settles the command; the effect stays
--- unsettled, so the workspace admits no other effect until an operator
--- looks. A replacement no worker reserved (a local-operator run's) records
--- nothing.
-settleAndRecord :: MachineId -> ReceiptEnvelope -> UTCTime -> Transaction (Either CommandStoreError (SettleOutcome, Maybe (Either WorkspaceError (Maybe FileReceipt))))
+-- | Settle a command and, in the same transaction, record its effect
+-- against what a worker reserved for it: a replacement's receipt, a
+-- commit, or a refusal of either. Answers whether an effect was recorded.
+-- A receipt that does not answer its reservation still settles the
+-- command; the effect stays unsettled, so the workspace admits no other
+-- effect until an operator looks. Nothing is recorded for an effect no
+-- worker reserved (a local-operator run's) or for an unresolved one.
+settleAndRecord :: MachineId -> ReceiptEnvelope -> UTCTime -> Transaction (Either CommandStoreError (SettleOutcome, Maybe (Either WorkspaceError Bool)))
 settleAndRecord machine envelope now =
   settleCommandTx machine envelope now >>= \case
-    Right (NewlySettled state) -> case envelope.outcome of
-      FileReplaced receipt -> Right . (NewlySettled state,) . Just <$> Workspace.recordSiteFileReceiptTx receipt
-      _ -> pure (Right (NewlySettled state, Nothing))
+    Right (NewlySettled state) -> Right . (NewlySettled state,) <$> recordEffect envelope
     other -> pure ((,Nothing) <$> other)
+
+recordEffect :: ReceiptEnvelope -> Transaction (Maybe (Either WorkspaceError Bool))
+recordEffect envelope = case (envelope.binding.origin, envelope.outcome) of
+  (ToolDispatch _ _ _ _, FileReplaced receipt) -> Just . fmap isJust <$> Workspace.recordSiteFileReceiptTx receipt
+  (ToolDispatch operation _ _ _, GitCommitted candidate) -> Just . fmap isJust <$> GitStore.recordSiteGitTx operation (Just candidate)
+  -- A commit that found nothing to commit, or a HEAD other than the expected
+  -- parent; a status or diff reserved nothing.
+  (ToolDispatch operation _ _ _, GitObserved {}) -> Just . fmap isJust <$> GitStore.recordSiteGitTx operation Nothing
+  -- The machine refuses before it changes anything.
+  (ToolDispatch operation _ _ _, RefusedByMachine _) -> do
+    file <- Workspace.refuseSiteFileTx operation
+    git <- GitStore.recordSiteGitTx operation Nothing
+    pure (Just ((||) <$> fmap isJust file <*> fmap isJust git))
+  _ -> pure Nothing
 
 -- Publication ---------------------------------------------------------------------------
 

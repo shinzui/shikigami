@@ -74,7 +74,8 @@ import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog (RepositoryPolicy (..), mkWorkspaceCatalog, resolveRepository)
-import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
+import Shikigami.Workspace.GitStore (inspectGitPageTx, inspectGitTx, reserveGitTx)
+import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..), GitPhase (..), GitRecord (..), GitRecordFormat (..), GitRouting (..), gitFingerprint, siteGitProfileDigest)
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleDigest, bundleRepository, mkInstructionBundle)
 import Shikigami.Workspace.Process (ProcessPhase (..), ProcessRouting (..), ProcessRoutingFormat (..))
 import Shikigami.Workspace.Protocol (ProcessView (..))
@@ -331,6 +332,37 @@ tests fixture =
         Just (_, _, recorded) <- expectStored h.env (inspectRegisteredFileTx prepared.operationId)
         recorded @?= Nothing
         expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= False),
+      testCase "a machine's refusal of a reserved replacement records it refused" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f \envelope -> \case
+          ReplaceFile _ -> RefusedByMachine PathUnavailable
+          operation -> cannedAnswer h.f envelope operation
+        (_, _) <- connect h fake
+        (binding, prepared, result) <- reservedReplace h "worker-run-g"
+        result @?= Left (refusalMessage PathUnavailable)
+        Just (_, _, recorded) <- expectStored h.env (inspectRegisteredFileTx prepared.operationId)
+        recorded @?= Just ((prepared :: FileReceipt) {state = EditRefused})
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= True),
+      testCase "a worker's reserved commit is applied centrally with the machine's commit, and central recovery never pages it" $ withRelay fixture True \h -> do
+        let candidate = GitCandidate {parent = h.f.commitC, tree = workspaceCoordinate (Text.replicate 40 "e"), result = workspaceCoordinate (Text.replicate 40 "f"), paths = [workspaceCoordinate "notes.md"]}
+        fake <- newFakeWith h.f \envelope -> \case
+          GitCommit _ -> GitCommitted candidate
+          operation -> cannedAnswer h.f envelope operation
+        (_, _) <- connect h fake
+        (binding, reserved, result) <- reservedCommit h "worker-run-h"
+        assertBool "the commit is answered" (either (const False) (const True) result)
+        Just recorded <- expectStored h.env (inspectGitTx reserved.operation.operationId)
+        (recorded.phase, recorded.candidate) @?= (GitApplied, Just candidate)
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= True)
+        transact h.env (inspectGitPageTx Nothing) >>= assertBool "a site's commit is not paged centrally" . notElem reserved.operation.operationId,
+      testCase "a reserved commit the machine does not make is recorded refused" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f \envelope -> \case
+          GitCommit _ -> GitObserved h.f.commitD [] Nothing
+          operation -> cannedAnswer h.f envelope operation
+        (_, _) <- connect h fake
+        (binding, reserved, _) <- reservedCommit h "worker-run-i"
+        Just recorded <- expectStored h.env (inspectGitTx reserved.operation.operationId)
+        recorded.phase @?= GitRefused
+        expectStored h.env (workspaceEffectsSettledTx binding) >>= (@?= True),
       testCase "a worker's site on a machine without a containment profile offers read, edit and Git at the machine revision" $ withRelay fixture True \h -> do
         (run, _) <- workerRun h (\_ -> pure ())
         site <- workerSite h run
@@ -428,7 +460,8 @@ runOf h run = do
           tier = "local-operator",
           workspaceProvider = machineWorkspaceProvider,
           active = \_ -> pure (Right ()),
-          reserveFile = Nothing
+          reserveFile = Nothing,
+          reserveGit = Nothing
         },
       events
     )
@@ -462,17 +495,26 @@ workerRun h seen = do
             modifyIORef reserved (<> [(bundle, calls, binding)])
             pure (Right binding)
       countCalls = length . filter (\(_, command) -> command.state == CommandSettled) <$> allRows h.env
-  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check")}, reserved)
+  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check")}, reserved)
 
--- | Load a worker's workspace on the machine, reserve one replacement of
--- @notes.md@ centrally as the worker's 'reserveFile' would (with the receipt
--- the machine site prepares), and relay it.
-reservedReplace :: Harness -> Text -> IO (WorkspaceBinding, FileReceipt, Either Text Aeson.Value)
-reservedReplace h runName = do
-  (run, _) <- workerRun h (\_ -> pure ())
-  site <- workerSite h run
+-- | A worker's workspace loaded on the machine, and one tool dispatch in
+-- it: the ready binding, the admission, the dispatch's origin and context,
+-- the binding its commands carry, and the worker's machine run.
+data WorkerCall = WorkerCall
+  { binding :: !WorkspaceBinding,
+    admission :: !WorkspaceAdmission,
+    origin :: !CommandOrigin,
+    dispatch :: !DispatchContext,
+    site :: !SiteBinding,
+    run :: !MachineRun
+  }
+
+workerCall :: Harness -> Text -> IO WorkerCall
+workerCall h runName = do
+  (workerSiteRun', _) <- workerRun h (\_ -> pure ())
+  siteHost <- workerSite h workerSiteRun'
   assignment <- workerAssignment h runName
-  admission <- site.host.load assignment >>= either (assertFailure . show) pure
+  admission <- siteHost.host.load assignment >>= either (assertFailure . show) pure
   binding <-
     transact h.env (inspectWorkspaceTx admission.workspace) >>= \case
       Right (Just (binding, Ready)) -> pure binding
@@ -481,29 +523,62 @@ reservedReplace h runName = do
   (operationId, attemptId, owner, generation) <- case origin of
     ToolDispatch operationId attemptId owner generation -> pure (operationId, attemptId, owner, generation)
     SiteControl _ -> assertFailure "a tool origin is needed"
-  payload <- either (assertFailure . Text.unpack) pure (parsePayloadDigest ("sha256:" <> Text.replicate 64 "c"))
-  let execution = executionIdFor h.assignment
-      dispatch = DispatchContext (OperationContext execution operationId operationId (executionDigest "sha256:input") (executionDigest "sha256:scope")) attemptId owner generation
-      prepared = preparedReplacement admission dispatch (Replacement (workspaceCoordinate "notes.md") Nothing "hello\n")
-      registration = FileRegistration dispatch.operation owner (ProcessRouting ProcessRoutingV1 execution admission.owner payload NeedModel) prepared
-  expectStored h.env (reserveWorkspaceEffectTx binding admission.owner admission.epoch operationId prepared.fingerprint) >>= (@?= Nothing)
-  expectStored h.env (registerFileForOwnerTx binding admission.owner admission.epoch registration)
+  let digest = executionDigest ("sha256:" <> Text.replicate 64 "d")
+      dispatch = DispatchContext (OperationContext (executionIdFor h.assignment) operationId operationId digest digest) attemptId owner generation
   (machineRun, _) <- runOf h runName
-  let worker = machineRun {site = relaySite, tier = "worker", workspaceProvider = "shikigami.workspace/1"} :: MachineRun
-      siteBinding =
-        SiteBinding
-          { machine = h.record.machine,
-            workspace = admission.workspace,
-            bindingDigest = admission.bindingDigest,
-            repository = bundleRepository admission.instructions,
-            base = Just (bundleBase admission.instructions),
-            assignment = admission.assignmentId,
-            principal = h.f.agent,
-            owner = admission.owner,
-            epoch = admission.epoch
-          }
-  result <- relayCall worker siteBinding origin "workspace.edit" "replace" (object ["path" .= ("notes.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)])
-  pure (binding, prepared, result)
+  pure
+    WorkerCall
+      { binding,
+        admission,
+        origin,
+        dispatch,
+        site =
+          SiteBinding
+            { machine = h.record.machine,
+              workspace = admission.workspace,
+              bindingDigest = admission.bindingDigest,
+              repository = bundleRepository admission.instructions,
+              base = Just (bundleBase admission.instructions),
+              assignment = admission.assignmentId,
+              principal = h.f.agent,
+              owner = admission.owner,
+              epoch = admission.epoch
+            },
+        run = machineRun {site = relaySite, tier = "worker", workspaceProvider = "shikigami.workspace/1"} :: MachineRun
+      }
+
+-- | The routing a reservation records for a call.
+callRouting :: WorkerCall -> IO ProcessRouting
+callRouting call = do
+  payload <- either (assertFailure . Text.unpack) pure (parsePayloadDigest ("sha256:" <> Text.replicate 64 "c"))
+  pure (ProcessRouting ProcessRoutingV1 call.dispatch.operation.executionId call.admission.owner payload NeedModel)
+
+-- | Load a worker's workspace on the machine, reserve one replacement of
+-- @notes.md@ centrally as the worker's 'reserveFile' would (with the receipt
+-- the machine site prepares), and relay it.
+reservedReplace :: Harness -> Text -> IO (WorkspaceBinding, FileReceipt, Either Text Aeson.Value)
+reservedReplace h runName = do
+  call <- workerCall h runName
+  routing <- callRouting call
+  let prepared = preparedReplacement call.admission call.dispatch (Replacement (workspaceCoordinate "notes.md") Nothing "hello\n")
+      registration = FileRegistration call.dispatch.operation call.dispatch.owner routing prepared
+  expectStored h.env (reserveWorkspaceEffectTx call.binding call.admission.owner call.admission.epoch prepared.operationId prepared.fingerprint) >>= (@?= Nothing)
+  expectStored h.env (registerFileForOwnerTx call.binding call.admission.owner call.admission.epoch registration)
+  result <- relayCall call.run call.site call.origin "workspace.edit" "replace" (object ["path" .= ("notes.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)])
+  pure (call.binding, prepared, result)
+
+-- | Likewise for a commit on the fixture's commit C, reserved as the
+-- worker's 'reserveGit' would.
+reservedCommit :: Harness -> Text -> IO (WorkspaceBinding, GitRecord, Either Text Aeson.Value)
+reservedCommit h runName = do
+  call <- workerCall h runName
+  routing <- callRouting call
+  now <- getCurrentTime
+  let raw = GitRecord GitRecordV1 call.dispatch.operation call.dispatch.attemptId call.dispatch.owner call.dispatch.generation (workspaceBindingDigest call.binding) (bundleDigest call.admission.instructions) (siteGitProfileDigest call.binding.site) (workspaceCoordinate "HEAD") h.f.commitC (workspaceCoordinate "") now (GitRouting routing.executionId routing.identity routing.inputDigest routing.next) GitReserved Nothing
+      proposed = raw {fingerprint = gitFingerprint call.binding raw} :: GitRecord
+  reserved <- expectStored h.env (reserveGitTx call.binding proposed)
+  result <- relayCall call.run call.site call.origin "workspace.git" "commit" (object ["message" .= ("docs: notes" :: Text), "expectedParent" .= h.f.commitC])
+  pure (call.binding, reserved, result)
 
 -- | A machine that answers a replacement as the daemon's hosts do, and
 -- everything else as 'cannedAnswer'.
