@@ -52,7 +52,7 @@ import Control.Concurrent.Async (async, cancel)
 import Control.Concurrent.MVar (newEmptyMVar, takeMVar, tryPutMVar)
 import Control.Exception (Exception, SomeAsyncException, SomeException, bracket, fromException, throwIO, try)
 import Control.Monad (void, when)
-import Data.Aeson (Value (..), object, (.:), (.=))
+import Data.Aeson (Value (..), object, (.!=), (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -75,6 +75,7 @@ import MachinePack.Protocol
 import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
 import MachinePack.Store
 import MachinePack.Types
+import Numeric.Natural (Natural)
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
@@ -88,6 +89,7 @@ import Shikigami.Execution.Transcript (ExecutionSnapshot (..))
 import Shikigami.Pack.Sdk
 import Shikigami.Repository (RepositoryId, repositoryIdText)
 import Shikigami.StateRevision (StateRevision, initialRevision)
+import Shikigami.Trust.LocalOperator.Approvals (mkRuleName)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
 import Shikigami.Workspace.Instructions (InstructionBundle, WorkspaceAdmission (..), bundleBase, bundleRepository, validWorkspacePath)
@@ -213,7 +215,7 @@ machineSiteHost context target = case context.root of
           Right capabilities -> Right SiteHost {host = WorkspaceHost {capabilities, load = provision machineRun}, adapters, transfers = Nothing}
 
 -- | Refuse, before any row exists, a target that is not an enrolled
--- machine, and process tools, which this delivery does not relay.
+-- machine, and process tools on a machine without a containment profile.
 admitMachine :: AppEnv -> Set.Set CapabilityId -> SiteTarget -> IO (Either Text MachineRecord)
 admitMachine env requested target = case parseMachineName (siteTargetText target) of
   Left _ -> pure (Left "the site target is not a machine name")
@@ -221,8 +223,7 @@ admitMachine env requested target = case parseMachineName (siteTargetText target
     transact env (inspectMachineTx name) >>= \case
       Right (Right (Just (record, _)))
         | record.status /= Enrolled -> pure (Left (notEnrolled name))
-        | requestsProcesses && record.containment `elem` [Nothing, Just NoProcessProfile] -> pure (Left ("machine " <> machineNameText name <> " has no process containment profile, so workspace.exec cannot run there"))
-        | requestsProcesses -> pure (Left "workspace.exec is not offered on a machine site in this delivery")
+        | requestsProcesses && not (contained record) -> pure (Left ("machine " <> machineNameText name <> " has no process containment profile, so workspace.exec cannot run there"))
         | otherwise -> pure (Right record)
       Right (Right Nothing) -> pure (Left (notEnrolled name))
       _ -> pure (Left "the machine registry is unavailable")
@@ -370,13 +371,35 @@ awaitCommand env relay command = do
 
 -- Adapters ---------------------------------------------------------------------------
 
+-- | Whether the machine reported a process containment profile, so its
+-- daemon runs the rules its own approvals file declares.
+contained :: MachineRecord -> Bool
+contained record = case record.containment of
+  Just (SystemdCgroupV2 _) -> True
+  _ -> False
+
 machineAdapters :: MachineRun -> [DurableAdapter]
 machineAdapters machineRun =
   [ adapter "workspace.read" [("read", Observation), ("glob", Observation)] [readContract, globContract],
     adapter "workspace.edit" [("read", Observation), ("replace", IdempotentMutation)] [readContract, replaceContract],
     adapter "workspace.git" [("status", Observation), ("diff", Observation), ("commit", IdempotentMutation)] [statusContract, diffContract, commitContract]
   ]
+    -- The machine's own approvals file approves each rule (its program,
+    -- arguments and limits); the run's authority approves the capability.
+    <> [adapter "workspace.exec" [("run", IdempotentMutation)] [runContract] | contained machineRun.machine]
   where
+    runContract =
+      contract
+        "run"
+        "Run one command rule that the machine's operator approved for this agent, in the run's workspace on the machine, under the rule's deadline and containment. timeoutSeconds (default 300) may not exceed the rule's deadline. Returns the exit outcome and up to 64 KiB of stdout and stderr."
+        ( object
+            [ "type" .= ("object" :: Text),
+              "properties" .= object ["rule" .= object ["type" .= ("string" :: Text)], "timeoutSeconds" .= object ["type" .= ("integer" :: Text), "minimum" .= (1 :: Int), "maximum" .= (86400 :: Int)]],
+              "required" .= ["rule" :: Text],
+              "additionalProperties" .= False
+            ]
+        )
+        UncertainEffect
     adapter capability tools contracts =
       let descriptor' = CapabilityDescriptor (must (mkCapabilityId capability)) (must (mkCapabilityRevision machineRevision)) [CapabilityToolDescriptor (executionCoordinate name) class' | (name, class') <- tools]
        in DurableAdapter descriptor' contracts (prepare machineRun capability contracts)
@@ -527,12 +550,48 @@ toolOperation capability name input = case (capability, name) of
             | otherwise -> Left ("HEAD is " <> workspaceCoordinateText head' <> ", not the expected parent; call status again")
           other -> unexpected other
       )
+  ("workspace.exec", "run") -> do
+    rule <- field "rule"
+    name' <- mkRuleName rule
+    seconds <- first Text.pack (parseEither (Aeson.withObject "input" (\o -> o .:? "timeoutSeconds" .!= 300)) input)
+    launch <- mkLaunchInput seconds processOutputBytes
+    pure (LaunchProcess name' launch, processAnswer rule)
   _ -> Left "unknown tool"
   where
     field key = first Text.pack (parseEither (Aeson.withObject "input" (.: Key.fromText key)) input)
     unexpected outcome = Left ("the machine answered with an unexpected receipt: " <> outcomeKind outcome)
     bytes :: Integer -> CapturedBytes
     bytes = either (error . show) id . parseCapturedBytes
+
+-- | The output a run asks for: 64 KiB across stdout and stderr.
+processOutputBytes :: Natural
+processOutputBytes = 65536
+
+-- | A settled process's answer: its outcome and bounded output. The view
+-- is read through its wire form, which is all the SDK exposes of it.
+processAnswer :: Text -> MachineOutcome -> Either Text Value
+processAnswer rule = \case
+  ProcessObserved view output -> case Aeson.toJSON view of
+    Object fields -> case (KeyMap.lookup "phase" fields, KeyMap.lookup "receipt" fields) of
+      (Just (String "ProcessSettled"), Just (Object receipt)) ->
+        Right
+          ( object
+              [ "rule" .= rule,
+                "outcome" .= case (KeyMap.lookup "termination" receipt, KeyMap.lookup "exitCode" receipt) of
+                  (Just (String "ProcessExited"), Just (Number code)) -> Text.pack (show (round code :: Int))
+                  (Just (String "ProcessTimedOut"), _) -> "deadline expired"
+                  (Just (String "ProcessCancelled"), _) -> "cancelled"
+                  _ -> "unknown",
+                "stdout" .= Text.Encoding.decodeUtf8Lenient (boundedContentBytes output.stdout.bytes),
+                "stderr" .= Text.Encoding.decodeUtf8Lenient (boundedContentBytes output.stderr.bytes),
+                "stdoutTruncated" .= (output.stdout.truncation == OutputTruncated),
+                "stderrTruncated" .= (output.stderr.truncation == OutputTruncated)
+              ]
+          )
+      (Just (String "ProcessUnresolved"), _) -> Left "the machine cannot establish how the command ended"
+      _ -> Left "the command has not settled"
+    _ -> Left "the machine's process view is malformed"
+  other -> Left ("the machine answered with an unexpected receipt: " <> outcomeKind other)
 
 -- | A model-supplied relative path: a workspace path naming no @.git@.
 pathIn :: Value -> Either Text Text

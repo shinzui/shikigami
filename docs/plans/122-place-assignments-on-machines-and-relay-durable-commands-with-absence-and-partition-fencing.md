@@ -33,6 +33,11 @@ provenance:
       at: 2026-12-02T08:45:21Z
       mode: "implement"
       note: "Milestone 3 rehearsal repeated with Claude Code as the model (plan 144)"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-03T03:48:50Z
+      mode: "implement"
+      note: "Relay workspace.exec to contained machines for local-operator runs"
 ---
 
 # Place assignments on machines and relay durable commands with absence and partition fencing
@@ -197,6 +202,18 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
 - Decision: The gateway pauses Warp's idle timeout only after a session is authenticated, not for every WebSocket request. Warp resumes its timer when the application responds, so the pause is made inside the session.
   Rationale: Before authentication, nothing else bounds a slow client but the handshake deadline. Keeping Warp's timer until then keeps that protection. After it, heartbeats are the liveness check.
   Date: 2026-12-01
+
+- Decision: The local-operator machine site now relays `workspace.exec` to a machine whose session reports a `SystemdCgroupV2` profile. This replaces the Milestone 2 refusal for such machines.
+  - **The tool.** It is `run` at `workspace.exec:machine-1`, with input `{rule, timeoutSeconds?}`; the timeout defaults to 300 seconds. It sends `LaunchProcess` with a 64 KiB output request.
+  - **Its answer.** The outcome (an exit code, `deadline expired` or `cancelled`) and the bounded stdout and stderr, in the local tool's shape.
+  - **Late receipts.** The gateway answers them through the same `toolOperation`.
+  - **Authorization.** The run's authority approves the call as `workspace.exec` `run`, so the operator's grant decides the capability. The rule itself, with its program, arguments and limits, is approved only by the machine's own approvals file, which the daemon checks at admission (check 9) along with the timeout (check 10).
+    - The operator's approvals on the central Mac cannot name the rule. Loading them resolves each rule's program on that Mac and refuses a program that exists only on the machine (`MissingProgram`).
+  - A machine without a profile is still refused before any row exists.
+  - Milestone 4 keeps the worker-side process adapter, which reserves through `ProcessStore`.
+
+  Rationale: The user chose real use before Milestone 4's hardening on 2026-12-02. A routine agent can now validate its edits on a Linux machine with the contained backend that plan 121 Milestone 3 added. `MachinePack.RelaySpec` covers admission, the relayed rule and limits, and the answer.
+  Date: 2026-12-02
 
 ## Outcomes & Retrospective
 

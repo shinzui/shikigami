@@ -835,6 +835,16 @@ decision 3.
   Rationale: Plan 121's local-host backend found no outcome for a read of a missing file or a refused path. A read is the most common tool call, and every existing outcome either misreported it or blamed the command's shape.
   Date: 2026-12-01
 
+- Decision: After plan 121, real use comes before plan 122 Milestone 4. The user decided this on 2026-12-02.
+  - Milestone 4's worker-side placement, partition transfer, pending fences, late-receipt accounting, revocation, Nix attributes and two-container qualification are hardening. Nothing on the real-use path needs them yet.
+  - The order is therefore:
+    1. Relay `workspace.exec` to contained machines for local-operator runs (plan 122 Decision Log, 2026-12-02).
+    2. The operator's real two-Mac gate (plan 122 Milestone 3).
+    3. Milestone 4.
+
+  Rationale: The user's standing priority is the thinnest working path before more hardening.
+  Date: 2026-12-02
+
 ## Outcomes & Retrospective
 
 Not Started. The 2026-11-12 audit confirms no machine-specific milestone has

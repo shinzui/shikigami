@@ -238,6 +238,7 @@ machineTool name = case Text.splitOn "__" name of
   ["overlay", "workspace-read", logical] | logical `elem` ["read", "glob"] -> Just ("workspace.read", logical)
   ["overlay", "workspace-edit", logical] | logical `elem` ["read", "replace"] -> Just ("workspace.edit", logical)
   ["overlay", "workspace-git", logical] | logical `elem` ["status", "diff", "commit"] -> Just ("workspace.git", logical)
+  ["overlay", "workspace-exec", "run"] -> Just ("workspace.exec", "run")
   _ -> Nothing
 
 -- | Publish every settled, unpublished command, page by page, on each

@@ -53,10 +53,13 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Record (RecordEvent (..), memoryRecord, recordEntry, recordKindText)
 import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (StateRevision, initialRevision, parseRevision)
+import Shikigami.Trust.LocalOperator.Approvals (ruleNameText)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
 import Shikigami.Workspace.GitTypes (GitCandidate (..), GitCommitRequest (..))
 import Shikigami.Workspace.Instructions (InstructionBundle, mkInstructionBundle)
+import Shikigami.Workspace.Process (ProcessPhase (..))
+import Shikigami.Workspace.Protocol (ProcessView (..))
 import Shikigami.Workspace.Provider (FileReceipt (..), ReceiptState (..), Replacement (..))
 import Shikigami.Workspace.Site (WorkspaceSite (..), parseSiteTarget)
 import Shikigami.Workspace.Value (workspaceCoordinate)
@@ -224,6 +227,33 @@ tests fixture =
         enrolled <- either (assertFailure . show) pure (parseSiteTarget "relay-a")
         admitMachine h.env (Set.singleton exec) enrolled >>= (@?= Left "machine relay-a has no process containment profile, so workspace.exec cannot run there")
         admitMachine h.env Set.empty enrolled >>= \admitted -> (.name) <$> admitted @?= Right h.record.name,
+      testCase "on a contained machine workspace.exec is admitted and relays the named rule with the requested timeout" $ withRelay fixture True \h -> do
+        -- The fake answers only the expected rule and limits, reporting the
+        -- process unresolved, which needs no collector evidence.
+        fake <- newFakeWith h.f \envelope -> \case
+          LaunchProcess rule input
+            | ruleNameText rule == "build",
+              launchSeconds input == 60,
+              launchOutputBytes input == 65536,
+              ToolDispatch operationId attemptId _ generation <- envelope.binding.origin ->
+                ProcessObserved ProcessView {operationId, attemptId, generation, bindingDigest = envelope.binding.bindingDigest, phase = ProcessUnresolved, receipt = Nothing} noOutput
+            | otherwise -> RefusedByMachine MalformedCommand
+          operation -> cannedAnswer h.f envelope operation
+        session <- newMachineSessionId
+        instance' <- gatewayInstance "central" <$> newMachineSessionId
+        now <- getCurrentTime
+        let contained = MachineFacts {platform = LinuxPlatform, containment = SystemdCgroupV2 (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")), policy = Nothing}
+        _ <- expectStored h.env (recordSessionOpenedTx session h.record.machine (machinePublicKeyFrom h.secret) contained instance' now)
+        exec <- either (assertFailure . show) pure (mkCapabilityId "workspace.exec")
+        enrolled <- either (assertFailure . show) pure (parseSiteTarget "relay-a")
+        admitMachine h.env (Set.singleton exec) enrolled >>= \admitted -> (.containment) <$> admitted @?= Right (Just contained.containment)
+        (_, _) <- connect h fake
+        (machineRun, binding) <- provisionedRun h "run-x"
+        origin <- freshOrigin h.f
+        relayCall machineRun binding origin "workspace.exec" "run" (object ["rule" .= ("build" :: Text), "timeoutSeconds" .= (60 :: Int)])
+          >>= (@?= Left "the machine cannot establish how the command ended")
+        relayCall machineRun binding origin "workspace.exec" "run" (object ["rule" .= ("../build" :: Text)])
+          >>= \result -> assertBool "an invalid rule name is refused before a command row" (either (const True) (const False) result),
       testCase "without notifications, delivery waits at most five seconds, the tool at most two, and an idle session queries once per five seconds" $ withRelay fixture False \h -> do
         fake <- newFake h.f
         session <- openSession h
