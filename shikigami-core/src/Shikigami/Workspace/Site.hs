@@ -52,7 +52,7 @@ import Shikigami.Repository (RepositoryId, repositoryIdText)
 import Shikigami.StateRevision (StateRevision)
 import Shikigami.Trust.LocalOperator.Approvals (LocalRepository)
 import Shikigami.Trust.LocalOperator.Grant (LocalGrant)
-import Shikigami.WorkerSession.Transfer (FenceOutcome, FenceProof, TransferIntent, WorkspaceProvider, WorkspaceRef)
+import Shikigami.WorkerSession.Transfer (FenceOutcome, FenceProof, PartitionProof, TransferIntent, WorkspaceProvider, WorkspaceRef)
 import Shikigami.WorkerSession.Types (WorkerSessionId)
 import Shikigami.Workspace.Admission (WorkspaceHost)
 import Shikigami.Workspace.Catalog (ResolvedRepository)
@@ -140,6 +140,12 @@ data WorkerSiteRun = WorkerSiteRun
     -- | Once the site has applied the transfer's fence: retain it, which
     -- needs every effect in the workspace settled.
     retainFence :: !(TransferIntent -> IO FenceOutcome),
+    -- | Across a partition, once the transfer is begun and frozen and the
+    -- site has recorded the pending fence it describes here: the transfer's
+    -- partition record, naming that fence and an explicit base, which must
+    -- be one of the repository's approved revisions. The successor then
+    -- allocates its own workspace there.
+    relocate :: !(TransferIntent -> WorkspaceCoordinate "git-object" -> Value -> IO (Either FenceOutcome PartitionProof)),
     -- | A write in one of this site's workspaces, by the session's current
     -- owner under its current epoch, with the exact write action granted.
     admitWrite :: !(WorkspaceRef -> WorkerSessionId -> AgentIdentity -> StateRevision "worker-owner" -> OperationId -> IO (Either Text ()))

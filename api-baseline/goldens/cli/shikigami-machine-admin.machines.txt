@@ -1,6 +1,7 @@
 Usage: shikigami-machine-admin machines COMMAND
 
-  Offer, approve and revoke enrolled machines
+  Offer, approve and revoke enrolled machines, and relocate transfers away from
+  absent ones
 
 Available options:
   -h,--help                Show this help text
@@ -11,3 +12,6 @@ Available commands:
   approve                  Approve a machine whose key fingerprint you compared
                            with its owner
   revoke                   Revoke a machine; revocation is terminal
+  relocate                 Let a session's transfer away from an unreachable
+                           machine start its successor in a new workspace at
+                           this commit

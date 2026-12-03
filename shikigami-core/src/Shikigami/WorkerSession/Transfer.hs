@@ -8,6 +8,7 @@ module Shikigami.WorkerSession.Transfer
     FenceProof (..),
     FenceOutcome (..),
     PartitionProof (..),
+    HandoffProof (..),
     OwnershipReceipt (..),
     OwnershipOutcome (..),
     WorkspaceProvider (..),
@@ -16,10 +17,14 @@ module Shikigami.WorkerSession.Transfer
     ownershipFingerprint,
     matchesFence,
     matchesPartition,
+    matchesHandoff,
     matchesOwnership,
   )
 where
 
+import Data.Aeson (Value (Object), object)
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
@@ -91,6 +96,24 @@ data PartitionProof = PartitionProof
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
+-- | What establishes a session's successor: the former owner's workspace
+-- fenced and settled, or superseded across a partition by a new workspace.
+-- A settled handoff encodes exactly as its 'FenceProof', so the objective
+-- commands and ownership fingerprints recorded before it existed are
+-- unchanged; a relocated one is tagged.
+data HandoffProof = SettledHandoff !FenceProof | RelocatedHandoff !PartitionProof
+  deriving stock (Eq, Show)
+
+instance ToJSON HandoffProof where
+  toJSON = \case
+    SettledHandoff proof -> toJSON proof
+    RelocatedHandoff proof -> object ["relocated" Aeson..= proof]
+
+instance FromJSON HandoffProof where
+  parseJSON value = case value of
+    Object fields | Just relocated <- KeyMap.lookup "relocated" fields, KeyMap.size fields == 1 -> RelocatedHandoff <$> parseJSON relocated
+    _ -> SettledHandoff <$> parseJSON value
+
 data OwnershipReceipt = OwnershipReceipt
   { format :: !(FormatVersion "ownership-receipt"),
     objective :: !ObjectiveRef,
@@ -120,14 +143,18 @@ newtype OwnershipProvider = OwnershipProvider
   { -- Deduplicate before checking expected versions. An accepted update must
     -- change the owner and epoch atomically, preserve accepted evidence and
     -- reject stale concurrent checkpoint updates that would restore an owner.
-    transfer :: TransferIntent -> FenceProof -> IO OwnershipOutcome
+    transfer :: TransferIntent -> HandoffProof -> IO OwnershipOutcome
   }
 
 transferFingerprint :: TransferIntent -> WorkerCommitment "workspace-fence"
 transferFingerprint intent = workerCommitmentFor "shikigami.worker-session-transfer/1" (toJSON intent)
 
-ownershipFingerprint :: TransferIntent -> FenceProof -> WorkerCommitment "ownership"
-ownershipFingerprint intent proof = workerCommitmentFor "shikigami.worker-session-owner/1" (toJSON (intent, proof))
+-- | A settled handoff keeps the bytes of the fingerprint it had before
+-- relocation existed.
+ownershipFingerprint :: TransferIntent -> HandoffProof -> WorkerCommitment "ownership"
+ownershipFingerprint intent = \case
+  SettledHandoff proof -> workerCommitmentFor "shikigami.worker-session-owner/1" (toJSON (intent, proof))
+  RelocatedHandoff proof -> workerCommitmentFor "shikigami.worker-session-owner-partition/1" (toJSON (intent, proof))
 
 matchesFence :: TransferIntent -> FenceProof -> Bool
 matchesFence intent proof =
@@ -152,9 +179,14 @@ matchesPartition intent proof =
     && providerReceiptText proof.pendingFence /= ""
     && proof.successor /= intent.workspace
 
-matchesOwnership :: TransferIntent -> FenceProof -> OwnershipReceipt -> Bool
+matchesHandoff :: TransferIntent -> HandoffProof -> Bool
+matchesHandoff intent = \case
+  SettledHandoff proof -> matchesFence intent proof
+  RelocatedHandoff proof -> matchesPartition intent proof
+
+matchesOwnership :: TransferIntent -> HandoffProof -> OwnershipReceipt -> Bool
 matchesOwnership intent proof receipt =
-  matchesFence intent proof
+  matchesHandoff intent proof
     && receipt.format == V1
     && receipt.objective == intent.objective
     && receipt.operationId == intent.operationId

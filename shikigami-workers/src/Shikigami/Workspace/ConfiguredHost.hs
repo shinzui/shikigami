@@ -37,7 +37,8 @@ import Shikigami.Pack.Setting (PackSettings, noPackSettings)
 import Shikigami.Prelude
 import Shikigami.Record (ActionRecord (..))
 import Shikigami.StateRevision (initialRevision)
-import Shikigami.WorkerSession.Transfer (FenceOutcome (..), TransferIntent (..), WorkspaceProvider (..), matchesFence)
+import Shikigami.WorkerSession.Input (providerReceiptFor)
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..), TransferIntent (..), WorkspaceProvider (..), matchesFence, transferFingerprint)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.FileProvider
@@ -239,7 +240,7 @@ currentAuthority pool directory identity profile = currentExecutionAuthority (id
 -- | What one grant at a pack site is told about this worker: the callbacks
 -- by which the site's workspaces get their central binding rows.
 workerSiteRun :: AppEnv -> Pool -> DirectoryHandle -> Authority -> WorkspaceSettings -> WorkspaceGrant -> ResolvedRepository -> WorkerSiteRun
-workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile, reserveGit, reserveProcess, beginTransfer, retainFence, admitWrite}
+workerSiteRun appEnv pool directory authorizer settings grant repository = WorkerSiteRun {directory, grant, repository, request, reserve, active, reserveFile, reserveGit, reserveProcess, beginTransfer, retainFence, relocate, admitWrite}
   where
     refused = Left "workspace operator policy refused"
     storageRoot = workspaceLocatorPath settings.storageRoot
@@ -272,11 +273,25 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
             -- A successor resumes the workspace its established handoff
             -- fenced, under its own owner and epoch.
             | child.epoch > initialRevision ->
-                stored (Transfers.successorWorkspaceTx child) <&> \case
-                  Left problem -> Left problem
-                  Right binding
-                    | binding.site == grant.site -> Right WorkerWorkspace {request = binding.request & #owner .~ child.owner & #principal .~ child.owner & #epoch .~ child.epoch, workspace = binding.workspace, resumed = Just binding}
-                    | otherwise -> Left "workspace session admission refused"
+                stored (Transfers.successorWorkspaceTx child) >>= \case
+                  Left problem -> pure (Left problem)
+                  Right (Transfers.FencedWorkspace binding)
+                    | binding.site == grant.site -> pure (Right WorkerWorkspace {request = binding.request & #owner .~ child.owner & #principal .~ child.owner & #epoch .~ child.epoch, workspace = binding.workspace, resumed = Just binding})
+                    | otherwise -> pure (Left "workspace session admission refused")
+                  -- After a partition the successor works in the
+                  -- relocation's workspace: its first assignment allocates
+                  -- it at the explicit base, and a later one resumes it.
+                  Right (Transfers.RelocatedWorkspace partition)
+                    | partition.explicitBase /= repositoryBase repository -> pure (Left "the relocation's base is not this grant's approved base")
+                    | otherwise ->
+                        stored (Store.inspectWorkspaceTx partition.successor) <&> \case
+                          Left problem -> Left problem
+                          Right (Just (binding, Ready))
+                            | binding.request.runId /= assignment.runId ->
+                                if binding.site == grant.site
+                                  then Right WorkerWorkspace {request = binding.request, workspace = binding.workspace, resumed = Just binding}
+                                  else Left "workspace session admission refused"
+                          Right _ -> Right (fresh (Just (child.session, Store.relocationAssignment partition.operationId)) child.epoch)
             -- A follow-up resumes the session's earlier workspace at this
             -- site, or allocates its own when the session has none.
             | child.sequence > initialRevision ->
@@ -358,6 +373,36 @@ workerSiteRun appEnv pool directory authorizer settings grant repository = Worke
                   _ -> pure (Left FenceConflict)
         Right _ -> pure (Left FenceUnavailable)
         Left _ -> pure (Left FenceUnavailable)
+    -- The partition record of a transfer this worker began and froze: the
+    -- base is one of the repository's approved revisions, and the
+    -- successor's workspace is the relocation's.
+    relocate intent base fence =
+      stored (Store.inspectWorkspaceTx intent.workspace) >>= \case
+        Right (Just (binding, Ready))
+          | binding.site == grant.site ->
+              stored (Transfers.inspectTransferTx binding intent.oldEpoch) <&> \case
+                Right (Just (original, Nothing))
+                  | original == intent,
+                    base `elem` approvedBases binding.repository ->
+                      Right
+                        PartitionProof
+                          { format = V1,
+                            workspace = intent.workspace,
+                            operationId = intent.operationId,
+                            fingerprint = transferFingerprint intent,
+                            oldEpoch = intent.oldEpoch,
+                            newEpoch = intent.newEpoch,
+                            pendingFence = providerReceiptFor "shikigami.workspace-site-pending-fence/1" fence,
+                            explicitBase = base,
+                            successor = Store.workspaceRefForRelocation intent.sessionId intent.operationId
+                          }
+                  | original == intent -> Left FenceConflict
+                Right Nothing -> Left FenceUnresolved
+                Right _ -> Left FenceConflict
+                Left _ -> Left FenceUnavailable
+        Right _ -> pure (Left FenceUnavailable)
+        Left _ -> pure (Left FenceUnavailable)
+    approvedBases repositoryId = [revision.base | entry <- settings.repositories, entry.identity == repositoryId, revision <- entry.revisions]
     retainFence intent =
       stored (Store.inspectWorkspaceTx intent.workspace) >>= \case
         Right (Just (binding, Ready))

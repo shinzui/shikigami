@@ -153,15 +153,15 @@ tests fixture =
         pending <- sessionState env session
         _ <- right =<< run env (Sessions.recordResult access pending.revision (fixtureRevision 0) (fixtureOperationId "finish-original") (AssignmentResult V1 first AssignmentSucceeded Nothing Aeson.Null []))
         ready <- sessionState env session
-        let checkpoint = OwnershipReceipt V1 intent.objective intent.operationId (ownershipFingerprint intent proof) (advanceRevision intent.expected.revision)
-        _ <- right =<< run env (Sessions.establishOwner access ready.revision (fixtureRevision 0) (fixtureOperationId "establish") intent.operationId proof checkpoint)
+        let checkpoint = OwnershipReceipt V1 intent.objective intent.operationId (ownershipFingerprint intent (SettledHandoff proof)) (advanceRevision intent.expected.revision)
+        _ <- right =<< run env (Sessions.establishOwner access ready.revision (fixtureRevision 0) (fixtureOperationId "establish") intent.operationId (SettledHandoff proof) checkpoint)
         established <- sessionState env session
         (_, message) <- right =<< run env (Sessions.acceptMessage access established.revision (fixtureRevision 1) (fixtureOperationId "successor-message") instruction)
         (_, started) <- right =<< run env (Sessions.startAssignment access (advanceRevision established.revision) (fixtureRevision 1) (fixtureOperationId "successor-start") message.assignmentId)
         runId <- maybe (fail "missing successor child") pure started.childWorkflowId
         let admission = original & #runId .~ runId & #assignmentId .~ Selection.assignmentIdFor runId.unWorkflowId & #owner .~ successor & #epoch .~ (fixtureRevision 1)
         Right (Just child) <- run env (runTransaction (lookupSessionChildTx runId))
-        run env (runTransaction (successorWorkspaceTx child)) >>= (@?= Right binding)
+        run env (runTransaction (successorWorkspaceTx child)) >>= (@?= Right (FencedWorkspace binding))
         run env (runTransaction (checkWorkspaceAdmissionTx binding admission (fixtureOperationId "before-admission"))) >>= (@?= Left WorkspaceBindingConflict)
         run env (runTransaction (admitSuccessorTx binding admission)) >>= (@?= Right ())
         run env (runTransaction (admitSuccessorTx binding admission)) >>= (@?= Right ())

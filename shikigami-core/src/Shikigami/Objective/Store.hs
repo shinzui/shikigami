@@ -790,7 +790,7 @@ validateTransition _now access expected mutation current = do
               pure assignment
         pure (current & #assignments .~ assignments)
       Internal (TransferSessionOwnership key intent proof) -> do
-        unless (access.actor == RecordedAgent intent.actor && intent.format == V1 && Transfer.matchesFence intent proof && intent.newEpoch == advanceRevision intent.oldEpoch && intent.oldOwner /= intent.newOwner && intent.actor /= intent.newOwner) (Left ObjectiveDenied)
+        unless (access.actor == RecordedAgent intent.actor && intent.format == V1 && Transfer.matchesHandoff intent proof && intent.newEpoch == advanceRevision intent.oldEpoch && intent.oldOwner /= intent.newOwner && intent.actor /= intent.newOwner) (Left ObjectiveDenied)
         actual <- versionFor current key
         let wanted = intent.expected
         unless (wanted.revision == expected && wanted.assignmentRevision == actual.assignmentRevision && wanted.criteriaRevision == actual.criteriaRevision && wanted.owner == actual.owner && wanted.ownerEpoch == actual.ownerEpoch && wanted.rootId == actual.rootId && wanted.active == actual.active && wanted.owner == intent.oldOwner && wanted.ownerEpoch == intent.oldEpoch && intent.rootId == wanted.rootId) (Left ObjectiveConflict)

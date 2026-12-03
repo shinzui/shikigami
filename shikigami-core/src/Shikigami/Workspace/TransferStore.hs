@@ -16,6 +16,7 @@ module Shikigami.Workspace.TransferStore
     checkSessionWriteTx,
     currentWorkspaceRequestTx,
     successorWorkspaceTx,
+    SuccessorWorkspace (..),
     findFollowupWorkspaceTx,
     admitFollowupTx,
   )
@@ -45,6 +46,7 @@ import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Input (parseAssignmentId, providerReceiptFor)
+import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Transfer
 import Shikigami.WorkerSession.Types hiding (assignmentIdFor)
 import Shikigami.Workspace.Catalog
@@ -190,9 +192,18 @@ admitFollowupTx binding admission = do
   control <- Store.inspectWorkspaceControlTx binding
   child <- lookupSessionChildTx admission.runId
   case (child, binding.request.assignment) of
-    (Right (Just current), Just (session, originalAssignment))
-      | current.session == session && isNothing current.handoff && current.sequence > initialRevision && current.owner == binding.request.owner && current.epoch == binding.request.epoch && admission.owner == current.owner && admission.epoch == current.epoch && admission.runId /= binding.request.runId && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && laterAdmissionPolicy binding admission && matchesAdmission binding admission -> do
-          original <- assignmentTerminalTx session originalAssignment True (executionIdFor (assignmentIdFor binding.request.runId.unWorkflowId)) current.owner current.rootId
+    (Right (Just current), Just (session, origin))
+      | current.session == session && followable current origin && current.sequence > initialRevision && current.owner == binding.request.owner && current.epoch == binding.request.epoch && admission.owner == current.owner && admission.epoch == current.epoch && admission.runId /= binding.request.runId && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && laterAdmissionPolicy binding admission && matchesAdmission binding admission -> do
+          -- A relocation's workspace was allocated by the successor's first
+          -- assignment, under an origin no message carries.
+          allocating <-
+            if relocated current origin
+              then startedAssignmentTx session binding.request.runId
+              else pure (Right (Just origin))
+          original <- case allocating of
+            Right (Just originalAssignment) -> assignmentTerminalTx session originalAssignment True (executionIdFor (assignmentIdFor binding.request.runId.unWorkflowId)) current.owner current.rootId
+            Right Nothing -> pure (Right False)
+            Left err -> pure (Left err)
           earlier <- priorAdmissionsSettledTx binding current
           let prior = (&&) <$> original <*> earlier
           settled <- workspaceSettledTx binding
@@ -203,6 +214,11 @@ admitFollowupTx binding admission = do
               pure (if actual == Right (Just admission) then Right () else Left WorkspaceBindingConflict)
             else pure (Left WorkspaceBindingConflict)
     _ -> pure (Left WorkspaceBindingConflict)
+  where
+    -- Follow-ups belong to a session without a handoff, or to a successor
+    -- established across a partition, in the relocation's workspace.
+    followable current origin = isNothing current.handoff || relocated current origin
+    relocated current origin = maybe False (\progress -> progress.stage == TransferEstablished && origin == Store.relocationAssignment progress.operationId) current.handoff
 
 findFollowupWorkspaceTx :: WorkflowId -> SessionChild -> FilePath -> ResolvedRepository -> Transaction (Either WorkspaceError (Maybe WorkspaceBinding))
 findFollowupWorkspaceTx run child storage repository = do
@@ -281,20 +297,39 @@ currentWorkspaceRequestTx binding = do
     Right Nothing -> pure (Right Nothing)
     Left err -> pure (Left err)
 
-successorWorkspaceTx :: SessionChild -> Transaction (Either WorkspaceError WorkspaceBinding)
+-- | Where a session's successor works once its handoff is established.
+data SuccessorWorkspace
+  = -- | The workspace its handoff fenced and settled, which it resumes.
+    FencedWorkspace !WorkspaceBinding
+  | -- | Its handoff superseded the workspace across a partition: the
+    -- successor works in the proof's new workspace at its explicit base,
+    -- which it allocates under 'Store.relocationAssignment'.
+    RelocatedWorkspace !PartitionProof
+  deriving stock (Eq, Show)
+
+successorWorkspaceTx :: SessionChild -> Transaction (Either WorkspaceError SuccessorWorkspace)
 successorWorkspaceTx child = case (child.handoff, previousRevision child.epoch) of
   (Just progress, Just previous) | progress.stage == TransferEstablished && isJust progress.fence && isJust progress.checkpoint -> do
-    prior <- priorWorkspacesTx child
-    case prior of
-      Left err -> pure (Left err)
-      Right candidates -> do
-        retained <- traverse (\binding -> fmap (fmap (\transfer -> (binding, transfer))) <$> inspectTransferTx binding previous) candidates
-        pure do
-          transfers <- catMaybes <$> sequence retained
-          case [(binding, intent, proof) | (binding, (intent, Just proof)) <- transfers, intent.operationId == progress.operationId] of
-            [(binding, intent, proof)] | matchesFence intent proof && intent.sessionId == child.session && intent.newOwner == child.owner && intent.newEpoch == child.epoch && intent.rootId == child.rootId && binding.request.rootId == child.rootId && maybe False ((== child.session) . fst) binding.request.assignment -> Right binding
-            _ -> Left WorkspaceBindingConflict
+    proof <- Sessions.transferProofTx child.session
+    case proof of
+      Right (Just (RelocatedHandoff partition))
+        | partition.operationId == progress.operationId && partition.newEpoch == child.epoch && partition.successor == Store.workspaceRefForRelocation child.session progress.operationId ->
+            pure (Right (RelocatedWorkspace partition))
+      Right (Just (SettledHandoff _)) -> fmap FencedWorkspace <$> fenced progress previous
+      _ -> pure (Left WorkspaceBindingConflict)
   _ -> pure (Left WorkspaceBindingConflict)
+  where
+    fenced progress previous = do
+      prior <- priorWorkspacesTx child
+      case prior of
+        Left err -> pure (Left err)
+        Right candidates -> do
+          retained <- traverse (\binding -> fmap (fmap (\transfer -> (binding, transfer))) <$> inspectTransferTx binding previous) candidates
+          pure do
+            transfers <- catMaybes <$> sequence retained
+            case [(binding, intent, proof) | (binding, (intent, Just proof)) <- transfers, intent.operationId == progress.operationId] of
+              [(binding, intent, proof)] | matchesFence intent proof && intent.sessionId == child.session && intent.newOwner == child.owner && intent.newEpoch == child.epoch && intent.rootId == child.rootId && binding.request.rootId == child.rootId && maybe False ((== child.session) . fst) binding.request.assignment -> Right binding
+              _ -> Left WorkspaceBindingConflict
 
 textParam :: E.Params Text
 textParam = E.param (E.nonNullable E.text)
@@ -329,6 +364,15 @@ checkedRead = \case
 
 operationKey :: OperationId -> Text
 operationKey = operationIdText
+
+-- | The session's assignment that started this run, finished or not.
+startedAssignmentTx :: WorkerSessionId -> WorkflowId -> Transaction (Either WorkspaceError (Maybe AssignmentId))
+startedAssignmentTx session run = do
+  matches <- Tx.statement () (selectChild run) >>= checkedRead
+  pure case matches of
+    Right [] -> Right Nothing
+    Right [(_, _, message)] | message.sessionId == session -> Right (Just message.assignmentId)
+    _ -> Left WorkspaceBindingConflict
 
 selectChild :: WorkflowId -> Statement () (Either Text [(SessionState, SessionBinding, MessageReceipt)])
 selectChild run = preparable "SELECT s.state,s.binding,m.state FROM shikigami.worker_session_messages m JOIN shikigami.worker_sessions s USING(session_id)" E.noParams (D.foldlRows collect (Right []) row)

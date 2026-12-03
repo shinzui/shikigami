@@ -103,12 +103,13 @@ resumeHandoff services session = do
                   pure case retained of
                     Left err -> Left err
                     Right _ -> case outcome of
-                      FencedAndSettled proof -> Right (Just proof)
+                      FencedAndSettled proof -> Right (Just (SettledHandoff proof))
                       FenceUnresolved -> Right Nothing
                       FenceConflict -> Right Nothing
                       FenceUnavailable -> Right Nothing
-                      -- A partition supersedes the workspace without settling it.
-                      SupersededAcrossPartition _ -> Right Nothing
+                      -- A partition supersedes the workspace without settling
+                      -- it; the successor works in a new one.
+                      SupersededAcrossPartition proof -> Right (Just (RelocatedHandoff proof))
                 Right Nothing -> pure (Left SessionMissing)
                 Left err -> pure (Left err)
       case fenced of
@@ -123,7 +124,13 @@ resumeHandoff services session = do
                 Left err -> pure (Left err)
                 Right references -> do
                   facts <- traverse Execution.inspectExecution references
-                  pure (Right (all (\case Right (Just (execution, binding, _)) -> binding.rootId == Just intent.rootId && execution.pendingReceipts == noPendingReceipts && execution.phase `elem` [Execution.Succeeded, Execution.Failed, Execution.Cancelled]; _ -> False) facts))
+                  -- Across a partition a receipt of the superseded workspace
+                  -- may still arrive, and is then accounting only (ADR 0060):
+                  -- the executions must have ended, not their receipts.
+                  let receiptsSettled execution = case proof of
+                        SettledHandoff _ -> execution.pendingReceipts == noPendingReceipts
+                        RelocatedHandoff _ -> True
+                  pure (Right (all (\case Right (Just (execution, binding, _)) -> binding.rootId == Just intent.rootId && receiptsSettled execution && execution.phase `elem` [Execution.Succeeded, Execution.Failed, Execution.Cancelled]; _ -> False) facts))
               case settled of
                 Left err -> pure (Left err)
                 Right False -> pure (Right HandoffPending)

@@ -47,6 +47,7 @@ module Shikigami.WorkerSession.Store
     readTransferOperation,
     readTransferFence,
     verifyTransferSourceTx,
+    transferProofTx,
     markTransferReconciling,
     retainTransferFence,
     establishOwner,
@@ -806,30 +807,58 @@ readTransferOperation access@(SessionAccess session _ _) operation = protected d
       _ -> abort MessageConflict
     Nothing -> abort AssignmentMissing
 
-readTransferFence :: (SessionReadEffects es) => SessionAccess -> Eff es (Either SessionError (Maybe FenceProof))
+-- | The handoff's retained proof: its settled fence or, after a partition,
+-- its relocation.
+readTransferFence :: (SessionReadEffects es) => SessionAccess -> Eff es (Either SessionError (Maybe HandoffProof))
 readTransferFence access@(SessionAccess session _ _) = protected do
   (state, binding) <- getSession session
   checkAccess access state binding
   progress <- maybe (abort AssignmentMissing) pure state.handoff
-  traverse (readPayload session "transfer-fence") progress.fence
+  traverse (\ref -> readHandoffProofChecked session ref >>= require) progress.fence
+
+-- | A handoff's fence reference names a @transfer-fence@ payload or, after a
+-- partition, a @transfer-partition@ one.
+readHandoffProofChecked :: WorkerSessionId -> PayloadRef -> Transaction (Either SessionError HandoffProof)
+readHandoffProofChecked session ref =
+  readPayloadChecked session "transfer-fence" ref >>= \case
+    Right proof -> pure (Right (SettledHandoff proof))
+    Left _ -> fmap RelocatedHandoff <$> readPayloadChecked session "transfer-partition" ref
+
+-- | The stage a handoff reaches when it retains this proof.
+retainedStage :: HandoffProof -> HandoffStage
+retainedStage = \case
+  SettledHandoff _ -> TransferFenced
+  RelocatedHandoff _ -> TransferRelocated
+
+-- | The retained handoff proof of a session's established or establishing
+-- transfer, for the owners that resolve its successor's workspace.
+transferProofTx :: WorkerSessionId -> Transaction (Either SessionError (Maybe HandoffProof))
+transferProofTx session = do
+  saved <- Tx.statement session.value selectSession
+  case saved of
+    Just (Right (state, _)) -> case state.handoff >>= (.fence) of
+      Just ref -> fmap Just <$> readHandoffProofChecked session ref
+      Nothing -> pure (Right Nothing)
+    Just (Left _) -> pure (Left SessionBindingConflict)
+    Nothing -> pure (Left SessionMissing)
 
 -- | The session owner validates its own immutable intent and fence payloads
 -- inside the objective owner's transaction. Locking the session prevents an
 -- owner/phase transition from racing the objective-side handoff commit. The
 -- composing owner locks the retained resource root first, as session mutations do.
-verifyTransferSourceTx :: TransferIntent -> FenceProof -> Transaction (Either SessionError ())
+verifyTransferSourceTx :: TransferIntent -> HandoffProof -> Transaction (Either SessionError ())
 verifyTransferSourceTx intent proof = do
   saved <- Tx.statement intent.sessionId.value lockSession
   result <- case saved of
     Just (Right (state, binding)) -> case state.handoff of
       Just progress | progress.operationId == intent.operationId -> do
         original <- readPayloadChecked intent.sessionId "transfer-intent" progress.intent
-        fenced <- traverse (readPayloadChecked intent.sessionId "transfer-fence") progress.fence
+        fenced <- traverse (readHandoffProofChecked intent.sessionId) progress.fence
         pure do
           actual <- original
           retained <- sequence fenced >>= maybe (Left AssignmentMissing) Right
-          unless (actual == intent && retained == proof && matchesFence intent proof && state.sessionId == intent.sessionId && binding.sessionId == intent.sessionId && binding.parentIdentity == intent.actor && binding.objective == intent.objective && binding.rootId == intent.rootId) (Left SessionBindingConflict)
-          unless (state.phase == Transferring && progress.stage == TransferFenced && state.owner == intent.oldOwner && state.epoch == intent.oldEpoch && isNothing state.activeAssignment && isNothing state.checkpointIntent) (Left AssignmentConflict)
+          unless (actual == intent && retained == proof && matchesHandoff intent proof && state.sessionId == intent.sessionId && binding.sessionId == intent.sessionId && binding.parentIdentity == intent.actor && binding.objective == intent.objective && binding.rootId == intent.rootId) (Left SessionBindingConflict)
+          unless (state.phase == Transferring && progress.stage == retainedStage proof && state.owner == intent.oldOwner && state.epoch == intent.oldEpoch && isNothing state.activeAssignment && isNothing state.checkpointIntent) (Left AssignmentConflict)
       _ -> pure (Left AssignmentMissing)
     Just (Left _) -> pure (Left SessionBindingConflict)
     Nothing -> pure (Left SessionMissing)
@@ -880,12 +909,16 @@ retainTransferFence access expected epoch operation transfer outcome = guarded $
         FenceUnresolved -> unresolved
         FenceConflict -> unresolved
         FenceUnavailable -> unresolved
-        -- Not a settled fence: the former writer was never proven stopped.
-        SupersededAcrossPartition _ -> unresolved
+        -- Not a settled fence: the former writer was never proven stopped,
+        -- so the successor works in a new workspace.
+        SupersededAcrossPartition proof -> do
+          unless (matchesPartition intent proof) (abort SessionBindingConflict)
+          ref <- writePayload state.sessionId (body "transfer-partition" proof)
+          pure (progress & #stage .~ TransferRelocated & #fence .~ Just ref)
       appendEvent state (TransferStatusChanged transfer next.stage)
       pure (next, state & #handoff .~ Just next & #eventCursor .~ (advanceRevision state.eventCursor))
 
-establishOwner :: (SessionEffects es) => SessionAccess -> StateRevision "worker-session" -> StateRevision "worker-owner" -> OperationId -> OperationId -> FenceProof -> OwnershipReceipt -> Eff es (Either SessionError (Admission, SessionState))
+establishOwner :: (SessionEffects es) => SessionAccess -> StateRevision "worker-session" -> StateRevision "worker-owner" -> OperationId -> OperationId -> HandoffProof -> OwnershipReceipt -> Eff es (Either SessionError (Admission, SessionState))
 establishOwner access expected epoch operation transfer proof receipt = guarded $
   mutate
     access
@@ -899,8 +932,8 @@ establishOwner access expected epoch operation transfer proof receipt = guarded 
     \state binding _ -> do
       progress <- transferProgress state transfer
       intent <- readPayload state.sessionId "transfer-intent" progress.intent
-      unless (isNothing state.activeAssignment && isNothing state.checkpointIntent && progress.stage == TransferFenced && state.owner == intent.oldOwner && epoch == intent.oldEpoch && intent.newEpoch == advanceRevision epoch && binding.rootId == intent.rootId && matchesOwnership intent proof receipt) (abort AssignmentConflict)
-      storedProof <- maybe (abort AssignmentMissing) (readPayload state.sessionId "transfer-fence") progress.fence
+      unless (isNothing state.activeAssignment && isNothing state.checkpointIntent && progress.stage == retainedStage proof && state.owner == intent.oldOwner && epoch == intent.oldEpoch && intent.newEpoch == advanceRevision epoch && binding.rootId == intent.rootId && matchesOwnership intent proof receipt) (abort AssignmentConflict)
+      storedProof <- maybe (abort AssignmentMissing) (\ref -> readHandoffProofChecked state.sessionId ref >>= require) progress.fence
       unless (storedProof == proof) (abort SessionBindingConflict)
       ref <- writePayload state.sessionId (body "transfer-checkpoint" receipt)
       let established = progress & #stage .~ TransferEstablished & #checkpoint .~ Just ref

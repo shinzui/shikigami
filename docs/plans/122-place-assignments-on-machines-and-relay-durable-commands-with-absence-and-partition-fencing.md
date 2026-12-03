@@ -88,7 +88,21 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
     - Evidence: a `RelaySpec` case and a `WorkspaceTransferSpec` case.
       - `RelaySpec`: a machine never connected begins nothing; a connected one is fenced once, under the old owner and epoch, and a retry converges.
       - `WorkspaceTransferSpec`, over a real session: a denied transfer freezes nothing; the freeze converges; an unsettled effect holds the fence back; the successor is admitted alone; the former owner's writes are refused; and the router.
-  - Still to do: the partition (`machines relocate`, `TransferRelocated`, `HandoffProof`, `SupersededAcrossPartition`); late-receipt accounting; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
+  - A transfer away from a machine that is gone now relocates the successor (Decision Log, 2026-12-03, partition).
+    - `machines relocate --transfer --base --operator` records the operator's explicit base in `machine_relocations`. The same base converges, and another is refused with `relocation-conflict`.
+    - The machine route answers from the recorded pending fence first, then fences a connected machine, then relocates once a base exists. Relocating begins and freezes the transfer, records the pending fence, supersedes the former owner's queued and delivered commands in one transaction (`relocateAcrossPartitionTx`), and answers `SupersededAcrossPartition` through the new `WorkerSiteRun.relocate`.
+    - The kernel side:
+      - `HandoffProof`, which encodes a settled handoff as its bare `FenceProof`.
+      - `HandoffStage` `TransferRelocated`, with the `transfer-partition` session payload.
+      - `OwnershipProvider.transfer`, `establishOwner`, `verifyTransferSourceTx` and `TransferSessionOwnership` take a `HandoffProof`. `ownershipFingerprint` keeps its bytes for a settled handoff.
+      - `resumeHandoff` waits only for the executions to end, not their receipts.
+      - `successorWorkspaceTx` answers `RelocatedWorkspace`. Both the worker-site and the central host allocate the relocation's workspace under `relocationAssignment`, and later assignments resume it through `admitFollowupTx`.
+    - Evidence:
+      - `RelaySpec`: no base and nothing begun; the relocation converges or conflicts; one pending fence; the queued command superseded; still relocated after reconnection, with no `FenceOwner` sent.
+      - `WorkspaceTransferSpec` over a real session: relocate refuses before the freeze and for an unapproved base; the former workspace stays frozen and refuses the former owner; the successor allocates the new workspace at the base and its follow-up resumes it.
+      - `WorkerSessionHandoffSpec`: `resumeHandoff` establishes through a partition and refuses a proof naming the same workspace.
+      - `WorkspaceSiteSpec`: the `HandoffProof` encodings.
+  - Still to do: a live `Fence` frame for a fence recorded during a session; publishing a superseded command's late receipt as `AccountingOnly`; the `aarch64-linux` attributes; `--machine-relay`; the ADRs.
 
 
 ## Surprises & Discoveries
@@ -323,6 +337,18 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   - Another run's admission at a site carries `LocalHostFilesV1`, so `admitSuccessorTx` accepts it through `laterAdmissionPolicy`, as `admitFollowupTx` does. Kikan-En must map the new control action `site-successor`.
 
   Rationale: The handoff's consumers (`Objective.Ownership`, `establishOwner` and `successorWorkspaceTx`) already accept the central proof, so a connected machine's transfer needs no new stage. The machine's fence is what stops the former writer, because it refuses every later command below the new epoch.
+  Date: 2026-12-03
+
+- Decision: A partition successor allocates its new workspace lazily, on its first assignment, and the base must be the successor grant's approved base.
+  - The plan had the reconcile transaction allocate the successor's binding, and provision it first when the successor's site is a machine. That would reserve a central binding the supervisor never materializes, or a machine workspace for an agent that has not been admitted yet.
+  - Instead, the `PartitionProof` names `workspaceRefForRelocation session transfer`, the workspace of the origin `(session, relocationAssignment transfer)`. That origin is a UUIDv5 assignment ID no message carries. The successor's first assignment allocates it at its own grant's site through the ordinary fresh path: the supervisor's checkout, or the machine's `Provision`. Its later assignments resume it through `admitFollowupTx`, which accepts a relocated successor's workspace and finds the allocating assignment by its run (`startedAssignmentTx`).
+  - The machine route checks that the explicit base is one of the repository's approved revisions. The successor's host then refuses unless it is the successor grant's own approved base. So every existing base check of a resumed workspace still holds, and an operator relocates only to a base the successor may use.
+  - The proof's `pendingFence` is `providerReceiptFor "shikigami.workspace-site-pending-fence/1"` over the fence the site describes. The pack's main library sees only the SDK, which does not export `providerReceiptFor`.
+  - Once a transfer has a recorded pending fence, the route answers the partition again even after the machine reconnects. The ownership provider re-asks the route and must get the same proof, and a machine fenced in place would answer a different one.
+  - `resumeHandoff` waits for the former executions to end but not for their receipts when the handoff is relocated. A receipt from the superseded workspace is accounting only (ADR 0060), and the successor never writes there.
+  - The pending fence reaches the machine in its next `Welcome`. The gateway does not yet send a live `Fence` frame for a fence recorded during a session. A relocation is recorded only while the machine is absent, so that frame matters only if the machine reconnects during the relocating transaction.
+
+  Rationale: Allocation through the ordinary fresh path reuses the supervisor's checkout and the machine's provisioning sequence unchanged, and needs no new store state. `HandoffProof` encodes a settled handoff exactly as before, so stored objective commands and ownership receipts keep matching.
   Date: 2026-12-03
 
 ## Outcomes & Retrospective

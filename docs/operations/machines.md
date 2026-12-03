@@ -29,7 +29,9 @@ freezes the workspace centrally. The machine then settles the workspace, refuses
 later command of the former owner, and answers. Once the machine's earlier answers have
 settled every effect, the fence is retained, and the successor resumes the same workspace on
 the machine. A transfer away from a machine that is not connected stays unresolved and
-changes nothing; moving the successor to a new workspace across a partition is still to come
+changes nothing until an operator supplies a base for it with `machines relocate`
+(section 5). The successor then starts in a new workspace at that base, and the former
+workspace stays frozen
 ([MasterPlan 21](../masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)).
 
 The machine pack ships in the `machine-distribution` package:
@@ -236,6 +238,38 @@ Revocation is terminal:
 - Every later `run` is refused at once, with no backoff.
 - To admit the computer again, enroll it as a new machine with a fresh state
   directory.
+
+### Move a session off a machine that is gone
+
+A worker session's transfer away from a machine that is not connected waits. The
+former owner may still be writing there, so the workspace cannot be fenced and settled,
+and its successor cannot take it over. To let the successor start over, give the transfer
+an explicit base:
+
+```bash
+shikigami-machine-admin machines relocate \
+  --transfer <operation-id> --base <full-commit-id> --operator ops-alice --json
+```
+
+- `--transfer` is the operation ID the session's transfer was requested with. The
+  session's `TransferStatusChanged` events carry it.
+- `--base` is a full commit ID that is one of the repository's approved revisions in the
+  worker's `workspace` settings. A reference is refused. The successor's grant must have
+  the same approved base.
+- The same base again converges. A different base for the same transfer is refused with
+  `relocation-conflict` (exit 2).
+
+On its next attempt the transfer does the following:
+
+- It freezes the former workspace under its former owner. No write in it is admitted
+  again.
+- It records a fence that the machine applies before anything else when it returns.
+- It supersedes the former owner's queued and delivered commands. A receipt that arrives
+  for one of them later is kept for accounting only.
+
+The successor then starts in a new workspace at the base, on its own grant's site. The
+session's later assignments resume that workspace. The former workspace's files stay on
+the machine and are never merged back.
 
 
 ## 6. Run commands on a Linux machine

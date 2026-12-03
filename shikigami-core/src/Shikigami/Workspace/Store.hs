@@ -3,7 +3,7 @@
 
 -- | Reserve before filesystem effects. Matching duplicate requests converge;
 -- reservation metadata remains immutable after the workspace becomes ready.
-module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, refuseSiteFileTx, reserveSiteProcessTx, recordSiteProcessTx, inspectSiteProcessTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
+module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRelocation, relocationAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, refuseSiteFileTx, reserveSiteProcessTx, recordSiteProcessTx, inspectSiteProcessTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
 import Data.Aeson qualified as Aeson
@@ -22,6 +22,7 @@ import Shikigami.Execution.Identity (ExecutionRootId, OperationId, executionRoot
 import Shikigami.Execution.Runner (OperationContext (..))
 import Shikigami.Prelude
 import Shikigami.StateRevision
+import Shikigami.WorkerSession.Input (assignmentIdForDigest)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.WorkerSession.Types (AssignmentId (..), WorkerSessionId (..))
 import Shikigami.Workspace.Catalog
@@ -78,6 +79,16 @@ validWorkspaceRequest storageRoot request =
 -- This is exactly the allocator's historical origin formula, not a new ID.
 workspaceRefForAssignment :: WorkerSessionId -> AssignmentId -> WorkspaceRef
 workspaceRefForAssignment session assignment = workspaceRefForKey (workspaceOriginKey (toJSON (session, assignment)))
+
+-- | The origin a session's successor allocates its workspace under after a
+-- partition transfer (plan 122). No message is ever this assignment.
+relocationAssignment :: OperationId -> AssignmentId
+relocationAssignment transfer = assignmentIdForDigest (Aeson.object ["relocation" Aeson..= operationIdText transfer])
+
+-- | The successor's new workspace after this partition transfer, named by
+-- its 'PartitionProof' before the successor allocates it.
+workspaceRefForRelocation :: WorkerSessionId -> OperationId -> WorkspaceRef
+workspaceRefForRelocation session = workspaceRefForAssignment session . relocationAssignment
 
 -- | The workspace ref a reservation of this request binds, known before it
 -- is reserved: a site that prepares the workspace first names this ref.

@@ -55,6 +55,12 @@ module MachinePack.Store
     settleCommandTx,
     supersedeCommandsTx,
     recordPendingFenceTx,
+    Relocation (..),
+    parseRelocationBase,
+    recordRelocationTx,
+    relocationBaseTx,
+    transferFenceTx,
+    relocateAcrossPartitionTx,
     markFenceAppliedTx,
     pendingFencesTx,
     inspectCommandTx,
@@ -84,11 +90,11 @@ import MachinePack.Bounds (registryPageRows)
 import MachinePack.Protocol
 import MachinePack.Types
 import Shikigami.Decision.Contract (versionedDigest)
-import Shikigami.Execution.Identity (attemptIdText, operationIdText)
+import Shikigami.Execution.Identity (OperationId, attemptIdText, operationIdText)
 import Shikigami.StateRevision (StateRevision)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.Workspace.Process (ProcessRouting)
-import Shikigami.Workspace.Value (workspaceCoordinateText)
+import Shikigami.Workspace.Value (WorkspaceCoordinate, workspaceCoordinate, workspaceCoordinateText)
 
 -- Errors -----------------------------------------------------------------------
 
@@ -103,6 +109,8 @@ data MachineStoreError
   | NotAwaitingApproval
   | FingerprintMismatch
   | MachineIsRevoked
+  | -- | The transfer already has a different explicit base.
+    RelocationConflict
   | -- | A row that does not decode; the transaction is condemned.
     MachineCorrupt !Text
   deriving stock (Eq, Show)
@@ -120,6 +128,7 @@ machineStoreErrorName = \case
   NotAwaitingApproval -> "not-awaiting-approval"
   FingerprintMismatch -> "fingerprint-mismatch"
   MachineIsRevoked -> "machine-revoked"
+  RelocationConflict -> "relocation-conflict"
   MachineCorrupt _ -> "machine-corrupt"
 
 -- Records ----------------------------------------------------------------------
@@ -604,6 +613,69 @@ recordPendingFenceTx machine fence now = atomic do
     "INSERT INTO shikigami.machine_fences (workspace_resource, machine_id, fenced_below, transfer_operation_id, fence, recorded_at) \
     \VALUES ($1->>'resource', $1->>'machine', ($1->>'below')::bigint, $1->>'transfer', $1->'fence', ($1->>'now')::timestamptz) ON CONFLICT DO NOTHING"
     (fenceArgs machine fence now)
+
+-- | An operator's explicit base for a transfer away from a machine that is
+-- gone (plan 122): the successor works in a new workspace at this commit.
+data Relocation = Relocation
+  { transfer :: !OperationId,
+    base :: !(WorkspaceCoordinate "git-object"),
+    operator :: !OperatorLabel,
+    recordedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON Relocation where
+  toJSON relocation = object ["transfer" .= operationIdText relocation.transfer, "base" .= workspaceCoordinateText relocation.base, "operator" .= operatorLabelText relocation.operator, "recordedAt" .= relocation.recordedAt]
+
+-- | A full commit ID, never a reference: the successor's machine provisions
+-- exactly this commit, and only if its approved base reaches it.
+parseRelocationBase :: Text -> Either Text (WorkspaceCoordinate "git-object")
+parseRelocationBase raw
+  | Text.length raw `elem` [40, 64] && Text.all (\c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) raw = Right (workspaceCoordinate raw)
+  | otherwise = Left "the base must be a full lowercase commit ID"
+
+-- | Record the base. The same base again converges; another is refused.
+recordRelocationTx :: OperationId -> WorkspaceCoordinate "git-object" -> OperatorLabel -> UTCTime -> Transaction (Either MachineStoreError Relocation)
+recordRelocationTx transfer base operator now = atomic do
+  let args = object ["transfer" .= operationIdText transfer, "base" .= workspaceCoordinateText base, "operator" .= operatorLabelText operator, "now" .= now]
+  execute
+    "INSERT INTO shikigami.machine_relocations (transfer_operation_id, base, operator, recorded_at) \
+    \VALUES ($1->>'transfer', $1->>'base', $1->>'operator', ($1->>'now')::timestamptz) ON CONFLICT DO NOTHING"
+    args
+  found <- row "SELECT jsonb_build_object('base', base, 'operator', operator, 'recordedAt', recorded_at) FROM shikigami.machine_relocations WHERE transfer_operation_id = $1->>'transfer'" args
+  stored <- maybe (throwE (MachineCorrupt "the relocation was not recorded")) pure found
+  (storedBase, storedOperator, recordedAt) <- decodedWith stored (withObject "relocation" \fields -> (,,) <$> fields .: "base" <*> fields .: "operator" <*> fields .: "recordedAt")
+  unless (storedBase == workspaceCoordinateText base) (throwE RelocationConflict)
+  recorded <- either (throwE . MachineCorrupt) pure (parseOperatorLabel storedOperator)
+  pure Relocation {transfer, base, operator = recorded, recordedAt}
+
+-- | The explicit base recorded for this transfer, if any.
+relocationBaseTx :: OperationId -> Transaction (Either CommandStoreError (Maybe (WorkspaceCoordinate "git-object")))
+relocationBaseTx transfer = atomic do
+  found <- row "SELECT to_jsonb(base) FROM shikigami.machine_relocations WHERE transfer_operation_id = $1->>'transfer'" (object ["transfer" .= operationIdText transfer])
+  traverse (\value -> workspaceCoordinate <$> commandDecoded value) found
+
+-- | The pending fence recorded for this transfer, once it was relocated.
+transferFenceTx :: OperationId -> Transaction (Either CommandStoreError (Maybe FenceEnvelope))
+transferFenceTx transfer = atomic do
+  found <- row "SELECT fence FROM shikigami.machine_fences WHERE transfer_operation_id = $1->>'transfer' ORDER BY recorded_at LIMIT 1" (object ["transfer" .= operationIdText transfer])
+  traverse (`commandDecodedWith` parseFence) found
+
+-- | The machine's half of a partition transfer, in one transaction: the
+-- fence it applies before anything else when it returns, and the former
+-- owner's unsettled commands superseded. Both converge on a retry.
+relocateAcrossPartitionTx :: MachineId -> FenceEnvelope -> UTCTime -> Transaction (Either CommandStoreError Int)
+relocateAcrossPartitionTx machine fence now = atomic do
+  execute
+    "INSERT INTO shikigami.machine_fences (workspace_resource, machine_id, fenced_below, transfer_operation_id, fence, recorded_at) \
+    \VALUES ($1->>'resource', $1->>'machine', ($1->>'below')::bigint, $1->>'transfer', $1->'fence', ($1->>'now')::timestamptz) ON CONFLICT DO NOTHING"
+    (fenceArgs machine fence now)
+  changed <-
+    rows
+      "UPDATE shikigami.machine_commands SET state = 'superseded' WHERE workspace_resource = $1->>'resource' AND state IN ('queued', 'delivered') \
+      \AND (envelope->'binding'->>'epoch')::bigint < ($1->>'epoch')::bigint RETURNING to_jsonb(command_id)"
+      (object ["resource" .= workspaceResource fence.workspace, "epoch" .= fence.fencedBelow])
+  pure (length changed)
 
 markFenceAppliedTx :: MachineId -> FenceEnvelope -> UTCTime -> Transaction (Either CommandStoreError ())
 markFenceAppliedTx machine fence now = atomic do

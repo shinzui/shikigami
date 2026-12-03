@@ -113,6 +113,7 @@ tests fixture =
     "workspace concrete transfer owner"
     [ testCase "a site follow-up resumes the session's workspace at the site once the earlier assignment and its effects settle" (siteFollowup fixture),
       testCase "a site transfer freezes the workspace, retains its fence once its effects settle, and admits the successor alone" (siteSuccessor fixture),
+      testCase "a site transfer across a partition leaves the workspace frozen and starts the successor in a new one at the explicit base" (sitePartition fixture),
       testCase "same-owner follow-up reuses retained bytes and unknown effects prevent a fresh-copy fallback" $ do
         properties <- Systemd.systemdPropertiesIdentity
         let digest :: WorkspaceCoordinate scope
@@ -582,6 +583,70 @@ siteSuccessor fixture = withSiteSession fixture \SiteSession {env, binding, admi
   unrouted.reconcile intent >>= (@?= FenceUnavailable)
   readIORef routed >>= (@?= ["site", "site", "central"])
 
+-- | A transfer of a session whose machine is gone: the central half the
+-- machine site's route calls once the operator supplies a base.
+sitePartition :: DatabaseFixture -> Assertion
+sitePartition fixture = withSiteSession fixture \SiteSession {env, binding, admission, settings, grant, successorGrant, repository, site, sessionId, actor, old, successor, root, started = now} -> do
+  access <- right =<< run env (Sessions.authorizeSession sessionId actor (pure (Right ())))
+  let runtime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ _ _ -> pure (Right ()))
+      schema = Aeson.object ["type" .= ("object" :: Text)]
+      descriptor = CapabilityDescriptor (either (error . show) id (mkCapabilityId "site.probe")) (either (error . show) id (mkCapabilityRevision "site-1")) [CapabilityToolDescriptor (ExecutionValue.executionCoordinate "probe") IdempotentMutation]
+      install _ = DurableAdapter descriptor [DurableToolContract (ExecutionValue.executionCoordinate "probe") "A site probe." schema UncertainEffect NoInvoiceCost] \_ _ _ -> pure (Right (mkDynTool "probe" "A site probe." schema \_ -> pure (Right (textToolOutput "probed"))))
+  let version = ObjectiveVersion (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 0) old WorkerInput.ObjectiveActive root (addUTCTime 3600 now)
+  (_, intent) <- right =<< run env (Sessions.requestTransfer access (fixtureRevision 2) (fixtureRevision 0) (fixtureOperationId "transfer") version binding.workspace (fixtureAgentName "successor") successor)
+  let control = run env (runTransaction (Workspaces.inspectWorkspaceControlTx binding))
+      base = repositoryBase repository
+      fence = Aeson.object ["fixture" .= ("pending fence" :: Text)]
+      assignmentFor childRun = do
+        memory <- genSessionId
+        selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
+        pure (SkillAssignment (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
+  withOfflinePool \pool -> do
+    let worker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings grant repository
+        taker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings successorGrant repository
+    -- Nothing is relocated before the transfer is begun and frozen.
+    worker.relocate intent base fence >>= (@?= Left FenceUnresolved)
+    worker.beginTransfer intent >>= (@?= Right (binding, Nothing))
+    -- A base that is not one of the repository's approved revisions is refused.
+    worker.relocate intent (workspaceCoordinate (Text.replicate 40 "e")) fence >>= (@?= Left FenceConflict)
+    proof <- worker.relocate intent base fence >>= either (assertFailure . show) pure
+    assertBool "the partition record is the transfer's" (matchesPartition intent proof)
+    (proof.explicitBase, proof.successor) @?= (base, Workspaces.workspaceRefForRelocation sessionId intent.operationId)
+    worker.relocate intent base fence >>= (@?= Right proof)
+    -- The former workspace stays frozen under the former owner, who cannot
+    -- write; no fence is ever retained for it.
+    control >>= (@?= Right (Just (Workspaces.WorkspaceControl old (fixtureRevision 0) Workspaces.AdmissionFrozen)))
+    worker.admitWrite binding.workspace sessionId old (fixtureRevision 0) (fixtureOperationId "late-original") >>= assertRefused
+    -- The successor's first assignment allocates the relocation's workspace
+    -- at the explicit base, under its own owner and epoch.
+    (childRun, firstSuccessorAssignment) <- establishHandoff env binding intent (RelocatedHandoff proof)
+    assignment <- assignmentFor childRun
+    planned <- right =<< taker.request assignment
+    (planned.workspace, planned.resumed, planned.request.owner, planned.request.epoch) @?= (proof.successor, Nothing, successor, fixtureRevision 1)
+    relocated <- right =<< taker.reserve assignment planned admission.instructions
+    (relocated.workspace, relocated.base, relocated.request.owner, relocated.request.epoch) @?= (proof.successor, base, successor, fixtureRevision 1)
+    taker.reserve assignment planned admission.instructions >>= (@?= Right relocated)
+    control >>= (@?= Right (Just (Workspaces.WorkspaceControl old (fixtureRevision 0) Workspaces.AdmissionFrozen)))
+    -- The successor's first assignment runs there and ends.
+    current <- right =<< run env (Sessions.authorizeSession sessionId actor (pure (Right ())))
+    token <- UUID4.nextRandom
+    FileFixture.withAcceptedWorkspaceTool 1 install (fixtureAgentName "successor") "overlay__site-probe__probe" token env (workerSiteAdmission site assignment planned relocated admission.instructions) runtime (Aeson.object []) \snapshot executionAccess reference -> do
+      Executor.executeAcceptedAttempt (FileFixture.executorForAdapter install runtime) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+      Just (active, _) <- right =<< run env (Sessions.inspectSession sessionId)
+      _ <- right =<< run env (Sessions.recordResult current active.revision (fixtureRevision 1) (fixtureOperationId "finish-successor") (AssignmentResult V1 firstSuccessorAssignment AssignmentFailed (Just snapshot.executionId) Aeson.Null []))
+      (_, state) <- right =<< run env (Execution.loadExecution executionAccess)
+      void (right =<< run env (Execution.stopExecution snapshot.identity snapshot.executionId state.revision StopAsFailure (ExecutionPolicyRefused "fixture terminal")))
+    -- The successor's later assignment resumes the relocation's workspace.
+    Just (idle, _) <- right =<< run env (Sessions.inspectSession sessionId)
+    (_, message) <- right =<< run env (Sessions.acceptMessage current idle.revision (fixtureRevision 1) (fixtureOperationId "successor-follow-up") (Instruction V1 FollowUp (fixtureInstruction "continue in the new workspace") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
+    (_, started) <- right =<< run env (Sessions.startAssignment current (advanceRevision idle.revision) (fixtureRevision 1) (fixtureOperationId "start-successor-follow-up") message.assignmentId)
+    nextRun <- maybe (fail "missing successor follow-up child") (pure . (.unWorkflowId)) started.childWorkflowId
+    next <- assignmentFor nextRun
+    resumed <- right =<< taker.request next
+    (resumed.workspace, resumed.resumed) @?= (proof.successor, Just relocated)
+    taker.reserve next resumed admission.instructions >>= (@?= Right relocated)
+    taker.admitWrite relocated.workspace sessionId successor (fixtureRevision 1) (fixtureOperationId "successor-write") >>= (@?= Right ())
+
 reserveProcess :: AppEnv -> WorkspaceBinding -> IO ProcessRecord
 reserveProcess env binding = do
   now <- getCurrentTime
@@ -608,13 +673,18 @@ assertRefused = \case Left _ -> pure (); Right () -> assertFailure "unsafe write
 -- The objective receipt exercises the existing consumer contract only. Native
 -- workspace qualification must not claim this as IR-13 provider evidence.
 establishSuccessor :: AppEnv -> WorkspaceBinding -> TransferIntent -> FenceProof -> IO Text
-establishSuccessor env binding intent proof = do
+establishSuccessor env binding intent proof = fst <$> establishHandoff env binding intent (SettledHandoff proof)
+
+-- | Retain the handoff's proof, establish the successor, and start its
+-- first assignment: its run and its assignment.
+establishHandoff :: AppEnv -> WorkspaceBinding -> TransferIntent -> HandoffProof -> IO (Text, AssignmentId)
+establishHandoff env binding intent proof = do
   access <- right =<< run env (Sessions.authorizeSession intent.sessionId intent.actor (pure (Right ())))
   let current = do
         Just (state, _) <- right =<< run env (Sessions.inspectSession intent.sessionId)
         pure state
   state <- current
-  _ <- right =<< run env (Sessions.retainTransferFence access state.revision (fixtureRevision 0) (fixtureOperationId "retain-fence") intent.operationId (FencedAndSettled proof))
+  _ <- right =<< run env (Sessions.retainTransferFence access state.revision (fixtureRevision 0) (fixtureOperationId "retain-fence") intent.operationId (case proof of SettledHandoff fence -> FencedAndSettled fence; RelocatedHandoff partition -> SupersededAcrossPartition partition))
   Just (_, original) <- pure binding.request.assignment
   pending <- current
   _ <- right =<< run env (Sessions.recordResult access pending.revision (fixtureRevision 0) (fixtureOperationId "finish-original") (AssignmentResult V1 original AssignmentFailed Nothing Aeson.Null []))
@@ -624,7 +694,7 @@ establishSuccessor env binding intent proof = do
   established <- current
   (_, message) <- right =<< run env (Sessions.acceptMessage access established.revision (fixtureRevision 1) (fixtureOperationId "successor-message") (Instruction V1 FollowUp (fixtureInstruction "continue fixture") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
   (_, started) <- right =<< run env (Sessions.startAssignment access (advanceRevision established.revision) (fixtureRevision 1) (fixtureOperationId "successor-start") message.assignmentId)
-  maybe (fail "missing actual successor child") (pure . (.unWorkflowId)) started.childWorkflowId
+  maybe (fail "missing actual successor child") (pure . (,message.assignmentId) . (.unWorkflowId)) started.childWorkflowId
 
 run :: AppEnv -> Eff AppEffects a -> IO a
 run env action = runAppIO env action >>= right

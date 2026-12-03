@@ -10,7 +10,7 @@ import Shikigami.Objective.Types
 import Shikigami.Prelude
 import Shikigami.WorkerSession.Capability (CoordinationScope, CoordinatorRun)
 import Shikigami.WorkerSession.Checkpoint (CheckpointIntent)
-import Shikigami.WorkerSession.Transfer (FenceProof, TransferIntent)
+import Shikigami.WorkerSession.Transfer (HandoffProof, TransferIntent)
 
 -- | This is the entire public vocabulary. Internal commands have no public
 -- JSON tags and cannot be selected by a public command envelope.
@@ -43,7 +43,7 @@ data InternalCommand
   | ProjectCheckpoint !ObjectiveAssignmentId !CheckpointIntent
   | RetainCoordination !ObjectiveAssignmentId !CoordinationScope
   | RetainAdaptiveCoordination !ObjectiveAssignmentId !CoordinatorRun !Shikigami.Execution.Identity.OperationId !CoordinationScope
-  | TransferSessionOwnership !ObjectiveAssignmentId !TransferIntent !FenceProof
+  | TransferSessionOwnership !ObjectiveAssignmentId !TransferIntent !HandoffProof
   | TransferOwnership !ObjectiveAssignmentId !(StateRevision "worker-owner") !AgentIdentity
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)

@@ -302,7 +302,7 @@ tests fixture =
               -- It makes no claim about stopping processes or workspace writes.
               fenceFixture = Transfer.WorkspaceProvider (\candidate -> pure (if candidate == intent then Transfer.FencedAndSettled proof else Transfer.FenceConflict)) (\_ _ _ _ _ -> pure (Left "fixture does not qualify writes"))
               ownership = ownershipProvider env actor agentHost (Just fenceFixture)
-          ownership.transfer intent proof >>= (@?= Transfer.OwnershipUnavailable)
+          ownership.transfer intent (Transfer.SettledHandoff proof) >>= (@?= Transfer.OwnershipUnavailable)
           get env objective >>= \current -> current.revision @?= version.revision
           dropped <- newIORef False
           let lossy =

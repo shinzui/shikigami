@@ -36,11 +36,14 @@ ownershipProvider env identity supplied workspace = Transfer.OwnershipProvider t
               Right access -> do
                 original <- Sessions.readTransferOperation access intent.operationId
                 fence <- Sessions.readTransferFence access
-                pure (original == Right intent && fence == Right (Just proof) && Transfer.matchesFence intent proof)
+                pure (original == Right intent && fence == Right (Just proof) && Transfer.matchesHandoff intent proof)
           case retained of
             Right True ->
+              -- The workspace's owner still answers this very proof: a
+              -- settled fence, or for a relocation the same partition.
               provider.reconcile intent <&> \case
-                Transfer.FencedAndSettled actual | actual == proof -> Right ()
+                Transfer.FencedAndSettled actual | proof == Transfer.SettledHandoff actual -> Right ()
+                Transfer.SupersededAcrossPartition actual | proof == Transfer.RelocatedHandoff actual -> Right ()
                 Transfer.FenceConflict -> Left ObjectiveConflict
                 Transfer.FenceUnavailable -> Left ObjectiveUnavailable
                 Transfer.FencedAndSettled _ -> Left ObjectiveUnresolved

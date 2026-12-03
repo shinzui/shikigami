@@ -28,7 +28,7 @@ import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (parseRevision)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
-import Shikigami.WorkerSession.Transfer (FenceOutcome (..), PartitionProof (..))
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..), FenceProof (..), HandoffProof (..), PartitionProof (..))
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue
@@ -103,6 +103,22 @@ tests =
                   successor = WorkspaceRef (workspaceCoordinate "shikigami.workspace/1") (workspaceCoordinate "new")
                 }
         Aeson.eitherDecode (Aeson.encode (SupersededAcrossPartition proof)) @?= Right (SupersededAcrossPartition proof)
+        -- A settled handoff keeps its fence proof's bytes, so objective
+        -- commands recorded before relocation existed still decode; a
+        -- relocated one is tagged.
+        let fence =
+              FenceProof
+                { format = V1,
+                  workspace = proof.workspace,
+                  operationId = proof.operationId,
+                  fingerprint = proof.fingerprint,
+                  oldEpoch = epoch,
+                  newEpoch = successorEpoch,
+                  receipt = pending
+                }
+        Aeson.encode (SettledHandoff fence) @?= Aeson.encode fence
+        Aeson.eitherDecode (Aeson.encode fence) @?= Right (SettledHandoff fence)
+        Aeson.eitherDecode (Aeson.encode (RelocatedHandoff proof)) @?= Right (RelocatedHandoff proof)
     ]
 
 parseWorkspaceSiteEither :: Text.Text -> Either String WorkspaceSite

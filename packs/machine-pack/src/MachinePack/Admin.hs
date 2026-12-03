@@ -22,7 +22,9 @@ import MachinePack.Bounds (offerMinutesRange)
 import MachinePack.Store
 import MachinePack.Types
 import Options.Applicative
+import Shikigami.Execution.Identity (OperationId, operationIdText, parseOperationId)
 import Shikigami.Pack.Sdk (AdminContext (..), AdminVerb (..), Transaction, runTransaction)
+import Shikigami.Workspace.Value (WorkspaceCoordinate, workspaceCoordinateText)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (stderr)
 import Text.Read (readMaybe)
@@ -34,13 +36,15 @@ data MachinesCommand
   = Offer !OfferRequest !Bool
   | Approve !MachineName !KeyFingerprint !OperatorLabel !Bool
   | Revoke !MachineName !Bool
+  | -- | The explicit base for a transfer away from a machine that is gone.
+    Relocate !OperationId !(WorkspaceCoordinate "git-object") !OperatorLabel !Bool
   deriving stock (Eq, Show)
 
 machinesVerb :: AdminVerb
 machinesVerb =
   AdminVerb
     { name = "machines",
-      parser = info ((\command' context -> runMachinesCommand context command') <$> machinesParser <**> helper) (progDesc "Offer, approve and revoke enrolled machines")
+      parser = info ((\command' context -> runMachinesCommand context command') <$> machinesParser <**> helper) (progDesc "Offer, approve and revoke enrolled machines, and relocate transfers away from absent ones")
     }
 
 machinesParser :: Parser MachinesCommand
@@ -49,6 +53,7 @@ machinesParser =
     ( command "offer" (info (offerParser <**> helper) (progDesc "Create a one-time enrollment offer and print its code once"))
         <> command "approve" (info (approveParser <**> helper) (progDesc "Approve a machine whose key fingerprint you compared with its owner"))
         <> command "revoke" (info (revokeParser <**> helper) (progDesc "Revoke a machine; revocation is terminal"))
+        <> command "relocate" (info (relocateParser <**> helper) (progDesc "Let a session's transfer away from an unreachable machine start its successor in a new workspace at this commit"))
     )
   where
     offerParser =
@@ -63,6 +68,12 @@ machinesParser =
         <*> option (checked parseOperatorLabel) (long "operator" <> metavar "LABEL" <> help "Who approves")
         <*> jsonSwitch
     revokeParser = Revoke <$> argument (checked parseMachineName) (metavar "NAME") <*> jsonSwitch
+    relocateParser =
+      Relocate
+        <$> option (checked parseOperationId) (long "transfer" <> metavar "OPERATION" <> help "The transfer's operation ID, as the session reports it")
+        <*> option (checked parseRelocationBase) (long "base" <> metavar "COMMIT" <> help "A full commit ID among the repository's approved revisions")
+        <*> option (checked parseOperatorLabel) (long "operator" <> metavar "LABEL" <> help "Who relocates")
+        <*> jsonSwitch
     jsonSwitch = switch (long "json" <> help "Print one JSON object")
     checked parse = eitherReader (either (Left . Text.unpack) Right . parse . Text.pack)
     expiresReader = eitherReader \raw -> case readMaybe raw of
@@ -88,6 +99,10 @@ runMachinesCommand context = \case
     now <- getCurrentTime
     record <- store context (revokeMachineTx name now)
     emit json (Aeson.toJSON record) ("revoked " <> machineNameText record.name)
+  Relocate transfer base operator json -> do
+    now <- getCurrentTime
+    relocation <- store context (recordRelocationTx transfer base operator now)
+    emit json (Aeson.toJSON relocation) ("relocated " <> operationIdText transfer <> " to " <> workspaceCoordinateText relocation.base)
 
 -- | The offer as printed: the code appears here and nowhere else.
 offerView :: OfferRecord -> EnrollmentCode -> Value

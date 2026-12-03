@@ -4,10 +4,12 @@ import Data.Aeson qualified as Aeson
 import Data.Generics.Labels ()
 import Data.IORef
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
 import Effectful (Eff)
 import Keiro.Workflow (WorkflowOutcome (Completed, ContinuedAsNew, Suspended), runWorkflowWith)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Keiro.Workflow.Types (WorkflowId (..))
+import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.Delegate.Context (DelegateCtx (..))
 import Shikigami.Agent.Name (AgentName, mkAgentName)
@@ -171,6 +173,21 @@ tests fixture =
           run env (Handoff.resumeHandoff owner.services (sessionIdFor admission)) >>= (@?= Right (Handoff.HandoffEstablished successor (fixtureRevision 1)))
           state <- current env admission
           run env (Store.acceptMessage access state.revision (fixtureRevision 1) (fixtureOperationId "cancelled-root-work") (instruction 2)) >>= (@?= Left SessionOwnerRefused),
+      testCase "a transfer superseded across a partition establishes the successor without a settled fence, and a proof naming the same workspace refuses" $
+        withTransferFixture fixture False \env admission access owner -> do
+          intent <- expectRight =<< request env admission owner
+          let relocation successorWorkspace = PartitionProof V1 intent.workspace intent.operationId (transferFingerprint intent) intent.oldEpoch intent.newEpoch (fixtureProviderReceipt "fixture-pending-fence") (workspaceCoordinate (Text.replicate 40 "c")) successorWorkspace
+              moved = workspaceRef & #resource .~ workspaceCoordinate "relocated-workspace"
+              relocating = owner.workspace {reconcile = \_ -> pure (SupersededAcrossPartition (relocation moved))}
+              services = owner.services & #workspaces .~ Just relocating
+          -- A partition record whose successor is the same workspace is not one.
+          run env (Store.retainTransferFence access (fixtureRevision 1) (fixtureRevision 0) (fixtureOperationId "same-workspace") intent.operationId (SupersededAcrossPartition (relocation workspaceRef))) >>= (@?= Left SessionBindingConflict)
+          run env (Handoff.resumeHandoff services intent.sessionId) >>= (@?= Right (Handoff.HandoffEstablished successor (fixtureRevision 1)))
+          run env (Handoff.resumeHandoff services intent.sessionId) >>= (@?= Right (Handoff.HandoffEstablished successor (fixtureRevision 1)))
+          established <- current env admission
+          (established.owner, established.epoch, (.stage) <$> established.handoff) @?= (successor, fixtureRevision 1, Just TransferEstablished)
+          run env (runTransaction (Store.transferProofTx intent.sessionId)) >>= (@?= Right (Just (RelocatedHandoff (relocation moved))))
+          readIORef owner.ownershipUpdates >>= (@?= 1),
       testCase "absent real adapters refuse before a transfer request changes state" $
         withTransferFixture fixture False \env admission _ owner -> do
           let unavailable = owner.services & #workspaces .~ Nothing
@@ -238,7 +255,7 @@ withTransferFixture fixture loseAcknowledgement callback = withConfiguredFixture
           case Map.lookup intent.operationId receipts of
             Just (original, receipt) | original == ownershipFingerprint intent proof -> (stored, (OwnershipAccepted receipt, False))
             Just _ -> (stored, (OwnershipConflict, False))
-            Nothing | version /= intent.expected || not (matchesFence intent proof) -> (stored, (OwnershipConflict, False))
+            Nothing | version /= intent.expected || not (matchesHandoff intent proof) -> (stored, (OwnershipConflict, False))
             Nothing ->
               let receipt = OwnershipReceipt V1 intent.objective intent.operationId (ownershipFingerprint intent proof) (advanceRevision version.revision)
                   next = version & #revision .~ (advanceRevision version.revision) & #owner .~ intent.newOwner & #ownerEpoch .~ intent.newEpoch

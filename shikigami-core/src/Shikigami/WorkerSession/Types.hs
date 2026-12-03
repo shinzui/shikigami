@@ -180,7 +180,9 @@ data SessionWake = SessionWake {token :: !AwakeableId, generation :: !WorkflowGe
 
 instance Show SessionWake where show _ = "SessionWake <protected>"
 
-data HandoffStage = TransferRequested | TransferReconciling | TransferUnresolved | TransferFenced | TransferEstablished
+-- | 'TransferRelocated' is the partition counterpart of 'TransferFenced': the
+-- former workspace is superseded, not settled (plan 122).
+data HandoffStage = TransferRequested | TransferReconciling | TransferUnresolved | TransferFenced | TransferEstablished | TransferRelocated
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 

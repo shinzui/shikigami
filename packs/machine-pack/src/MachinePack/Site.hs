@@ -390,10 +390,40 @@ fenceOperation intent = SiteControl (operationIdWithPrefix ('m' :| "achine-fence
 machineTransfers :: MachineRun -> WorkerSiteRun -> WorkspaceProvider
 machineTransfers machineRun run = WorkspaceProvider {reconcile, admitWrite = run.admitWrite}
   where
+    -- A transfer already relocated stays relocated, even once the machine
+    -- returns. Otherwise a connected machine is fenced, and an absent one
+    -- waits for an operator's explicit base (@machines relocate@).
     reconcile intent =
-      transact machineRun.env (inspectMachineTx machineRun.machine.name) >>= \case
-        Right (Right (Just (_, Connected _ _))) -> fence intent
-        Right (Right _) -> pure FenceUnresolved
+      transact machineRun.env (transferFenceTx intent.operationId) >>= \case
+        Right (Right (Just _)) -> relocate intent
+        Right (Right Nothing) ->
+          transact machineRun.env (inspectMachineTx machineRun.machine.name) >>= \case
+            Right (Right (Just (_, Connected _ _))) -> fence intent
+            Right (Right _) -> relocate intent
+            _ -> pure FenceUnavailable
+        _ -> pure FenceUnavailable
+    -- Across a partition: freeze the workspace centrally, record the fence
+    -- the machine applies before anything else when it returns, supersede
+    -- the former owner's unsettled commands, and answer the partition
+    -- record, whose successor works in a new workspace at the base.
+    relocate intent =
+      transact machineRun.env (relocationBaseTx intent.operationId) >>= \case
+        Right (Right Nothing) -> pure FenceUnresolved
+        Right (Right (Just base)) ->
+          run.beginTransfer intent >>= \case
+            Left outcome -> pure outcome
+            Right (_, Just proof) -> pure (FencedAndSettled proof)
+            Right (binding, Nothing) -> do
+              let pending = FenceEnvelope {workspace = binding.workspace, fencedBelow = intent.newEpoch, transfer = intent.operationId}
+              now <- getCurrentTime
+              transact machineRun.env (relocateAcrossPartitionTx machineRun.machine.machine pending now) >>= \case
+                Right (Right superseded) ->
+                  run.relocate intent base (fenceValue pending) >>= \case
+                    Left outcome -> pure outcome
+                    Right proof -> do
+                      note machineRun "machine.relocated" (object ["machine" .= machineRun.machine.name, "workspace" .= workspaceResource binding.workspace, "superseded" .= superseded])
+                      pure (SupersededAcrossPartition proof)
+                _ -> pure FenceUnavailable
         _ -> pure FenceUnavailable
     fence intent =
       run.beginTransfer intent >>= \case

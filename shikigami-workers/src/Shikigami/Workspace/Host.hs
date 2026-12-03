@@ -21,6 +21,7 @@ import Shikigami.Execution.Start (SkillAssignment (..))
 import Shikigami.Execution.Transcript (ExecutionError (..))
 import Shikigami.Prelude
 import Shikigami.StateRevision (initialRevision)
+import Shikigami.WorkerSession.Transfer (PartitionProof (..))
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog (ResolvedRepository, repositoryBase, repositoryIdentity, repositoryPolicyRevision, repositorySource)
 import Shikigami.Workspace.FileProvider
@@ -68,15 +69,26 @@ workspaceHostFor transferable runtime selected historical prepare storageRoot se
           (Right repository, Right (Just child), Right ()) | child.epoch > initialRevision -> do
             retained <- runAppIO runtime.appEnv (runTransaction (Transfers.successorWorkspaceTx child))
             case retained of
-              Right (Right binding) -> reuse False assignment root policy principal repository child binding
+              Right (Right (Transfers.FencedWorkspace binding)) -> reuse False assignment root policy principal repository child binding
+              -- After a partition the successor works in the relocation's
+              -- workspace: its first assignment allocates it at the
+              -- explicit base, and a later one resumes it as a follow-up.
+              Right (Right (Transfers.RelocatedWorkspace partition))
+                | partition.explicitBase /= repositoryBase repository -> pure refused
+                | otherwise -> do
+                    existing <- runAppIO runtime.appEnv (runTransaction (Store.inspectWorkspaceTx partition.successor))
+                    case existing of
+                      Right (Right (Just (binding, Ready))) | binding.request.runId /= assignment.runId -> reuse True assignment root policy principal repository child binding
+                      Right (Right _) -> allocate assignment root policy principal repository (Just (child.session, Store.relocationAssignment partition.operationId)) child.epoch
+                      _ -> pure refused
               _ -> pure refused
           (Right repository, Right (Just child), Right ()) | child.sequence > initialRevision -> do
             retained <- runAppIO runtime.appEnv (runTransaction (Transfers.findFollowupWorkspaceTx assignment.runId child storageRoot repository))
             case retained of
               Right (Right (Just binding)) -> reuse True assignment root policy principal repository child binding
-              Right (Right Nothing) -> allocate assignment root policy principal repository (Just child)
+              Right (Right Nothing) -> allocate assignment root policy principal repository (Just (child.session, child.assignment)) child.epoch
               _ -> pure refused
-          (Right repository, Right mappedChild, Right ()) -> allocate assignment root policy principal repository mappedChild
+          (Right repository, Right mappedChild, Right ()) -> allocate assignment root policy principal repository (fmap (\child -> (child.session, child.assignment)) mappedChild) (maybe initialRevision (.epoch) mappedChild)
           _ -> pure refused
       _ -> pure refused
     reuse followup assignment root policy principal repository child binding
@@ -102,8 +114,8 @@ workspaceHostFor transferable runtime selected historical prepare storageRoot se
                         Left _ -> pure refused
                         Right accepted -> admitExisting followup assignment binding accepted
             _ -> pure refused
-    allocate assignment root policy principal repository mappedChild = do
-      let request = WorkspaceRequest assignment.runId (fmap (\child -> (child.session, child.assignment)) mappedChild) root assignment.identity assignment.identity (maybe initialRevision (.epoch) mappedChild)
+    allocate assignment root policy principal repository origin epoch = do
+      let request = WorkspaceRequest assignment.runId origin root assignment.identity assignment.identity epoch
       reserved <- runAppIO runtime.appEnv (runTransaction (Store.reserveWorkspaceTx storageRoot request repository))
       case reserved of
         Right (Right (binding, state)) -> case workspaceAllocationAction binding assignment.selection.assignmentId of

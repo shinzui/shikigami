@@ -71,7 +71,7 @@ import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (StateRevision, advanceRevision, initialRevision, parseRevision)
 import Shikigami.Trust.LocalOperator.Approvals (ruleNameText)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, providerReceiptFor, workerCommitmentFor)
-import Shikigami.WorkerSession.Transfer (FenceOutcome (..), FenceProof (..), PartitionProof (..), TransferIntent (..), WorkspaceProvider (..), transferFingerprint)
+import Shikigami.WorkerSession.Transfer (FenceOutcome (..), FenceProof (..), PartitionProof (..), TransferIntent (..), WorkspaceProvider (..), WorkspaceRef (..), transferFingerprint)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog (RepositoryPolicy (..), mkWorkspaceCatalog, resolveRepository)
 import Shikigami.Workspace.GitStore (inspectGitPageTx, inspectGitTx, reserveGitTx)
@@ -381,6 +381,59 @@ tests fixture =
         (command.envelope.binding.workspace, command.envelope.binding.owner, command.envelope.binding.epoch, command.envelope.binding.base) @?= (binding.workspace, loaded.owner, loaded.epoch, Just binding.base)
         route.reconcile intent >>= (@?= FencedAndSettled (machineProof intent))
         length <$> fenceRows >>= (@?= 1),
+      testCase "a transfer away from a machine that is gone waits for an operator's base, records the fence the machine applies first, supersedes the former owner's queued commands, and stays relocated once the machine returns" $ withRelay fixture True \h -> do
+        fake <- newFakeWith h.f \envelope operation -> case operation of
+          FenceOwner intent -> Fenced (FencedAndSettled (machineProof intent))
+          _ -> cannedAnswer h.f envelope operation
+        (_, close) <- connect h fake
+        call <- workerCall h "worker-run-partition"
+        close
+        -- The former owner's command waits for the machine.
+        thrown <- try @MachineCommandPending (relayCall call.run call.site call.origin "workspace.git" "status" (object []))
+        MachineCommandPending queued <- either pure (const (assertFailure "an absent machine must not answer")) thrown
+        (run, _) <- workerRun h (\_ -> pure ())
+        begun <- newIORef []
+        relocated <- newIORef []
+        let base = h.f.intentT
+            intent = TransferIntent {format = base.format, sessionId = base.sessionId, objective = base.objective, actor = base.actor, operationId = base.operationId, expected = base.expected, oldOwner = call.admission.owner, newOwner = base.newOwner, newWorker = base.newWorker, oldEpoch = call.admission.epoch, newEpoch = advanceRevision call.admission.epoch, rootId = base.rootId, workspace = call.binding.workspace}
+            pendingFence = FenceEnvelope {workspace = call.binding.workspace, fencedBelow = intent.newEpoch, transfer = intent.operationId}
+            partition commit fence = PartitionProof {format = V1, workspace = intent.workspace, operationId = intent.operationId, fingerprint = transferFingerprint intent, oldEpoch = intent.oldEpoch, newEpoch = intent.newEpoch, pendingFence = providerReceiptFor "fixture.pending-fence/1" fence, explicitBase = commit, successor = WorkspaceRef (workspaceCoordinate "shikigami.workspace/1") (workspaceCoordinate "relocated")}
+            transferring =
+              run
+                { beginTransfer = \actual -> modifyIORef begun (<> [actual]) >> pure (Right (call.binding, Nothing)),
+                  relocate = \_ commit fence -> modifyIORef relocated (<> [(commit, fence)]) >> pure (Right (partition commit fence))
+                }
+            isFence = \case FenceOwner _ -> True; _ -> False
+            fenceRows = filter (isFence . (.envelope.operation) . snd) <$> allRows h.env
+            expected = SupersededAcrossPartition (partition h.f.commitC (fenceValue pendingFence))
+        site <- workerSite h transferring
+        Just route <- pure site.transfers
+        -- Without an operator's base, nothing is begun or recorded.
+        route.reconcile intent >>= (@?= FenceUnresolved)
+        readIORef begun >>= (@?= [])
+        expectStored h.env (pendingFencesTx h.record.machine) >>= (@?= [])
+        -- The operator relocates; the same base converges and another is refused.
+        operator <- either (assertFailure . show) pure (parseOperatorLabel "fixture-operator")
+        now <- getCurrentTime
+        relocation <- expectStored h.env (recordRelocationTx intent.operationId h.f.commitC operator now)
+        relocation.base @?= h.f.commitC
+        expectStored h.env (recordRelocationTx intent.operationId h.f.commitC operator now) >>= (@?= relocation)
+        transact h.env (recordRelocationTx intent.operationId h.f.commitD operator now) >>= (@?= Left RelocationConflict)
+        route.reconcile intent >>= (@?= expected)
+        readIORef begun >>= (@?= [intent])
+        readIORef relocated >>= (@?= [(h.f.commitC, fenceValue pendingFence)])
+        -- The machine applies the fence before anything else when it
+        -- returns, and the former owner's queued command is superseded.
+        expectStored h.env (pendingFencesTx h.record.machine) >>= (@?= [pendingFence])
+        Just superseded <- expectStored h.env (inspectCommandTx queued)
+        superseded.state @?= CommandSuperseded
+        route.reconcile intent >>= (@?= expected)
+        expectStored h.env (pendingFencesTx h.record.machine) >>= (@?= [pendingFence])
+        -- Once the machine is back the transfer stays relocated: it is
+        -- never fenced in place.
+        (_, _) <- connect h fake
+        route.reconcile intent >>= (@?= expected)
+        fenceRows >>= (@?= []) . map (const ()),
       testCase "a worker's reserved replacement is recorded centrally when it settles, and central recovery never pages it" $ withRelay fixture True \h -> do
         fake <- newFakeWith h.f (daemonAnswer h.f)
         (_, _) <- connect h fake
@@ -591,7 +644,7 @@ workerRun h seen = do
             modifyIORef reserved (<> [(bundle, calls, binding)])
             pure (Right binding)
       countCalls = length . filter (\(_, command) -> command.state == CommandSettled) <$> allRows h.env
-  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveProcess = \_ _ _ -> pure (Left "not reserved in this check"), beginTransfer = \_ -> pure (Left FenceUnavailable), retainFence = \_ -> pure FenceUnavailable, admitWrite = \_ _ _ _ _ -> pure (Left "not admitted in this check")}, reserved)
+  pure (WorkerSiteRun {directory = disabledDirectoryHandle, grant, repository, request, reserve, active = \_ -> pure (Right ()), reserveFile = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveGit = \_ _ _ _ -> pure (Left "not reserved in this check"), reserveProcess = \_ _ _ -> pure (Left "not reserved in this check"), beginTransfer = \_ -> pure (Left FenceUnavailable), retainFence = \_ -> pure FenceUnavailable, relocate = \_ _ _ -> pure (Left FenceUnavailable), admitWrite = \_ _ _ _ _ -> pure (Left "not admitted in this check")}, reserved)
 
 -- | A worker's workspace loaded on the machine, and one tool dispatch in
 -- it: the ready binding, the admission, the dispatch's origin and context,
