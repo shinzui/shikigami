@@ -25,7 +25,7 @@ module MachinePack.Relay
 where
 
 import Control.Concurrent (forkIO, threadDelay)
-import Control.Concurrent.Async (concurrently_)
+import Control.Concurrent.Async (concurrently_, race_)
 import Control.Concurrent.STM (TMVar, TVar, atomically, modifyTVar', newEmptyTMVarIO, newTVarIO, readTVar, readTVarIO, takeTMVar, tryPutTMVar)
 import Control.Exception (SomeAsyncException, SomeException, bracket, finally, fromException, throwIO, try)
 import Control.Monad (forM_, forever, unless, void, when)
@@ -53,7 +53,7 @@ import MachinePack.Types
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.App (AppEnv (..), runAppIO)
 import Shikigami.App.Config (AppConfig (..))
-import Shikigami.Directory (disabledDirectoryHandle, identityLifecycleAdmission)
+import Shikigami.Directory (DirectoryRuntime (..), identityLifecycleAdmission, startDirectory)
 import Shikigami.Execution.Coordinate (ToolResultState (..), executionCoordinate, executionCoordinateText)
 import Shikigami.Execution.Transcript (OperationOutcome (..), ReplayBlock (..), ToolBinding (..), ToolInvocation (..), ToolOperationInput (..), captureToolOutput)
 import Shikigami.Log qualified as Log
@@ -61,6 +61,7 @@ import Shikigami.WorkerSession.Transfer (FenceOutcome (..))
 import Shikigami.Workspace.Publication (DispatchedTool (..), Publication (..), PublicationError, dispatchedToolRouting, publishToolResult)
 import Shikumi.Tool (ToolError (..), renderToolError)
 import Shikumi.Tool.Output (textToolOutput)
+import System.Exit (exitFailure)
 import System.Timeout (timeout)
 
 data Relay = Relay
@@ -77,13 +78,20 @@ data Relay = Relay
   }
 
 -- | The relay a gateway runs: its hooks, and the listener and publication
--- beside the sessions. The gateway holds no agent directory, so a late
--- receipt is published for an identity the disabled directory admits: a
--- local-operator run's compatibility identity.
+-- beside the sessions. A late receipt is published only for an identity the
+-- configured agent directory admits now, as the worker would: a worker
+-- run's verified identity, or a local-operator run's compatibility identity
+-- when the directory is disabled. The directory refreshes beside the relay.
 relayExtension :: GatewayExtension
 relayExtension logger env config = do
-  relay <- newRelay logger env (relaySettingsFrom config.packSettings) (identityLifecycleAdmission disabledDirectoryHandle)
-  pure (relayHooks relay, runRelay relay)
+  DirectoryRuntime {handle, refresher} <-
+    startDirectory logger config.directorySettings >>= \case
+      Right runtime -> pure runtime
+      Left problem -> do
+        Log.logError logger "machine.gateway.directory.unavailable" ["reason" .= problem]
+        exitFailure
+  relay <- newRelay logger env (relaySettingsFrom config.packSettings) (identityLifecycleAdmission handle)
+  pure (relayHooks relay, maybe (runRelay relay) (race_ (runRelay relay)) refresher)
 
 newRelay :: Log.Logger -> AppEnv -> RelaySettings -> (AgentIdentity -> IO (Either Text ())) -> IO Relay
 newRelay logger env settings replayAuthority = Relay logger env settings replayAuthority <$> newTVarIO Map.empty <*> newEmptyTMVarIO <*> newTVarIO 0

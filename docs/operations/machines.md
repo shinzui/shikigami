@@ -90,6 +90,14 @@ when the database answers. `--check-config` without `machines.gateway` exits 4 a
 names the key. SIGTERM closes every open session, records the close reason
 `gateway-stopping`, and stops.
 
+Give the gateway the workers' agent directory settings (`directory.*`, see
+[configuration](configuration.md)). The gateway publishes a receipt that arrives after
+its tool stopped waiting, and it does so only for an identity the directory admits at
+that moment, as the worker would. With the directory disabled, it admits only the
+compatibility identities of local-operator runs. A worker run's late receipts then fail
+to publish and are retried (`machine.relay.publication.failed`). If the directory cannot
+start, the gateway logs `machine.gateway.directory.unavailable` and exits 1.
+
 
 ## 3. Offer, enroll and approve
 

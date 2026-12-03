@@ -256,6 +256,15 @@ You can see it working three ways. The pack's PostgreSQL suite (`cabal test mach
   Rationale: A worker without the composed authority would refuse every allocation and tool action, so it could neither serve a run nor qualify one.
   Date: 2026-12-03
 
+- Decision: The gateway's relay now admits replays through the configured agent directory, `identityLifecycleAdmission` over `startDirectory config.directorySettings`. This replaces the 2026-12-01 decision that used the disabled directory.
+  - Since `7ef85a78` a worker run's tool commands carry its verified identity.
+  - Under the disabled directory, every such run's late receipt failed `dispatchedToolRouting` with `RelayPublicationFailed` and was retried forever.
+  - The directory refreshes beside the relay. A directory that cannot start stops the gateway.
+  - Local-operator runs are unchanged under the default, disabled directory.
+
+  Rationale: Publication must read the tool's invocation from the replay journal, so routing stored on the command row cannot replace the replay read. The directory is the same authority the worker checks, so the gateway admits exactly the identities the worker would.
+  Date: 2026-12-03
+
 ## Outcomes & Retrospective
 
 (To be filled during and after implementation.)
