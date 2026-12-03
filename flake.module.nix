@@ -32,10 +32,17 @@
             "shikigami-workers"
             "schema"
           ])
+          # The packs the cohort stages: those the workspace fixture, the Kikan
+          # distribution's supervisor and the machine daemon link.
+          || relative == "packs"
+          || builtins.elem (lib.concatStringsSep "/" (lib.take 2 (lib.splitString "/" relative))) qualificationPacks
           || relative == "fixtures"
           || relative == "fixtures/qualification"
           || lib.hasPrefix "fixtures/qualification/" relative;
       };
+      qualificationPacks = lib.mapAttrsToList (_: package: package.source.path)
+        (lib.filterAttrs (_: package: package.source.type == "local" && lib.hasPrefix "packs/" package.source.path)
+          (builtins.fromJSON (builtins.readFile ./nix/qualification/cohort.json)).packages);
       runtime = import ./nix/qualification-package.nix {
         inherit pkgs lib;
         source = runtimeSource;

@@ -243,7 +243,7 @@ openNativeSession :: Qualification -> Text.Text -> IO (WorkerSessionId, AgentIde
 openNativeSession q name = do
   now <- getCurrentTime
   parentMemory <- genSessionId
-  original <- right =<< loadAgent "/var/lib/shikigami-workspace-fixture-code/agents/triage-note.dhall"
+  original <- (#outputs .~ []) <$> (right =<< loadAgent "/var/lib/shikigami-workspace-fixture-code/agents/triage-note.dhall")
   actor <- VerifiedIdentity <$> right (mkAgentPrincipal "agent_01h000000000000000coordinator")
   void (right =<< run q.env Catalog.registerProjectionCatalog)
   reference <- if name == "handoff" then seedObjective q actor q.initial.binding.request.owner (fixtureRootId ("continuing-" <> name <> "-root")) else pure (ObjectiveRef (workerCoordinate "uninstalled-objective-provider") (workerCoordinate name))

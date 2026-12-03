@@ -19,11 +19,38 @@ def sri(hexadecimal):
     return "sha256-" + base64.b64encode(bytes.fromhex(hexadecimal)).decode()
 
 
+# The Linux workspace fixture is staged separately, but its dependency
+# closure must be in the cohort for the frozen prototype build to solve.
+FIXTURE = "workspace-linux-fixture"
+
+# Executables outside the seven application packages that Linux
+# qualification runs: the Kikan distribution's workspace supervisor, whose
+# authority the fixture exercises, and the machine daemon (plan 121).
+EXTRA_ROOTS = {
+    "kikan-shikigami": {"exe:kikan-shikigami-workspace-supervisor"},
+    "machine-distribution": {"exe:shikigami-machine"},
+}
+
+# Local packages inside this repository are staged from the source tree by
+# their path relative to it.
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+def repository_path(source):
+    path = Path(source["path"]).resolve()
+    try:
+        return str(path.relative_to(REPOSITORY))
+    except ValueError:
+        return None
+
+
 def closure(plan):
     entries = {entry["id"]: entry for entry in plan["install-plan"]}
     roots = [entry["id"] for entry in entries.values()
-             if entry["pkg-name"].startswith("shikigami-")
-             and entry.get("component-name", "").split(":")[0] in {"lib", "exe"}]
+             if (entry["pkg-name"].startswith("shikigami-")
+                 and entry.get("component-name", "").split(":")[0] in {"lib", "exe"})
+             or (entry["pkg-name"] == FIXTURE and entry.get("component-name", "").startswith("exe:"))
+             or entry.get("component-name") in EXTRA_ROOTS.get(entry["pkg-name"], set())]
     pending = roots[:]
     seen = set()
     while pending:
@@ -40,7 +67,7 @@ def closure(plan):
     packages = {}
     for unit in sorted(seen):
         entry = entries[unit]
-        if entry["type"] == "pre-existing":
+        if entry["type"] == "pre-existing" or entry["pkg-name"] == FIXTURE:
             continue
         name = entry["pkg-name"]
         record = {"version": entry["pkg-version"], "flags": entry.get("flags", {}),
@@ -53,7 +80,7 @@ def closure(plan):
         components = set()
         for unit in seen:
             entry = entries[unit]
-            if entry["pkg-name"] == name:
+            if entry["pkg-name"] == name and entry["type"] != "pre-existing":
                 if "component-name" in entry:
                     components.add(entry["component-name"])
                 components.update(entry.get("components", {}).keys())
@@ -104,8 +131,9 @@ def main():
                                 "hash": sri(record.pop("tarball_hash")), "metadata_hash": sri(record["cabal_hash"])}
         elif source["type"] in {"source-repo", "local"}:
             if source["type"] == "local":
-                if name.startswith("shikigami-"):
-                    record["source"] = {"type": "local", "path": name}
+                relative = repository_path(source)
+                if relative is not None:
+                    record["source"] = {"type": "local", "path": relative}
                     record.pop("tarball_hash", None)
                     record.pop("cabal_hash", None)
                     continue

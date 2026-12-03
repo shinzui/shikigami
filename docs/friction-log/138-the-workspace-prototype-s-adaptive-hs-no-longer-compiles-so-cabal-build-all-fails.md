@@ -6,7 +6,7 @@ generated:
   by: "claude-code/claude-opus-5-5"
   at: "2026-12-02T04:54:55Z"
 frictionId: FRIC-138
-status: logged
+status: "resolved"
 impact: slowdown
 kind: tooling
 origin: "mori://shinzui/shikigami"
@@ -15,6 +15,11 @@ affectedVersion: "unreleased"
 plan: "docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md"
 tags:
   - "build"
+resolution: "tests/workspace/prototype/Adaptive.hs passes Nothing for the repositoryEvidence field AgentRunDeps gained; cabal build all builds the prototype again (plan 121 Milestone 2)."
+amended:
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-02T23:43:28Z"
+    change: "Status set to resolved."
 ---
 # The workspace prototype's Adaptive.hs no longer compiles, so cabal build all fails
 

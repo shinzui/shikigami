@@ -203,7 +203,7 @@ Requires=$socket
 After=$socket
 [Service]
 Type=exec
-ExecStart=$runtime/bin/shikigami-workspace-supervisor --config $config
+ExecStart=$runtime/bin/kikan-shikigami-workspace-supervisor --config $config
 Restart=on-failure
 RestartSec=0.2
 KillMode=control-group

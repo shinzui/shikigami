@@ -62,7 +62,7 @@ let
     with-compiler: ghc-9.12.4
     tests: False
     benchmarks: False
-    allow-newer: claude:http-client-tls
+    allow-newer: kioku-core:baikai, kioku-core:baikai-claude, kioku-core:baikai-openai, kioku-core:baikai-effectful
   '' + lib.concatMapStrings
     (name:
       let
@@ -85,10 +85,19 @@ let
     package shikigami-core
       ghc-options: "-DGIT_HASH=\"${effectiveRev}\""
   '');
+  # Every package staged from this repository: the seven application
+  # packages and the packs the workspace fixture links.
+  localPackages = builtins.filter (name: lock.packages.${name}.source.type == "local") packageNames;
   applicationPackages = builtins.filter (name: lib.hasPrefix "shikigami-" name) packageNames;
-  prototypeExecutables = [ "shikigami" "shikigami-migrate" "shikigami-workspace-collector" "shikigami-workspace-supervisor" ];
+  # The Kikan distribution's supervisor decides launches with the Kikan-En
+  # authority, which the stock supervisor no longer composes.
+  prototypeExecutables = [ "shikigami" "shikigami-migrate" "shikigami-workspace-collector" "shikigami-workspace-supervisor" "kikan-shikigami-workspace-supervisor" ];
   buildTargets =
-    if workspaceFixture == null || dependenciesOnly then applicationPackages ++ lib.optional (workspaceFixture != null) "workspace-linux-fixture"
+    # The production runtime builds only the application packages; the
+    # fixture's dependency build also names the packs it links, so Cabal
+    # can build only their dependencies.
+    if workspaceFixture == null then applicationPackages
+    else if dependenciesOnly then localPackages ++ [ "workspace-linux-fixture" ]
     else map (name: "exe:${name}") (prototypeExecutables ++ [ "shikigami-workspace-prototype" ]);
 in
 assert lock.compiler == "ghc-9.12.4";
@@ -116,13 +125,13 @@ pkgs.stdenv.mkDerivation {
       tar -xzf ${buildCache}/build-cache.tar.gz
       chmod -R u+w packages dist-newstyle cabal home metadata
       # Application sources are always replaced, including deleted files.
-      ${lib.concatMapStrings (name: "rm -rf packages/${name}\n") applicationPackages}
+      ${lib.concatMapStrings (name: "rm -rf packages/${name}\n") localPackages}
       rm -rf packages/workspace-linux-fixture
     ''}
     mkdir -p "$CABAL_DIR" "$HOME" packages metadata
     tar -xzf ${./qualification/metadata.tar.gz} -C metadata
     touch "$CABAL_DIR/config"
-    ${if buildCache == null then lib.concatMapStrings stagePackage packageNames else lib.concatMapStrings restoreDescriptor (builtins.filter (name: !(builtins.elem name applicationPackages)) packageNames) + lib.concatMapStrings stagePackage applicationPackages}
+    ${if buildCache == null then lib.concatMapStrings stagePackage packageNames else lib.concatMapStrings restoreDescriptor (builtins.filter (name: !(builtins.elem name localPackages)) packageNames) + lib.concatMapStrings stagePackage localPackages}
     ${lib.optionalString (workspaceFixture != null) (
       if dependenciesOnly then
         let manifest = builtins.path { path = workspaceFixture + "/workspace-linux-fixture.cabal"; name = "qualification-workspace-linux-fixture.cabal"; };
@@ -168,7 +177,7 @@ pkgs.stdenv.mkDerivation {
             ;;
         esac
         case "$executable" in
-          shikigami-openapi|shikigami-workspace-collector|shikigami-workspace-supervisor) ;;
+          shikigami-openapi|shikigami-workspace-collector|shikigami-workspace-supervisor|kikan-shikigami-workspace-supervisor) ;;
           *)
             mkdir -p "$out/share/bash-completion/completions" "$out/share/zsh/site-functions" "$out/share/fish/vendor_completions.d"
             "$out/bin/$executable" --bash-completion-script "$out/bin/$executable" +RTS -N2 -RTS > "$out/share/bash-completion/completions/$executable"

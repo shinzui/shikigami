@@ -38,7 +38,11 @@ nix build --no-link .#shikigami .#shikigami-server .#shikigami-worker .#shikigam
 
 The exporter consumes exact descriptor hashes from the secure Cabal index and
 pins fetched source trees. It requires a clean compatible Kikan-En checkout and
-archives its contract/client trees when they are not published. Metadata files
+archives its contract/client trees when they are not published. Local packages
+inside this repository, the application packages and the packs under `packs/`,
+are recorded by path and staged from the source tree; the roots include the
+workspace fixture, `kikan-shikigami-workspace-supervisor` and `shikigami-machine`
+(see `EXTRA_ROOTS` in the exporter). Metadata files
 are ignored working files; the deterministic archive is the packaging input.
 All role packages expose schema and qualification assets under
 `share/shikigami`; installed skill manifests refer to installed skill paths.

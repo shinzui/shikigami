@@ -116,7 +116,7 @@ workflowCase configFile prefix stage = do
         code = "/var/lib/shikigami-workspace-fixture-code"
         skill = code </> "agents/skills/triage-note"
     host <- right (configuredWorkspaceHostWithTransfers noWorkerSites env store.pool directory.handle authorizer settings)
-    original <- right =<< loadAgent (code </> "agents/triage-note.dhall")
+    original <- (#outputs .~ []) <$> (right =<< loadAgent (code </> "agents/triage-note.dhall"))
     base <- newBehaviorEnv
     let complete model context options = do
           unless (maybe False (Text.isInfixOf "Fixture policy: validate the exact resulting tree.") context.systemPrompt) (fail "frozen repository instructions absent")

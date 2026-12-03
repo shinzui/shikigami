@@ -554,6 +554,18 @@
       },
       "version": "0.5.7.7"
     },
+    "biscuit-haskell": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "eclipse-biscuit/biscuit-haskell/469eaedc66be6e7629954bfd631b1842a968a33a",
+        "subdir": "biscuit",
+        "type": "github"
+      },
+      "version": "0.5.0.0"
+    },
     "bitvec": {
       "components": [
         "lib"
@@ -1178,6 +1190,55 @@
       },
       "version": "1.9.1"
     },
+    "danwa-api": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+        "subdir": "danwa-api",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "danwa-client": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+        "subdir": "danwa-client",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "danwa-core": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+        "subdir": "danwa-core",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "data-binary-ieee754": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-WZdavtj0yqYC8HgMEKmySTR55v63GtGJuxDDrFZ43wo=",
+        "metadata_hash": "sha256-YKVt1RbjcQ8F15MQzOJaEO0PNho4jfHiTvls5UCQHhw=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/data-binary-ieee754-0.4.4/data-binary-ieee754-0.4.4.tar.gz"
+      },
+      "version": "0.4.4"
+    },
     "data-default": {
       "components": [
         "lib"
@@ -1409,6 +1470,30 @@
       },
       "version": "5.0.3"
     },
+    "en-biscuit": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/en/51edaab17473f7b9310f8802ccffd23bac5e4a9e",
+        "subdir": "en-biscuit",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "en-core": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/en/51edaab17473f7b9310f8802ccffd23bac5e4a9e",
+        "subdir": "en-core",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
     "entropy": {
       "components": [
         "lib",
@@ -1476,6 +1561,54 @@
         "url": "https://hackage.haskell.org/package/filelock-0.1.1.9/filelock-0.1.1.9.tar.gz"
       },
       "version": "0.1.1.9"
+    },
+    "flow-pack-examples": {
+      "components": [
+        "lib",
+        "lib:bodies"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/flow-pack-examples",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
+    "flow-pack-initiative": {
+      "components": [
+        "lib",
+        "lib:bodies"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/flow-pack-initiative",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
+    "flow-pack-practice-review": {
+      "components": [
+        "lib",
+        "lib:bodies"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/flow-pack-practice-review",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
+    "flow-pack-watchdog": {
+      "components": [
+        "lib",
+        "lib:bodies"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/flow-pack-watchdog",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
     },
     "free": {
       "components": [
@@ -2382,6 +2515,55 @@
       },
       "version": "0.26.0.0"
     },
+    "kikan-en-client": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/kikan-en/16704290d527d413568bfa40c983f5c3604c35c8",
+        "subdir": "kikan-en-client",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "kikan-en-contract": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/kikan-en/16704290d527d413568bfa40c983f5c3604c35c8",
+        "subdir": "kikan-en-contract",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "kikan-shikigami": {
+      "components": [
+        "exe:kikan-shikigami-workspace-supervisor"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/kikan-shikigami",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
+    "kikan-shikigami-binding": {
+      "components": [
+        "lib",
+        "lib:outputs"
+      ],
+      "flags": {
+        "objective-tracker-rei-tests": false
+      },
+      "source": {
+        "path": "packs/kikan-shikigami-binding",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
     "kioku-api": {
       "components": [
         "lib"
@@ -2592,6 +2774,30 @@
         "url": "https://hackage.haskell.org/package/lockfree-queue-0.2.4/lockfree-queue-0.2.4.tar.gz"
       },
       "version": "0.2.4"
+    },
+    "machine-distribution": {
+      "components": [
+        "exe:shikigami-machine"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/machine-distribution",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
+    "machine-pack": {
+      "components": [
+        "lib",
+        "lib:daemon",
+        "lib:protocol"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/machine-pack",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
     },
     "megaparsec": {
       "components": [
@@ -3322,6 +3528,19 @@
       },
       "version": "0.7.0.8"
     },
+    "protobuf": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-qfv/jZTpepXtjZWbWVjkYzvXnRDfSJdko2wWCpHLKfU=",
+        "metadata_hash": "sha256-2O08cwJ8a351g8apTuGDW+7op1WodbBrv1G8Zn1Tq2k=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/protobuf-0.2.1.3/protobuf-0.2.1.3.tar.gz"
+      },
+      "version": "0.2.1.3"
+    },
     "psqueues": {
       "components": [
         "lib"
@@ -3431,6 +3650,30 @@
         "url": "https://hackage.haskell.org/package/regex-tdfa-1.3.2.6/regex-tdfa-1.3.2.6.tar.gz"
       },
       "version": "1.3.2.6"
+    },
+    "rei-api-client": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/rei/c109222db550537ec998ecc6fc1866cc7a35e29a",
+        "subdir": "rei-api-client",
+        "type": "github"
+      },
+      "version": "0.2.0.0"
+    },
+    "rei-api-contract": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/rei/c109222db550537ec998ecc6fc1866cc7a35e29a",
+        "subdir": "rei-api-contract",
+        "type": "github"
+      },
+      "version": "0.2.0.0"
     },
     "relay-pagination": {
       "components": [
@@ -3940,7 +4183,8 @@
         "exe:shikigami-worker",
         "exe:shikigami-workspace-collector",
         "exe:shikigami-workspace-supervisor",
-        "lib"
+        "lib",
+        "lib:physical"
       ],
       "flags": {},
       "source": {
@@ -4000,6 +4244,42 @@
         "url": "https://hackage.haskell.org/package/shikumi-trace-0.3.2.1/shikumi-trace-0.3.2.1.tar.gz"
       },
       "version": "0.3.2.1"
+    },
+    "shomei-client": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/shomei/65551cb120336b53695c0dd30ebe0e473d6efcb2",
+        "subdir": "shomei-client",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "shomei-core": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/shomei/65551cb120336b53695c0dd30ebe0e473d6efcb2",
+        "subdir": "shomei-core",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "shomei-servant": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/shomei/65551cb120336b53695c0dd30ebe0e473d6efcb2",
+        "subdir": "shomei-servant",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
     },
     "simple-sendfile": {
       "components": [
@@ -4715,6 +4995,19 @@
       },
       "version": "1.0.6.1"
     },
+    "validation-selective": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-mohOl+amTyysreyNXqfounVi0Mj6mrfNXDQFXq7GSYc=",
+        "metadata_hash": "sha256-qI35wZomUJ/EuAmLLhEDNu/afkvAOJ3Vi88yfhcmAF4=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/validation-selective-0.2.0.0/validation-selective-0.2.0.0.tar.gz"
+      },
+      "version": "0.2.0.0"
+    },
     "vault": {
       "components": [
         "lib"
@@ -4984,6 +5277,49 @@
       "version": "0.7.1.1"
     }
   },
-  "repositories": {},
+  "repositories": {
+    "eclipse-biscuit/biscuit-haskell/469eaedc66be6e7629954bfd631b1842a968a33a": {
+      "narHash": "sha256-52ZS8uAchOY4pBEzq3J4nNtZX2jTGTCTWYzb9ROOJfU=",
+      "owner": "eclipse-biscuit",
+      "repo": "biscuit-haskell",
+      "rev": "469eaedc66be6e7629954bfd631b1842a968a33a",
+      "type": "github"
+    },
+    "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9": {
+      "narHash": "sha256-ndNRlaco18W5JLeLIKkHKt4U2dRoC/bV/CdFjViXS4I=",
+      "owner": "shinzui",
+      "repo": "danwa",
+      "rev": "301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+      "type": "github"
+    },
+    "shinzui/en/51edaab17473f7b9310f8802ccffd23bac5e4a9e": {
+      "narHash": "sha256-H0UdO6WbFwN4dmeSc27BVIfls8Rx4vklH58S+XvUlCg=",
+      "owner": "shinzui",
+      "repo": "en",
+      "rev": "51edaab17473f7b9310f8802ccffd23bac5e4a9e",
+      "type": "github"
+    },
+    "shinzui/kikan-en/16704290d527d413568bfa40c983f5c3604c35c8": {
+      "narHash": "sha256-Ey4XTXi8qV6dHTeVLTTWYDAWcb3DrbyIM/M9Zu9coIs=",
+      "owner": "shinzui",
+      "repo": "kikan-en",
+      "rev": "16704290d527d413568bfa40c983f5c3604c35c8",
+      "type": "github"
+    },
+    "shinzui/rei/c109222db550537ec998ecc6fc1866cc7a35e29a": {
+      "narHash": "sha256-l5A5qJPYwEV5g67YUvCgbZdkBaRD1vt9mBI3YHen8x0=",
+      "owner": "shinzui",
+      "repo": "rei",
+      "rev": "c109222db550537ec998ecc6fc1866cc7a35e29a",
+      "type": "github"
+    },
+    "shinzui/shomei/65551cb120336b53695c0dd30ebe0e473d6efcb2": {
+      "narHash": "sha256-q3RpKuIFuBTJ8FZAT4zPqKU7BWa9w9J0rXzVO32U2/A=",
+      "owner": "shinzui",
+      "repo": "shomei",
+      "rev": "65551cb120336b53695c0dd30ebe0e473d6efcb2",
+      "type": "github"
+    }
+  },
   "schema_version": 1
 }
