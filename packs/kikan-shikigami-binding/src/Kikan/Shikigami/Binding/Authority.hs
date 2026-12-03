@@ -331,6 +331,7 @@ logDecision logger callerId requested request result =
         "decision" .= either authorityFailureLabel (const "allowed") result
       ]
         <> case result of
+          Left (ProofRejected reason) -> ["reason" .= reason]
           Left _ -> []
           Right (Decision {expiresAt}, (checkedAt, schemaHash)) ->
             [ "checked_at" .= checkedAt,

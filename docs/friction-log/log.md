@@ -1,6 +1,24 @@
 # Bundle Update Log
 
+## 2026-12-03
+
+* **Update**: FRIC-143 logged: Cause diagnosed: the 1 ms default Biscuit authorizer limit in En's restriction check, not the 30-second proof lifetime.
+
+* **Addition**: FRIC-143 records slowdown environment friction with mori://shinzui/shikigami: run-apple --workspace-gates intermittently fails one case on a rejected 30-second fixture authority proof
+
 ## 2026-12-02
+
+* **Update**: FRIC-142 accepted: Status set to accepted.
+
+
+* **Update**: FRIC-138 resolved: Status set to resolved.
+
+
+* **Addition**: FRIC-142 records detour environment friction with mori://shinzui/shikigami: The remote Nix builder's disk filled and failed the frozen dependency build
+
+
+* **Addition**: FRIC-141 records detour tooling friction with mori://shinzui/shikigami: The frozen Nix cohort omitted the Kikan binding the workspace fixture links, so run-apple could not build
+
 
 * **Addition**: FRIC-140 records detour tooling friction with mori://shinzui/shikigami: api-baseline reports durable-wire BREAKING for any uncommitted source edit
 
