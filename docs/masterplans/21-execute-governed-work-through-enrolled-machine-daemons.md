@@ -31,6 +31,11 @@ provenance:
       at: 2026-12-02T02:29:14Z
       mode: "implement"
       note: "EP-1 complete; session-check gate passed; client interface notes for EP-2 and EP-3"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-03T01:50:49Z
+      mode: "implement"
+      note: "EP-3 M2 done; qualification repair and FRIC-143 recorded across children"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -435,7 +440,7 @@ done: the daemon executes admitted provisioning, reads, edits and Git in private
 retaining each receipt before sending it. The EP-4 M3 real-use gate was rehearsed on one
 Mac. Loopback stood in for the second Mac, and a scripted endpoint for the model. The
 rehearsal found five defects across plans 119, 121 and 122, and each is fixed with a test.
-The gate itself, run on two real Macs with a real model, is the operator's next action. The reconciliation
+The gate itself, run on two real Macs with a real model, is the operator's next action. On 2026-12-02 EP-3 M2 was done: the physical workspace steps are in the database-free sublibrary `shikigami-workers:physical`, and the Linux qualification passes again (10, 13 and 22 cases). It had not built since the Kikan authority moved into the binding pack. The repair added the Kikan supervisor, the packs and `shikigami-machine` to the frozen Nix cohort. EP-3 M3 has begun. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
 2026-12-01); ADRs 0135 and 0136 record them, and Integration Points and plans 119–123 were
 revised for every finding. Cross-plan gates:
@@ -450,7 +455,9 @@ revised for every finding. Cross-plan gates:
   - EP-3 M3 must confirm whether building `shikigami-machine` already brings `warp-tls` and
     `tls-session-manager` into the Nix build through `machine-pack`. As landed in EP-1, only
     `machine-pack:gateway` depends on them. The daemon's `machine-pack:daemon` and the main
-    library do not.
+    library do not. Answered 2026-12-02: the regenerated cohort, rooted at `exe:shikigami-machine`,
+    has `tls`, `websockets` and `wai-websockets` but neither `warp-tls` nor
+    `tls-session-manager`, so the daemon's Nix build needs neither.
 - [x] Session check (EP-1 M3, 2026-12-01). A daemon in one process enrolls and authenticates to a
   gateway in another process over TLS. It receives a `Welcome` with an empty fence list,
   heartbeats, is revoked, and is refused on reconnection, and the registry shows each
@@ -760,6 +767,14 @@ decision 3.
   including EP-4's and EP-5's, must write such a file and give each daemon its own state
   directory. A second `run` on one directory exits 13.
 - The EP-4 M3 rehearsal of 2026-12-01 was the first run of the whole path, and every defect it found sat at a seam between plans that each child's own tests had covered. A pack site's admission could be written but not read back (plan 122 M1 against the kernel decoder). The gateway's default heartbeat equalled Warp's idle timeout, which no test used (plan 119). Diffs left out new files on both hosts (plan 121 and the central local host). Record entries lacked command ids, and the run summary knew only the central kinds (plan 122). Plan 122's Surprises & Discoveries holds the details. The real-use gate should stay ahead of the partition matrix.
+- 2026-12-02 (EP-3 M2): the Linux qualification EP-3 M3, M4 and EP-5 depend on had been
+  broken since 2026-11-16, when MasterPlan 22 moved the Kikan authority into
+  `packs/kikan-shikigami-binding`. The frozen cohort lacked the binding, and the stock
+  workspace supervisor, which no longer composes an authority, refused every launch
+  (FRIC-141). It was repaired under plan 121. Separately, the translated guest intermittently
+  refuses one authorization per run, because En's Biscuit restriction check runs under a 1 ms
+  default limit (FRIC-143). EP-5's two-container qualification makes many more authorizations
+  and needs the En fix, `mori://shinzui/en`, before its evidence can be trusted.
 
 ## Decision Log
 
