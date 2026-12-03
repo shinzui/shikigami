@@ -104,7 +104,7 @@ Cross-plan decisions that deserve ADRs during implementation: the daemon is a ph
 | EP-2 | Enforce local machine policy over typed bound commands with a retained ledger | [docs/plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md](../plans/120-enforce-local-machine-policy-over-typed-bound-commands-with-a-retained-ledger.md) | EP-1 | None | Complete |
 | EP-3 | Host workspace operations on the machine with local deadlines and retained receipts | [docs/plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md](../plans/121-host-workspace-operations-on-the-machine-with-local-deadlines-and-retained-receipts.md) | EP-2 for the local-host backend and later milestones; none for the `Physical` extraction milestone | EP-4 (its own fixture driver speaks the protocol) | Complete |
 | EP-4 | Place assignments on machines and relay durable commands with absence and partition fencing | [docs/plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md](../plans/122-place-assignments-on-machines-and-relay-durable-commands-with-absence-and-partition-fencing.md) | EP-1 for M1–M2; EP-3's local-host backend milestone for M3 (real-use gate); EP-3 Complete for M4 | EP-2 (real refusals) | In Progress |
-| EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | In Progress (M1–M2 ahead of EP-4 M3; Decision Log, 2026-12-03) |
+| EP-5 | Make machines observable to operators and qualify IR-20 across severable machines | [docs/plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md](../plans/123-make-machines-observable-to-operators-and-qualify-ir-20-across-severable-machines.md) | EP-3, EP-4 | None | In Progress (M1–M2 done ahead of EP-4 M3; M3–M4 wait for EP-4 Complete) |
 
 Status values: Not Started, In Progress, Complete, Cancelled. EP numbers identify rows
 here; the linked ExecPlan file ids are 119–123. A whole-child reference is a start gate.
@@ -451,6 +451,13 @@ The gate itself, run on two real Macs with a real model, is the operator's next 
 - A fence recorded during a session reaches the machine at once.
 - The central executables build for `aarch64-linux`.
 - Plan 122's native relay cases moved to plan 123's matrix, because Apple `container` has no network-disconnect verb.
+
+On 2026-12-03 EP-5 Milestones 1 and 2 were done (`0fad14a5`, `47fcf8ea`), ahead of EP-4 M3:
+- Operators page through machines and inspect one machine's outstanding work with `machines list|inspect`. `inspect --fail-when-disconnected` exits 2 for a check that pages someone.
+- On the machine, `shikigami-machine status` and `check-policy` read the daemon's state and validate an approvals file without connecting.
+- The pack samples eight gauges, and the gateway counts sessions, receipts and refusals, all with closed labels. The operations guide, the configuration guide and CAP-39 document the capability.
+
+EP-5 Milestones 3 and 4, the three-guest matrix, wait for EP-4 to be Complete.
 
 EP-4 is Complete once the operator's two-Mac gate passes. The reconciliation
 at `b3cb6342` answered the three open decisions of the 2026-11-30 review (Decision Log,
