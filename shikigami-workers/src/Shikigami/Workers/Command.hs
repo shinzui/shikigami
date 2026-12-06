@@ -146,7 +146,7 @@ workerAction packs = workspaceMaintenanceAction packs <|> resumeAction packs
 
 workspaceMaintenanceAction :: [FlowPack] -> Parser (AppConfig -> IO ())
 workspaceMaintenanceAction packs =
-  runWorkspaceMaintenance (concatMap (.authorities) packs)
+  runWorkspaceMaintenance (concatMap (.authorities) packs) (concatMap (.directorySources) packs)
     <$> strOption (long "workspace-actor" <> metavar "PRINCIPAL" <> help "Active principal requiring fresh exact maintenance authority")
     <*> ( (ListWorkspaces <$> (flag' () (long "workspace-list" <> help "List at most 20 retained workspaces") *> optional (strOption (long "workspace-after" <> metavar "RESOURCE"))))
             <|> (CleanupWorkspace <$> strOption (long "workspace-cleanup" <> metavar "RESOURCE" <> help "Remove the exact terminal workspace files and scratch; retain receipts"))
@@ -178,4 +178,4 @@ workspaceSupervisorRoleInfoWith packs =
     "shikigami-workspace-supervisor"
     WorkspaceSupervisorRole
     (concatMap (.settings) packs)
-    (withConfigOptions "shikigami-workspace-supervisor" "Supervise governed workspace processes and recover original receipts" (pure (runWorkspaceSupervisor (concatMap (.authorities) packs))) (pure []))
+    (withConfigOptions "shikigami-workspace-supervisor" "Supervise governed workspace processes and recover original receipts" (pure (runWorkspaceSupervisor (concatMap (.authorities) packs) (concatMap (.directorySources) packs))) (pure []))

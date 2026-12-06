@@ -136,6 +136,7 @@ surfaceTests =
                 "database.connection_string",
                 "delegation.default_budget",
                 "directory.file.path",
+                "directory.max_snapshot_age_seconds",
                 "directory.mode",
                 "directory.refresh_interval_seconds",
                 "health.port",
@@ -216,6 +217,7 @@ surfaceTests =
               ("SHIKIGAMI_DIRECTORY_FILE_PATH", "directory.file.path"),
               ("SHIKIGAMI_DIRECTORY_MODE", "directory.mode"),
               ("SHIKIGAMI_DIRECTORY_REFRESH_INTERVAL_SECONDS", "directory.refresh_interval_seconds"),
+              ("SHIKIGAMI_DIRECTORY_MAX_SNAPSHOT_AGE_SECONDS", "directory.max_snapshot_age_seconds"),
               ("SHIKIGAMI_HEALTH_PORT", "health.port"),
               ("SHIKIGAMI_HTTP_AUTH_MODE", "http.auth.mode"),
               ("SHIKIGAMI_INSPECTION", "inspection"),
@@ -458,8 +460,44 @@ precedenceTests =
         (.directorySettings) config
           @?= DirectoryFile
             { path = "/etc/shikigami/principals.json",
-              refreshInterval = (either (error . show) id (parseDuration (secondsToNominalDiffTime 7)))
+              refreshInterval = (either (error . show) id (parseDuration (secondsToNominalDiffTime 7))),
+              maxSnapshotAge = Nothing
+            },
+      testCase "file directory mode accepts an optional freshness bound" do
+        config <-
+          resolveOrFail
+            (optionsWith [] [])
+            [yaml "file" "directory:\n  mode: file\n  max_snapshot_age_seconds: 30\n  file:\n    path: /etc/shikigami/principals.json\n"]
+            []
+        (.directorySettings) config
+          @?= DirectoryFile
+            { path = "/etc/shikigami/principals.json",
+              refreshInterval = (either (error . show) id (parseDuration (secondsToNominalDiffTime 5))),
+              maxSnapshotAge = Just (either (error . show) id (parseDuration (secondsToNominalDiffTime 30)))
+            },
+      testCase "a registered directory mode defaults to a one-minute freshness bound" do
+        config <- resolveOrFail (optionsWith [] []) [] [("SHIKIGAMI_DIRECTORY_MODE", "meibo")]
+        (.directorySettings) config
+          @?= DirectoryRegistered
+            { mode = "meibo",
+              refreshInterval = (either (error . show) id (parseDuration (secondsToNominalDiffTime 5))),
+              maxSnapshotAge = Just (either (error . show) id (parseDuration (secondsToNominalDiffTime 60)))
             }
+        bounded <-
+          resolveOrFail
+            (optionsWith [] [])
+            []
+            [("SHIKIGAMI_DIRECTORY_MODE", "meibo"), ("SHIKIGAMI_DIRECTORY_REFRESH_INTERVAL_SECONDS", "10"), ("SHIKIGAMI_DIRECTORY_MAX_SNAPSHOT_AGE_SECONDS", "45")]
+        (.directorySettings) bounded
+          @?= DirectoryRegistered
+            { mode = "meibo",
+              refreshInterval = (either (error . show) id (parseDuration (secondsToNominalDiffTime 10))),
+              maxSnapshotAge = Just (either (error . show) id (parseDuration (secondsToNominalDiffTime 45)))
+            },
+      testCase "a directory mode is disabled, file or a lowercase source name" $
+        mapM_
+          (\bad -> (.exitCode) (runWith (optionsWith [] [cliOverride directoryModeKey bad]) [] []) @?= resolutionExitCode)
+          ["Meibo", "", "meibo client", Text.replicate 33 "m"]
     ]
 
 -- ── Strictness ──────────────────────────────────────────────────────────────

@@ -61,7 +61,7 @@ import Shikigami.Behavior.Run (withProgramTasks)
 import Shikigami.CodingAgent.Types (renderOutcome)
 import Shikigami.CodingAgent.Workflow (codingAgentStepWorkflow, codingAgentStepWorkflowName)
 import Shikigami.DeclaredTool.Workflow (declaredToolStepWorkflow, declaredToolStepWorkflowName, renderToolStepOutcome)
-import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), disabledDirectoryHandle)
+import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), DirectorySources, disabledDirectoryHandle)
 import Shikigami.Directory qualified as Directory
 import Shikigami.Execution.Admission (enrollRootRun)
 import Shikigami.Execution.Driver (ExecutionStart (..))
@@ -157,24 +157,24 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
               withGrantHint
                 ("  (to choose where it works, answer N and run: shikigami-local grant " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")
                 <$> terminalInteraction noConfirm
-            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId json
+            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) (FlowPack.packDirectorySources packs config.packSettings) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId json
 
 -- | The declared principal, admitted by a snapshot of the configured
 -- directory, and that snapshot. A one-shot command never runs the
 -- directory's refresh loop. A principal the directory refuses, or a
 -- directory that cannot start, stops the run before anything happens.
-admitDeclaredIdentity :: AppConfig -> AgentDecl -> IO (AgentIdentity, DirectoryHandle)
-admitDeclaredIdentity config decl = do
+admitDeclaredIdentity :: DirectorySources -> AppConfig -> AgentDecl -> IO (AgentIdentity, DirectoryHandle)
+admitDeclaredIdentity sources config decl = do
   runtime <-
-    Directory.startDirectory Log.silentLogger config.directorySettings
+    Directory.startDirectoryWith sources Log.silentLogger (pure ()) config.directorySettings
       >>= either (\problem -> dieAgentRun ("directory admission failed: " <> problem)) pure
   admitted <-
     Directory.identityAdmission runtime.handle ((\IdentityDecl {principal} -> principal) <$> decl.identity) decl.name
       >>= either dieAgentRun pure
   pure (admitted, runtime.handle)
 
-runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> Bool -> IO ()
-runDurableAgent flows outputRegistrations authorities sites logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId json = do
+runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> DirectorySources -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> Bool -> IO ()
+runDurableAgent flows outputRegistrations authorities sites directorySources logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId json = do
   occurredAt <- getCurrentTime
   freshKey <- case requestedId of
     Nothing -> newCliRunKey decl.name
@@ -205,7 +205,7 @@ runDurableAgent flows outputRegistrations authorities sites logger store@KirokuS
   (identity, directory) <-
     if config.trustTier == LocalOperator
       then pure (compatibilityIdentity decl.name, disabledDirectoryHandle)
-      else admitDeclaredIdentity config decl
+      else admitDeclaredIdentity directorySources config decl
   let fresh =
         RunJob
           { agentName = ((.name) decl),

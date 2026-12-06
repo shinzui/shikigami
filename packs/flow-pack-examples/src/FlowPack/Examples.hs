@@ -52,7 +52,8 @@ examplesPack =
       approvalChannels = [],
       trackerProviders = [],
       conversationChannels = [],
-      workspaceSites = []
+      workspaceSites = [],
+      directorySources = []
     }
 
 definition :: Text -> Text -> [DecisionSlot] -> DefaultModelRequirement -> FlowDef

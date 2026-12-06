@@ -161,7 +161,8 @@ tests =
           approvalChannels = [],
           trackerProviders = [],
           conversationChannels = [],
-          workspaceSites = []
+          workspaceSites = [],
+          directorySources = []
         }
     observingPack = packWith "observing" "observed-flow" noTriggerHooks {stream = Just (StreamHook \_ _ -> StreamSkipped StreamSkip {reason = "not-worth-a-run", record = pure ()})}
     plainPack = packWith "plain" "plain-flow" noTriggerHooks

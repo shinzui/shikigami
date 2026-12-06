@@ -4,9 +4,9 @@ version: 0.1.0.0
 synopsis: The Kikan service bindings of Shikigami
 description:
   Every piece of Shikigami that knows a Kikan service: the Kikan-En
-  authority, the Kawa, Kizashi, Rei, Danwa and channel outputs, the Danwa and
-  Kizashi approval channels, the Rei tracker provider, the Danwa conversation
-  loop and the Kawa stream and event intake. It is one flow pack value. The
+  authority, the Meibo directory source, the Kawa, Kizashi, Rei, Danwa and
+  channel outputs, the Danwa and Kizashi approval channels, the Rei tracker
+  provider, the Danwa conversation loop and the Kawa stream and event intake. It is one flow pack value. The
   Kikan distribution (kikan-shikigami) composes it with the kernel; the stock
   executables never do. See docs/plans/135 and docs/architecture/packages.md.
 
@@ -66,6 +66,7 @@ library
     Kikan.Shikigami.Binding.Approval
     Kikan.Shikigami.Binding.Authority
     Kikan.Shikigami.Binding.Conversation
+    Kikan.Shikigami.Binding.Directory
     Kikan.Shikigami.Binding.Output
     Kikan.Shikigami.Binding.Output.Config
     Kikan.Shikigami.Binding.Output.Danwa
@@ -187,6 +188,7 @@ test-suite kikan-shikigami-binding-test
     Kikan.Shikigami.Binding.ApprovalNotificationSpec
     Kikan.Shikigami.Binding.AuthoritySpec
     Kikan.Shikigami.Binding.ConversationSpec
+    Kikan.Shikigami.Binding.DirectorySpec
     Kikan.Shikigami.Binding.Fixture.ExecutionIdentity
     Kikan.Shikigami.Binding.IntakeSpec
     Kikan.Shikigami.Binding.KanmonClientSpec

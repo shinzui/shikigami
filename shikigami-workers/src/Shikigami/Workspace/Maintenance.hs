@@ -11,7 +11,7 @@ import Shikigami.App.Config (AppConfig (..), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Authority.Adapter (AuthorityAdapter)
 import Shikigami.Authority.Configured (buildConfiguredAuthority)
-import Shikigami.Directory (DirectoryRuntime (..), identityLifecycleAdmission, startDirectory)
+import Shikigami.Directory (DirectoryRuntime (..), DirectorySourceRegistration, DirectorySources (..), identityLifecycleAdmission, startDirectoryWith)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Prelude hiding ((.=))
@@ -24,8 +24,8 @@ import System.Exit (exitFailure)
 data WorkspaceMaintenance = ListWorkspaces !(Maybe Text) | CleanupWorkspace !Text
   deriving stock (Eq, Show)
 
-runWorkspaceMaintenance :: [AuthorityAdapter] -> Text -> WorkspaceMaintenance -> AppConfig -> IO ()
-runWorkspaceMaintenance authorities actor operation config = do
+runWorkspaceMaintenance :: [AuthorityAdapter] -> [DirectorySourceRegistration] -> Text -> WorkspaceMaintenance -> AppConfig -> IO ()
+runWorkspaceMaintenance authorities registrations actor operation config = do
   logger <- Log.newStderrLogger Log.Info
   let refuse :: IO a
       refuse = Log.logError logger "workspace.maintenance.refused" [] >> exitFailure
@@ -35,7 +35,7 @@ runWorkspaceMaintenance authorities actor operation config = do
   verifyShikigamiMigrations connection
   tracer <- noopTracer
   authorizer <- buildConfiguredAuthority authorities logger config >>= either (const refuse) pure
-  directory <- startDirectory logger config.directorySettings >>= either (const refuse) pure
+  directory <- startDirectoryWith (DirectorySources {registrations, settings = config.packSettings}) logger (pure ()) config.directorySettings >>= either (const refuse) pure
   let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connection, tracer, metrics = Nothing, store = Nothing}
       runtime = MaintenanceRuntime appEnv settings.storageRoot authorizer (identityLifecycleAdmission directory.handle) (pure ())
   output <- case operation of

@@ -103,6 +103,7 @@ module Shikigami.App.Config
     directoryModeKey,
     directoryFilePathKey,
     directoryRefreshIntervalSecondsKey,
+    directoryMaxSnapshotAgeSecondsKey,
     delegationBudgetKey,
     schedulerCatchUpKey,
     kafkaBrokerKey,
@@ -810,17 +811,32 @@ actionAuthorizationConfig =
   withDefault actionAuthorizationModeSetting (constant "action-authorization-disabled" "Protected external IO fails closed until an authority is configured" ActionAuthorizationDisabled)
 
 -- | Directory mode is conditional so file mode cannot resolve without a path,
--- while disabled deployments are not asked for a meaningless one.
+-- while disabled deployments are not asked for a meaningless one. Any other
+-- mode names a live source a composed pack registers (ADR-0142); it always
+-- has a freshness bound, one minute unless the operator sets another.
 directorySettingsConfig :: Config DirectorySettings
 directorySettingsConfig =
-  maybe DirectoryDisabled (uncurry DirectoryFile)
+  choose
     <$> whenEq
-      (withDefault directoryModeSetting (constant "directory-disabled" "Preserve lifecycle behavior until a directory source is configured" DisableDirectory))
+      mode
       ReadDirectoryFile
-      ( (,)
-          <$> required directoryFilePathSetting
-          <*> withDefault directoryRefreshIntervalSecondsSetting (constant "directory-refresh" "Refresh the principal directory every five seconds" (knownDuration (secondsToNominalDiffTime 5)))
+      ((,,) <$> required directoryFilePathSetting <*> refresh <*> optional directoryMaxSnapshotAgeSecondsSetting)
+    <*> whenConfig
+      (isRegistered <$> mode)
+      ( (,,)
+          <$> mode
+          <*> refresh
+          <*> withDefault directoryMaxSnapshotAgeSecondsSetting (constant "directory-freshness" "A live directory source admits no new work from a snapshot older than one minute" (knownDuration (secondsToNominalDiffTime 60)))
       )
+  where
+    mode = withDefault directoryModeSetting (constant "directory-disabled" "Preserve lifecycle behavior until a directory source is configured" DisableDirectory)
+    refresh = withDefault directoryRefreshIntervalSecondsSetting (constant "directory-refresh" "Refresh the principal directory every five seconds" (knownDuration (secondsToNominalDiffTime 5)))
+    isRegistered = \case
+      RegisteredDirectory _ -> True
+      _ -> False
+    choose (Just (path, refreshInterval, maxSnapshotAge)) _ = DirectoryFile {path, refreshInterval, maxSnapshotAge}
+    choose Nothing (Just (RegisteredDirectory name, refreshInterval, bound)) = DirectoryRegistered {mode = name, refreshInterval, maxSnapshotAge = Just bound}
+    choose _ _ = DirectoryDisabled
 
 -- | The declaration of an executable composed with flow packs: 'appConfig'
 -- plus each pack setting, decoded as text and validated by its pack. A pack
@@ -932,18 +948,32 @@ agentsStrictSetting =
     (manifestStrictness <$> boolDecoder)
     (Text.pack . show . manifestsStrict)
 
-data DirectoryMode = DisableDirectory | ReadDirectoryFile
+data DirectoryMode = DisableDirectory | ReadDirectoryFile | RegisteredDirectory !Text
   deriving stock (Generic, Eq, Show)
 
 directoryModeSetting :: Setting DirectoryMode
 directoryModeSetting =
   publicSettingWithRenderer
     directoryModeKey
-    "Principal lifecycle directory mode: disabled preserves compatibility, file reads a JSON projection"
-    (enumDecoder [("disabled", DisableDirectory), ("file", ReadDirectoryFile)])
+    "Principal lifecycle directory mode: disabled preserves compatibility, file reads a JSON projection, any other value names a live source a composed pack registers (meibo: the Kikan distribution)"
+    (decoder decodeMode)
     \case
       DisableDirectory -> "disabled"
       ReadDirectoryFile -> "file"
+      RegisteredDirectory name -> name
+  where
+    decodeMode key raw = do
+      value <- runDecoder textDecoder key raw
+      case value of
+        "disabled" -> Right DisableDirectory
+        "file" -> Right ReadDirectoryFile
+        name
+          | not (Text.null name),
+            Text.length name <= 32,
+            Text.all (\c -> isAlphaNum c || c == '-') name,
+            Text.toLower name == name ->
+              Right (RegisteredDirectory name)
+        _ -> Left (decodeFailure key "disabled, file, or the lowercase name of a directory source a composed pack registers")
 
 directoryFilePathSetting :: Setting FilePath
 directoryFilePathSetting =
@@ -958,6 +988,14 @@ directoryRefreshIntervalSecondsSetting =
   publicSettingWithRenderer
     directoryRefreshIntervalSecondsKey
     "Seconds between principal directory refresh attempts (1-86400)"
+    positiveDurationDecoder
+    renderDurationSeconds
+
+directoryMaxSnapshotAgeSecondsSetting :: Setting (Duration "directory-freshness")
+directoryMaxSnapshotAgeSecondsSetting =
+  publicSettingWithRenderer
+    directoryMaxSnapshotAgeSecondsKey
+    "Seconds a principal directory snapshot may age before lifecycle admission refuses new work; must exceed the refresh interval (1-86400)"
     positiveDurationDecoder
     renderDurationSeconds
 
@@ -1343,6 +1381,9 @@ directoryFilePathKey = stableKey "directory.file.path"
 directoryRefreshIntervalSecondsKey :: Key
 directoryRefreshIntervalSecondsKey = stableKey "directory.refresh_interval_seconds"
 
+directoryMaxSnapshotAgeSecondsKey :: Key
+directoryMaxSnapshotAgeSecondsKey = stableKey "directory.max_snapshot_age_seconds"
+
 delegationBudgetKey :: Key
 delegationBudgetKey = stableKey "delegation.default_budget"
 
@@ -1515,6 +1556,7 @@ kernelEnvironmentBindings =
     binding (EnvName "SHIKIGAMI_DIRECTORY_MODE") directoryModeKey,
     binding (EnvName "SHIKIGAMI_DIRECTORY_FILE_PATH") directoryFilePathKey,
     binding (EnvName "SHIKIGAMI_DIRECTORY_REFRESH_INTERVAL_SECONDS") directoryRefreshIntervalSecondsKey,
+    binding (EnvName "SHIKIGAMI_DIRECTORY_MAX_SNAPSHOT_AGE_SECONDS") directoryMaxSnapshotAgeSecondsKey,
     binding (EnvName "SHIKIGAMI_DELEGATION_DEFAULT_BUDGET") delegationBudgetKey,
     binding (EnvName "SHIKIGAMI_SCHEDULER_CATCH_UP") schedulerCatchUpKey,
     binding (EnvName "SHIKIGAMI_KAFKA_BROKER") kafkaBrokerKey,

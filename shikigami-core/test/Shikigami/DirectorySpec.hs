@@ -5,14 +5,17 @@ import Control.Lens ((&), (.~))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Generics.Labels ()
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (secondsToNominalDiffTime)
+import Data.Time (addUTCTime, getCurrentTime, secondsToNominalDiffTime)
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.DeclarationValue
+import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
 import Shikigami.Directory
 import Shikigami.Duration
 import Shikigami.Log qualified as Log
+import Shikigami.Pack.Setting (noPackSettings)
 import Shikigami.Trigger.Schedule (parseCron)
 import System.Directory (getTemporaryDirectory, removeFile, renameFile)
 import System.IO (hClose, openBinaryTempFile)
@@ -45,7 +48,7 @@ tests =
         (missingPath, fileHandle) <- openBinaryTempFile temporaryDirectory "shikigami-directory-missing.json"
         hClose fileHandle
         removeFile missingPath
-        started <- startDirectory Log.silentLogger (DirectoryFile missingPath (either (error . show) id (parseDuration 5)))
+        started <- startDirectory Log.silentLogger (DirectoryFile missingPath (either (error . show) id (parseDuration 5)) Nothing)
         case started of
           Left problem -> assertBool ("expected read failure, got " <> show problem) ("could not read directory file" `Text.isInfixOf` problem)
           Right _ -> assertFailure "configured startup unexpectedly accepted a missing directory file",
@@ -116,6 +119,77 @@ tests =
             refreshDirectory directoryHandle >>= (@?= Right ())
             consultLifecycle directoryHandle (Just (declarationCoordinate heartbeatId)) "heartbeat"
               >>= (@?= AllowRun (Just heartbeat)),
+      testCase "a snapshot older than its freshness bound admits no new work" do
+        readAt <- getCurrentTime >>= newIORef . addUTCTime (-120)
+        directoryHandle <-
+          newDirectoryHandleWith MeiboClientSource (Just 60) do
+            loadedAt <- readIORef readAt
+            pure (directoryViewAt loadedAt (Just "datastore@7") [heartbeat])
+        refreshDirectory directoryHandle >>= (@?= Right ())
+        consultLifecycle directoryHandle (Just (declarationCoordinate heartbeatId)) "heartbeat" >>= \case
+          DirectoryUnavailable problem -> assertBool ("expected a stale refusal, got " <> show problem) ("directory snapshot is stale" `Text.isInfixOf` problem)
+          other -> assertFailure ("a stale snapshot admitted work: " <> show other)
+        identityLifecycleAdmission directoryHandle (VerifiedIdentity (either (error . show) id (mkAgentPrincipal heartbeatId)))
+          >>= assertLeftContaining "directory snapshot is stale"
+        readDirectorySnapshot directoryHandle >>= \case
+          DirectoryUnavailableSnapshot {source = MeiboClientSource} -> pure ()
+          other -> assertFailure ("a stale snapshot was offered to a catalog: " <> show other)
+        -- The stale view is retained for inspection, not discarded.
+        readDirectoryStatus directoryHandle >>= \case
+          Just DirectoryStatus {size = 1, revision = Just "datastore@7", maxSnapshotAge = Just 60} -> pure ()
+          other -> assertFailure ("unexpected status " <> show other)
+        -- The next complete, fresh snapshot admits again.
+        getCurrentTime >>= writeIORef readAt
+        refreshDirectory directoryHandle >>= (@?= Right ())
+        consultLifecycle directoryHandle (Just (declarationCoordinate heartbeatId)) "heartbeat"
+          >>= (@?= AllowRun (Just heartbeat)),
+      testCase "a failed refresh is named in the stale refusal" do
+        attempts <- newIORef (0 :: Int)
+        directoryHandle <-
+          newDirectoryHandleWith MeiboClientSource (Just 60) do
+            attempt <- atomicModifyIORef' attempts (\n -> (n + 1, n))
+            loadedAt <- addUTCTime (-120) <$> getCurrentTime
+            pure if attempt == 0 then directoryViewAt loadedAt Nothing [heartbeat] else Left "meibo answered HTTP 503"
+        refreshDirectory directoryHandle >>= (@?= Right ())
+        refreshDirectory directoryHandle >>= (@?= Left "meibo answered HTTP 503")
+        consultLifecycle directoryHandle Nothing "heartbeat" >>= \case
+          DirectoryUnavailable problem -> assertBool (show problem) ("last refresh failed: meibo answered HTTP 503" `Text.isInfixOf` problem)
+          other -> assertFailure ("a stale snapshot admitted work: " <> show other),
+      testCase "an unknown agent is refused by a fresh snapshot" do
+        directoryHandle <- newDirectoryHandleWith MeiboClientSource (Just 60) (staticDirectorySource [heartbeat])
+        refreshDirectory directoryHandle >>= (@?= Right ())
+        lifecycleAdmission directoryHandle (Just (declarationCoordinate "agent_unknown")) "heartbeat"
+          >>= (@?= Left "unknown principal: agent_unknown"),
+      testCase "a registered mode starts only from a composed source" do
+        let interval = either (error . show) id (parseDuration 5)
+            bound = Just (either (error . show) id (parseDuration 60))
+            settings = DirectoryRegistered {mode = "fixture", refreshInterval = interval, maxSnapshotAge = bound}
+        startDirectory Log.silentLogger settings >>= \case
+          Left problem -> problem @?= "directory.mode fixture names a source no composed pack registers"
+          Right _ -> assertFailure "a registered mode started without its source"
+        let registration =
+              DirectorySourceRegistration
+                { mode = "fixture",
+                  kind = MeiboClientSource,
+                  build = \_ -> pure (Right (staticDirectorySource [heartbeat]))
+                }
+        startDirectoryWith DirectorySources {registrations = [registration], settings = noPackSettings} Log.silentLogger (pure ()) settings >>= \case
+          Left problem -> assertFailure ("the composed source did not start: " <> show problem)
+          Right runtime -> do
+            readDirectorySnapshot runtime.handle >>= \case
+              DirectoryConfiguredSnapshot {source = MeiboClientSource, principals = [record]} -> record @?= heartbeat
+              other -> assertFailure ("unexpected snapshot " <> show other)
+            consultLifecycle runtime.handle (Just (declarationCoordinate heartbeatId)) "heartbeat"
+              >>= (@?= AllowRun (Just heartbeat))
+        let refusing = registration {build = \_ -> pure (Left "the fixture source needs fixture.url")}
+        startDirectoryWith DirectorySources {registrations = [refusing], settings = noPackSettings} Log.silentLogger (pure ()) settings >>= \case
+          Left problem -> problem @?= "the fixture source needs fixture.url"
+          Right _ -> assertFailure "a refusing source started",
+      testCase "a freshness bound must exceed the refresh interval" do
+        let interval = either (error . show) id (parseDuration 5)
+        startDirectory Log.silentLogger (DirectoryFile "/nonexistent" interval (Just (either (error . show) id (parseDuration 5)))) >>= \case
+          Left problem -> problem @?= "directory.max_snapshot_age_seconds must exceed directory.refresh_interval_seconds"
+          Right _ -> assertFailure "an unsatisfiable bound started",
       testCase "inspection order is deterministic by normalized handle" $
         withDirectoryHandle lifecycleDirectory do
           \directoryHandle ->

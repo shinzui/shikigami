@@ -42,7 +42,7 @@ import Shikigami.App.Config.Load (requireDatabaseUrl, withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..))
 import Shikigami.Directory (DirectoryRuntime (..))
 import Shikigami.Flow.Builtin (builtinPack)
-import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, registeredConversationChannels, streamIntakeOf)
+import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, packDirectorySources, registeredConversationChannels, streamIntakeOf)
 import Shikigami.Health.Supervision (superviseLoops)
 import Shikigami.Health.Worker
   ( Heartbeats,
@@ -161,7 +161,7 @@ runConsumeStream packs config = do
         newHeartbeatsWithStaleness
           ((ConsumerLoop, loopStaleAfter ConsumerLoop) : directoryLoopRegistration ((.directorySettings) config))
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
-        startProcessDirectory logger registry ((.directorySettings) config)
+        startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
       flows <- composeFlowRegistryOrExit logger "kikan-shikigami-consume-stream" (builtinPack : packs)
       let intake = streamIntakeOf flows config.packSettings
           consumerLoop = subscribeActivityStream logger (consumerSupervisor registry) shikigamiMetrics appEnv directory intake cfg include agents onHit
@@ -234,7 +234,7 @@ runConsumeEvents packs config = do
         newHeartbeatsWithStaleness
           ((ConsumerLoop, loopStaleAfter ConsumerLoop) : directoryLoopRegistration ((.directorySettings) config))
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
-        startProcessDirectory logger registry ((.directorySettings) config)
+        startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
       flows <- composeFlowRegistryOrExit logger "kikan-shikigami-consume-events" (builtinPack : packs)
       let consumerLoop = subscribeIntegrationEventStream logger (consumerSupervisor registry) shikigamiMetrics appEnv directory (registeredConversationChannels flows) cfg agents onHit
           directoryLoops = maybe [] (pure . (DirectoryLoop,)) directoryRefresher

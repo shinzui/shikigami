@@ -57,9 +57,9 @@ import Shikigami.Agent.Loader
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Agent.Principal (AgentPrincipal, mkAgentPrincipal, principalText)
 import Shikigami.Agent.Run (behaviorKindText)
-import Shikigami.App.Config (AppConfig (agentsDirectory, directorySettings), revealSecretText)
+import Shikigami.App.Config (AppConfig (agentsDirectory, directorySettings, packSettings), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
-import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), DirectorySettings (..), Lifecycle (..), PrincipalRecord (..))
+import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), DirectorySettings (..), DirectorySourceRegistration, DirectorySources (..), Lifecycle (..), PrincipalRecord (..))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Directory.Store (recordLoadStates)
 import Shikigami.Log qualified as Log
@@ -410,10 +410,10 @@ discoverLegacyAgentScopes store =
 -- parse because showing that failure is the inventory doing its job. A
 -- configured directory whose initial snapshot cannot be loaded still fails
 -- closed, consistently with long-running roles.
-runAgentsList :: Bool -> AppConfig -> IO ()
-runAgentsList asJson config = do
+runAgentsList :: [DirectorySourceRegistration] -> Bool -> AppConfig -> IO ()
+runAgentsList registrations asJson config = do
   report <- loadAgentsReport ((.agentsDirectory) config)
-  (configured, directoryHandle) <- loadDirectory "agents list" ((.directorySettings) config)
+  (configured, directoryHandle) <- loadDirectory "agents list" (DirectorySources {registrations, settings = config.packSettings}) ((.directorySettings) config)
   inventory <- buildAgentInventory configured directoryHandle report
   if asJson
     then LazyChar8.putStrLn (Aeson.encode (map inventoryJson inventory))
@@ -426,15 +426,15 @@ runAgentsList asJson config = do
 -- issues are reported and skipped. A conflicting existing grant principal is
 -- the one per-row issue that makes the command exit non-zero: identity was
 -- already asserted and this command deliberately refused to overwrite it.
-runAgentsSync :: Bool -> [Text] -> AppConfig -> IO ()
-runAgentsSync asJson explicitAliases config = do
+runAgentsSync :: [DirectorySourceRegistration] -> Bool -> [Text] -> AppConfig -> IO ()
+runAgentsSync registrations asJson explicitAliases config = do
   report <- loadAgentsReport ((.agentsDirectory) config)
   withKirokuStore config "agents sync" \store -> do
     let storePool = pool store
     recordLoadStates storePool ((.agentsDirectory) config) report >>= \case
       Left err -> die "agents sync" err
       Right () -> pure ()
-    (configured, directoryHandle) <- loadDirectory "agents sync" ((.directorySettings) config)
+    (configured, directoryHandle) <- loadDirectory "agents sync" (DirectorySources {registrations, settings = config.packSettings}) ((.directorySettings) config)
     inventory <- buildAgentInventory configured directoryHandle report
     legacyScopes <- discoverLegacyAgentScopes store >>= either (die "agents sync") pure
     grantEvidence <- listGrantIdentityEvidence storePool >>= either (die "agents sync") pure
@@ -458,14 +458,15 @@ runAgentsSync asJson explicitAliases config = do
         renderAliasSyncResults aliases
     when (any hasPrincipalConflict results || any hasAliasIssue aliases) exitFailure
 
-loadDirectory :: String -> DirectorySettings -> IO (Bool, DirectoryHandle)
-loadDirectory context settings =
-  Directory.startDirectory Log.silentLogger settings >>= \case
+loadDirectory :: String -> DirectorySources -> DirectorySettings -> IO (Bool, DirectoryHandle)
+loadDirectory context sources settings =
+  Directory.startDirectoryWith sources Log.silentLogger (pure ()) settings >>= \case
     Left err -> die context err
     Right runtime -> pure (isConfigured settings, runtimeDirectoryHandle runtime)
   where
     isConfigured DirectoryDisabled = False
     isConfigured DirectoryFile {} = True
+    isConfigured DirectoryRegistered {} = True
 
 renderInventoryTable :: [AgentInventoryEntry] -> IO ()
 renderInventoryTable [] = putStrLn "no manifests or principals found"

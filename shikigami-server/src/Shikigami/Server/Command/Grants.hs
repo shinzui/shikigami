@@ -26,10 +26,10 @@ import Hasql.Pool (Pool)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
-import Shikigami.App.Config (AppConfig (directorySettings), revealSecretText)
+import Shikigami.App.Config (AppConfig (directorySettings, packSettings), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Authority (OutputKind, mkOutputKind, outputKindText)
-import Shikigami.Directory (DirectoryRuntime (..))
+import Shikigami.Directory (DirectoryRuntime (..), DirectorySourceRegistration, DirectorySources (..))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations (verifyShikigamiMigrations)
@@ -69,10 +69,10 @@ runGrantsList mlimit mafter config = do
             putStrLn ("-- more: --after " <> Text.unpack (agentNameText a) <> ":" <> Text.unpack (outputKindText k))
 
 -- | @grants grant <agent> <kind> [--by WHO]@.
-runGrantsGrant :: AgentName -> String -> Maybe String -> AppConfig -> IO ()
-runGrantsGrant agent kindArg by config = do
+runGrantsGrant :: [DirectorySourceRegistration] -> AgentName -> String -> Maybe String -> AppConfig -> IO ()
+runGrantsGrant registrations agent kindArg by config = do
   kind <- requireKind "grants grant" kindArg
-  withResolvedIdentity config "grants grant" agent \identity ->
+  withResolvedIdentity registrations config "grants grant" agent \identity ->
     withPool config "grants grant" \pool ->
       upsertGrant pool (agentNameText agent) identity kind (Text.pack <$> by) >>= \case
         Left err -> die "grants grant" err
@@ -84,10 +84,10 @@ runGrantsGrant agent kindArg by config = do
 -- Revoking something that was never granted is reported rather than silently
 -- succeeding: an operator who mistyped an agent name should find out here, not
 -- when the sink they meant to stop keeps being delivered.
-runGrantsRevoke :: AgentName -> String -> Maybe String -> AppConfig -> IO ()
-runGrantsRevoke agent kindArg by config = do
+runGrantsRevoke :: [DirectorySourceRegistration] -> AgentName -> String -> Maybe String -> AppConfig -> IO ()
+runGrantsRevoke registrations agent kindArg by config = do
   kind <- requireKind "grants revoke" kindArg
-  withResolvedIdentity config "grants revoke" agent \identity ->
+  withResolvedIdentity registrations config "grants revoke" agent \identity ->
     withPool config "grants revoke" \pool ->
       revokeGrant pool identity kind (Text.pack <$> by) >>= \case
         Left err -> die "grants revoke" err
@@ -156,9 +156,9 @@ withPool config ctx use = do
   verifyShikigamiMigrations connStr
   withStore (defaultConnectionSettings connStr) (use . pool)
 
-withResolvedIdentity :: AppConfig -> String -> AgentName -> (AgentIdentity -> IO a) -> IO a
-withResolvedIdentity config context agent use = do
-  runtime <- Directory.startDirectory Log.silentLogger ((.directorySettings) config) >>= either (die context) pure
+withResolvedIdentity :: [DirectorySourceRegistration] -> AppConfig -> String -> AgentName -> (AgentIdentity -> IO a) -> IO a
+withResolvedIdentity registrations config context agent use = do
+  runtime <- Directory.startDirectoryWith (DirectorySources {registrations, settings = config.packSettings}) Log.silentLogger (pure ()) ((.directorySettings) config) >>= either (die context) pure
   -- 'startDirectory' has already loaded the projection once. Its @refresher@
   -- is the periodic loop a long-lived role supervises; a one-shot verb must not
   -- run it, because it never returns.

@@ -98,7 +98,8 @@ fixturePack =
       approvalChannels = [],
       trackerProviders = [],
       conversationChannels = [],
-      workspaceSites = []
+      workspaceSites = [],
+      directorySources = []
     }
 
 -- | The builtin pack, the example fixtures and this fixture pack, as a

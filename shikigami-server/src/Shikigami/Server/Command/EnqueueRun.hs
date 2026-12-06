@@ -14,9 +14,9 @@ import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.Payload (readPayloadArgument)
 import Shikigami.Agent.Run.Key (runKeyText)
 import Shikigami.Agent.RunJob (RunRouteKind (..))
-import Shikigami.App.Config (AppConfig (agentsDirectory, directorySettings), revealSecretText)
+import Shikigami.App.Config (AppConfig (agentsDirectory, directorySettings, packSettings), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
-import Shikigami.Directory (DirectoryRuntime (..))
+import Shikigami.Directory (DirectoryRuntime (..), DirectorySourceRegistration, DirectorySources (..))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations (verifyShikigamiMigrations)
@@ -45,8 +45,8 @@ import System.IO (hPutStrLn, stderr)
 -- @database.connection_string@. It is demanded here rather than by the whole
 -- @shikigami@ command line because sibling subcommands such as @validate@ run
 -- entirely offline.
-runEnqueueRun :: AgentName -> Maybe String -> Bool -> Maybe Addressed.RequestKey -> Maybe String -> AppConfig -> IO ()
-runEnqueueRun target mpayload conversation mkey workspace config = do
+runEnqueueRun :: [DirectorySourceRegistration] -> AgentName -> Maybe String -> Bool -> Maybe Addressed.RequestKey -> Maybe String -> AppConfig -> IO ()
+runEnqueueRun directorySources target mpayload conversation mkey workspace config = do
   -- The repository the run works in, journaled as a Mori identity or an
   -- absolute checkout path (the local-operator tier resolves it).
   -- A worker resolves a path from its own directory, so only an absolute
@@ -71,7 +71,7 @@ runEnqueueRun target mpayload conversation mkey workspace config = do
       Nothing -> die ("unknown or unloadable agent " <> agent)
       Just found -> pure found
   directoryRuntime <-
-    Directory.startDirectory Log.silentLogger ((.directorySettings) config) >>= \case
+    Directory.startDirectoryWith (DirectorySources {registrations = directorySources, settings = config.packSettings}) Log.silentLogger (pure ()) ((.directorySettings) config) >>= \case
       Left problem -> die ("directory admission failed: " <> Text.unpack problem)
       Right runtime -> pure runtime
   admittedIdentity <-

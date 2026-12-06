@@ -5,7 +5,11 @@
 -- The runtime deliberately consumes a narrow projection rather than Meibo's
 -- complete wire type.  That keeps lifecycle enforcement independent of fields
 -- Shikigami does not use and gives the file-backed development source the same
--- semantics as a future typed Meibo client.
+-- semantics as a live source.  The kernel owns the port: the file source, the
+-- freshness bound and atomic publication.  A live source, such as the Meibo
+-- HTTP client of the Kikan binding, is a 'DirectorySourceRegistration' a
+-- composed pack contributes under the @directory.mode@ value that selects it
+-- (ADR-0131, ADR-0142).
 module Shikigami.Directory
   ( Lifecycle (..),
     PrincipalRecord (..),
@@ -20,13 +24,22 @@ module Shikigami.Directory
     DirectorySnapshot (..),
     LifecycleDecision (..),
     DirectoryRuntime (..),
+    DirectoryStatus (..),
+    DirectorySourceRegistration (..),
+    DirectorySourceContext (..),
+    DirectorySources (..),
+    noDirectorySources,
     fileDirectorySource,
     staticDirectorySource,
+    directoryViewAt,
     newDirectoryHandle,
+    newDirectoryHandleWith,
     disabledDirectoryHandle,
     refreshDirectory,
     startDirectory,
     startDirectoryWithHeartbeat,
+    startDirectoryWith,
+    directoryRefreshInterval,
     consultLifecycle,
     lifecycleAdmission,
     identityAdmission,
@@ -36,6 +49,7 @@ module Shikigami.Directory
     lookupPrincipal,
     directoryPrincipals,
     readDirectorySnapshot,
+    readDirectoryStatus,
     renderDirectorySourceKind,
   )
 where
@@ -54,7 +68,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (NominalDiffTime, UTCTime, getCurrentTime, nominalDiffTimeToSeconds)
+import Data.Time (NominalDiffTime, UTCTime, diffUTCTime, getCurrentTime, nominalDiffTimeToSeconds)
 import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUID.V5
 import GHC.Generics (Generic)
@@ -68,6 +82,7 @@ import Shikigami.Agent.Principal
   )
 import Shikigami.Duration
 import Shikigami.Log qualified as Log
+import Shikigami.Pack.Setting (PackSettings, noPackSettings)
 import Shikigami.Prelude (nameBytes)
 import System.IO.Error (tryIOError)
 
@@ -98,19 +113,42 @@ instance FromJSON PrincipalRecord where
       <*> object .: "lifecycle"
 
 -- | Operator choice for the lifecycle directory.
+--
+-- @maxSnapshotAge@ is the freshness bound (ADR-0142): a configured snapshot
+-- older than it admits no new work.  File mode leaves it unset unless the
+-- operator sets one; a registered live source always has one.
 data DirectorySettings
   = DirectoryDisabled
   | DirectoryFile
       { path :: !FilePath,
-        refreshInterval :: !(Duration "directory-refresh")
+        refreshInterval :: !(Duration "directory-refresh"),
+        maxSnapshotAge :: !(Maybe (Duration "directory-freshness"))
+      }
+  | -- | A source a composed pack registers under this @directory.mode@ value.
+    DirectoryRegistered
+      { mode :: !Text,
+        refreshInterval :: !(Duration "directory-refresh"),
+        maxSnapshotAge :: !(Maybe (Duration "directory-freshness"))
       }
   deriving stock (Generic, Eq, Show)
+
+-- | The refresh cadence of a configured directory.
+directoryRefreshInterval :: DirectorySettings -> Maybe (Duration "directory-refresh")
+directoryRefreshInterval = \case
+  DirectoryDisabled -> Nothing
+  DirectoryFile {refreshInterval} -> Just refreshInterval
+  DirectoryRegistered {refreshInterval} -> Just refreshInterval
 
 -- | One immutable, fully validated directory snapshot.
 data DirectoryView = DirectoryView
   { byPrincipalId :: !(Map (DeclarationCoordinate "principal") PrincipalRecord),
     byHandle :: !(Map (DeclarationCoordinate "normalized-directory-handle") PrincipalRecord),
-    loadedAt :: !UTCTime
+    -- | When the source began reading this snapshot. Freshness is measured
+    -- from here, so a slow fetch never makes old data look new.
+    loadedAt :: !UTCTime,
+    -- | The source's own revision label, for operators. It is not part of the
+    -- semantic 'DirectorySnapshotVersion'.
+    revision :: !(Maybe Text)
   }
 
 -- | Fetch and validate the next candidate snapshot.
@@ -128,7 +166,7 @@ data DirectoryState = DirectoryState
 -- configured source that has not produced a valid snapshot yet.
 data DirectoryHandle
   = DisabledDirectory
-  | ConfiguredDirectory !DirectorySourceKind !DirectorySource !(IORef DirectoryState)
+  | ConfiguredDirectory !DirectorySourceKind !(Maybe NominalDiffTime) !DirectorySource !(IORef DirectoryState)
 
 -- | A stable identifier for the semantic contents of one directory snapshot.
 -- Refresh timestamps and source errors are deliberately excluded.
@@ -196,6 +234,53 @@ data LifecycleDecision
   | DirectoryUnavailable !Text
   deriving stock (Generic, Eq, Show)
 
+-- | What an operator can learn about a configured handle without changing it.
+data DirectoryStatus = DirectoryStatus
+  { source :: !DirectorySourceKind,
+    -- | When the published snapshot was read, if one has been.
+    loadedAt :: !(Maybe UTCTime),
+    -- | The published snapshot's source revision label, if the source has one.
+    revision :: !(Maybe Text),
+    -- | The number of principals in the published snapshot.
+    size :: !Int,
+    -- | The last refresh failure since the last success.
+    lastError :: !(Maybe Text),
+    maxSnapshotAge :: !(Maybe NominalDiffTime)
+  }
+  deriving stock (Generic, Eq, Show)
+
+-- | What a pack's directory source is built from.
+data DirectorySourceContext = DirectorySourceContext
+  { logger :: !Log.Logger,
+    -- | The validated settings of every composed pack, including the
+    -- source's own.
+    settings :: !PackSettings
+  }
+
+-- | A live directory source a pack registers (ADR-0142). The kernel keeps the
+-- refresh loop, validation, atomic publication and the freshness bound; the
+-- source only fetches one complete candidate.
+data DirectorySourceRegistration = DirectorySourceRegistration
+  { -- | The value of @directory.mode@ that selects this source.
+    mode :: !Text,
+    -- | How snapshots from this source are attributed.
+    kind :: !DirectorySourceKind,
+    -- | Build the source once, at start. A 'Left' refuses to start and names
+    -- what is missing or invalid, never a secret.
+    build :: !(DirectorySourceContext -> IO (Either Text DirectorySource))
+  }
+
+-- | The registered sources a composition root offers, with the pack settings
+-- they are built from.
+data DirectorySources = DirectorySources
+  { registrations :: ![DirectorySourceRegistration],
+    settings :: !PackSettings
+  }
+
+-- | A composition with no registered source: a registered mode refuses.
+noDirectorySources :: DirectorySources
+noDirectorySources = DirectorySources {registrations = [], settings = noPackSettings}
+
 -- | Resources returned to an executable's composition root.
 --
 -- The optional action is a long-running refresh loop.  Supervision belongs to
@@ -219,7 +304,7 @@ fileDirectorySource filePath = do
         Left problem -> pure (Left ("could not decode directory file " <> Text.pack filePath <> ": " <> Text.pack problem))
         Right principals -> do
           now <- getCurrentTime
-          pure (buildDirectoryView now principals)
+          pure (buildDirectoryView now Nothing principals)
 
 -- | Build an in-memory source with the same validation as the file source.
 --
@@ -228,16 +313,24 @@ fileDirectorySource filePath = do
 staticDirectorySource :: [PrincipalRecord] -> DirectorySource
 staticDirectorySource principals = do
   now <- getCurrentTime
-  pure (buildDirectoryView now principals)
+  pure (buildDirectoryView now Nothing principals)
 
--- | Make a configured handle with no initial snapshot.
+-- | Validate one complete candidate read at the given time, with the source's
+-- own revision label. A live source calls this once it holds every record;
+-- it never publishes a part.
+directoryViewAt :: UTCTime -> Maybe Text -> [PrincipalRecord] -> Either Text DirectoryView
+directoryViewAt = buildDirectoryView
+
+-- | Make a configured handle with no initial snapshot and no freshness bound.
 newDirectoryHandle :: DirectorySource -> IO DirectoryHandle
-newDirectoryHandle = newDirectoryHandleFor DirectoryFileSource
+newDirectoryHandle = newDirectoryHandleWith DirectoryFileSource Nothing
 
-newDirectoryHandleFor :: DirectorySourceKind -> DirectorySource -> IO DirectoryHandle
-newDirectoryHandleFor sourceKind source = do
+-- | Make a configured handle with an attribution and an optional freshness
+-- bound: a published snapshot older than the bound admits no new work.
+newDirectoryHandleWith :: DirectorySourceKind -> Maybe NominalDiffTime -> DirectorySource -> IO DirectoryHandle
+newDirectoryHandleWith sourceKind bound source = do
   state <- newIORef DirectoryState {snapshot = Nothing, lastError = Nothing}
-  pure (ConfiguredDirectory sourceKind source state)
+  pure (ConfiguredDirectory sourceKind bound source state)
 
 -- | Compatibility mode: lifecycle checks allow work and attach no principal.
 disabledDirectoryHandle :: DirectoryHandle
@@ -250,7 +343,7 @@ disabledDirectoryHandle = DisabledDirectory
 -- or the new complete view, never an invalid or partially-built candidate.
 refreshDirectory :: DirectoryHandle -> IO (Either Text ())
 refreshDirectory DisabledDirectory = pure (Right ())
-refreshDirectory (ConfiguredDirectory _ source stateRef) = do
+refreshDirectory (ConfiguredDirectory _ _ source stateRef) = do
   candidate <- source
   atomicModifyIORef' stateRef \state ->
     case candidate of
@@ -262,7 +355,9 @@ refreshDirectory (ConfiguredDirectory _ source stateRef) = do
 -- | Construct a directory handle and its supervised refresh action.
 --
 -- Configured startup requires one valid snapshot.  Once startup succeeds, a
--- later refresh failure is logged and the last valid snapshot remains live.
+-- later refresh failure is logged and the last valid snapshot remains live
+-- until it is older than the freshness bound.  A registered mode needs
+-- 'startDirectoryWith'; here it refuses to start.
 startDirectory :: Log.Logger -> DirectorySettings -> IO (Either Text DirectoryRuntime)
 startDirectory logger = startDirectoryWithHeartbeat logger (pure ())
 
@@ -272,22 +367,50 @@ startDirectory logger = startDirectoryWithHeartbeat logger (pure ())
 -- loop.  It runs after both successes and failures because a failed fetch is a
 -- dependency condition while a missing callback means the loop itself wedged.
 startDirectoryWithHeartbeat :: Log.Logger -> IO () -> DirectorySettings -> IO (Either Text DirectoryRuntime)
-startDirectoryWithHeartbeat _ _ DirectoryDisabled =
+startDirectoryWithHeartbeat = startDirectoryWith noDirectorySources
+
+-- | Start the configured directory, resolving a registered mode against the
+-- sources the composed packs offer.
+startDirectoryWith :: DirectorySources -> Log.Logger -> IO () -> DirectorySettings -> IO (Either Text DirectoryRuntime)
+startDirectoryWith _ _ _ DirectoryDisabled =
   pure (Right DirectoryRuntime {handle = disabledDirectoryHandle, refresher = Nothing})
-startDirectoryWithHeartbeat logger heartbeat (DirectoryFile filePath interval)
+startDirectoryWith _ logger heartbeat (DirectoryFile filePath interval bound) =
+  startConfigured logger heartbeat DirectoryFileSource (Text.pack filePath) interval bound (pure (Right (fileDirectorySource filePath)))
+startDirectoryWith sources logger heartbeat (DirectoryRegistered selected interval bound) =
+  case [registration | registration@DirectorySourceRegistration {mode} <- sources.registrations, mode == selected] of
+    [] -> pure (Left ("directory.mode " <> selected <> " names a source no composed pack registers"))
+    DirectorySourceRegistration {kind, build} : _ ->
+      startConfigured logger heartbeat kind selected interval bound (build DirectorySourceContext {logger, settings = sources.settings})
+
+startConfigured ::
+  Log.Logger ->
+  IO () ->
+  DirectorySourceKind ->
+  Text ->
+  Duration "directory-refresh" ->
+  Maybe (Duration "directory-freshness") ->
+  IO (Either Text DirectorySource) ->
+  IO (Either Text DirectoryRuntime)
+startConfigured logger heartbeat sourceKind label interval bound buildSource
   | durationTime interval <= 0 = pure (Left "directory.refresh_interval_seconds must be positive")
-  | otherwise = do
-      directoryHandle <- newDirectoryHandleFor DirectoryFileSource (fileDirectorySource filePath)
-      refreshDirectory directoryHandle >>= \case
+  | Just limit <- bound,
+    durationTime limit <= durationTime interval =
+      pure (Left "directory.max_snapshot_age_seconds must exceed directory.refresh_interval_seconds")
+  | otherwise =
+      buildSource >>= \case
         Left problem -> pure (Left problem)
-        Right () ->
-          pure
-            ( Right
-                DirectoryRuntime
-                  { handle = directoryHandle,
-                    refresher = Just (refreshLoop logger heartbeat directoryHandle filePath interval)
-                  }
-            )
+        Right source -> do
+          directoryHandle <- newDirectoryHandleWith sourceKind (durationTime <$> bound) source
+          refreshDirectory directoryHandle >>= \case
+            Left problem -> pure (Left problem)
+            Right () ->
+              pure
+                ( Right
+                    DirectoryRuntime
+                      { handle = directoryHandle,
+                        refresher = Just (refreshLoop logger heartbeat directoryHandle label interval)
+                      }
+                )
 
 -- | Resolve a principal and translate its lifecycle into an enforcement result.
 --
@@ -296,18 +419,39 @@ startDirectoryWithHeartbeat logger heartbeat (DirectoryFile filePath interval)
 -- different principal with a matching human-readable handle.
 consultLifecycle :: DirectoryHandle -> Maybe (DeclarationCoordinate "principal") -> Text -> IO LifecycleDecision
 consultLifecycle DisabledDirectory _ _ = pure (AllowRun Nothing)
-consultLifecycle directoryHandle@(ConfiguredDirectory _ _ stateRef) declaredPrincipalId agentHandle = do
+consultLifecycle (ConfiguredDirectory _ bound _ stateRef) declaredPrincipalId agentHandle = do
   state <- readIORef stateRef
-  case (.snapshot) state of
-    Nothing -> pure (DirectoryUnavailable (maybe "directory has no valid snapshot" id ((.lastError) state)))
-    Just _ -> do
-      found <- lookupPrincipal directoryHandle declaredPrincipalId agentHandle
-      pure case found of
-        Nothing -> UnknownPrincipal (maybe agentHandle declarationCoordinateText declaredPrincipalId)
-        Just principal -> case (.lifecycle) principal of
-          Active -> AllowRun (Just principal)
-          Paused -> SkipRun principal "principal lifecycle is paused"
-          Deactivated -> SkipRun principal "principal lifecycle is deactivated"
+  now <- getCurrentTime
+  pure case (.snapshot) state of
+    Nothing -> DirectoryUnavailable (maybe "directory has no valid snapshot" id ((.lastError) state))
+    Just view
+      | Just problem <- staleness bound now state view -> DirectoryUnavailable problem
+      | otherwise -> case lookupIn view declaredPrincipalId agentHandle of
+          Nothing -> UnknownPrincipal (maybe agentHandle declarationCoordinateText declaredPrincipalId)
+          Just principal -> case (.lifecycle) principal of
+            Active -> AllowRun (Just principal)
+            Paused -> SkipRun principal "principal lifecycle is paused"
+            Deactivated -> SkipRun principal "principal lifecycle is deactivated"
+
+-- | Why a published snapshot may no longer admit work: it is older than the
+-- freshness bound. Retaining it still preserves the exact last valid view for
+-- inspection; only admission stops.
+staleness :: Maybe NominalDiffTime -> UTCTime -> DirectoryState -> DirectoryView -> Maybe Text
+staleness bound now state view = do
+  limit <- bound
+  let age = diffUTCTime now ((.loadedAt) view)
+  if age > limit
+    then
+      Just
+        ( "directory snapshot is stale: read "
+            <> renderSeconds age
+            <> " ago, bound "
+            <> renderSeconds limit
+            <> maybe "" ("; last refresh failed: " <>) ((.lastError) state)
+        )
+    else Nothing
+  where
+    renderSeconds value = Text.pack (show (floor (nominalDiffTimeToSeconds value) :: Integer)) <> "s"
 
 -- | Collapse a lifecycle decision into the shape side-effect gates need.
 -- The successful value is the principal id to carry into durable work.
@@ -382,39 +526,48 @@ principalAttribution directoryHandle declaredPrincipalId agentHandle = do
 -- no id was declared.
 lookupPrincipal :: DirectoryHandle -> Maybe (DeclarationCoordinate "principal") -> Text -> IO (Maybe PrincipalRecord)
 lookupPrincipal DisabledDirectory _ _ = pure Nothing
-lookupPrincipal (ConfiguredDirectory _ _ stateRef) declaredPrincipalId agentHandle = do
+lookupPrincipal (ConfiguredDirectory _ _ _ stateRef) declaredPrincipalId agentHandle = do
   state <- readIORef stateRef
   pure do
     view <- (.snapshot) state
-    case declaredPrincipalId of
-      Just identifier -> Map.lookup identifier ((.byPrincipalId) view)
-      Nothing -> Map.lookup (normalizeHandle agentHandle) ((.byHandle) view)
+    lookupIn view declaredPrincipalId agentHandle
+
+lookupIn :: DirectoryView -> Maybe (DeclarationCoordinate "principal") -> Text -> Maybe PrincipalRecord
+lookupIn view declaredPrincipalId agentHandle =
+  case declaredPrincipalId of
+    Just identifier -> Map.lookup identifier ((.byPrincipalId) view)
+    Nothing -> Map.lookup (normalizeHandle agentHandle) ((.byHandle) view)
 
 -- | Principals in deterministic handle order, for inspection and sync commands.
 directoryPrincipals :: DirectoryHandle -> IO [PrincipalRecord]
 directoryPrincipals DisabledDirectory = pure []
-directoryPrincipals (ConfiguredDirectory _ _ stateRef) = do
+directoryPrincipals (ConfiguredDirectory _ _ _ stateRef) = do
   state <- readIORef stateRef
   pure case (.snapshot) state of
     Nothing -> []
     Just view -> sortOn (normalizeHandle . principalHandle) (Map.elems ((.byPrincipalId) view))
 
 -- | Capture one complete directory generation for a larger decision boundary.
--- A refresh after this read cannot alter the returned value.
+-- A refresh after this read cannot alter the returned value. A snapshot older
+-- than the freshness bound is reported unavailable, as admission treats it.
 readDirectorySnapshot :: DirectoryHandle -> IO DirectorySnapshot
 readDirectorySnapshot DisabledDirectory =
   pure
     DirectoryDisabledSnapshot
       { version = directorySnapshotVersion DirectoryDisabledSource "disabled" []
       }
-readDirectorySnapshot (ConfiguredDirectory sourceKind _ stateRef) = do
+readDirectorySnapshot (ConfiguredDirectory sourceKind bound _ stateRef) = do
   state <- readIORef stateRef
+  now <- getCurrentTime
+  let unavailable =
+        DirectoryUnavailableSnapshot
+          { source = sourceKind,
+            version = directorySnapshotVersion sourceKind "unavailable" []
+          }
   pure case (.snapshot) state of
-    Nothing ->
-      DirectoryUnavailableSnapshot
-        { source = sourceKind,
-          version = directorySnapshotVersion sourceKind "unavailable" []
-        }
+    Nothing -> unavailable
+    Just view
+      | Just _ <- staleness bound now state view -> unavailable
     Just view ->
       let principals = Map.elems ((.byPrincipalId) view)
        in DirectoryConfiguredSnapshot
@@ -423,36 +576,53 @@ readDirectorySnapshot (ConfiguredDirectory sourceKind _ stateRef) = do
               principals
             }
 
+-- | A configured handle's state for an operator: what is published and how
+-- old it is. Disabled mode has none.
+readDirectoryStatus :: DirectoryHandle -> IO (Maybe DirectoryStatus)
+readDirectoryStatus DisabledDirectory = pure Nothing
+readDirectoryStatus (ConfiguredDirectory sourceKind bound _ stateRef) = do
+  state <- readIORef stateRef
+  let view = (.snapshot) state
+  pure . Just $
+    DirectoryStatus
+      { source = sourceKind,
+        loadedAt = (.loadedAt) <$> view,
+        revision = view >>= (.revision),
+        size = maybe 0 (Map.size . (.byPrincipalId)) view,
+        lastError = (.lastError) state,
+        maxSnapshotAge = bound
+      }
+
 renderDirectorySourceKind :: DirectorySourceKind -> Text
 renderDirectorySourceKind = \case
   DirectoryDisabledSource -> "local-enabled"
   DirectoryFileSource -> "directory-file"
   MeiboClientSource -> "meibo-client"
 
-refreshLoop :: Log.Logger -> IO () -> DirectoryHandle -> FilePath -> Duration "directory-refresh" -> IO ()
-refreshLoop logger heartbeat directoryHandle filePath interval = forever do
+refreshLoop :: Log.Logger -> IO () -> DirectoryHandle -> Text -> Duration "directory-refresh" -> IO ()
+refreshLoop logger heartbeat directoryHandle label interval = forever do
   threadDelay (durationMicroseconds interval)
   refreshDirectory directoryHandle >>= \case
     Left problem ->
       Log.logWarn
         logger
         "directory.refresh_failed"
-        [ "path" .= filePath,
+        [ "source" .= label,
           "reason" .= problem
         ]
     Right () ->
-      Log.logDebug logger "directory.refreshed" ["path" .= filePath]
+      Log.logDebug logger "directory.refreshed" ["source" .= label]
   heartbeat
 
 durationMicroseconds :: Duration "directory-refresh" -> Int
 durationMicroseconds = ceiling . (* 1_000_000) . nominalDiffTimeToSeconds . durationTime
 
-buildDirectoryView :: UTCTime -> [PrincipalRecord] -> Either Text DirectoryView
-buildDirectoryView loadedAt principals = do
+buildDirectoryView :: UTCTime -> Maybe Text -> [PrincipalRecord] -> Either Text DirectoryView
+buildDirectoryView loadedAt revision principals = do
   validated <- traverse validatePrincipal principals
   principalIndex <- uniqueIndex "principal id" (.principalId) validated
   handleIndex <- uniqueIndex "normalized handle" (normalizeHandle . principalHandle) validated
-  pure DirectoryView {byPrincipalId = principalIndex, byHandle = handleIndex, loadedAt}
+  pure DirectoryView {byPrincipalId = principalIndex, byHandle = handleIndex, loadedAt, revision}
 
 validatePrincipal :: PrincipalRecord -> Either Text PrincipalRecord
 validatePrincipal principal

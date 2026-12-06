@@ -74,7 +74,8 @@ practiceReviewPackWith runtime =
       approvalChannels = [],
       trackerProviders = [],
       conversationChannels = [],
-      workspaceSites = []
+      workspaceSites = [],
+      directorySources = []
     }
 
 routerDefinition :: FlowDef

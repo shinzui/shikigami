@@ -62,7 +62,7 @@ import Shikigami.Authority (Authority)
 import Shikigami.Behavior.Run (BehaviorEnv)
 import Shikigami.Capability.Provider (emptyCapabilityRuntime)
 import Shikigami.CodingAgent.Workflow (CodingAgentRunners)
-import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), DirectorySettings (..), startDirectoryWithHeartbeat)
+import Shikigami.Directory (DirectoryHandle, DirectoryRuntime (..), DirectorySettings (..), DirectorySources, directoryRefreshInterval, startDirectoryWith)
 import Shikigami.Directory.Store (recordLoadStates)
 import Shikigami.Duration
 import Shikigami.Execution.Capacity (RuntimeLimits)
@@ -385,16 +385,16 @@ principalIdsByAgent =
 -- Its liveness deadline scales with the configured cadence: three missed
 -- attempts, with the same ten-second floor as the one-second worker loops.
 directoryLoopRegistration :: DirectorySettings -> [(LoopName, LoopStaleness)]
-directoryLoopRegistration = \case
-  DirectoryDisabled -> []
-  DirectoryFile {refreshInterval} -> [(DirectoryLoop, loopStaleness (max 10 (durationTime refreshInterval * 3)))]
+directoryLoopRegistration settings =
+  [(DirectoryLoop, loopStaleness (max 10 (durationTime refreshInterval * 3))) | Just refreshInterval <- [directoryRefreshInterval settings]]
 
 -- | Cold-start the process directory and bind refresh attempts to liveness.
 -- A configured source without an initial valid snapshot is fail-closed and
 -- therefore fatal before any trigger or drain loop starts.
-startProcessDirectory :: Log.Logger -> Heartbeats -> DirectorySettings -> IO DirectoryRuntime
-startProcessDirectory logger registry settings =
-  startDirectoryWithHeartbeat logger (beat registry DirectoryLoop) settings >>= \case
+-- A registered mode is built from the composed packs' sources.
+startProcessDirectory :: DirectorySources -> Log.Logger -> Heartbeats -> DirectorySettings -> IO DirectoryRuntime
+startProcessDirectory sources logger registry settings =
+  startDirectoryWith sources logger (beat registry DirectoryLoop) settings >>= \case
     Left problem -> do
       Log.logError logger "directory.start_failed" ["reason" .= problem]
       exitFailure

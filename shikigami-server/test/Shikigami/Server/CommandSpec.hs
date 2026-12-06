@@ -66,7 +66,8 @@ tests =
                 "workers",
                 "objectives",
                 "mandates",
-                "record"
+                "record",
+                "directory"
               ],
       -- A pack's verb is mounted after the kernel's verbs and may not shadow one
       -- (docs/adr/0129).
@@ -81,7 +82,7 @@ tests =
         bracket (openTempFile temporary "shikigami-admin-directory.json") (\(file, handle) -> hClose handle >> removeFile file) \(file, handle) -> do
           hPutStr handle "[{\"principal_id\":\"agent_probe\",\"handle\":\"probe\",\"lifecycle\":\"active\"}]"
           hClose handle
-          let context = adminContext "probe" (defaultAppConfig & #directorySettings .~ DirectoryFile file (remainingDuration 5))
+          let context = adminContext "probe" (defaultAppConfig & #directorySettings .~ DirectoryFile file (remainingDuration 5) Nothing)
           known <- either (error . Text.unpack) pure (mkAgentPrincipal "agent_probe")
           unknown <- either (error . Text.unpack) pure (mkAgentPrincipal "agent_absent")
           timeout 5_000_000 (context.principalActive known) >>= (@?= Just True)
@@ -366,5 +367,6 @@ probePack =
       approvalChannels = [],
       trackerProviders = [],
       conversationChannels = [],
-      workspaceSites = []
+      workspaceSites = [],
+      directorySources = []
     }

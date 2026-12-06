@@ -75,6 +75,7 @@ module Shikigami.Flow.Pack
     lookupFlow,
     lookupTask,
     registeredConversationChannels,
+    packDirectorySources,
     decisionProgramRegistry,
     resultCodecRegistry,
     decisionServices,
@@ -118,7 +119,7 @@ import Shikigami.Behavior.Compatibility (renderResponseCompatibilityError, valid
 import Shikigami.Behavior.Run (BehaviorEnv (..), completeBehaviorRequest)
 import Shikigami.Decision.Contract (DecisionFailure)
 import Shikigami.Decision.ModelCatalog (ModelCatalog, slotErrors)
-import Shikigami.Directory (DirectoryHandle)
+import Shikigami.Directory (DirectoryHandle, DirectorySourceRegistration, DirectorySources (..))
 import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Flow (FlowDef (..), FlowEffects, flowDecisionSlotsFor)
 import Shikigami.Flow.Decision (DecisionServices (..), decisionProviders)
@@ -196,7 +197,10 @@ data FlowPack = FlowPack
     conversationChannels :: ![ConversationChannel],
     -- | Places other than the central host where the pack can keep
     -- workspaces (plan 122, ADR 0135), such as enrolled machines.
-    workspaceSites :: ![WorkspaceSiteRegistration]
+    workspaceSites :: ![WorkspaceSiteRegistration],
+    -- | Live principal directory sources the pack registers, each under the
+    -- @directory.mode@ value that selects it (ADR-0142).
+    directorySources :: ![DirectorySourceRegistration]
   }
 
 -- | One level a pack wants sampled: how stale its last result is, how deep
@@ -468,6 +472,11 @@ scheduleIntakeOf registry settings candidate = do
 -- which composition checked.
 registeredConversationChannels :: FlowRegistry -> ConversationChannels
 registeredConversationChannels registry = registry.conversations
+
+-- | The live directory sources of the composed packs, with the settings they
+-- are built from, for 'Shikigami.Directory.startDirectoryWith'.
+packDirectorySources :: [FlowPack] -> PackSettings -> DirectorySources
+packDirectorySources packs settings = DirectorySources {registrations = concatMap (.directorySources) packs, settings}
 
 -- | Every composed pack's gauges, with their pack, in composition order.
 registeredGauges :: FlowRegistry -> [(FlowPackName, PackGauge)]

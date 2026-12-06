@@ -25,7 +25,7 @@ import Shikigami.App.Config qualified as Config
 import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Directory (DirectoryRuntime (..))
 import Shikigami.Flow.Builtin (builtinPack)
-import Shikigami.Flow.Pack (FlowPack, composeFlowRegistryOrExit, scheduleIntakeOf)
+import Shikigami.Flow.Pack (FlowPack, composeFlowRegistryOrExit, packDirectorySources, scheduleIntakeOf)
 import Shikigami.Health.Supervision (superviseLoops)
 import Shikigami.Health.Worker (LoopName (DirectoryLoop, SchedulerLoop), beat, loopStaleAfter, newHeartbeatsWithStaleness, serveProbesWith)
 import Shikigami.Inspection.Runtime (withInspectionRuntime)
@@ -87,7 +87,7 @@ runSchedulerCmd packs config = do
                 : directoryLoopRegistration ((.directorySettings) config)
             )
         DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
-          startProcessDirectory logger registry ((.directorySettings) config)
+          startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
         let appEnv = AppEnv {connectionSettings = settings, tracer = tr, metrics = keiroMetrics, store = Just st}
             env =
               SchedulerEnv

@@ -36,6 +36,7 @@ module Shikigami.Server.Command
     adminSubcommands,
     adminSubcommandsWith,
     adminContext,
+    adminContextWith,
     AdminAction,
     runAdmin,
     runAdminWith,
@@ -68,6 +69,7 @@ import Shikigami.App.Config.Load
   )
 import Shikigami.App.Version (versionOption)
 import Shikigami.Authority.Adapter (AuthorityAdapter)
+import Shikigami.Directory (DirectorySourceRegistration, DirectorySources (..))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Execution.Identity (parseExecutionRootId, parseOperationId)
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowPack (..))
@@ -77,6 +79,7 @@ import Shikigami.Objective.Tracker.Control.Types (HistoryKind (Proposals, Public
 import Shikigami.Objective.Tracker.Provider (TrackerProviderRegistration)
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Server.Command.Agents (runAgentsList, runAgentsSync)
+import Shikigami.Server.Command.Directory (DirectoryCheckOptions (..), runDirectoryCheck)
 import Shikigami.Server.Command.EnqueueRun (runEnqueueRun)
 import Shikigami.Server.Command.Executions (runExecutionsInspect)
 import Shikigami.Server.Command.Flows (runFlows)
@@ -207,21 +210,42 @@ adminSubcommandsWith packs =
   [ ("validate", command "validate" (validateInfo packs)),
     ("render-lifecycle", command "render-lifecycle" (renderLifecycleInfo packs)),
     ("flows", command "flows" (flowsInfo packs)),
-    ("enqueue-run", command "enqueue-run" enqueueRunInfo),
+    ("enqueue-run", command "enqueue-run" (enqueueRunInfo directorySources)),
     ("resolve-approval", command "resolve-approval" resolveApprovalInfo),
-    ("grants", command "grants" grantsInfo),
-    ("agents", command "agents" agentsInfo),
+    ("grants", command "grants" (grantsInfo directorySources)),
+    ("agents", command "agents" (agentsInfo directorySources)),
     ("runs", command "runs" runsInfo),
     ("resources", command "resources" resourcesInfo),
     ("executions", command "executions" executionsInfo),
-    ("workers", command "workers" (workersInfo (concatMap (.authorities) packs))),
+    ("workers", command "workers" (workersInfo (concatMap (.authorities) packs) directorySources)),
     ("objectives", command "objectives" (objectivesInfo (concatMap (.trackerProviders) packs))),
     ("mandates", command "mandates" mandatesInfo),
-    ("record", command "record" recordInfo)
+    ("record", command "record" recordInfo),
+    ("directory", command "directory" (directoryInfo directorySources))
   ]
     <> [(Text.unpack verb.name, command (Text.unpack verb.name) (mounted verb)) | verb <- packVerbs packs]
   where
-    mounted AdminVerb {name, parser} = (\run -> (run . adminContext name, [])) <$> parser
+    mounted AdminVerb {name, parser} = (\run -> (run . adminContextWith directorySources name, [])) <$> parser
+    directorySources = concatMap (.directorySources) packs
+
+-- | Inspect the configured principal directory as a runtime loads it.
+directoryInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+directoryInfo registrations = info (subparser (command "check" checkInfo) <**> helper) (progDesc "Inspect the configured principal lifecycle directory")
+  where
+    checkInfo =
+      info
+        (checking <**> helper)
+        ( progDesc "Load the configured directory once and print its snapshot and one lifecycle admission decision"
+            <> footer "Exit status: 0 admitted or no subject, 3 admission refused, 1 the directory did not start."
+        )
+    checking =
+      (\options -> (runDirectoryCheck registrations options, []))
+        <$> ( DirectoryCheckOptions
+                <$> optional (Text.pack <$> strOption (long "principal" <> metavar "PRINCIPAL-ID" <> help "decide admission for this declared principal id (authoritative; never resolved by handle)"))
+                <*> optional (Text.pack <$> strOption (long "handle" <> metavar "HANDLE" <> help "decide admission for a declaration without a principal id, by handle"))
+                <*> switch (long "list" <> help "print every principal in the snapshot")
+                <*> switch (long "watch" <> help "keep refreshing at directory.refresh_interval_seconds and print each change until interrupted")
+            )
 
 -- | Each composed pack's verbs, in composition order (docs/adr/0129).
 packVerbs :: [FlowPack] -> [AdminVerb]
@@ -230,14 +254,18 @@ packVerbs = concatMap (.adminVerbs)
 -- | What a pack's verb is given: the reads an operator verb needs, and the one
 -- way to the store, which verifies the schema before it opens.
 adminContext :: Text.Text -> AppConfig -> AdminContext
-adminContext verb config =
+adminContext = adminContextWith []
+
+-- | 'adminContext' in a composition whose packs register directory sources.
+adminContextWith :: [DirectorySourceRegistration] -> Text.Text -> AppConfig -> AdminContext
+adminContextWith registrations verb config =
   AdminContext
     { settings = config.packSettings,
       objectives = config.objectiveSettings,
       repositories = maybe [] (map (.identity) . (.repositories)) config.workspaceSettings,
       declarations = loadedAgents <$> loadAgentsReport config.agentsDirectory,
       principalActive = \principal -> do
-        directoryRuntime <- Directory.startDirectory Log.silentLogger config.directorySettings >>= either (die . Text.unpack) pure
+        directoryRuntime <- Directory.startDirectoryWith (DirectorySources {registrations, settings = config.packSettings}) Log.silentLogger (pure ()) config.directorySettings >>= either (die . Text.unpack) pure
         ( \case
             Directory.AllowRun (Just _) -> True
             _ -> False
@@ -335,8 +363,8 @@ trackersInfo installed = info (subparser commands <**> helper) (progDesc "Inspec
     history kind = (\objective selected cursor count format -> (runTrackerHistory installed kind objective selected cursor count format, [])) <$> identifier <*> binding <*> after <*> limit <*> json
     operation = (\objective key format -> (runTrackerOperation installed objective key format, [])) <$> identifier <*> strArgument (metavar "OPERATION") <*> json
 
-workersInfo :: [AuthorityAdapter] -> ParserInfo AdminAction
-workersInfo authorities = info (subparser commands <**> helper) (progDesc "Inspect continuing workers and issue scoped, explicitly keyed commands")
+workersInfo :: [AuthorityAdapter] -> [DirectorySourceRegistration] -> ParserInfo AdminAction
+workersInfo authorities registrations = info (subparser commands <**> helper) (progDesc "Inspect continuing workers and issue scoped, explicitly keyed commands")
   where
     commands =
       command "inspect" (info (inspect <**> helper) (progDesc "Show bounded session, assignment and handoff metadata"))
@@ -359,14 +387,14 @@ workersInfo authorities = info (subparser commands <**> helper) (progDesc "Inspe
         <*> option messagePositionReader (long "after" <> value beforeMessages <> metavar "SEQUENCE")
         <*> option auto (long "limit" <> value 10 <> metavar "COUNT" <> help "Assignment page size (1-20)")
         <*> switch (long "json")
-    send = (\key op rev owner input -> action (runWorkersSend authorities key op rev owner input)) <$> session <*> operation <*> revision <*> epoch <*> instruction
-    interrupt = (\key op rev owner assignment input -> action (runWorkersInterrupt authorities key op rev owner assignment input)) <$> session <*> operation <*> revision <*> epoch <*> strOption (long "assignment" <> metavar "ASSIGNMENT") <*> instruction
-    cancel = (\key op rev owner -> action (runWorkersControl authorities op (CancelWorker (workerSessionId key) rev owner))) <$> session <*> operation <*> revision <*> epoch
-    transfer = (\key op rev owner provider resource target -> action (runWorkersControl authorities op (TransferWorker (workerSessionId key) rev owner (WorkspaceRef (workspaceCoordinate provider) (workspaceCoordinate resource)) target))) <$> session <*> operation <*> revision <*> epoch <*> strOption (long "workspace-provider" <> metavar "PROVIDER") <*> strOption (long "workspace-resource" <> metavar "RESOURCE") <*> option agentReader (long "target" <> metavar "AGENT")
-    reconcile = (\key op -> action (runWorkersControl authorities op (ReconcileWorker (workerSessionId key)))) <$> session <*> operation
-    integrate = (\key op -> action (runWorkersControl authorities op (IntegrateWorkerEvents (workerSessionId key)))) <$> session <*> operation
+    send = (\key op rev owner input -> action (runWorkersSend authorities registrations key op rev owner input)) <$> session <*> operation <*> revision <*> epoch <*> instruction
+    interrupt = (\key op rev owner assignment input -> action (runWorkersInterrupt authorities registrations key op rev owner assignment input)) <$> session <*> operation <*> revision <*> epoch <*> strOption (long "assignment" <> metavar "ASSIGNMENT") <*> instruction
+    cancel = (\key op rev owner -> action (runWorkersControl authorities registrations op (CancelWorker (workerSessionId key) rev owner))) <$> session <*> operation <*> revision <*> epoch
+    transfer = (\key op rev owner provider resource target -> action (runWorkersControl authorities registrations op (TransferWorker (workerSessionId key) rev owner (WorkspaceRef (workspaceCoordinate provider) (workspaceCoordinate resource)) target))) <$> session <*> operation <*> revision <*> epoch <*> strOption (long "workspace-provider" <> metavar "PROVIDER") <*> strOption (long "workspace-resource" <> metavar "RESOURCE") <*> option agentReader (long "target" <> metavar "AGENT")
+    reconcile = (\key op -> action (runWorkersControl authorities registrations op (ReconcileWorker (workerSessionId key)))) <$> session <*> operation
+    integrate = (\key op -> action (runWorkersControl authorities registrations op (IntegrateWorkerEvents (workerSessionId key)))) <$> session <*> operation
     reconcileCheckpoint =
-      (\key op rev owner previous objective assignment criteria statement -> action (runWorkersControl authorities op (ReconcileWorkerCheckpoint (workerSessionId key) rev owner previous (CheckpointRevalidation objective assignment criteria statement))))
+      (\key op rev owner previous objective assignment criteria statement -> action (runWorkersControl authorities registrations op (ReconcileWorkerCheckpoint (workerSessionId key) rev owner previous (CheckpointRevalidation objective assignment criteria statement))))
         <$> session
         <*> operation
         <*> revision
@@ -437,16 +465,16 @@ runsShowInfo =
 -- the listing shows. A flat @agents-list@ would have to be renamed to admit
 -- either, and renaming an operator verb costs more than declaring the group
 -- once.
-agentsInfo :: ParserInfo AdminAction
-agentsInfo =
+agentsInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+agentsInfo registrations =
   info
-    (subparser (foldMap snd agentsSubcommands) <**> helper)
+    (subparser (foldMap snd (agentsSubcommands registrations)) <**> helper)
     (progDesc "Inspect the declared agents this deployment has loaded")
 
-agentsSubcommands :: [(String, Mod CommandFields AdminAction)]
-agentsSubcommands =
-  [ ("list", command "list" agentsListInfo),
-    ("sync", command "sync" agentsSyncInfo)
+agentsSubcommands :: [DirectorySourceRegistration] -> [(String, Mod CommandFields AdminAction)]
+agentsSubcommands registrations =
+  [ ("list", command "list" (agentsListInfo registrations)),
+    ("sync", command "sync" (agentsSyncInfo registrations))
   ]
 
 -- | @agents list [--json]@.
@@ -455,28 +483,28 @@ agentsSubcommands =
 -- @keiro-ops@ tree already spells this concept that way, and one binary with
 -- two spellings for one concept is a usability bug. It contributes no
 -- configuration sources: this verb reads the agents directory and nothing else.
-agentsListInfo :: ParserInfo AdminAction
-agentsListInfo =
+agentsListInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+agentsListInfo registrations =
   info
     (parser <**> helper)
     (progDesc "List every declared agent, including manifests that failed to load")
   where
     parser =
-      (\asJson -> (runAgentsList asJson, []))
+      (\asJson -> (runAgentsList registrations asJson, []))
         <$> switch (long "json" <> help "Emit machine-readable JSON")
 
 -- | @agents sync [--json] [--alias LEGACY_NAME=agent_...]@ persists the load
 -- report and reconciles joined principal ids onto existing sink grants and
 -- legacy memory-scope aliases. Database configuration is required at execution
 -- time so @agents list@ remains available offline.
-agentsSyncInfo :: ParserInfo AdminAction
-agentsSyncInfo =
+agentsSyncInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+agentsSyncInfo registrations =
   info
     (parser <**> helper)
     (progDesc "Persist agent load state and reconcile principal-keyed durable state")
   where
     parser =
-      (\asJson aliases -> (runAgentsSync asJson (map Text.pack aliases), []))
+      (\asJson aliases -> (runAgentsSync registrations asJson (map Text.pack aliases), []))
         <$> switch (long "json" <> help "Emit machine-readable JSON")
         <*> many
           ( strOption
@@ -489,17 +517,17 @@ agentsSyncInfo =
 -- | @grants@ is a group rather than a flat command: list, grant, and revoke
 -- share the table but take different arguments, and a flat @grant-sink@ /
 -- @revoke-sink@ pair would scatter the C11 surface across the top-level help.
-grantsInfo :: ParserInfo AdminAction
-grantsInfo =
+grantsInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+grantsInfo registrations =
   info
-    (subparser (foldMap snd grantsSubcommands) <**> helper)
+    (subparser (foldMap snd (grantsSubcommands registrations)) <**> helper)
     (progDesc "Inspect and change per-agent sink permission grants (C11)")
 
-grantsSubcommands :: [(String, Mod CommandFields AdminAction)]
-grantsSubcommands =
+grantsSubcommands :: [DirectorySourceRegistration] -> [(String, Mod CommandFields AdminAction)]
+grantsSubcommands registrations =
   [ ("list", command "list" grantsListInfo),
-    ("grant", command "grant" grantsGrantInfo),
-    ("revoke", command "revoke" grantsRevokeInfo)
+    ("grant", command "grant" (grantsGrantInfo registrations)),
+    ("revoke", command "revoke" (grantsRevokeInfo registrations))
   ]
 
 grantsListInfo :: ParserInfo AdminAction
@@ -513,26 +541,26 @@ grantsListInfo =
         <$> optional (option auto (long "limit" <> metavar "N" <> help "rows per page (1-200, default 50)"))
         <*> optional (strOption (long "after" <> metavar "AGENT:KIND" <> help "resume after this row"))
 
-grantsGrantInfo :: ParserInfo AdminAction
-grantsGrantInfo =
+grantsGrantInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+grantsGrantInfo registrations =
   info
     (parser <**> helper)
     (progDesc "Grant an agent a sink kind")
   where
     parser =
-      (\agent kind by -> (runGrantsGrant agent kind by, []))
+      (\agent kind by -> (runGrantsGrant registrations agent kind by, []))
         <$> argument agentReader (metavar "AGENT")
         <*> argument str (metavar "KIND")
         <*> optional (strOption (long "by" <> metavar "WHO" <> help "recorded in granted_by"))
 
-grantsRevokeInfo :: ParserInfo AdminAction
-grantsRevokeInfo =
+grantsRevokeInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+grantsRevokeInfo registrations =
   info
     (parser <**> helper)
     (progDesc "Revoke an agent's sink kind")
   where
     parser =
-      (\agent kind by -> (runGrantsRevoke agent kind by, []))
+      (\agent kind by -> (runGrantsRevoke registrations agent kind by, []))
         <$> argument agentReader (metavar "AGENT")
         <*> argument str (metavar "KIND")
         <*> optional (strOption (long "by" <> metavar "WHO" <> help "recorded in revoked_by"))
@@ -560,14 +588,14 @@ renderLifecycleInfo packs =
     ((offline . runRenderLifecycle packs <$> argument str (metavar "FILE")) <**> helper)
     (progDesc "Render a Flow agent lifecycle as Mermaid")
 
-enqueueRunInfo :: ParserInfo AdminAction
-enqueueRunInfo =
+enqueueRunInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+enqueueRunInfo directorySources =
   info
     (parser <**> helper)
     (progDesc "Enqueue an addressed run job for a named agent")
   where
     parser =
-      (\agent payload conversation key workspace -> (runEnqueueRun agent payload conversation key workspace, []))
+      (\agent payload conversation key workspace -> (runEnqueueRun directorySources agent payload conversation key workspace, []))
         <$> argument agentReader (metavar "AGENT")
         <*> payloadArgument
         <*> switch (long "conversation" <> help "Route the job as a conversation turn, read by the agent's conversation channel, instead of an agent run")

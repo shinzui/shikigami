@@ -46,7 +46,7 @@ import Shikigami.App.Config (AppConfig (..), HttpAuthSettings (..), Role (Server
 import Shikigami.App.Config.Load (requireDatabaseUrl, runAppConfigWith)
 import Shikigami.Directory qualified as Directory
 import Shikigami.Flow.Builtin (builtinPack)
-import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit)
+import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, packDirectorySources)
 import Shikigami.Health.Handler (mkHealthChecks)
 import Shikigami.Inspection.Server (withServerInspection)
 import Shikigami.Inspection.Store (withObservedStore)
@@ -143,7 +143,7 @@ runServerWith packs config = do
   report <- loadAgentsLoud logger config.agentsDirectory config.agentsStrict (const (pure ()))
   let catalog = catalogFromReport report
   Log.logInfo logger "server.catalog.loaded" ["loaded" .= Map.size catalog.declarations, "failed" .= catalog.failedManifests]
-  directoryRuntime <- Directory.startDirectory logger config.directorySettings >>= either (ioError . userError . Text.unpack) pure
+  directoryRuntime <- Directory.startDirectoryWith (packDirectorySources packs config.packSettings) logger (pure ()) config.directorySettings >>= either (ioError . userError . Text.unpack) pure
   let serverConfig = serverConfigFrom config
   withServerTelemetry \telemetry@ServerTelemetry {tracer = serverTracer} -> do
     meter <- Metric.getMeter telemetry.meterProvider keiroInstrumentationLibrary

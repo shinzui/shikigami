@@ -17,6 +17,7 @@ where
 import Kikan.Shikigami.Binding.Approval (kikanApprovalChannels)
 import Kikan.Shikigami.Binding.Authority (authoritySettings, kikanAuthorityAdapter)
 import Kikan.Shikigami.Binding.Conversation (danwaChannel)
+import Kikan.Shikigami.Binding.Directory (meiboDirectorySettings, meiboDirectorySource)
 import Kikan.Shikigami.Binding.Output (kikanOutputRegistrations)
 import Kikan.Shikigami.Binding.Settings (serviceSettings)
 import Kikan.Shikigami.Binding.Tracker.Rei (reiTrackerProvider)
@@ -37,7 +38,7 @@ kikanBinding =
       tasks = [],
       -- The Kikan-En authority's and the services' settings keep their
       -- kernel-era keys.
-      settings = authoritySettings <> serviceSettings,
+      settings = authoritySettings <> serviceSettings <> meiboDirectorySettings,
       triggers = noTriggerHooks,
       adminVerbs = [],
       gauges = [],
@@ -46,5 +47,6 @@ kikanBinding =
       approvalChannels = kikanApprovalChannels,
       trackerProviders = [reiTrackerProvider],
       conversationChannels = [danwaChannel],
-      workspaceSites = []
+      workspaceSites = [],
+      directorySources = [meiboDirectorySource]
     }

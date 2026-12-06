@@ -19,7 +19,7 @@ import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Authority (Authority)
 import Shikigami.Authority.Adapter (AuthorityAdapter)
 import Shikigami.Authority.Configured (buildConfiguredAuthority)
-import Shikigami.Directory (DirectoryRuntime (..))
+import Shikigami.Directory (DirectoryRuntime (..), DirectorySourceRegistration, DirectorySources (..))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Execution.Identity (OperationId)
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -46,21 +46,21 @@ runWorkersInspect key after limit _asJson config = do
     Right (Right Nothing) -> die "worker session was not found"
     _ -> die "worker session inspection was refused; verify the catalog and page bounds"
 
-runWorkersSend :: [AuthorityAdapter] -> Text -> OperationId -> StateRevision "worker-session" -> StateRevision "worker-owner" -> FilePath -> AppConfig -> IO ()
-runWorkersSend authorities session key revision epoch path config = do
+runWorkersSend :: [AuthorityAdapter] -> [DirectorySourceRegistration] -> Text -> OperationId -> StateRevision "worker-session" -> StateRevision "worker-owner" -> FilePath -> AppConfig -> IO ()
+runWorkersSend authorities registrations session key revision epoch path config = do
   instruction <- readInstruction path
-  runWorkersControl authorities key (SendWorker (workerSessionId session) revision epoch instruction) config
+  runWorkersControl authorities registrations key (SendWorker (workerSessionId session) revision epoch instruction) config
 
-runWorkersInterrupt :: [AuthorityAdapter] -> Text -> OperationId -> StateRevision "worker-session" -> StateRevision "worker-owner" -> Text -> FilePath -> AppConfig -> IO ()
-runWorkersInterrupt authorities session key revision epoch assignment path config = do
+runWorkersInterrupt :: [AuthorityAdapter] -> [DirectorySourceRegistration] -> Text -> OperationId -> StateRevision "worker-session" -> StateRevision "worker-owner" -> Text -> FilePath -> AppConfig -> IO ()
+runWorkersInterrupt authorities registrations session key revision epoch assignment path config = do
   instruction <- readInstruction path
   checkedAssignment <- either (die . Text.unpack) pure (parseAssignmentId assignment)
-  runWorkersControl authorities key (InterruptWorker (workerSessionId session) revision epoch checkedAssignment instruction) config
+  runWorkersControl authorities registrations key (InterruptWorker (workerSessionId session) revision epoch checkedAssignment instruction) config
 
-runWorkersControl :: [AuthorityAdapter] -> OperationId -> WorkerCommand -> AppConfig -> IO ()
-runWorkersControl authorities key command config = do
+runWorkersControl :: [AuthorityAdapter] -> [DirectorySourceRegistration] -> OperationId -> WorkerCommand -> AppConfig -> IO ()
+runWorkersControl authorities registrations key command config = do
   env <- environment "workers control" config
-  directory <- Directory.startDirectory Log.silentLogger config.directorySettings >>= either (const (die "worker control directory unavailable")) pure
+  directory <- Directory.startDirectoryWith (DirectorySources {registrations, settings = config.packSettings}) Log.silentLogger (pure ()) config.directorySettings >>= either (const (die "worker control directory unavailable")) pure
   authorizer <- buildConfiguredAuthority authorities Log.silentLogger config >>= either (die . Text.unpack) pure
   -- A recorded session is an authoritative scope source for control of that
   -- session. This cannot create another task or mint another root.

@@ -39,7 +39,7 @@ import Shikigami.Directory (DirectoryRuntime (..))
 import Shikigami.Duration
 import Shikigami.Execution.Capacity qualified as Capacity
 import Shikigami.Flow.Builtin (builtinPack)
-import Shikigami.Flow.Pack (FlowPack (..), FlowRegistry, PackMetrics (..), composeFlowRegistryOrExit, decisionServices, flowDeclarationErrors, flowPackNameText, lookupTask)
+import Shikigami.Flow.Pack (FlowPack (..), FlowRegistry, PackMetrics (..), composeFlowRegistryOrExit, decisionServices, flowDeclarationErrors, flowPackNameText, lookupTask, packDirectorySources)
 import Shikigami.Health.Worker (LoopName (OutboxLoop, QueueLoop, TelemetryLoop, TimerLoop), loopStaleAfter, loopStaleness, newHeartbeatsWithStaleness, serveProbesWith)
 import Shikigami.Inspection.Consumer (consumerInspection)
 import Shikigami.Inspection.Store (withObservedStore)
@@ -171,7 +171,7 @@ runWorkerCmdWith packs resumeBudget config = do
               <> trackerLoopRegistration config.trackerSettings
           )
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
-        startProcessDirectory logger registry ((.directorySettings) config)
+        startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
       let appEnv = AppEnv {connectionSettings = settings, tracer = tr, metrics = keiroMetrics, store = Just st}
       -- A grant at a pack site is composed here, once; a site that refuses
       -- leaves its agent's runs refused and the worker running.

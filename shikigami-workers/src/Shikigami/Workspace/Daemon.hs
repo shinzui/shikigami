@@ -13,7 +13,7 @@ import Shikigami.Attestation.Resolve qualified as Profile
 import Shikigami.Authority (recordedIn)
 import Shikigami.Authority.Adapter (AuthorityAdapter)
 import Shikigami.Authority.Configured (buildConfiguredAuthority)
-import Shikigami.Directory (DirectoryRuntime (..), identityLifecycleAdmission, startDirectory)
+import Shikigami.Directory (DirectoryRuntime (..), DirectorySourceRegistration, DirectorySources (..), identityLifecycleAdmission, startDirectoryWith)
 import Shikigami.Execution.SelectionRuntime (currentExecutionAuthority)
 import Shikigami.Execution.Transcript (ExecutionSnapshot (..))
 import Shikigami.Inspection.Runtime (withInspectionRuntime)
@@ -30,8 +30,8 @@ import Shikigami.Workspace.Settings (WorkspaceSupervisorSettings (..))
 import Shikigami.Workspace.Supervisor (SupervisorRuntime (..), systemdSupervisorBackend)
 import System.Exit (exitFailure)
 
-runWorkspaceSupervisor :: [AuthorityAdapter] -> AppConfig -> IO ()
-runWorkspaceSupervisor authorities config = do
+runWorkspaceSupervisor :: [AuthorityAdapter] -> [DirectorySourceRegistration] -> AppConfig -> IO ()
+runWorkspaceSupervisor authorities registrations config = do
   -- Adoption consumes LISTEN_* before telemetry or application threads start.
   settings <- maybe exitFailure pure config.workspaceSupervisorSettings
   acquired <- getSystemdListener settings.socketPath
@@ -53,7 +53,7 @@ runWorkspaceSupervisor authorities config = do
         registerRuntimeCatalog store
         withInspectionRuntime config.inspection logger connections store storeMetrics [] \_ -> do
           authorizer <- recordedIn logger (Just shikigamiMetrics) (StoreConnection.pool store) <$> (buildConfiguredAuthority authorities logger config >>= either (const (refuse "workspace.supervisor.authorization_invalid")) pure)
-          directory <- startDirectory logger config.directorySettings >>= either (const (refuse "workspace.supervisor.directory_invalid")) pure
+          directory <- startDirectoryWith (DirectorySources {registrations, settings = config.packSettings}) logger (pure ()) config.directorySettings >>= either (const (refuse "workspace.supervisor.directory_invalid")) pure
           let appEnv = AppEnv {connectionSettings = connections, tracer, metrics, store = Just store}
               resolveProfile profile version = do
                 now <- getCurrentTime
