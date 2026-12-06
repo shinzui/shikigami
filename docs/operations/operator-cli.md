@@ -62,6 +62,33 @@ snapshot makes the command fail closed, just as it does for a worker process.
 `agents list` opens no database. It answers when PostgreSQL is down, which is
 often exactly when you are asking.
 
+**"What does the configured directory say, and would this agent be admitted?"**
+— `directory check`.
+
+```bash
+cabal run shikigami -- directory check --principal agent_01h000000000000000heartbeat
+cabal run kikan-shikigami -- directory check --principal agent_… --list --watch
+```
+
+It starts the directory exactly as a role does, from `directory.*` and the
+composed packs' sources, so `meibo` mode needs the Kikan distribution's
+`kikan-shikigami`. It prints the source and freshness bound, then the snapshot:
+principal count, semantic `version`, the source's `revision` (Meibo:
+`<datastore_id>@<newest source_position>`), when it was read and the last
+refresh error. Then one admission line for `--principal` (an authoritative id)
+or `--handle` (a declaration without an id): `admitted` with the principal's
+handle and lifecycle, or `refused` with the reason: `principal lifecycle is
+paused`, `unknown principal`, or `directory unavailable: directory snapshot is
+stale …`. `--list` prints every agent principal. It exits 0 when admitted or
+when no subject is named, 3 when refused, and 1 when the directory cannot start.
+
+`--watch` keeps refreshing at `directory.refresh_interval_seconds` and prints a
+timestamped snapshot and admission line whenever the version, the revision or
+the decision changes, and a `refresh failed` line when refreshing starts failing.
+Pausing the agent in Meibo shows a newer revision and `admission refused …
+lifecycle=paused`; reactivating shows `admitted` again, without a restart. It
+reads only; it never writes to the directory.
+
 **"Persist what loaded and bind verified principals to existing grants."** —
 `agents sync`.
 

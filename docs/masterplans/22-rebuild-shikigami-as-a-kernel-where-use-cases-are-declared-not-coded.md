@@ -878,9 +878,10 @@ EP-10 keeps this list true. It records where each requirement of
 `mori://shinzui/kikan/docs/cross-cutting-contracts` lands, so that no kernel change closes
 one off.
 
-- Identity and the kill switch (C14): invariant K1 through the directory port. Both
-  compositions use the file directory source today; a live Meibo source is future binding
-  work.
+- Identity and the kill switch (C14): invariant K1 through the directory port. The stock
+  composition uses the file directory source. Since 2026-12-05 the binding also registers
+  the live `meibo` source, and every configured snapshot has a freshness bound
+  ([ADR-142](../adr/0142-a-directory-snapshot-admits-work-only-within-its-freshness-bound-and-a-live-source-is-a-binding.md)).
 - Signed caller identity (C11): the HTTP API, unchanged and out of scope.
 - Authorization at every tool and sink dispatch, fail closed (C13): invariant K2, with the
   Kikan-En adapter in the binding (EP-10 M2). Met for the actions Kikan-En names; a declared

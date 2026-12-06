@@ -35,7 +35,7 @@ okf_version: "0.2"
 - [Idempotent addressed runs over HTTP](idempotent-http-agent-runs.md) - Atomically accept an addressed run and queue it once under a server-owned identity, with safe request replay and conflict detection.
 - [Local integration fixtures](local-integration-fixtures.md) - Exercise activity intake and sink HTTP contracts with fixture publication, authenticated local stubs, and an outbound conversation probe.
 - [Local operator runs and repository grants](local-operator-runs.md) - Run and schedule a declared agent in a checkout under a reusable repository-specific grant.
-- [Principal lifecycle and continuity](principal-lifecycle-and-continuity.md) - Gate runs on a validated directory snapshot and preserve principal-based memory and grants across presentation renames.
+- [Principal lifecycle and continuity](principal-lifecycle-and-continuity.md) - Gate runs on a validated, freshness-bounded directory snapshot, read from a file or from Meibo, and preserve principal-based memory and grants across presentation renames.
 - [Program and Skill execution](program-and-skill-execution.md) - Execute registered programs or instruction-directory Skills and return JSON, with a bounded tool loop for Skills.
 - [Recoverable Skill execution](recoverable-skill-execution.md) - Retain protected model and tool operations, compose bounded harness policies and recover accepted durable work.
 - [Repository catalog admission](repository-catalog-admission.md) - Resolve only operator-approved canonical repository identities and immutable base revisions.

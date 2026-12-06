@@ -1,5 +1,10 @@
 # Bundle Update Log
 
+## 2026-12-05
+
+- Updated CAP-6 with the freshness bound on directory snapshots, the Kikan binding's Meibo directory source and `shikigami directory check` (ADR-0142), for Milestone 5 of `mori://tan/tan-ng-labs/plans/27-deploy-meibo-as-the-labs-directory`.
+- The kernel and binding directory tests were run for this change.
+
 ## 2026-12-03
 
 - Added CAP-39 for enrolled machine daemons: outbound daemons, durable relay, partition relocation, and operator inspection and metrics.

@@ -177,7 +177,7 @@ mechanism remain grouped under that provision.
 ## Administrative command families
 
 These are the seventeen entries in `adminSubcommands`. Nested verbs share
-their owning provision: `agents list/sync`, `grants list/grant/revoke`, and
+their owning provision: `agents list/sync`, `directory check`, `grants list/grant/revoke`, and
 `runs show`. The mounted runtime administration tree is covered by CAP-17;
 its commands belong to
 [the upstream operations package](mori://shinzui/keiro/packages/keiro-ops).
@@ -191,6 +191,7 @@ its commands belong to
 | `kikan-shikigami publish-fixture` | [CAP-20](capabilities/local-integration-fixtures.md) |
 | `grants` | [CAP-9](capabilities/authorized-sink-outbox.md) |
 | `agents` | [CAP-6](capabilities/principal-lifecycle-and-continuity.md) |
+| `directory` | [CAP-6](capabilities/principal-lifecycle-and-continuity.md) |
 | `runs` | [CAP-17](capabilities/worker-operations-and-telemetry.md), [CAP-25](capabilities/http-agent-run-lifecycle.md) |
 | `objectives` | [Durable objectives](operations/objective-tracking.md) |
 | `proposals` | [CAP-31](capabilities/unrequested-work-proposals.md) |

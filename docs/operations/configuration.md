@@ -114,9 +114,10 @@ nested under `kafka`.
 | `database.connection_string` | *(none — secret)* | `PG_CONNECTION_STRING` | PostgreSQL connection string, libpq URI or key/value form. |
 | `agents.directory` | `agents` | `SHIKIGAMI_AGENTS_DIRECTORY` | Directory holding the `.dhall` agent manifests. |
 | `agents.strict` | `false` | `SHIKIGAMI_AGENTS_STRICT` | Refuse to start when any agent manifest fails to load, or when a scheduled agent's declared cron does not parse. Every offender is reported before the refusal, so one restart shows them all. Off reports the same lines and starts anyway. |
-| `directory.mode` | `disabled` | `SHIKIGAMI_DIRECTORY_MODE` | Principal lifecycle source. `disabled` preserves compatibility and permits work without attribution; `file` enables fail-closed lifecycle enforcement. |
+| `directory.mode` | `disabled` | `SHIKIGAMI_DIRECTORY_MODE` | Principal lifecycle source. `disabled` preserves compatibility and permits work without attribution; `file` enables fail-closed lifecycle enforcement; any other lowercase name selects a live source a composed pack registers, such as `meibo` in the Kikan distribution. A stock executable refuses a name it was not composed with. |
 | `directory.file.path` | *(required in file mode)* | `SHIKIGAMI_DIRECTORY_FILE_PATH` | Path to a JSON array containing the Meibo principal projection. Ignored unless `directory.mode` is `file`. |
-| `directory.refresh_interval_seconds` | `5` in file mode | `SHIKIGAMI_DIRECTORY_REFRESH_INTERVAL_SECONDS` | Seconds between attempts to atomically refresh the principal snapshot. |
+| `directory.refresh_interval_seconds` | `5` when configured | `SHIKIGAMI_DIRECTORY_REFRESH_INTERVAL_SECONDS` | Seconds between attempts to atomically refresh the principal snapshot. |
+| `directory.max_snapshot_age_seconds` | none in file mode; `60` for a registered source | `SHIKIGAMI_DIRECTORY_MAX_SNAPSHOT_AGE_SECONDS` | Freshness bound: a snapshot read longer ago than this admits no new work until a refresh succeeds. Must exceed the refresh interval ([ADR-0142](../adr/0142-a-directory-snapshot-admits-work-only-within-its-freshness-bound-and-a-live-source-is-a-binding.md)). |
 | `scheduler.catch_up` | `skip_missed` | `SHIKIGAMI_SCHEDULER_CATCH_UP` | What the scheduler does about cron minutes that passed while it was down. `skip_missed` arms the first tick after now, so waking a day late produces one run. `fire_all` arms from the tick that just fired, replaying every missed minute — the pre-policy behavior. |
 | `worker.run_timeout_seconds` | `300` | `SHIKIGAMI_RUN_TIMEOUT_SECONDS` | Maximum duration of one synchronous external behavior attempt. |
 | `approval.require` | *(empty)* | `SHIKIGAMI_APPROVAL_REQUIRE` | Comma-separated unique sink kinds requiring human approval: `KawaDigest`, `KizashiSignal`, `ReiAction`, `DanwaConversation`, or `ChannelEgress`. Surrounding whitespace is ignored; empty preserves ordinary sink auto-approval. |
@@ -189,6 +190,15 @@ accepts them; a stock executable refuses them as unknown.
 | `credentials.sinks.kanmon.token` | *(none — secret)* | `SHIKIGAMI_KANMON_TOKEN` | Optional bearer token authenticating Shikigami to Kanmon; it is not a provider credential. |
 | `credentials.sinks.danwa.token` | *(none — secret)* | `SHIKIGAMI_DANWA_TOKEN` | Optional bearer token sent only to the configured danwa host. |
 
+The binding also registers the `meibo` directory source. Its settings are optional to
+the loader and all three are required when `directory.mode` is `meibo`:
+
+| Key | Default | Environment | Meaning |
+|---|---|---|---|
+| `directory.meibo.base_url` | *(none)* | `SHIKIGAMI_DIRECTORY_MEIBO_BASE_URL` | Base URL of Meibo's HTTP API. |
+| `directory.meibo.shomei.base_url` | *(none)* | `SHIKIGAMI_DIRECTORY_MEIBO_SHOMEI_BASE_URL` | Base URL of the Shōmei issuer; the token comes from its `/oauth/token`. |
+| `directory.meibo.credentials_file` | *(none)* | `SHIKIGAMI_DIRECTORY_MEIBO_CREDENTIALS_FILE` | Path to an owner-only file of `key: value` lines with the `client_id` and `client_secret` of a Shōmei service account granted `meibo:read`. Only the first word of each value is used, so Shōmei's own registration output, which follows the secret with a note, works as is. The file is read at every token request; replace it to rotate the credential without a restart. |
+
 The duration settings are whole seconds in the range 1–86400. The upper bound keeps
 conversion to the microsecond timeout representation safe on the 64-bit platforms
 supported by the deployment flake. `worker.run_timeout_seconds` bounds each synchronous
@@ -225,7 +235,23 @@ observed after enqueue becomes a terminal non-send delivery receipt. Changing th
 to `active` resumes newly admitted work after the next successful refresh without a process
 restart.
 
-Use `shikigami agents list` to inspect the joined manifest/principal view without PostgreSQL.
+A configured snapshot older than `directory.max_snapshot_age_seconds` refuses new work at
+every one of those boundaries, with the reason `directory snapshot is stale`, until a
+refresh succeeds. The stale snapshot is kept for inspection. File mode has no bound unless
+one is set.
+
+In `meibo` mode (Kikan distribution only) each refresh requests a `meibo:read` token from
+Shōmei with HTTP Basic client authentication, caches it until 30 seconds before it expires,
+and lists every principal through `GET /v1/principals`, following the cursor to the last
+page. Principals of kind `agent` form the snapshot; other kinds are ignored. A failed or
+malformed page, a broken cursor chain or an unknown agent lifecycle fails the whole
+refresh, so a partial listing is never published. The snapshot's revision is
+`<datastore_id>@<newest source_position>` and advances whenever a listed principal changes.
+
+Use `shikigami directory check --principal agent_…` (or `kikan-shikigami directory check`
+for `meibo` mode) to load the configured directory once and print its size, version,
+revision and the admission decision; `--watch` prints each change. Use
+`shikigami agents list` to inspect the joined manifest/principal view without PostgreSQL.
 Use `shikigami agents sync` with `database.connection_string` configured to persist the load
 report and fill or verify nullable principal ids on existing sink grants. Sync never invents a
 grant and refuses to overwrite a conflicting principal id.
