@@ -2,6 +2,8 @@
 
 ## 2026-12-14
 
+* IR-28 completed under [plan 145](../plans/145-restore-v1-flow-pack-compatibility-and-the-release-checks.md). The conventions gate passes and a lazy-field mutation still fails with its location.
+
 * **Note**: `mori improvement-requests validate` reports 26 unregistered plan links. Shikigami exposes only plan 8 through `mori/agent-plans.dhall`, and the Mori and TAN source plans are also unregistered. The links were left unchanged.
 
 

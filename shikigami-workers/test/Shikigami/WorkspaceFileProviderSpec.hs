@@ -5,7 +5,7 @@ module Shikigami.WorkspaceFileProviderSpec (tests, withEffectAdapter, withEffect
 import Baikai.Options (emptyOptions)
 import Baikai.StopReason (StopReason (ToolUse))
 import Control.Exception (bracket, throwIO)
-import Data.Aeson ((.=))
+import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as AesonKeyMap
 import Data.Aeson.Types qualified as Aeson
@@ -438,7 +438,7 @@ siteCommit fixture = withSiteTool fixture "workspace.git" UncertainEffect "commi
   where
     input base = Aeson.object ["message" .= ("docs: site" :: Text), "expectedParent" .= base]
     inside _ granted refused snapshot dispatch accepted = do
-      let parent = either (error . show) id (Aeson.parseEither (Aeson.withObject "input" (Aeson..: "expectedParent")) accepted)
+      let parent = either (error . show) id (Aeson.parseEither (Aeson.withObject "input" (.: "expectedParent")) accepted)
       sequence
         [ granted.reserveGit snapshot dispatch (Aeson.object ["message" .= ("other" :: Text)]) parent,
           refused.reserveGit snapshot dispatch accepted parent,

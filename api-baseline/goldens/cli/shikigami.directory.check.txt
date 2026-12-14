@@ -1,0 +1,18 @@
+Usage: shikigami directory check [--principal PRINCIPAL-ID] [--handle HANDLE] 
+                                 [--list] [--watch]
+
+  Load the configured directory once and print its snapshot and one lifecycle
+  admission decision
+
+Available options:
+  --principal PRINCIPAL-ID decide admission for this declared principal id
+                           (authoritative; never resolved by handle)
+  --handle HANDLE          decide admission for a declaration without a
+                           principal id, by handle
+  --list                   print every principal in the snapshot
+  --watch                  keep refreshing at directory.refresh_interval_seconds
+                           and print each change until interrupted
+  -h,--help                Show this help text
+
+Exit status: 0 admitted or no subject, 3 admission refused, 1 the directory did
+not start.

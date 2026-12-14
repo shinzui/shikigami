@@ -10,6 +10,7 @@ import ApiBaseline.Check.CliHelp (cliHelpFindings, goldenName)
 import ApiBaseline.Check.DhallSchema (corpusFiles, dhallSchemaFindings, excerpt, loadCorpusFile, semanticHash)
 import ApiBaseline.Check.ExportList (exportListFindings, parseInterfaceExports, parsePinned, renderPinned)
 import ApiBaseline.Check.ExposedSet (exposedSetFindings, parseExposedSet, renderExposedSet)
+import ApiBaseline.Check.FlowPackV1 (v1PackFindings)
 import ApiBaseline.Check.JournalCodec (encodeGolden, journalCodecFindings)
 import ApiBaseline.Check.KeiroGate (keiroGateFindings)
 import ApiBaseline.Check.OpenApi (openApiFindings)
@@ -80,7 +81,8 @@ checkSurface surface = case surface.check of
     exports <- mapM (interfaceExports component) modules
     pure do
       current <- sequence exports
-      Right (concat [exportListFindings moduleName (Map.findWithDefault mempty moduleName pins) names | (moduleName, names) <- zip modules current])
+      let consumer = if "Shikigami.Flow.Sdk" `elem` modules then v1PackFindings else []
+      Right (consumer <> concat [exportListFindings moduleName (Map.findWithDefault mempty moduleName pins) names | (moduleName, names) <- zip modules current])
   ExposedSet {cabal, pinned} -> do
     current <- parseExposedModules <$> TextIO.readFile (Text.unpack cabal)
     pins <- maybe mempty (parseExposedSet . decode) <$> readOptional (Text.unpack pinned)

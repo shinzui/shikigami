@@ -30,6 +30,7 @@ MemoryQuery (..)
 OutputDecl (..)
 OutputKind
 PackFlow (..)
+PackService (..)
 RepositoryEvidence
 SignalImportance
 SinkCapability

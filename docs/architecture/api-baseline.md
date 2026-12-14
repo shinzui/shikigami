@@ -43,6 +43,12 @@ pin and obeys the rule: an additive change. Both are deliberate decisions, so bo
 enforcing surface until it is re-pinned.
 
 
+The flow SDK check also compiles a [v1 consumer](../../tools/api-baseline/src/ApiBaseline/Check/FlowPackV1.hs)
+and verifies its default registrations. Keep that constructor literal frozen.
+An added strict field can break consumers even if every old field is still
+exported. See [ADR 143](../adr/0143-keep-the-v1-flow-pack-constructor-stable.md)
+for the migration of intermediate pack versions.
+
 ## The three stability levels
 
 **Stable.** A consumer may build on it. A breaking change needs a new ADR, a compatibility

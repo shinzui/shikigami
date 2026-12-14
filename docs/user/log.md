@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-14
+
+* DOC-6 restores the original v1 pack example and explains how to migrate workspace sites and live directory sources to `FlowPackWithServices` under ADR 0143.
+
 ## 2026-12-03
 * **Addition**: DOC-21 explains working on an enrolled machine: `shikigami-local grant --site machines:<name>`, `shikigami-machine-agent-run`, the machine's own approvals, what a machine site refuses, and the open two-Mac gate of plan 122.
 * **Addition**: DOC-6 explains reading pinned repository evidence from a Flow (`repositoryEvidenceFlow`, `readRepositoryFile`, `repositoryEvidence` in the declaration), lists the `repository-review` example and adds `workspaceSites` to the pack value (plan 138, ADR 0134).

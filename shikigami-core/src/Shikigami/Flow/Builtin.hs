@@ -55,9 +55,7 @@ builtinPack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = [],
-      directorySources = []
+      conversationChannels = []
     }
 
 -- | The builtin pack alone, composed. It cannot fail for a reviewed build, so

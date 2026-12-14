@@ -68,9 +68,7 @@ examplesFixturePack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = [],
-      directorySources = []
+      conversationChannels = []
     }
   where
     flow :: Text -> [DecisionSlot] -> DefaultModelRequirement -> (forall es. (FlowEffects es) => Value -> Eff es Value) -> PackFlow

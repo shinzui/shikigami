@@ -2,12 +2,15 @@
 title: "Make the Haskell conventions gate pass at HEAD"
 type: Improvement Request
 description: "just haskell-conventions fails on files no current change touches, so plans cannot use it as an acceptance check."
-timestamp: "2026-12-01T20:10:00Z"
+timestamp: "2026-12-14T17:57:03Z"
 generated:
   by: claude-code/claude-opus-5-5
   at: "2026-12-01T20:10:00Z"
 requestId: IR-28
-status: proposed
+status: completed
+completedAt: "2026-12-14T17:57:03Z"
+resolution: "Plan 145 restored the whole-repository gate and verified that a new lazy field still fails with its file and line."
+targetPlan: mori://shinzui/shikigami/plans/145-restore-v1-flow-pack-compatibility-and-the-release-checks
 reviews: []
 origin: mori://shinzui/shikigami
 acceptanceCriteria:
@@ -23,7 +26,13 @@ links:
 ---
 # Make the Haskell conventions gate pass at HEAD
 
-## Context
+## Status
+
+[Plan 145](../plans/145-restore-v1-flow-pack-compatibility-and-the-release-checks.md)
+resolved the hand-written findings and taught the checker the Keiro 0.26 banner.
+Generated files remain unchanged.
+
+## Context at submission
 
 `just haskell-conventions` runs `tools/style/check_haskell.py` over the whole
 repository. On master it reports about 115 lines of findings, all in files that the

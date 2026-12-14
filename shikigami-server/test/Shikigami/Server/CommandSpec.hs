@@ -366,7 +366,5 @@ probePack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = [],
-      directorySources = []
+      conversationChannels = []
     }

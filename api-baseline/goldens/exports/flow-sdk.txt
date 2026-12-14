@@ -306,6 +306,7 @@ Shikigami.Flow.Sdk FlowDef.name
 Shikigami.Flow.Sdk FlowDef.requiresDefaultModel
 Shikigami.Flow.Sdk FlowEffects
 Shikigami.Flow.Sdk FlowPack
+Shikigami.Flow.Sdk FlowPack.FlowPackWithServices
 Shikigami.Flow.Sdk FlowPack.adminVerbs
 Shikigami.Flow.Sdk FlowPack.approvalChannels
 Shikigami.Flow.Sdk FlowPack.authorities
@@ -316,11 +317,11 @@ Shikigami.Flow.Sdk FlowPack.gauges
 Shikigami.Flow.Sdk FlowPack.name
 Shikigami.Flow.Sdk FlowPack.outputs
 Shikigami.Flow.Sdk FlowPack.retainedCodecs
+Shikigami.Flow.Sdk FlowPack.services
 Shikigami.Flow.Sdk FlowPack.settings
 Shikigami.Flow.Sdk FlowPack.tasks
 Shikigami.Flow.Sdk FlowPack.trackerProviders
 Shikigami.Flow.Sdk FlowPack.triggers
-Shikigami.Flow.Sdk FlowPack.workspaceSites
 Shikigami.Flow.Sdk FlowPackName
 Shikigami.Flow.Sdk FlowPackNameError
 Shikigami.Flow.Sdk FlowPackNameError.EmptyFlowPackName
@@ -338,6 +339,9 @@ Shikigami.Flow.Sdk OutputKind
 Shikigami.Flow.Sdk PackFlow
 Shikigami.Flow.Sdk PackFlow.definition
 Shikigami.Flow.Sdk PackFlow.run
+Shikigami.Flow.Sdk PackService
+Shikigami.Flow.Sdk PackService.DirectoryService
+Shikigami.Flow.Sdk PackService.WorkspaceSiteService
 Shikigami.Flow.Sdk RepositoryEvidence
 Shikigami.Flow.Sdk SignalImportance
 Shikigami.Flow.Sdk SinkCapability

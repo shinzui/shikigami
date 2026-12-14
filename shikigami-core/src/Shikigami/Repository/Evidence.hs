@@ -181,6 +181,6 @@ validBranch ref =
 -- | Acquisition is separate from invocation so authority can bracket each.
 -- A provider handle is scoped to exactly one approved local object database.
 data EvidenceProvider = EvidenceProvider
-  { resolve :: EvidenceSelector -> IO (Either EvidenceRefusal Revision),
-    readFile :: RepoRef -> RelativePath -> Int -> Int -> IO (Either EvidenceRefusal EvidenceFile)
+  { resolve :: !(EvidenceSelector -> IO (Either EvidenceRefusal Revision)),
+    readFile :: !(RepoRef -> RelativePath -> Int -> Int -> IO (Either EvidenceRefusal EvidenceFile))
   }

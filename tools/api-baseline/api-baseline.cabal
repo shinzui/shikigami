@@ -30,6 +30,7 @@ common common
 
 library
   import: common
+  other-modules: ApiBaseline.Check.FlowPackV1
   hs-source-dirs: src
   exposed-modules:
     ApiBaseline.Check.CliHelp

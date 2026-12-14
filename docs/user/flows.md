@@ -155,8 +155,7 @@ examplesPack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = []
+      conversationChannels = []
     }
 
 atRiskCustomerDefinition :: FlowDef
@@ -169,6 +168,19 @@ atRiskCustomerDefinition =
       decisionMode = StrictDecisions
     }
 ```
+
+The original v1 constructor contributes no workspace sites or live directory sources.
+If you copied an example with `workspaceSites = []` or `directorySources = []`,
+delete those empty fields. For a pack that provides either service, use
+`FlowPackWithServices` with the same fourteen fields above and one more field.
+For example, a pack that provides both can set
+`services = [WorkspaceSiteService site, DirectoryService source]`.
+To migrate lists, use
+`services = map WorkspaceSiteService sites <> map DirectoryService sources`.
+
+Use `pack.workspaceSites` and `pack.directorySources` to read either kind of
+pack. Both return empty lists for ordinary packs. Match both constructors if
+you destructure a pack. Only `FlowPackWithServices` has a `services` field.
 
 Every `FlowDef` declares its decision slots, whether it needs the process's default model,
 and its decision mode. `StrictDecisions` holds a declaration to every slot. An

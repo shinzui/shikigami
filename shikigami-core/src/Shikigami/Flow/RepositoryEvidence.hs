@@ -46,7 +46,7 @@ data ReadRequest = ReadRequest
 
 data EvidenceReader = EvidenceReader
   { pin :: !EvidencePin,
-    read :: ReadRequest -> IO (Either EvidenceRefusal EvidenceFile)
+    read :: !(ReadRequest -> IO (Either EvidenceRefusal EvidenceFile))
   }
 
 newtype EvidenceAbort = EvidenceAbort EvidenceRefusal

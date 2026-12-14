@@ -40,9 +40,7 @@ stubsPack =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = [],
-      directorySources = []
+      conversationChannels = []
     }
 
 -- | @stub-kawa --port <n> [--republish-topic <t>] [--broker <host:port>]@.

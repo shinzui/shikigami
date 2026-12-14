@@ -73,6 +73,8 @@ let adminVerbs =
       , [ "mandates" ]
       , [ "record" ]
       , [ "record", "list" ]
+      , [ "directory" ]
+      , [ "directory", "check" ]
       ]
 
 in  [ { name = "agent-declaration"
@@ -121,6 +123,8 @@ in  [ { name = "agent-declaration"
               , [ "machines", "relocate" ]
               , [ "machines", "list" ]
               , [ "machines", "inspect" ]
+              , [ "directory" ]
+              , [ "directory", "check" ]
               ]
             , goldens = "api-baseline/goldens/cli"
             }

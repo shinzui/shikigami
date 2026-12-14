@@ -22,15 +22,14 @@ module Shikigami.WorkerSession.Transfer
   )
 where
 
-import Data.Aeson (Value (Object), object)
-import Data.Aeson qualified as Aeson
+import Data.Aeson (Value (Object), object, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId, OperationId)
 import Shikigami.FormatVersion (FormatVersion (V1))
-import Shikigami.Prelude
+import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Checkpoint (ObjectiveVersion (..))
 import Shikigami.WorkerSession.Input
@@ -107,7 +106,7 @@ data HandoffProof = SettledHandoff !FenceProof | RelocatedHandoff !PartitionProo
 instance ToJSON HandoffProof where
   toJSON = \case
     SettledHandoff proof -> toJSON proof
-    RelocatedHandoff proof -> object ["relocated" Aeson..= proof]
+    RelocatedHandoff proof -> object ["relocated" .= proof]
 
 instance FromJSON HandoffProof where
   parseJSON value = case value of

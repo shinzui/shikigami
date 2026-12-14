@@ -35,7 +35,7 @@ import Shikigami.Workspace.Value (WorkspaceLocator)
 
 data EvidenceHost = EvidenceHost
   { settings :: !EvidenceSettings,
-    acquire :: WorkspaceLocator "repository-source" -> IO (Either EvidenceRefusal EvidenceProvider)
+    acquire :: !(WorkspaceLocator "repository-source" -> IO (Either EvidenceRefusal EvidenceProvider))
   }
 
 data EvidenceRun = EvidenceRun

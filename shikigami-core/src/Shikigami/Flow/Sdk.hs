@@ -11,6 +11,7 @@
 module Shikigami.Flow.Sdk
   ( -- * Packs
     FlowPack (..),
+    PackService (..),
     PackFlow (..),
     kernelCapabilityFlow,
     repositoryEvidenceFlow,
@@ -107,7 +108,7 @@ import Shikigami.Flow.Acknowledgement (Ack (..), Acknowledgement, awaitAck, awai
 import Shikigami.Flow.Capability (Activity, Memory, MemoryQuery (..), currentActivity, emitDirected, emitSignal, emitSignals, recall, remember)
 import Shikigami.Flow.Capability qualified as Capability
 import Shikigami.Flow.Delegate (Delegate, awaitOne, delegate)
-import Shikigami.Flow.Pack (FlowPack (..), FlowPackName, FlowPackNameError (..), PackFlow (..), TriggerHooks (..), flowPackNameText, kernelCapabilityFlow, noTriggerHooks, parseFlowPackName, repositoryEvidenceFlow)
+import Shikigami.Flow.Pack (FlowPack (..), FlowPackName, FlowPackNameError (..), PackFlow (..), PackService (..), TriggerHooks (..), flowPackNameText, kernelCapabilityFlow, noTriggerHooks, parseFlowPackName, repositoryEvidenceFlow)
 import Shikigami.Flow.RepositoryEvidence (RepositoryEvidence, readRepositoryFile)
 import Shikigami.Output (OutputDecl (..))
 import Shikigami.Program.DecisionRunner (DecisionAbort (..))

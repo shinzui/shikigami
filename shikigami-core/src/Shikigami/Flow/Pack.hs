@@ -25,6 +25,7 @@ module Shikigami.Flow.Pack
 
     -- * Packs
     FlowPack (..),
+    PackService (..),
     PackFlow (..),
     kernelCapabilityFlow,
     repositoryEvidenceFlow,
@@ -101,6 +102,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Time (UTCTime)
 import Effectful (Eff, IOE, (:>))
 import Effectful.Error.Static (Error)
+import GHC.Records (HasField (..))
 import Keiro.Workflow.Types (WorkflowId, WorkflowName)
 import Kioku.Id (SessionId)
 import Kiroku.Store.Effect (Store)
@@ -162,46 +164,72 @@ parseFlowPackName raw
 flowPackNameText :: FlowPackName -> Text
 flowPackNameText (FlowPackName value) = value
 
--- | What one pack contributes. Each field arrives with its first executed
--- consumer (ADR-1); a later plan adds a field here and never defines a second
--- pack record.
-data FlowPack = FlowPack
-  { name :: !FlowPackName,
-    flows :: ![PackFlow],
-    decisionPrograms :: ![SomeProgram],
-    -- | Codecs outlive retired programs (ADR-45).
-    retainedCodecs :: ![SomeResultCodec],
-    tasks :: ![ProgramTask],
-    -- | The configuration keys this pack owns. An executable composed with the
-    -- pack accepts them and hands their validated values to the pack's
-    -- interpreters in 'FlowRunContext'.
-    settings :: ![PackSetting],
-    -- | The pack's say over trigger intake for the agents that run its flows.
-    triggers :: !TriggerHooks,
-    -- | The operator verbs the pack adds to the admin command.
-    adminVerbs :: ![AdminVerb],
-    -- | Levels the worker's telemetry sampler reads for the pack.
-    gauges :: ![PackGauge],
-    -- | Authorities the pack registers, each under the
-    -- @authorization.actions.mode@ value that selects it (plan 135).
-    authorities :: ![AuthorityAdapter],
-    -- | Output kinds the pack delivers (plan 135, M3).
-    outputs :: ![OutputRegistration],
-    -- | Approval channels the pack posts asks through (plan 135, M3).
-    approvalChannels :: ![ApprovalChannelRegistration],
-    -- | Objective tracker providers the pack installs, by adapter revision
-    -- (plan 135, M4).
-    trackerProviders :: ![TrackerProviderRegistration],
-    -- | Conversation services the pack connects the kernel's conversation
-    -- loop to (plan 135, M5).
-    conversationChannels :: ![ConversationChannel],
-    -- | Places other than the central host where the pack can keep
-    -- workspaces (plan 122, ADR 0135), such as enrolled machines.
-    workspaceSites :: ![WorkspaceSiteRegistration],
-    -- | Live principal directory sources the pack registers, each under the
-    -- @directory.mode@ value that selects it (ADR-0142).
-    directorySources :: ![DirectorySourceRegistration]
-  }
+-- | Keep the v1 constructor closed (ADR 0143). Both constructors share all
+-- fourteen fields, so updating a common field preserves service registrations.
+data FlowPack
+  = FlowPack
+      { name :: !FlowPackName,
+        flows :: ![PackFlow],
+        decisionPrograms :: ![SomeProgram],
+        -- | Codecs outlive retired programs (ADR-45).
+        retainedCodecs :: ![SomeResultCodec],
+        tasks :: ![ProgramTask],
+        -- | The configuration keys this pack owns. An executable composed with the
+        -- pack accepts them and hands their validated values to the pack's
+        -- interpreters in 'FlowRunContext'.
+        settings :: ![PackSetting],
+        -- | The pack's say over trigger intake for the agents that run its flows.
+        triggers :: !TriggerHooks,
+        -- | The operator verbs the pack adds to the admin command.
+        adminVerbs :: ![AdminVerb],
+        -- | Levels the worker's telemetry sampler reads for the pack.
+        gauges :: ![PackGauge],
+        -- | Authorities the pack registers, each under the
+        -- @authorization.actions.mode@ value that selects it (plan 135).
+        authorities :: ![AuthorityAdapter],
+        -- | Output kinds the pack delivers (plan 135, M3).
+        outputs :: ![OutputRegistration],
+        -- | Approval channels the pack posts asks through (plan 135, M3).
+        approvalChannels :: ![ApprovalChannelRegistration],
+        -- | Objective tracker providers the pack installs, by adapter revision
+        -- (plan 135, M4).
+        trackerProviders :: ![TrackerProviderRegistration],
+        -- | Conversation services the pack connects the kernel's conversation
+        -- loop to (plan 135, M5).
+        conversationChannels :: ![ConversationChannel]
+      }
+  | FlowPackWithServices
+      { name :: !FlowPackName,
+        flows :: ![PackFlow],
+        decisionPrograms :: ![SomeProgram],
+        retainedCodecs :: ![SomeResultCodec],
+        tasks :: ![ProgramTask],
+        settings :: ![PackSetting],
+        triggers :: !TriggerHooks,
+        adminVerbs :: ![AdminVerb],
+        gauges :: ![PackGauge],
+        authorities :: ![AuthorityAdapter],
+        outputs :: ![OutputRegistration],
+        approvalChannels :: ![ApprovalChannelRegistration],
+        trackerProviders :: ![TrackerProviderRegistration],
+        conversationChannels :: ![ConversationChannel],
+        services :: ![PackService]
+      }
+
+-- | Explicit opt-in for services introduced after the v1 pack API.
+data PackService
+  = WorkspaceSiteService !WorkspaceSiteRegistration
+  | DirectoryService !DirectorySourceRegistration
+
+-- | A v1 pack contributes no additional services. These projections keep
+-- existing dot reads total, even in a mixed distribution.
+instance HasField "workspaceSites" FlowPack [WorkspaceSiteRegistration] where
+  getField FlowPack {} = []
+  getField FlowPackWithServices {services} = [site | WorkspaceSiteService site <- services]
+
+instance HasField "directorySources" FlowPack [DirectorySourceRegistration] where
+  getField FlowPack {} = []
+  getField FlowPackWithServices {services} = [source | DirectoryService source <- services]
 
 -- | One level a pack wants sampled: how stale its last result is, how deep
 -- its backlog. The worker's sampler reads it on its own cadence and records

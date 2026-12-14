@@ -6,6 +6,7 @@
 module Shikigami.Workspace.Store (sessionWorkspaceTx, inspectWorkspaceBindingsTx, workspaceEffectsSettledTx, workspaceRefForAssignment, workspaceRefForRelocation, relocationAssignment, workspaceRefForRequest, reserveWorkspaceTx, reserveSiteWorkspaceTx, inspectWorkspaceTx, markWorkspaceReadyTx, checkWorkspaceOwnerTx, checkWorkspaceOperationTx, reserveWorkspaceEffectTx, recordWorkspaceReceiptTx, recordSiteFileReceiptTx, refuseSiteFileTx, reserveSiteProcessTx, recordSiteProcessTx, inspectSiteProcessTx, freezeWorkspaceTx, registerFileTx, registerFileForOwnerTx, inspectRegisteredFileTx, inspectFilePageTx, WorkspaceControl (..), FreezeState (..), workspaceFrozen, inspectWorkspaceControlTx) where
 
 import Contravariant.Extras (contrazip2, contrazip3, contrazip4)
+import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
@@ -20,7 +21,7 @@ import Shikigami.Agent.Principal (AgentIdentity, identityText)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId, OperationId, executionRootIdText, operationIdText, parseOperationId)
 import Shikigami.Execution.Runner (OperationContext (..))
-import Shikigami.Prelude
+import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Input (assignmentIdForDigest)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
@@ -83,7 +84,7 @@ workspaceRefForAssignment session assignment = workspaceRefForKey (workspaceOrig
 -- | The origin a session's successor allocates its workspace under after a
 -- partition transfer (plan 122). No message is ever this assignment.
 relocationAssignment :: OperationId -> AssignmentId
-relocationAssignment transfer = assignmentIdForDigest (Aeson.object ["relocation" Aeson..= operationIdText transfer])
+relocationAssignment transfer = assignmentIdForDigest (Aeson.object ["relocation" .= operationIdText transfer])
 
 -- | The successor's new workspace after this partition transfer, named by
 -- its 'PartitionProof' before the successor allocates it.

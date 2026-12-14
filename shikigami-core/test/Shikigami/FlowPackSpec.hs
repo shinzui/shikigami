@@ -60,14 +60,9 @@ packName = either (error . show) id . parseFlowPackName
 
 -- | The same pack, declaring one configuration setting.
 withSetting :: FlowPack -> FlowPack
-withSetting FlowPack {name, flows, decisionPrograms, retainedCodecs, tasks} =
-  FlowPack
-    { name,
-      flows,
-      decisionPrograms,
-      retainedCodecs,
-      tasks,
-      settings =
+withSetting pack =
+  pack
+    { settings =
         [ PackSetting
             { key = "probe.parity",
               environment = "SHIKIGAMI_PROBE_PARITY",
@@ -77,17 +72,7 @@ withSetting FlowPack {name, flows, decisionPrograms, retainedCodecs, tasks} =
               whenAbsent = Nothing,
               validate = const (Right ())
             }
-        ],
-      triggers = noTriggerHooks,
-      adminVerbs = [],
-      gauges = [],
-      authorities = [],
-      outputs = [],
-      approvalChannels = [],
-      trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = [],
-      directorySources = []
+        ]
     }
 
 probePack :: Text -> [Text] -> FlowPack
@@ -106,9 +91,7 @@ probePack name flowNames =
       outputs = [],
       approvalChannels = [],
       trackerProviders = [],
-      conversationChannels = [],
-      workspaceSites = [],
-      directorySources = []
+      conversationChannels = []
     }
   where
     definition flowName =

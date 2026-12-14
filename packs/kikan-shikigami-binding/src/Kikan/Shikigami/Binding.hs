@@ -30,7 +30,7 @@ kikanBindingName = either (error . show) id (parseFlowPackName "kikan-binding")
 -- field is filled only when its adapter runs (ADR-1).
 kikanBinding :: FlowPack
 kikanBinding =
-  FlowPack
+  FlowPackWithServices
     { name = kikanBindingName,
       flows = [],
       decisionPrograms = [],
@@ -47,6 +47,5 @@ kikanBinding =
       approvalChannels = kikanApprovalChannels,
       trackerProviders = [reiTrackerProvider],
       conversationChannels = [danwaChannel],
-      workspaceSites = [],
-      directorySources = [meiboDirectorySource]
+      services = [DirectoryService meiboDirectorySource]
     }

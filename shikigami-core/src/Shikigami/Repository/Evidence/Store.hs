@@ -17,6 +17,7 @@ where
 import Contravariant.Extras (contrazip2, contrazip4, contrazip6)
 import Control.Applicative ((<|>))
 import Control.Exception (throwIO)
+import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.Functor.Contravariant ((>$<))
 import Data.Int (Int32)
@@ -89,8 +90,8 @@ commitRead pool fence binding pin request limits proposed = do
         Nothing -> do
           let outcome = account files bytes
               (fileDelta, byteDelta, metadata) = case outcome of
-                Left refusal -> (0, 0, JSON.object ["outcome" JSON..= refusalCode refusal])
-                Right file -> (1 :: Int, file.bytes, JSON.object ["outcome" JSON..= ("read" :: Text), "bytes" JSON..= file.bytes, "reference" JSON..= file.reference])
+                Left refusal -> (0, 0, JSON.object ["outcome" .= refusalCode refusal])
+                Right file -> (1 :: Int, file.bytes, JSON.object ["outcome" .= ("read" :: Text), "bytes" .= file.bytes, "reference" .= file.reference])
               terminalCode = case outcome of
                 Left refusal | terminalRefusal refusal -> Just (refusalCode refusal)
                 _ -> Nothing

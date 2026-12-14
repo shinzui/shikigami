@@ -14,7 +14,7 @@ import Shikigami.Flow.Sdk
 
 machinePack :: FlowPack
 machinePack =
-  FlowPack
+  FlowPackWithServices
     { name = either (error . show) id (parseFlowPackName "machines"),
       flows = [],
       decisionPrograms = [],
@@ -29,6 +29,5 @@ machinePack =
       approvalChannels = [],
       trackerProviders = [],
       conversationChannels = [],
-      workspaceSites = [machinesSite],
-      directorySources = []
+      services = [WorkspaceSiteService machinesSite]
     }

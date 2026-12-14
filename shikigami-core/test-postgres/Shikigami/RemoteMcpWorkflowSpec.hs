@@ -14,6 +14,7 @@ import Baikai.StopReason (StopReason (ToolUse))
 import Baikai.Stream (liftCompleteToStream)
 import Control.Lens ((&), (.~))
 import Data.Aeson (Value, object, (.=))
+import Data.Generics.Labels ()
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
@@ -159,14 +160,14 @@ startedProcesses :: StdioFixture -> IO Int
 startedProcesses fixture = length . filter (\message -> messageMethod message == Just "server/discover") <$> fixtureMessages fixture
 
 data Harness = Harness
-  { appEnv :: AppEnv,
-    job :: RunJob,
-    execution :: Replay.ExecutionId,
-    depsFor :: Authority -> RemoteMcpBinding -> AgentRunDeps,
-    depsWith :: Authority -> (McpHost -> CapabilityProvider.CapabilityProvider) -> AgentRunDeps,
-    acquisitions :: IORef Int,
-    turns :: IORef Int,
-    observations :: IORef [Text]
+  { appEnv :: !AppEnv,
+    job :: !RunJob,
+    execution :: !Replay.ExecutionId,
+    depsFor :: !(Authority -> RemoteMcpBinding -> AgentRunDeps),
+    depsWith :: !(Authority -> (McpHost -> CapabilityProvider.CapabilityProvider) -> AgentRunDeps),
+    acquisitions :: !(IORef Int),
+    turns :: !(IORef Int),
+    observations :: !(IORef [Text])
   }
 
 -- | Run one durable Skill fixture against a fresh database. The scripted model

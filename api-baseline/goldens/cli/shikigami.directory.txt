@@ -1,0 +1,10 @@
+Usage: shikigami directory COMMAND
+
+  Inspect the configured principal lifecycle directory
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  check                    Load the configured directory once and print its
+                           snapshot and one lifecycle admission decision
