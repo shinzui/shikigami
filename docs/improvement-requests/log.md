@@ -1,5 +1,17 @@
 # Bundle Update Log
 
+## 2026-12-14
+
+* **Note**: `mori improvement-requests validate` reports 26 unregistered plan links. Shikigami exposes only plan 8 through `mori/agent-plans.dhall`, and the Mori and TAN source plans are also unregistered. The links were left unchanged.
+
+
+* **Note**: IR-12 gains a dated Status note. MasterPlan 13 remains open because plan 74 Milestone 3 (failure-path and missing-terminal qualification) was reopened. Those paths go beyond IR-12's six acceptance cases, so it stays completed. IR-25 gains a note that plan 144 (CLI-backed Skill models for the local operator) does not implement subscription-backed Flow steps.
+
+
+* **Evidence**: IR-24's completion on 2026-11-30 under [ExecPlan 138](../plans/138-read-pinned-allowlisted-repository-evidence-in-durable-runs.md) was not logged when commit 4ff64c81 made it. The 2026-11-28 entry still reads "remains proposed". Plan 138's four milestones and recorded suite results support the completion; this audit did not rerun them.
+
+* **Audit**: Reviewed all 32 requests against current plans, source and history at 8d196a56. No status changes: 12 completed, 7 in progress and 13 proposed. IR-20 stays in progress: plan 122 Milestone 3 and plan 123 Milestones 3–4 are open. IR-28 stays proposed: `just haskell-conventions` still exits 1 at HEAD. IR-22, IR-23, IR-25 through IR-27 and IR-29 through IR-32 have no implementation plan.
+
 ## 2026-12-03
 
 * **Addition**: IR-32 — Expose model choice, observed token categories and cost basis for ordinary runs and conversations.

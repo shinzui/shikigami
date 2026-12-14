@@ -32,6 +32,14 @@ calls or duplicate children/sink intents. A lost result append can repeat actual
 transport and retains both attempts. Ordinary reports remain unsigned; reviewed
 artifact bindings are never fabricated. ADRs 0041–0045 preserve these contracts.
 
+Audit note (2026-12-14): MasterPlan 13 is still open. Its 2026-11-12 reconciliation
+keeps [plan 74](../plans/74-run-shikumi-decisions-through-governed-provider-calls.md)
+In Progress, because Milestone 3 was reopened on 2026-10-29. That milestone still has to
+reject a successful return after a stream that never reached a terminal, and to prove
+stream cancellation, terminal-write failure and the remaining refusal paths. These
+failure paths go beyond the six acceptance cases above, which keep their recorded
+2026-10-25 evidence, so this request stays completed. This audit did not rerun those tests.
+
 ## Context
 
 Shikigami has two useful but separate behavior paths. A `ShikumiProgram` runs a registered typed

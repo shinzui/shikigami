@@ -26,6 +26,12 @@ OpenAI API keys. The request builds on
 [plan 80](../plans/80-configure-model-providers-and-agent-launches-through-baikai.md)
 and does not ask to reorder it.
 
+Audit note (2026-12-14): this request is still proposed. Plan 80 has five open milestones.
+[Plan 144](../plans/144-run-claude-code-and-codex-as-governed-skill-model-providers-through-a-per-run-mcp-bridge.md)
+lets a local operator back a Skill run with a Claude Code or Codex login. It does not
+cover generative steps in a registered Flow on a worker, so it does not implement this
+request.
+
 ## Problem and current coverage
 
 The consumer's registered review Flow has two stages. A generative step drafts a
