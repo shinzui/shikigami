@@ -52,7 +52,7 @@ runDoctor options config = do
   database <- try @SomeException do
     connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local doctor" config
     verifyShikigamiMigrations connection
-  let databaseCheck = Check "database reachable and migrated" (either (\failure -> Just (Problem (Text.take 200 (Text.pack (show failure))) "start PostgreSQL, set PG_CONNECTION_STRING, then run: just migrate")) (const Nothing) database)
+  let databaseCheck = Check "database reachable and migrated" (either (\failure -> Just (Problem (Text.take 200 (Text.pack (show failure))) "start PostgreSQL, set PG_CONNECTION_STRING and DATABASE_URL to the same database, then run: shikigami-migrate up")) (const Nothing) database)
       providerCheck = case config.behaviorProvider of
         UseStub -> Check "model provider" (Just (Problem "behavior.provider is the stub; no model will be called" "set behavior.provider and its API key, for example --set behavior.provider=openai --set behavior.model=…"))
         _ -> Check "model provider configured" Nothing

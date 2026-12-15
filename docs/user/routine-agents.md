@@ -16,6 +16,39 @@ runs on your machine under the `local-operator` tier ([local operator](local-ope
 you confirm it once, its report goes to `~/.local/state/shikigami/reports`, and every action
 is in the record.
 
+## Install on one machine
+
+From the Shikigami checkout, install the local commands, launcher, migrator and Dhall
+schema together. The commands work from any Git checkout once the Nix profile's `bin`
+directory is on `PATH`. Use Git and a running PostgreSQL instance on the same machine.
+
+```bash
+nix profile install .#shikigami-local
+```
+
+Create a PostgreSQL database for Shikigami. Set both connection variables to that database,
+using your PostgreSQL role and authentication settings. The migrator reads `DATABASE_URL`
+and the local commands read `PG_CONNECTION_STRING`.
+
+```bash
+createdb shikigami
+export DATABASE_URL=postgresql://localhost/shikigami
+export PG_CONNECTION_STRING="$DATABASE_URL"
+shikigami-migrate up
+shikigami-migrate verify
+```
+
+For a model, follow the [local operator provider setup](local-operator.md#one-command-one-confirmation),
+or use an existing [Claude Code or Codex login](local-operator.md#your-claude-code-or-codex-login-as-the-model).
+For example, with Claude Code already on `PATH` and logged in, set
+`SHIKIGAMI_BEHAVIOR_PROVIDER=claude-code` in the environment of both the interactive command
+and the scheduled process. After creating your first declaration, run `shikigami-local doctor`.
+
+New declarations import the schema of the installed build. When upgrading, keep the old
+profile generation while declarations still import its schema, or update those imports before
+removing that generation. Set `SHIKIGAMI_SCHEMA` before running `new` to use your own absolute
+schema directory.
+
 ## Create and run one
 
 ```bash

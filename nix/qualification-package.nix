@@ -198,10 +198,13 @@ pkgs.stdenv.mkDerivation {
       ln -s ${deadlineGuard}/bin/shikigami-workspace-deadline "$out/bin/shikigami-workspace-deadline"
       for executable in ${if workspaceFixture != null then lib.concatStringsSep " " prototypeExecutables else ''shikigami shikigami-server shikigami-worker shikigami-migrate \
         shikigami-scheduler \
-        shikigami-agent-run shikigami-run-behavior shikigami-agent-launch shikigami-openapi shikigami-client \
+        shikigami-local shikigami-agent-run shikigami-run-behavior shikigami-agent-launch shikigami-openapi shikigami-client \
         shikigami-workspace-collector shikigami-workspace-supervisor''}; do
         cp "$(cabal list-bin --offline exe:$executable)" "$out/bin/$executable"
         case "$executable" in
+          shikigami-local)
+            wrapProgram "$out/bin/$executable" --set-default SHIKIGAMI_SCHEMA "$out/share/shikigami/schema"
+            ;;
           shikigami|shikigami-server|shikigami-worker|shikigami-scheduler)
             wrapProgram "$out/bin/$executable" --set-default shikigami_core_datadir "$out/share/shikigami"
             ;;

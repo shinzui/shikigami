@@ -93,8 +93,10 @@ runUp UpOptions {forMinutes} config = do
 grantedCheckout :: LocalApprovals -> [LocalGrant] -> AgentDecl -> IO (Maybe (Text, FilePath))
 grantedCheckout approvals grants decl = do
   matches <- forM [grant | grant <- grants, grant.agent == decl.name] \grant ->
-    selectRepository processCheckoutResolver approvals (SelectByIdentity grant.repository) >>= \case
-      Right repository | grantDigest decl repository == grant.digest -> pure (Just (repositoryIdText grant.repository, grant.source))
+    -- Resolve the stored checkout in the same way as the unattended run.
+    -- An unregistered checkout has a file:// identity that Mori cannot resolve.
+    selectRepository processCheckoutResolver approvals (SelectByPath grant.source) >>= \case
+      Right repository | grantDigest decl repository == grant.digest -> pure (Just (repositoryIdText repository.identity, repository.source))
       _ -> pure Nothing
   pure (find (const True) [match | Just match <- matches])
 

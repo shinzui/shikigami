@@ -63,6 +63,13 @@
           ln -s ${runtime}/bin/shikigami-agent-launch "$out/bin/shikigami-agent-launch"
         ''}
       '';
+      localOperator = pkgs.runCommand "shikigami-local" { } ''
+        mkdir -p "$out/bin"
+        for executable in shikigami-local shikigami-agent-run shikigami-agent-launch shikigami-migrate; do
+          ln -s "${runtime}/bin/$executable" "$out/bin/$executable"
+        done
+        ln -s ${runtime}/share "$out/share"
+      '';
     in
     {
       # librdkafka: the C library hw-kafka-client / kafka-effectful link against
@@ -97,6 +104,7 @@
       packages.shikigami-migrate = role "shikigami-migrate";
       packages.shikigami-scheduler = role "shikigami-scheduler";
       packages.shikigami-agent-launch = role "shikigami-agent-launch";
+      packages.shikigami-local = localOperator;
       packages.shikigami-workspace-collector = role "shikigami-workspace-collector";
       packages.shikigami-workspace-supervisor = role "shikigami-workspace-supervisor";
       packages.shikigami-workspace-deadline = import ./nix/workspace-deadline.nix { inherit pkgs; };
@@ -105,6 +113,25 @@
         inherit pkgs lib;
         source = runtimeSource;
       };
+      checks.shikigami-local-install = pkgs.runCommand "shikigami-local-install" { nativeBuildInputs = [ pkgs.git ]; } ''
+        export XDG_CONFIG_HOME="$TMPDIR/config"
+        export PATH="${localOperator}/bin:$PATH"
+        unset SHIKIGAMI_SCHEMA
+        git init -q "$TMPDIR/unrelated"
+        cd "$TMPDIR/unrelated"
+        for executable in shikigami-local shikigami-agent-run shikigami-agent-launch shikigami-migrate; do
+          "$executable" --version +RTS -N2 -RTS
+        done
+        shikigami-migrate check +RTS -N2 -RTS
+        shikigami-local new install-smoke +RTS -N2 -RTS
+        schema="${runtime}/share/shikigami/schema"
+        test -f "$schema/Routine.dhall"
+        grep -Fx "let R = $schema/Routine.dhall" "$XDG_CONFIG_HOME/shikigami/agents/install-smoke.dhall"
+        test -f "$XDG_CONFIG_HOME/shikigami/agents/skills/install-smoke/SKILL.md"
+        SHIKIGAMI_SCHEMA="${localOperator}/share/shikigami/schema" shikigami-local new custom-schema +RTS -N2 -RTS
+        grep -Fx "let R = ${localOperator}/share/shikigami/schema/Routine.dhall" "$XDG_CONFIG_HOME/shikigami/agents/custom-schema.dhall"
+        touch "$out"
+      '';
       # Reuse only the frozen dependency build. Application and fixture sources
       # are replaced and rebuilt by Cabal/GHC for each prototype candidate.
       packages.shikigami-qualification-dependencies = import ./nix/qualification-package.nix {
