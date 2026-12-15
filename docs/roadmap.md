@@ -1,45 +1,65 @@
 # Shikigami roadmap
 
-Refreshed 2026-12-03 UTC against implementation checkpoint `f09d4cea`, Cabal pins,
-MasterPlan registries, child Progress/Outcomes, request metadata and retained
-qualification evidence. The previous full refresh was at `6d3a7076` (2026-11-06);
-the HTML roadmap was partly refreshed on 2026-11-21. Recorded acceptance applies to
-its named candidate and environment.
-See the [HTML roadmap](artifacts/roadmap.html),
+Updated 14 December 2026 against `b3629dcc`. See the [HTML roadmap](artifacts/roadmap.html),
 [engineer onboarding map](artifacts/shikigami-engineer-onboarding.html) and
 [adaptive delivery guide](artifacts/adaptive-autonomous-objectives.html).
 
-## What changed since 2026-11-21
+**Next milestone — install and run Shikigami on one operator’s machine.** The kernel
+refactor is complete. Start with the [routine agent workflow](user/routine-agents.md)
+and keep shared deployment on hold. The [deployment audit](evidence/deployment-readiness-2026-12-14.md)
+covers the earlier revision `4895f8f5`. [Plan 145](plans/145-restore-v1-flow-pack-compatibility-and-the-release-checks.md)
+subsequently restored v1 pack construction and closed IR-28. All 21 API checks,
+11 kernel checks and the Haskell conventions check passed on arm64 macOS. Packs using
+the interim service fields need the [documented migration](user/flows.md#the-pack-value).
 
-- **Machine daemons are mostly built.** Plans 119–121 of
-  [MasterPlan 21](masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md)
-  are complete and plan 122 has three of four milestones. A worker's or local
-  operator's workspace can live on an enrolled machine whose outbound daemon holds no
-  central credential. The remaining gates are the operator's two-Mac real-use run
-  (plan 122 M3) and the severable-machine qualification (plan 123 M3–M4).
-  [IR-20](improvement-requests/execute-governed-work-through-machine-daemons.md) moved to
-  in progress.
-- **Keiro 0.26 and Keiro UI.** [MasterPlan 23](masterplans/23-upgrade-keiro-pg-migrate-and-settei-and-expose-shikigami-operations-to-keiro-ui.md)
-  qualified the Keiro 0.26 runtime stage (plan 140) and exposed Shikigami inspection to
-  Keiro UI (plan 141). The Settei 0.3 stage waits for a compatible Baikai Agent release.
-- **Tools and model providers.** Approved remote HTTPS MCP tools run through the
-  declared-tool provider (plan 142), and stdio MCP now uses the Baikai client (plan 143).
-  Claude Code and Codex can serve as a Skill's model under the local-operator tier
-  through a per-run MCP bridge (plan 144; only the machine-site milestone remains).
-- **Repository evidence.** Durable Flows can read allowlisted paths of an admitted
-  repository at a commit pinned at admission (plan 138; IR-24 complete).
-- **Client campaign.** An unattended campaign generated and published the first missing
-  Kikan OpenAPI TypeScript client (plan 139).
-- **Request register.** IR-21 was reopened on 2026-11-23: the retained case-3 evidence
-  stops at admission and does not yet show a reviewable artifact. IR-27 and IR-28 were
-  added as proposals.
+## Standalone deployment priorities
+
+These are recommended priorities for a single operator. The [plan register](#open-implementation-and-qualification-work)
+tracks accepted work. The [request register](#improvement-request-lifecycle-and-implementation-coverage)
+distinguishes proposals from commitments.
+
+| Priority | Use case | Evidence and limits | Next acceptance |
+| --- | --- | --- | --- |
+| P0 | **Personal agents and coding** | An operator ran a scheduled repository digest and committed changes on run branches. Claude Code and Codex passed local bridge probes. | Install the local commands and schema together. Prove a scheduled run and a governed coding session outside the checkout. |
+| P0 | **Declared CLI and MCP tools** | Local agents can use approved commands and stdio MCP tools. Only Skills can use remote MCP, and only for observations. | Verify allow and deny decisions in the installed tools. Report a denied durable call as refused instead of leaving its outcome uncertain. |
+| P0 | **Unattended playbooks** | The upgrade campaign covered six repositories. A terminal run alone does not prove the playbook finished its task. | Report stopped work as incomplete (IR-22). Resume after an interrupted approval without duplicate work. Reject incomplete decision streams (plan 74). |
+| P1 | **Memory across runs** | Sessions and recall work. The scheduler repeatedly claims unhandled distillation timers. | Settle each disabled timer once under plan 137. Then qualify extraction, recall, retention and shared access under plan 34. |
+| P1 | **Repository delivery** | Local coding runs can commit on a branch. A private worker commit can still be out of reach of the caller. | Verify the required commit and checks in run status (IR-22) before publishing to an authorized ref (IR-23). Verify that retrying cannot publish twice. |
+| P1 | **Adaptive delivery** | Objectives, recurring checkpoints and worker recovery have passed native checks. The stock CLI cannot fund an adaptive run. | Add a way to grant a finite budget locally. For plan 86, verify the combined result with a real model under production authority and reconcile billed usage. |
+| P2 | **Enrolled machines** | A single Mac exercised the relay over loopback. Macs support edits and Git but refuse process tools. | Run on two physical Macs (plans 122 and 144), then pass the three-guest smoke test and nine partition and recovery cases in plan 123. |
+| P2 | **Watchdog, proposals and reviews** | These packs ship in the Kikan distribution. The watchdog is advisory. Proposal case 3 proves admission only. | For standalone use, supply local evidence, notification and approval adapters. Require a reviewable artifact for IR-21 and close the review safety gaps in plans 60 and 61. |
+
+### First milestone acceptance
+
+The [Nix runtime](../nix/qualification-package.nix#L199) installs `shikigami-agent-run`
+but omits `shikigami-local`. That command owns routine scheduling, the coding
+[tool gate](../shikigami-core/local-host/Shikigami/Trust/LocalOperator/Host.hs#L159)
+and the [CLI model bridge](../shikigami-agent/src/Shikigami/Agent/CliSession.hs#L95).
+Use the packaging work in [plan 31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md)
+and the host checks in [plan 79](plans/79-qualify-local-agent-execution-and-prioritize-production-readiness.md)
+as a starting point. Record the revision and platform for each trial.
+
+1. Install one build outside the source checkout. Keep development builds of
+   Shikigami off `PATH`. Include the local commands, launcher, migrator and schema. Configure
+   [schema discovery](../shikigami-agent/src/Shikigami/Agent/Command/Routine.hs#L168)
+   so `shikigami-local new` works from an unrelated repository.
+2. Provision PostgreSQL, apply migrations twice and run `shikigami-local doctor`.
+   Configure a model, create a routine, grant it once and verify its report and action
+   record. Run it on a supervised schedule and confirm that a changed declaration
+   waits for a new grant.
+3. Exercise a coding session through the installed bridge. Verify a commit on the
+   run branch and a decision for each tool call. Restart during a pending approval,
+   resolve it and check that completed work was preserved without duplicate effects.
+
+A pass qualifies this operator workflow on the tested platform. The full service
+stack, live reporting workload and multi-user rollout have separate acceptance gates.
 
 ## Current delivery boundary
 
 The declared-agent kernel is complete under
 [MasterPlan 22](masterplans/22-rebuild-shikigami-as-a-kernel-where-use-cases-are-declared-not-coded.md).
 Use cases ship as declarations, Skills, playbooks or flow packs. The stock executables
-compose the kernel; the Kikan distribution adds the Kikan binding and the practice-review,
+compose the kernel. The Kikan distribution adds the Kikan binding and the practice-review,
 initiative, watchdog and example packs. The machine pack composes into both the Kikan
 distribution and its own machine distribution.
 
@@ -83,10 +103,9 @@ until a Kioku release admits Baikai 0.11 (FRIC-134). The
 
 ## Portfolio snapshot
 
-This audit covers 23 MasterPlans and 144 ExecPlan files. Fifteen MasterPlans have
-completed their registered children: 1–5, 8, 11–12, 15–20 and 22. Eight have remaining
-work. Plan 97 is a superseded design, replaced by MasterPlan 17 and plans 98–102. Counts
-describe artifacts, not feature readiness or effort.
+The repository has 23 MasterPlans and 145 ExecPlan files. Fifteen MasterPlans have
+completed their registered children (1–5, 8, 11–12, 15–20 and 22). Eight have remaining
+work. Plan 97 is a superseded design, replaced by MasterPlan 17 and plans 98–102.
 
 | MasterPlan | Current state | Remaining work |
 | --- | --- | --- |
@@ -109,12 +128,8 @@ moves through three adoption stages:
   ([ADR-133](adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)).
   The inventory has since grown to 21 surfaces (13 stable, 8 provisional) with the two
   machine CLIs.
-- Stage 3 is open: organizational use through the Kikan distribution, and use by anyone
-  other than the operator. Its Kikan-En prerequisite,
-  `mori://shinzui/kikan-en/improvement-requests/IR-5`, completed on 2026-12-03 with the
-  Kikan-En 0.3.0.0 coding-agent launch action. Shikigami has not adopted it yet: the
-  Kikan binding still refuses coding-agent launches, and declared tools still run only
-  under the local-operator tier.
+- Stage 3 remains open for anyone beyond the operator. The [shared deployment
+  gates](#shared-deployment-and-kikan) apply even when the local installation passes.
 
 Recent completed work:
 
@@ -180,17 +195,25 @@ separate planned surfaces.
 that admits Settei 0.3 (FRIC-129). MasterPlan 23 also owns verification of a managed
 Keiro UI deployment.
 
-**Kikan adoption.** Adopt Kikan-En 0.3.0.0 and map its coding-agent launch action in the
-Kikan binding, which today refuses a launch. That, with a decision on declared tools
-outside the local-operator tier, is what MasterPlan 22's stage 3 now waits for. No plan
-owns it yet.
+### Shared deployment and Kikan
 
-**Proposals awaiting triage.** IR-22 (attested run outcomes in run status), IR-23
-(publishing workspace commits), IR-25 (subscription-backed generative steps in Flows),
-IR-26 (a product-review Flow), IR-27 (budgeted investigation with an attributed
-proposal) and IR-28 (a clean `just haskell-conventions` at HEAD) have no selected plan.
-IR-2, IR-5 and IR-6 remain proposed; IR-5 now also supplies governed rollout receipts for
-Kikan UC-45.
+Before admitting another operator, verify callers and scope reads and dispatch to
+the target (IR-31). The current [HTTP verifier](capabilities/http-caller-authentication.md)
+supports a single configured identity. Prove that a second caller cannot inspect
+or act on the first caller’s work. Shared approvals also require authorized listing
+and one resolution per request (IR-30).
+
+For Kikan, package the server, worker and migrator together. Add the scheduler
+and consumers for scheduled and broker workloads. Verify the real authorization
+service in CI (IR-29). The launch action exists upstream under
+`mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-5`. The binding still
+refuses coding launches. Qualify the action mapping, declared tools, process
+limits and confinement before enabling them.
+
+Run the [deployment rehearsal](evidence/deployment-readiness-2026-12-14.md) on the
+installed candidate. Require one downstream effect and a recoverable receipt after
+interruption, no effect after revocation, bounded shutdown and a successful restore
+of a populated database with pending work.
 
 ## Open implementation and qualification work
 
@@ -198,7 +221,7 @@ Kikan UC-45.
 | --- | --- |
 | [8](plans/8-conversational-agent-loop-bound-to-danwa.md) | Implementation landed; legacy live Danwa validation remains |
 | [12](plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | Not started; deployment-tier MCP overlays with bounded discovery, invocation and fresh authority |
-| [31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md) | In progress; packaging slice landed, full stack and drain proof remain |
+| [31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md) | Stock roles packaged. Proposed next step is the standalone installation. Full service startup and graceful drain remain open. |
 | [34](plans/34-memory-lifecycle-distillation-retention-and-shared-scope.md) | Not started; staged memory contracts/fixtures and bounded recall/retention gates |
 | [46](plans/46-orchestrate-review-delivery-and-end-to-end-conformance.md) | In progress; plans 60–63 gate truthful closeout |
 | [48](plans/48-add-a-portable-one-off-repository-agent-harness.md) | Partial portable harness; mutable/command slices remain; separate from durable plan 96 |
@@ -221,10 +244,8 @@ Kikan UC-45.
 
 ## Improvement-request lifecycle and implementation coverage
 
-Lifecycle below mirrors request metadata checked on 2026-12-03: twelve completed, seven
-in progress and nine proposed. Completed implementation slices do not close requests with
-remaining acceptance gates; the owning plans and parent completion matrix define those
-gates.
+On 14 December 2026 the 32 requests comprise 13 completed, seven in progress and
+12 proposed. The owner’s acceptance criteria determine when a request closes.
 
 | Request | Recorded lifecycle | Current coverage |
 | --- | --- | --- |
@@ -232,7 +253,7 @@ gates.
 | [IR-2](improvement-requests/authorized-cross-cluster-diagnostic-tools.md) | proposed | Cross-cluster scope remains proposed; plan 77 is narrower |
 | [IR-3](improvement-requests/add-declarative-router-agents.md) | completed | MasterPlan 8 |
 | [IR-4](improvement-requests/add-architecture-practice-review-flow.md) | in-progress | Plans 43–45 complete; plan 46 and plans 60–63 remain |
-| [IR-5](improvement-requests/governed-agent-evolution.md) | proposed | No accepted implementation lane; also supplies rollout receipts for Kikan UC-45 |
+| [IR-5](improvement-requests/governed-agent-evolution.md) | proposed | Includes rollout receipts for `mori://shinzui/kikan/okf/use-cases/concepts/UC-45` |
 | [IR-6](improvement-requests/support-a2a-cross-runtime-agent-interoperability.md) | proposed | No accepted implementation lane |
 | [IR-7](improvement-requests/attest-sanctioned-agent-execution.md) | in-progress | Plans 49–51 complete; plan 52 remains |
 | [IR-8](improvement-requests/expose-addressed-agent-runs-over-http.md) | completed | MasterPlan 15 complete |
@@ -249,13 +270,17 @@ gates.
 | [IR-19](improvement-requests/supervise-active-work-with-an-independent-watchdog-agent.md) | completed | MasterPlan 19 / plans 109–113 |
 | [IR-20](improvement-requests/execute-governed-work-through-machine-daemons.md) | in-progress | Plans 119–121 complete; 122 M3 and 123 M3–M4 remain |
 | [IR-21](improvement-requests/propose-unrequested-work-from-observed-activity.md) | in-progress | MasterPlan 20 delivered; case 3 must show a reviewable artifact without publication |
-| [IR-22](improvement-requests/attest-workspace-run-outcomes-in-run-status.md) | proposed | No selected plan |
-| [IR-23](improvement-requests/publish-workspace-commits-to-the-source-repository.md) | proposed | No selected plan |
+| [IR-22](improvement-requests/attest-workspace-run-outcomes-in-run-status.md) | proposed | Prove the declared outcome and expose stopped work before automating dependent runs. |
+| [IR-23](improvement-requests/publish-workspace-commits-to-the-source-repository.md) | proposed | Publish only a verified workspace commit to an authorized ref after IR-22. |
 | [IR-24](improvement-requests/read-pinned-allowlisted-repository-evidence-in-durable-runs.md) | completed | Plan 138 |
 | [IR-25](improvement-requests/run-subscription-backed-generative-steps-in-durable-flows.md) | proposed | No selected plan; plan 144 covers local-operator Skills only |
 | [IR-26](improvement-requests/register-a-product-review-flow-over-payload-supplied-evidence.md) | proposed | No selected plan |
 | [IR-27](improvement-requests/shikigami-scoped-investigation.md) | proposed | No selected plan |
-| [IR-28](improvement-requests/make-the-haskell-conventions-gate-pass-at-head.md) | proposed | No selected plan; promoted from FRIC-135 |
+| [IR-28](improvement-requests/make-the-haskell-conventions-gate-pass-at-head.md) | completed | Plan 145 fixed the checker and the source findings. All 13 checker tests passed. |
+| [IR-29](improvement-requests/run-kikan-checkaction-conformance-in-ci.md) | proposed | Exercise the real authorization service in CI and retain the tested revisions. |
+| [IR-30](improvement-requests/serve-durable-approval-requests-and-resolution.md) | proposed | Expose authorized pending reviews and resolve each request once. |
+| [IR-31](improvement-requests/verify-shomei-callers-on-the-agent-and-approval-api.md) | proposed | Scope dispatch, reads and approvals to the verified caller and target. |
+| [IR-32](improvement-requests/serve-attributable-model-usage-and-cost-per-run.md) | proposed | Attribute model usage and show the cost basis for runs and conversations. |
 
 ## Review disposition
 
