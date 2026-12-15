@@ -1,12 +1,13 @@
 # Shikigami roadmap
 
-Updated 14 December 2026 against `b3629dcc`. See the [HTML roadmap](artifacts/roadmap.html),
+Updated 14 December 2026 against `d114ca57`. See the [HTML roadmap](artifacts/roadmap.html),
 [engineer onboarding map](artifacts/shikigami-engineer-onboarding.html) and
 [adaptive delivery guide](artifacts/adaptive-autonomous-objectives.html).
 
-**Next milestone — install and run Shikigami on one operator’s machine.** The kernel
-refactor is complete. Start with the [routine agent workflow](user/routine-agents.md)
-and keep shared deployment on hold. The [deployment audit](evidence/deployment-readiness-2026-12-14.md)
+**Standalone installation is qualified on arm64 macOS.** Start with the
+[routine agent workflow](user/routine-agents.md). The next P0 acceptance is to
+record a denied durable tool call as refused. Shared deployment remains on hold.
+The [deployment audit](evidence/deployment-readiness-2026-12-14.md)
 covers the earlier revision `4895f8f5`. [Plan 145](plans/145-restore-v1-flow-pack-compatibility-and-the-release-checks.md)
 subsequently restored v1 pack construction and closed IR-28. All 21 API checks,
 11 kernel checks and the Haskell conventions check passed on arm64 macOS. Packs using
@@ -20,7 +21,7 @@ distinguishes proposals from commitments.
 
 | Priority | Use case | Evidence and limits | Next acceptance |
 | --- | --- | --- | --- |
-| P0 | **Personal agents and coding** | An operator ran a scheduled repository digest and committed changes on run branches. Claude Code and Codex passed local bridge probes. | Install the local commands and schema together. Prove a scheduled run and a governed coding session outside the checkout. |
+| P0 | **Personal agents and coding** | The installed package ran a scheduled routine and made a governed coding commit with Claude Code. The coding run resumed across a pending approval without duplicate work. | [Accepted on arm64 macOS](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md#outcomes--retrospective). |
 | P0 | **Declared CLI and MCP tools** | Local agents can use approved commands and stdio MCP tools. Only Skills can use remote MCP, and only for observations. | Verify allow and deny decisions in the installed tools. Report a denied durable call as refused instead of leaving its outcome uncertain. |
 | P0 | **Unattended playbooks** | The upgrade campaign covered six repositories. A terminal run alone does not prove the playbook finished its task. | Report stopped work as incomplete (IR-22). Resume after an interrupted approval without duplicate work. Reject incomplete decision streams (plan 74). |
 | P1 | **Memory across runs** | Sessions and recall work. The scheduler repeatedly claims unhandled distillation timers. | Settle each disabled timer once under plan 137. Then qualify extraction, recall, retention and shared access under plan 34. |
@@ -31,18 +32,21 @@ distinguishes proposals from commitments.
 
 ### First milestone acceptance
 
-The [Nix runtime](../nix/qualification-package.nix#L199) installs `shikigami-agent-run`
-but omits `shikigami-local`. That command owns routine scheduling, the coding
-[tool gate](../shikigami-core/local-host/Shikigami/Trust/LocalOperator/Host.hs#L159)
-and the [CLI model bridge](../shikigami-agent/src/Shikigami/Agent/CliSession.hs#L95).
-Use the packaging work in [plan 31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md)
-and the host checks in [plan 79](plans/79-qualify-local-agent-execution-and-prioritize-production-readiness.md)
-as a starting point. Record the revision and platform for each trial.
+[Plan 31's trial](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md#outcomes--retrospective)
+passed on arm64 macOS 27.2.1 with PostgreSQL 18.6 and Claude Code 2.1.347.
 
-1. Install one build outside the source checkout. Keep development builds of
-   Shikigami off `PATH`. Include the local commands, launcher, migrator and schema. Configure
-   [schema discovery](../shikigami-agent/src/Shikigami/Agent/Command/Routine.hs#L168)
-   so `shikigami-local new` works from an unrelated repository.
+The [`shikigami-local` Nix package](user/routine-agents.md#install-on-one-machine)
+installs the routine command, `shikigami-agent-run`, the launcher, the migrator
+and the Dhall schema in one profile. The routine command provides scheduling,
+the coding [tool gate](../shikigami-core/local-host/Shikigami/Trust/LocalOperator/Host.hs#L159)
+and the [CLI model bridge](../shikigami-agent/src/Shikigami/Agent/CliSession.hs#L95).
+[Plan 31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md)
+owns the install, and [plan 79](plans/79-qualify-local-agent-execution-and-prioritize-production-readiness.md)
+owns the broader host checks. Record the revision and platform for each trial.
+
+1. Install `.#shikigami-local` in a Nix profile. Keep development builds of
+   Shikigami off `PATH` and verify that `shikigami-local new` finds the installed
+   schema from an unrelated repository.
 2. Provision PostgreSQL, apply migrations twice and run `shikigami-local doctor`.
    Configure a model, create a routine, grant it once and verify its report and action
    record. Run it on a supervised schedule and confirm that a changed declaration
@@ -221,7 +225,7 @@ of a populated database with pending work.
 | --- | --- |
 | [8](plans/8-conversational-agent-loop-bound-to-danwa.md) | Implementation landed; legacy live Danwa validation remains |
 | [12](plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | Not started; deployment-tier MCP overlays with bounded discovery, invocation and fresh authority |
-| [31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md) | Stock roles packaged. Proposed next step is the standalone installation. Full service startup and graceful drain remain open. |
+| [31](plans/31-deployable-service-stack-process-compose-packaging-and-configuration.md) | Standalone installation and recovery qualified on arm64 macOS. Full service startup, NixOS installation and graceful drain remain open. |
 | [34](plans/34-memory-lifecycle-distillation-retention-and-shared-scope.md) | Not started; staged memory contracts/fixtures and bounded recall/retention gates |
 | [46](plans/46-orchestrate-review-delivery-and-end-to-end-conformance.md) | In progress; plans 60–63 gate truthful closeout |
 | [48](plans/48-add-a-portable-one-off-repository-agent-harness.md) | Partial portable harness; mutable/command slices remain; separate from durable plan 96 |

@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-15
+
+* **Update**: FRIC-146 accepted: Retain the socket workaround for native standalone qualification.
+
+* **Addition**: FRIC-146 records detour environment friction with mori://shinzui/shikigami/packages/shikigami-agent: Disposable macOS PostgreSQL trial stalled over loopback TCP
+
 ## 2026-12-03
 
 * **Addition**: FRIC-145 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-workers: The workers suite still exhausts the PostgreSQL fixture's clients at default parallelism

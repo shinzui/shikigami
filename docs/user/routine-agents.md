@@ -23,7 +23,7 @@ schema together. The commands work from any Git checkout once the Nix profile's 
 directory is on `PATH`. Use Git and a running PostgreSQL instance on the same machine.
 
 ```bash
-nix profile install .#shikigami-local
+nix profile add .#shikigami-local
 ```
 
 Create a PostgreSQL database for Shikigami. Set both connection variables to that database,

@@ -122,7 +122,8 @@
         for executable in shikigami-local shikigami-agent-run shikigami-agent-launch shikigami-migrate; do
           "$executable" --version +RTS -N2 -RTS
         done
-        shikigami-migrate check +RTS -N2 -RTS
+        shikigami-migrate plan +RTS -N2 -RTS > migration-plan
+        grep -F 'shikigami depends=' migration-plan
         shikigami-local new install-smoke +RTS -N2 -RTS
         schema="${runtime}/share/shikigami/schema"
         test -f "$schema/Routine.dhall"

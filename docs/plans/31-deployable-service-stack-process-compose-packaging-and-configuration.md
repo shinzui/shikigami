@@ -18,12 +18,19 @@ provenance:
       at: 2026-11-06T21:09:33Z
       mode: "update"
       note: "Refresh deployment plan against delivered roles, migration/configuration/health owners and remaining composed/drain acceptance."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-15T04:17:24Z
+      mode: "implement"
+      note: "Package the standalone operator commands and qualify installed routine scheduling and approval recovery."
 ---
 
 # Deployable service stack: process-compose, packaging, and configuration
 
 This living plan was refreshed against source checkpoint `ff00b819` on 2026-11-06.
 The refresh changes documentation only; retained qualification applies to its named candidate.
+The [roadmap](../roadmap.md#first-milestone-acceptance) prioritizes the standalone
+operator install before the service stack.
 
 ## Purpose / Big Picture
 
@@ -40,16 +47,21 @@ This plan does not redo the model runtime, workspace supervisor or objective pro
 ## Progress
 
 - [x] (2026-10-06; extended 2026-11-05) Immutable packaging slice: named roles and installed assets build from a frozen Cabal closure. Plan 124 records all five native role builds after Handan removal, with 382 packages and six immutable repositories.
+- [x] (2026-12-14) The standalone Nix profile installs the local commands, launcher, migrator and schema. The installed arm64 macOS trial completed a scheduled report and a governed coding run with a pending approval carried across restart.
 - [ ] M1: a complete, health-ordered process-compose stack with an initialized Kafka broker and `just dev|build|dev-down` works on a fresh disposable development database and on restart.
 - [ ] M2: the composed stack completes the fixture through stream intake, durable run and sink receipt; installed startup is proven with explicit test trust/configuration.
 - [ ] M3: `nixosModules.shikigami` and its representative NixOS evaluation check render the real role executables, configuration sources and migration ordering.
 - [ ] M4: the existing configuration reference matches deployment sources, and every long-running role proves bounded SIGTERM intake stop, settlement/drain, telemetry flush and resource closure.
 
-Plans 36–38, 47, 28–30, 22 and 32 are accepted foundations. No implementation
-milestone above is closed by this refresh. The old plan-79 host acceptance and
-configuration-page tasks are integrated into M2/M4 rather than counted as new features.
+Plans 36–38, 47, 28–30, 22 and 32 are accepted foundations. M2 and M4 cover the
+remaining plan-79 host acceptance and configuration tasks for the service stack.
 
 ## Surprises & Discoveries
+
+An unrelated Git checkout receives a `file://` identity when the operator confirms
+a grant. The scheduler used to send that identity to Mori and skip the routine.
+It now resolves the stored checkout just as the unattended command does and
+recomputes the declaration's grant digest before arming it.
 
 On 2026-11-06, `process-compose.yaml` still contains only `sanity_check`,
 `create_schema` and `postgres`. The Justfile has no dev/build/dev-down recipes.
@@ -59,8 +71,9 @@ qualification outputs. Do not overwrite that module from its example.
 
 `shikigami-migrate` owns `DATABASE_URL` and pg-migrate's parser; it does not accept
 application Settei `--config` files. The old `config/migrations-dev.yaml` command
-was invalid. Its `check` is offline; `up`, `verify` and `verify-schema` use the
-explicit database connection. Runtime startup verification is read-only.
+was invalid. `plan` inspects the embedded migrations offline and `check` takes
+an explicit SQL manifest. `up`, `verify` and `verify-schema` use the explicit
+database connection. Runtime startup verification is read-only.
 
 The earlier 354-package closure and unpublished Kikan-En source description are
 historical. Current immutable sources and build facts are in the cohort guide and
@@ -152,9 +165,36 @@ Context and Plan of Work; deployment and ownership choices remain in force.
 
 ## Outcomes & Retrospective
 
-In progress. Packaging has accepted historical and current-native evidence;
-process composition, NixOS installation and graceful drain remain unqualified.
-No build, service startup or live integration was executed by this refresh.
+On 2026-12-14, candidate `d114ca57` built and installed in a temporary Nix profile
+on arm64 macOS 27.2.1 with PostgreSQL 18.6. The trial's `PATH` used the profile and
+system utilities. The corrected smoke check ran against the same package derivation.
+It exercised command versions, the embedded migration plan, default schema discovery
+and an explicit schema override from an unrelated Git checkout.
+
+The installed migrator applied the schema on a fresh database and reported all
+129 migrations as `already_applied` on the second pass. `verify-schema` matched
+the embedded snapshots. `shikigami-local doctor` passed after the routine was
+granted. `up` produced the report and a recorded `workspace.read/glob` decision.
+Changing the cron declaration caused `up` to skip it for lack of a matching grant.
+
+The scripted Claude Code fixture and Claude Code 2.1.347 (Haiku) both exercised
+the installed MCP relay with `workspace.git/status`, `workspace.edit/replace`
+and `workspace.git/commit` and recorded an allow decision for each call. The run
+parked on approval of its report after making a commit on a run branch. After
+restarting the disposable PostgreSQL cluster, a new process found and resolved
+the same approval. A second
+resolution was refused. Resuming the original workflow produced one report and
+preserved the original run-branch commit with one recorded commit decision.
+The live routine run was `719a23e9-0483-5a3d-a63c-67e43d65a838`. The live coding
+run was `66865e22-a254-5cad-b630-a53f2b67af1b`, with commit `fbc562d` on its run
+branch. Two live launches in a stripped environment ended at the vendor before
+a report. The passing trial used the operator's existing login and retained
+`USER` and `LOGNAME` in the environment.
+
+All 47 agent tests, 12 CLI-session tests and the Haskell conventions gate passed.
+[FRIC-146](../friction-log/146-disposable-macos-postgresql-trial-stalled-over-loopback-tcp.md)
+records the accepted workaround of using the disposable database's Unix socket.
+The process-compose, NixOS and service-drain milestones remain open.
 
 ## Context and Orientation
 
@@ -190,6 +230,20 @@ No dependency upgrade is required here.
 
 ## Plan of Work
 
+### Standalone operator installation
+
+Use the frozen runtime to install `shikigami-local`, `shikigami-agent-run`,
+`shikigami-agent-launch`, `shikigami-migrate` and the shared Dhall schema in one
+Nix profile. Default the scaffold to the packaged schema and honor an explicit
+`SHIKIGAMI_SCHEMA`. Check the installed boundary with
+`nix build .#checks.aarch64-darwin.shikigami-local-install` and follow the
+[routine agent guide](../user/routine-agents.md) from an unrelated Git checkout.
+Run migrations twice and verify the schema with `doctor`. Grant a scheduled Skill,
+check its report and action record, then change the declaration and verify it
+is skipped. Run a coding Skill through the installed bridge with `local.report`
+requiring approval. After the run parks, restart against the same database,
+resolve the review and resume the same run. Verify one Git commit and one report.
+
 ### M1 — Compose the local runtime
 
 Extend the existing unmanaged flake module with a verified Kafka dev dependency;
@@ -205,8 +259,8 @@ Extend process-compose with broker readiness, migration completion and server,
 stub-kawa, worker, scheduler and both consumer roles. Database roles wait for
 healthy PostgreSQL and a successful single migration process. Consumers also
 wait for healthy Kafka. Other roles do not require Kafka merely to start.
-The migration process runs the embedded `check`, `up`, `verify` and `verify-schema`
-commands with `DATABASE_URL`; application roles use checked Settei sources.
+The migration process inspects the embedded `plan` offline and runs `up`, `verify`
+and `verify-schema` with `DATABASE_URL`. Application roles use checked Settei sources.
 Create the referenced non-secret dev configurations and run each role's
 `--check-config` before starting it. Use existing HTTP readiness for server and
 worker roles; the test sink needs a separately valid readiness/start condition.
@@ -283,7 +337,7 @@ current commands safely:
 ```bash
 plan31_base=$(git rev-parse HEAD)
 nix develop --no-write-lock-file -c cabal run shikigami-migrate -- --help
-nix develop --no-write-lock-file -c cabal run shikigami-migrate -- check
+nix develop --no-write-lock-file -c cabal run shikigami-migrate -- plan
 nix develop --no-write-lock-file -c cabal run shikigami-worker -- --describe-config
 nix develop --no-write-lock-file -c cabal run shikigami -- publish-fixture --help
 ```
