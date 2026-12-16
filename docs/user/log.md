@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-16
+
+* **Update** DOC-13 and DOC-24 describe the admitted-run index, agent filters, cursor paging, JSON output and waiting approval asks in [ExecPlan 146](../plans/146-index-every-admitted-agent-run-for-the-local-operator.md).
+
 ## 2026-12-14
 
 * DOC-6 restores the original v1 pack example and explains how to migrate workspace sites and live directory sources to `FlowPackWithServices` under ADR 0143.

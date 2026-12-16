@@ -475,7 +475,8 @@ no cache to invalidate. **Needs the DB** (`database.connection_string`).
 ```bash
 $ shikigami-local new <NAME> [--coder] [--every <CRON>]
 $ shikigami-local run <AGENT> [TASK…] [--in <DIR|mori://…>] [--no-confirm]
-$ shikigami-local runs [RUN-ID] [--limit <N>]
+$ shikigami-local runs [--agent <NAME>] [--limit <N>] [--after <CURSOR>] [--json]
+$ shikigami-local runs <RUN-ID>
 $ shikigami-local doctor [--agent <AGENT.dhall>]… [--workspace <DIR|mori://…>]
 $ shikigami-local up [--for <MINUTES>]
 $ shikigami-local approvals
@@ -494,8 +495,18 @@ The local operator's command under the `local-operator` trust tier. `new` writes
 agent — a declaration of a few lines built on `schema/Routine.dhall` and, for a Skill, its
 `SKILL.md` — under `~/.config/shikigami/agents`; `run` runs one by name (or path) in the current
 checkout (its top level, or `--in`), with the words after it as the payload's `task`, asks once,
-and prints where its report went. `runs` lists recent runs with outcome, duration, allowed and
-refused decisions and report path, or one run's record; `doctor` checks the database, the model
+and prints where its report went.
+
+`runs` lists admitted runs newest first, across schedules, operator starts, streams, events
+and delegation. It shows lifecycle, start time, duration, decision counts and report locations.
+`running (parked)` means the workflow is waiting for an approval, input or timer. A
+`not retained` row still shows its admission and recorded evidence. Filter by `--agent` and
+follow the printed `--after` command for the next page. The page size defaults to 20 and
+accepts 1–100. Use `--json` for one document with `runs`, the next cursor (or null), and the
+inbox-wide `pendingApprovalAsks` count. The text footer directs you to `approvals pending`
+when asks are waiting. Pass a run ID to see its action record and reports.
+
+`doctor` checks the database, the model
 provider, the agents directory, each declaration and its tools and vendor CLI, the helpers
 `shikigami-agent-launch` and `shikigami-local` a coding agent or a declared tool needs, and the
 Baikai ceiling a coding agent launches under, and prints the fix for each failure (`--agent` adds

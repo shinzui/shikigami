@@ -12,6 +12,7 @@ module Shikigami.Agent.Command.Local
   ( LocalCommand (..),
     LedgerOptions (..),
     runLocal,
+    readLocalPendingApprovals,
   )
 where
 
@@ -106,6 +107,13 @@ data LedgerOptions = LedgerOptions
     limit :: !(Maybe Int),
     json :: !Bool
   }
+
+approvalInboxDirectory :: AppConfig -> IO FilePath
+approvalInboxDirectory config =
+  localInboxDirectory <$> maybe defaultStateDirectory pure config.localOperatorStateDirectory
+
+readLocalPendingApprovals :: AppConfig -> IO [PendingApproval]
+readLocalPendingApprovals config = approvalInboxDirectory config >>= listPendingApprovals
 
 runLocal :: LocalCommand -> AppConfig -> IO ()
 runLocal command config = case command of
@@ -247,12 +255,11 @@ runLocal command config = case command of
                 }
           )
   PendingApprovals -> do
-    inbox <- localInboxDirectory <$> maybe defaultStateDirectory pure config.localOperatorStateDirectory
-    asks <- listPendingApprovals inbox
+    asks <- readLocalPendingApprovals config
     if null asks then putStrLn "no pending approvals" else pure ()
     mapM_ (\pendingAsk -> TextIO.putStrLn (pendingAsk.reviewId <> "  until " <> Text.pack (iso8601Show pendingAsk.deadline) <> "  " <> pendingAsk.prompt)) asks
   ResolveApproval reviewId rejection -> do
-    inbox <- localInboxDirectory <$> maybe defaultStateDirectory pure config.localOperatorStateDirectory
+    inbox <- approvalInboxDirectory config
     pendingAsk <- readPendingApproval inbox reviewId >>= maybe (die ("no pending approval " <> reviewId <> " in " <> Text.pack inbox)) pure
     token <- maybe (die "the approval file holds no valid token") pure (pendingToken pendingAsk)
     connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local approvals resolve" config

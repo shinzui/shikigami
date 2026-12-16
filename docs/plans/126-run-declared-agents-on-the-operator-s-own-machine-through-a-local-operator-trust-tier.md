@@ -37,6 +37,11 @@ provenance:
       at: 2026-11-15T17:05:47Z
       mode: "implement"
       note: "M2 implemented: local-host launcher, worktrees, local workspace adapters and host; EP-1 complete"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-16T12:42:57Z
+      mode: "implement"
+      note: "Record the local runs page-size bound and cursor alternative from ExecPlan 146."
 ---
 
 # Run declared agents on the operator's own machine through a local-operator trust tier
@@ -153,6 +158,16 @@ which gives the kernel its own action type, authority port and action record. Th
 
 
 ## Decision Log
+
+The `shikigami-local runs` list accepts 1–100 rows per page, with a
+default of 20. Larger limits are refused with a diagnostic that points to
+`--after`. The bound caps the live workflow and session reads done for one
+page. The cursor continues with the same agent filter and page size. The
+single-run detail keeps its existing `--limit` behavior. The `runs --help`
+baseline now captures its own options. Its previous snapshot showed the root
+command list, so the baseline reports those root entries as removed from the
+subcommand snapshot. Recorded 2026-12-16
+in [ExecPlan 146](146-index-every-admitted-agent-run-for-the-local-operator.md).
 
 - Decision: Add an operator-chosen `WorkspacePlacement`. `SeparateWorktree` is the default,
   and `InPlace` commits directly to the checkout's current branch.
