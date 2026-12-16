@@ -112,7 +112,14 @@ declaration changed since its approval is skipped until you run it by hand again
 ## See and fix
 
 ```bash
-shikigami-local runs              # recent runs: outcome, duration, decisions, report
-shikigami-local runs <RUN-ID>     # one run's record and outputs
-shikigami-local doctor            # every prerequisite, with the fix for each failure
+shikigami-local runs                          # admitted runs, newest first
+shikigami-local runs --agent digest --limit 5   # one agent's latest five runs
+shikigami-local runs <RUN-ID>                   # one run's record and outputs
+shikigami-local approvals pending              # asks waiting in the local inbox
+shikigami-local doctor                         # every prerequisite, with a fix for each failure
 ```
+
+The list shows how each run started, its lifecycle, duration, authority decisions and
+report locations. A run marked `running (parked)` is waiting for an approval, input or
+timer. The footer counts waiting approval asks across the inbox. Follow the printed
+next-page command to see older admissions, or use `--json` to read a page in a script.

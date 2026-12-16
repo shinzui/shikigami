@@ -37,11 +37,12 @@ import Options.Applicative
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
 import Shikigami.Agent.Command.Doctor (DoctorOptions (..), runDoctor)
 import Shikigami.Agent.Command.Local (LedgerOptions (..), LocalCommand (..), runLocal)
-import Shikigami.Agent.Command.LocalRuns (RunsQuery (..), runLocalRuns)
+import Shikigami.Agent.Command.LocalRuns (RunsFormat (..), RunsQuery (..), runLocalRuns)
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNewRoutine, runRoutine)
 import Shikigami.Agent.Command.RunBehavior (runRunBehavior)
 import Shikigami.Agent.Command.Up (UpOptions (..), runUp)
 import Shikigami.Agent.Payload (payloadArgument)
+import Shikigami.AgentRun.Index (defaultRunIndexLimit, maxRunIndexLimit, runIndexLimitInt)
 import Shikigami.App.Config (Role (..))
 import Shikigami.App.Config.Load (withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..), runRole)
@@ -207,16 +208,20 @@ localRoleInfo =
             )
             (progDesc "Check every prerequisite of routine agents; each failure names its fix")
         )
+    defaultLimit = runIndexLimitInt defaultRunIndexLimit
     runsCommand =
       command
         "runs"
         ( info
-            ( fmap
-                runLocalRuns
-                ( RunsQuery
-                    <$> optional (Text.pack <$> strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs"))
-                    <*> option auto (long "limit" <> metavar "N" <> value 20 <> help "How many recent runs (default 20)")
-                )
+            ( runLocalRuns
+                <$> ( RunsQuery
+                        <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs"))
+                        <*> strOption (long "limit" <> metavar "N" <> value (Text.pack (show defaultLimit)) <> help ("Page size (1–" <> show maxRunIndexLimit <> ", default " <> show defaultLimit <> ")"))
+                        <*> optional (strOption (long "agent" <> metavar "NAME" <> help "List only this agent's runs"))
+                        <*> optional (strOption (long "after" <> metavar "CURSOR" <> help "Continue from the previous page's cursor"))
+                        <*> flag RunsText RunsJson (long "json" <> help "Print one page as JSON")
+                    )
+                  <**> helper
             )
             (progDesc "List recent runs with outcome, decisions and report, or show one run")
         )

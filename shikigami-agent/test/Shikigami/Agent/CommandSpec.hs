@@ -11,15 +11,23 @@
 -- a one-off one, and the only way to keep that true across two packages is to
 -- assert it in both.
 --
--- They run the parser purely with @execParserPure@ rather than executing a built
--- binary, so they are fast and can assert on the rendered help text.
+-- Most checks use @execParserPure@. The local runs tests also invoke the built
+-- binary to verify validation order and exit codes.
 module Shikigami.Agent.CommandSpec (tests) where
 
+import Control.Exception (bracket)
+import Control.Monad (forM_)
+import Data.Aeson (Value (..), object, toJSON, (.=))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.List (isInfixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Clock (getMonotonicTimeNSec)
+import Keiro.Workflow (WorkflowId (..))
 import Options.Applicative
 import Shikigami.Activity.Coordinate
+import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), localInboxDirectory)
 import Shikigami.Agent.Command
   ( RoleInfo (..),
     agentRoles,
@@ -27,6 +35,8 @@ import Shikigami.Agent.Command
     localRoleInfo,
     runBehaviorRoleInfo,
   )
+import Shikigami.Agent.Command.Local (readLocalPendingApprovals)
+import Shikigami.Agent.Command.LocalRuns (renderRunsJson, renderRunsText)
 import Shikigami.Agent.Command.RunBehavior (profileRequirementRefusal)
 import Shikigami.Agent.Decl (AgentDecl (..), ProfileRequirement (..), Trigger (..), defaultMemoryPolicy)
 import Shikigami.Agent.Decl qualified as Agent
@@ -34,12 +44,18 @@ import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Preflight (claudeLogin)
 import Shikigami.Agent.Trust (WorkspaceArgument (..), parseWorkspaceArgument)
-import Shikigami.App.Config (Role (..))
+import Shikigami.AgentRun.Index qualified as Index
+import Shikigami.AgentRun.Status qualified as Status
+import Shikigami.App.Config (AppConfig (..), Role (..), defaultAppConfig)
 import Shikigami.Attestation.Profile (ProfileId (..), ProfileVersion (..))
 import Shikigami.Trigger.Schedule (parseCron)
-import System.Exit (ExitCode (ExitSuccess))
+import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
+import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 -- | The options every configurable executable offers, whatever its role.
 configurationFlags :: [String]
@@ -57,7 +73,8 @@ tests :: TestTree
 tests =
   testGroup
     "one-off command lines"
-    [ testCase "preflight reads claude's login from its JSON, which exits 0 either way (FRIC-124)" do
+    [ localRunsTests,
+      testCase "preflight reads claude's login from its JSON, which exits 0 either way (FRIC-124)" do
         claudeLogin "{\"loggedIn\": false, \"authMethod\": \"none\"}" @?= Just (False, Nothing)
         claudeLogin "{\"loggedIn\": true, \"loginExpiresAt\": \"2026-12-18T21:59:10.259Z\"}" @?= Just (True, Just "2026-12-18T21:59:10.259Z")
         claudeLogin "Logged in" @?= Nothing,
@@ -97,6 +114,142 @@ tests =
             assertBool "the refusal names the profile" ("sanctioned-review" `Text.isInfixOf` refusal)
             assertBool "the refusal directs the caller to the resolving command" ("shikigami-agent-run" `Text.isInfixOf` refusal)
     ]
+
+localRunsTests :: TestTree
+localRunsTests =
+  testGroup
+    "local runs"
+    [ testCase "subcommand help and list/detail options are wired" do
+        let parse = execParserPure defaultPrefs localRoleInfo.parserInfo
+        case parse ["runs", "--help"] of
+          Failure failure -> do
+            let (message, code) = renderFailure failure "shikigami-local"
+            code @?= ExitSuccess
+            forM_ ["RUN-ID", "--agent", "--after", "--limit", "--json"] \label ->
+              assertBool (label <> " missing from help") (label `isInfixOf` message)
+          _ -> assertFailure "runs --help did not show subcommand help"
+        forM_
+          [ ["runs"],
+            ["runs", "--agent", "agent", "--limit", "5", "--after", "r18", "--json"],
+            ["runs", "full-id", "--limit", "1000"]
+          ]
+          \args -> case parse args of
+            Success _ -> pure ()
+            _ -> assertFailure ("parser refused " <> show args),
+      testCase "renders a filtered continuation, lifecycle, reports and failure" do
+        let text = renderRunsText filteredQuery 1 listedPage
+        forM_
+          [ "RUN",
+            "run-identifier",
+            "2026-12-16T08:00:01Z",
+            "failed",
+            "9s",
+            "3 allowed, 2 refused",
+            "report  /example/report",
+            "(+6 more)",
+            "failure  behavior_failed: refused input",
+            "next page: shikigami-local runs --limit 1 --agent 'parent'\\''s agent' --after r7",
+            "1 approval ask waiting: shikigami-local approvals pending"
+          ]
+          \part -> assertBool ("Missing " <> show part <> " from:\n" <> Text.unpack text) (part `Text.isInfixOf` text)
+        case renderRunsJson 1 listedPage of
+          Object fields -> do
+            KeyMap.lookup "pendingApprovalAsks" fields @?= Just (toJSON (1 :: Int))
+            KeyMap.lookup "runs" fields @?= Just (toJSON listedPage.rows)
+            KeyMap.lookup "next" fields @?= Just (String "r7")
+          other -> assertFailure (show other),
+      testCase "empty and filtered pages count every decodable inbox ask" $
+        withCommandScratch \directory -> do
+          let config = defaultAppConfig {localOperatorStateDirectory = Just directory}
+              inbox = localInboxDirectory directory
+              empty = Index.RunIndexPage [] Nothing
+              pending = PendingApproval "first" "prompt" Null (read "2026-12-15 08:00:10 UTC") (read "2026-12-15 08:00:01 UTC") "private token"
+          length <$> readLocalPendingApprovals config >>= (@?= 0)
+          createDirectory inbox
+          Aeson.encodeFile (inbox </> "first.json") pending
+          Aeson.encodeFile (inbox </> "second.json") pending {reviewId = "second"}
+          writeFile (inbox </> "broken.json") "not JSON"
+          Aeson.encodeFile (inbox </> "third.tmp") pending
+          count <- length <$> readLocalPendingApprovals config
+          count @?= 2
+          renderRunsText filteredQuery count empty
+            @?= "no admitted runs in the action record\n2 approval asks waiting: shikigami-local approvals pending\n"
+          renderRunsText filteredQuery 0 empty @?= "no admitted runs in the action record\n"
+          renderRunsJson count empty
+            @?= object ["runs" .= ([] :: [Value]), "next" .= Null, "pendingApprovalAsks" .= (2 :: Int)],
+      testCase "input refusals precede the database and use exit 2" $
+        withCommandScratch \directory ->
+          forM_
+            [ (["--after", "sensitive-invalid-cursor"], "invalid run cursor"),
+              (["--agent", ""], "agent name must not be empty"),
+              (["--limit", "0"], "use --after <cursor> for more"),
+              (["--limit", "-1"], "use --after <cursor> for more"),
+              (["--limit", "101"], "use --after <cursor> for more"),
+              (["--limit", "sensitive-limit"], "--limit must be between 1 and 100"),
+              (["--limit", "9999999999999999999999999999999999999"], "--limit must be between 1 and 100"),
+              (["run-id", "--agent", "agent"], "only available when listing runs"),
+              (["run-id", "--after", "r1"], "only available when listing runs"),
+              (["run-id", "--json"], "only available when listing runs")
+            ]
+            \(args, diagnostic) -> do
+              (code, output, problem) <- runWithMissingDb directory args
+              code @?= ExitFailure 2
+              output @?= ""
+              assertBool problem (diagnostic `isInfixOf` problem)
+              assertBool problem (not ("sensitive-" `isInfixOf` problem)),
+      testCase "a valid list against an unreachable database uses exit 1" $
+        withCommandScratch \directory -> do
+          (code, output, problem) <- runWithMissingDb directory ["--agent", "agent", "--after", "r1", "--limit", "1", "--json"]
+          code @?= ExitFailure 1
+          output @?= ""
+          problem @?= "shikigami-local: the run index is unavailable\n"
+    ]
+
+filteredQuery :: Index.RunIndexQuery
+filteredQuery = Index.RunIndexQuery {agent = Just (fixtureAgentName "parent's agent"), limit = checked (Index.mkRunIndexLimit 1), after = Nothing}
+
+listedPage :: Index.RunIndexPage
+listedPage =
+  let runId = WorkflowId "run-identifier"
+      agent = fixtureAgentName "parent's agent"
+      started = read "2026-12-16 08:00:01 UTC"
+      status =
+        Status.RunStatusView
+          { runId = runId.unWorkflowId,
+            agentName = "parent's agent",
+            lifecycle = Status.Failed,
+            trigger = Just "operator",
+            acceptedAt = Nothing,
+            startedAt = Just started,
+            completedAt = Just (read "2026-12-16 08:00:10 UTC"),
+            sessionId = Nothing,
+            summary = Nothing,
+            failure = Just (Status.RunFailure Status.BehaviorFailed "refused input"),
+            repositoryEvidence = Nothing
+          }
+      row = Index.RunIndexRow {runId, agent, admittedAt = started, trigger = "operator", principal = "test", status = Index.Classified status Nothing, decisions = Index.DecisionTally 3 2, reports = Index.Reports ["/example/report"] 7}
+   in Index.RunIndexPage [row] (Just (checked (Index.parseRunCursor "r7")))
+
+withCommandScratch :: (FilePath -> IO a) -> IO a
+withCommandScratch = bracket create removeDirectoryRecursive
+  where
+    create = do
+      temporary <- getTemporaryDirectory
+      unique <- getMonotonicTimeNSec
+      let directory = temporary </> ("shikigami-runs-spec-" <> show unique)
+      createDirectory directory
+      pure directory
+
+runWithMissingDb :: FilePath -> [String] -> IO (ExitCode, String, String)
+runWithMissingDb directory args = do
+  envVars <- getEnvironment
+  let isolated = [("XDG_CONFIG_HOME", directory), ("XDG_STATE_HOME", directory)]
+      environment = isolated <> filter (\(key, _) -> key `notElem` map fst isolated) envVars
+      database = "database.connection_string=host=" <> (directory </> "absent") <> " dbname=postgres connect_timeout=1"
+  readCreateProcessWithExitCode (proc "shikigami-local" (["--set", database, "runs"] <> args)) {cwd = Just directory, env = Just environment} ""
+
+checked :: (Show e) => Either e a -> a
+checked = either (error . show) id
 
 testDecl :: Maybe ProfileRequirement -> AgentDecl
 testDecl sanctionedProfile =

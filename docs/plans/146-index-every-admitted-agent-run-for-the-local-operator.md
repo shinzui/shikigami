@@ -71,7 +71,24 @@ then run `shikigami-local runs`. Three rows appear, two `succeeded` and one
 ## Progress
 
 - [x] Milestone 1 (2026-12-16). `readRunIndex` pages admitted runs without changing queue or receipt state. All 573 core PostgreSQL tests and 10 public status composition tests passed. The API baseline passed on all 21 surfaces after adding the index module. The measurements below cover missing and retained workflows.
-- [ ] Milestone 2: `shikigami-local runs` lists from the index with `--agent`, `--after` and `--json` and counts inbox asks. The CLI baseline and user docs pass validation and an isolated trial shows a parked run succeeding after approval.
+- [x] Milestone 2 (2026-12-16). `shikigami-local runs` lists from the index with agent filters, cursor paging, JSON and an inbox count. All 52 agent tests, all 21 API surfaces and strict user-documentation validation passed. An isolated PostgreSQL trial with the stub provider moved the same parked run to success after approval.
+
+The trial began with an empty index, then listed two distinct successful
+`digest` runs, newest first, each with a report.
+
+```text
+d9741ecb-399f-598f-9dd5-3dc48e8a1cfe  portable-note  operator  2026-12-16T12:45:45.8667Z    running (parked)  -     0 allowed, 0 refused
+1 approval ask waiting: shikigami-local approvals pending
+d9741ecb-399f-598f-9dd5-3dc48e8a1cfe  portable-note  operator  2026-12-16T12:45:45.8667Z    succeeded  1s    1 allowed, 0 refused
+next page: shikigami-local runs --limit 1 --agent 'digest' --after r7
+```
+
+The resumed run's detail included its action record and report. The printed
+continuation returned only the older `digest` run with no successor. The JSON
+assertions passed for the parked run and one waiting ask, then for the
+successful run and empty inbox, and for the complete filtered page.
+`--limit 101` printed the paging diagnostic and exited 2. The private server
+was stopped and its state discarded.
 
 
 ## Surprises & Discoveries
@@ -184,7 +201,19 @@ concurrency. All 573 tests passed with four workers
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+The operator can now see every admitted run, page backward, filter by agent
+and read the same page as JSON. Retained rows share the public run lifecycle
+classifier. The index keeps admission facts available after Keiro retention
+removes the instance. Listing uses the existing action record indexes.
+[ADR 0049](../adr/0049-public-run-status-composes-owner-reads-and-admission-receipts.md)
+records the bounded operator read and the source of each delivery location.
+
+[FRIC-147](../friction-log/147-keiro-scaffold-reports-unstaged-handwritten-source-as-generated-drift.md)
+was accepted. The baseline steps record when to stage inspected handwritten
+code before the Keiro scaffold check.
+[FRIC-148](../friction-log/148-default-core-postgres-test-parallelism-exhausts-fixture-connections.md)
+was accepted. The documented four-worker invocation passed the full
+PostgreSQL suite.
 
 
 ## Context and Orientation
