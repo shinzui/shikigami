@@ -1,0 +1,305 @@
+module Shikigami.AgentRun.IndexSpec (tests) where
+
+import Control.Monad (forM_, replicateM_)
+import Data.Aeson (Value, object, toJSON, (.=))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Either (isLeft)
+import Data.Foldable (toList)
+import Data.List (sort)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hasql.Pool qualified as Pool
+import Hasql.Session qualified as Session
+import Keiro.PGMQ (Job (..), QueueRef (..))
+import Keiro.Workflow (WorkflowId (..), WorkflowName (..), WorkflowOutcome (..))
+import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
+import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
+import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
+import Kiroku.Store.Effect (runStoreIO)
+import Kiroku.Store.Transaction (runTransaction)
+import Pgmq qualified
+import Shikigami.Agent.Name (AgentName, mkAgentName)
+import Shikigami.Agent.Principal (compatibilityIdentity)
+import Shikigami.Agent.Run.Key (parseRunKey)
+import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), runJobWorkflowId)
+import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), defaultAgentRunHooks, runAgentRunWorkflow)
+import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Index
+import Shikigami.AgentRun.Ledger qualified as Ledger
+import Shikigami.AgentRun.RequestKey (parseRequestKey)
+import Shikigami.AgentRun.Status qualified as Status
+import Shikigami.AgentWorkflowSpec (decl, isCompleted, job, missingTaskDecl, permanentFailureJob, testDepsWithAgents)
+import Shikigami.App (AppEnv (..), noopTracer)
+import Shikigami.Authority (allowAllForTests, recordedIn)
+import Shikigami.Behavior.Run (newBehaviorEnv)
+import Shikigami.Log qualified as Log
+import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Output (OutputReceipt (..))
+import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
+import Shikigami.RunJobs qualified as RunJobs
+import Shikigami.Trigger.Enqueue (addressedRunJob, ensureRunQueue)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+
+tests :: DatabaseFixture -> TestTree
+tests fixture =
+  testGroup
+    "RunIndex"
+    [ testCase "pages first admissions across a busy record and duplicate boundary" $ withFixture fixture \store -> do
+        admit store older (Just alpha)
+        admit store middle (Just beta)
+        admit store newer (Just alpha)
+        admit store older (Just beta)
+        replicateM_ 1000 (append store newer (Just alpha) "authority.decided" (object ["decision" .= ("allowed" :: Text)]))
+        append store newer (Just alpha) "authority.decided" (object [])
+        append store middle (Just beta) "authority.decided" (object ["decision" .= ("denied" :: Text)])
+        append store newer (Just alpha) "run.finished" (object [])
+        first <- readPage store 1 Nothing Nothing
+        map (.runId) first.rows @?= [newer]
+        map (.decisions) first.rows @?= [DecisionTally 1000 1]
+        next <- successor first
+        lastPage <- readPage store 2 Nothing (Just next)
+        map (.runId) lastPage.rows @?= [middle, older]
+        map (.decisions) lastPage.rows @?= [DecisionTally 0 1, DecisionTally 0 0]
+        map (.status) lastPage.rows @?= [NotRetained, NotRetained]
+        lastPage.next @?= Nothing
+        filtered <- readPage store 1 (Just alpha) Nothing
+        map (.runId) filtered.rows @?= [newer]
+        filteredNext <- successor filtered
+        finalFiltered <- readPage store 1 (Just alpha) (Just filteredNext)
+        map (.runId) finalFiltered.rows @?= [older]
+        finalFiltered.next @?= Nothing
+        betaPage <- readPage store 10 (Just beta) Nothing
+        map (.runId) betaPage.rows @?= [middle]
+        empty <- readPage store 1 Nothing (Just (checked (parseRunCursor "r1")))
+        empty @?= RunIndexPage [] Nothing
+        mapM_ (assertPublicFields "not-retained" Aeson.Null) lastPage.rows,
+      testCase "reconstructs inline and published locations with bounded output" $ withFixture fixture \store -> do
+        let longPath = "/report/" <> Text.replicate 600 "あ"
+            refused = Left ("private refusal" :: Text)
+            receipt path = Right (OutputReceipt "report" path "private receipt detail")
+            retained = [("ingest-job", toJSON job)]
+        admit store older (Just alpha)
+        forM_ [1 .. 8 :: Int] \n -> deliver store older "outbox-publish" ("publisher-" <> Text.pack (show n))
+        admit store middle (Just job.agentName)
+        seedInstance store middle WfRunning Nothing (retained <> [("deliver-outputs", toJSON [receipt longPath, refused, receipt "/inline-2"])])
+        deliver store middle "outbox-publish" "/published-1"
+        deliver store middle "deliver-outputs" (Text.take 512 longPath)
+        deliver store middle "outbox-publish" "/published-2"
+        deliver store middle "deliver-outputs" "/inline-2"
+        admit store newer (Just job.agentName)
+        seedInstance store newer WfSuspended Nothing (retained <> [("deliver-outputs", toJSON [receipt longPath, refused, receipt "/unrecorded"])])
+        deliver store newer "deliver-outputs" (Text.take 512 longPath)
+        forM_ [1 .. 7 :: Int] \n -> deliver store newer "outbox-publish" ("publisher-" <> Text.pack (show n))
+        page <- readPage store 10 Nothing Nothing
+        map (.reports) page.rows
+          @?= [ Reports [longPath, "/unrecorded", "publisher-1", "publisher-2", "publisher-3"] 9,
+                Reports ["/published-1", longPath, "/published-2", "/inline-2"] 4,
+                Reports ["publisher-1", "publisher-2", "publisher-3", "publisher-4", "publisher-5"] 8
+              ]
+        case page.rows of
+          [parked, executing, _] -> do
+            assertPublicFields "running" (Aeson.String "parked") parked
+            assertPublicFields "running" (Aeson.String "executing") executing
+          _ -> assertFailure "expected three runs",
+      testCase "checked limits and canonical cursor bounds" do
+        assertBool "reject zero" (isLeft (mkRunIndexLimit 0))
+        assertBool "reject 101" (isLeft (mkRunIndexLimit 101))
+        runIndexLimitInt defaultRunIndexLimit @?= 20
+        runIndexLimitInt (checked (mkRunIndexLimit maxRunIndexLimit)) @?= 100
+        forM_ ["r1", "r9223372036854775807"] \raw -> fmap runCursorText (parseRunCursor raw) @?= Right raw
+        forM_ ["", "1", "r", "r0", "r01", "r-1", "r+1", "r 1", "r1 ", "r1z", "r１", "r9223372036854775808"] \raw ->
+          assertBool (Text.unpack raw) (isLeft (parseRunCursor raw)),
+      testCase "a missing workflow never reconciles an HTTP receipt" $ withFixture fixture \store -> do
+        _ <- right =<< ensureRunQueue store.pool
+        let key = checked (parseRequestKey "run-index")
+            acceptedJob = addressedRunJob job.occurredAt (compatibilityIdentity alpha) alpha AgentWorkflowRoute (object []) (Ledger.httpRunKey alpha key)
+        accepted <- right =<< Ledger.acceptRunRequest store.pool acceptedJob key (Ledger.callerAttribution "test")
+        receipt <- case accepted of
+          Ledger.Accepted row -> pure row
+          other -> assertFailure (show other)
+        admit store receipt.runId (Just alpha)
+        let queue = RunJobs.runJob.jobQueue.dlqName
+            body = object ["original_message_id" .= receipt.queueMessageId, "original_message" .= Aeson.Null, "dead_letter_reason" .= ("matching failure" :: Text)]
+        message <- right =<< Pool.use store.pool (Pgmq.sendMessage (Pgmq.SendMessage queue (Pgmq.MessageBody body) Nothing))
+        replicateM_ 2 do
+          page <- readPage store 10 Nothing Nothing
+          map (.status) page.rows @?= [NotRetained]
+          Ledger.lookupRunRequest store.pool alpha receipt.runId >>= (@?= Right (Just receipt))
+        -- This intentional probe is the first read and therefore returns count one.
+        visible <- right =<< Pool.use store.pool (Pgmq.readMessage (Pgmq.ReadMessage queue 0 (Just 1) Nothing))
+        map (\entry -> (entry.messageId, entry.readCount)) (toList visible) @?= [(message, 1)]
+        public <- right =<< Status.deriveRunStatus store alpha receipt.runId
+        fmap (.lifecycle) public @?= Just Status.Failed
+        fmap (.kind) (public >>= (.failure)) @?= Just Status.DeadLettered,
+      testCase "invalid journal history is isolated to its row" $ withFixture fixture \store -> do
+        admit store older (Just alpha)
+        seedInstance store older WfCompleted Nothing [("ingest-job", toJSON job)]
+        admit store middle (Just job.agentName)
+        seedInstance store middle WfCompleted Nothing [("ingest-job", Aeson.Null)]
+        admit store newer (Just job.agentName)
+        seedInstance store newer WfCompleted Nothing [("ingest-job", toJSON job), ("deliver-outputs", Aeson.String "bad")]
+        let missingIngest = WorkflowId "missing-ingest"
+            cancelled = WorkflowId "cancelled"
+        admit store missingIngest (Just job.agentName)
+        seedInstance store missingIngest WfCompleted Nothing []
+        admit store cancelled (Just job.agentName)
+        seedInstance store cancelled WfCancelled Nothing [("ingest-job", toJSON job)]
+        page <- readPage store 10 Nothing Nothing
+        case page.rows of
+          first : invalid -> do
+            assertPublicFields "cancelled" Aeson.Null first
+            map (.status) invalid @?= replicate 4 Uninterpretable
+            forM_ invalid (assertPublicFields "uninterpretable" Aeson.Null)
+          _ -> assertFailure "expected admitted runs",
+      testCase "invalid record names the run and extra rows are validated only when returned" $ withFixture fixture \store -> do
+        admit store older Nothing
+        admit store newer (Just alpha)
+        first <- readPage store 1 Nothing Nothing
+        next <- successor first
+        query store 1 Nothing (Just next) >>= (@?= Left (RunIndexRecordInvalid older.unWorkflowId))
+        append store middle (Just alpha) "run.admitted" (object [])
+        query store 1 Nothing Nothing >>= (@?= Left (RunIndexRecordInvalid middle.unWorkflowId))
+        let badDelivery = WorkflowId "missing-location"
+        admit store badDelivery (Just alpha)
+        append store badDelivery (Just alpha) "output.delivered" (object [])
+        query store 1 Nothing Nothing >>= (@?= Left (RunIndexRecordInvalid badDelivery.unWorkflowId)),
+      testCase "store errors from either read fail the page with a safe diagnostic" $ withFixture fixture \store -> do
+        admit store older (Just alpha)
+        right =<< Pool.use store.pool (Session.script "DROP TABLE shikigami.agent_run_requests")
+        query store 10 Nothing Nothing >>= (@?= Left RunIndexStoreUnavailable)
+        right =<< Pool.use store.pool (Session.script "DROP TABLE shikigami.action_record")
+        query store 10 Nothing Nothing >>= (@?= Left RunIndexStoreUnavailable)
+        runIndexFailureText RunIndexStoreUnavailable @?= "the run index is unavailable",
+      testCase "real successful and permanently failed runs agree with the public reader" $ withShikigamiFreshDatabase fixture \connection -> do
+        let settings = defaultConnectionSettings connection
+        withStore settings \store -> do
+          tracer <- noopTracer
+          behaviorEnv <- newBehaviorEnv
+          let appEnv = AppEnv {connectionSettings = settings, tracer, metrics = Nothing, store = Just store}
+              deps =
+                (testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks [decl, missingTaskDecl])
+                  { actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests
+                  }
+              realJob = job {idempotencyKey = checked (parseRunKey "heartbeat:index-completed")}
+          result <- runAgentRunWorkflow deps realJob
+          assertBool (show result) (isCompleted result)
+          failed <- runAgentRunWorkflow deps permanentFailureJob
+          case failed of
+            Right (Completed (Left (PermanentAgentRunFailure _))) -> pure ()
+            other -> assertFailure (show other)
+          let failedWorkflow = WorkflowId "failed-workflow"
+          admit store failedWorkflow (Just job.agentName)
+          seedInstance store failedWorkflow WfFailed (Just ("token=private " <> Text.replicate 1000 "x")) [("ingest-job", toJSON job)]
+          page <- readPage store 10 Nothing Nothing
+          case page.rows of
+            [crashed, failedRun, succeeded] -> do
+              assertPublicFields "failed" Aeson.Null crashed
+              case jsonField "failure" (toJSON crashed) of
+                Just failure -> do
+                  jsonField "kind" failure @?= Just (Aeson.String "workflow_failed")
+                  case jsonField "reason" failure of
+                    Just (Aeson.String reason) -> do
+                      assertBool "bounded reason" (Text.length reason <= 512)
+                      assertBool "redacted reason" (not ("private" `Text.isInfixOf` reason))
+                    other -> assertFailure (show other)
+                other -> assertFailure (show other)
+              compareStatus store permanentFailureJob Status.Failed failedRun
+              compareStatus store realJob Status.Succeeded succeeded
+              assertPublicFields "failed" Aeson.Null failedRun
+              assertPublicFields "succeeded" Aeson.Null succeeded
+            _ -> assertFailure "expected three admitted runs"
+    ]
+
+assertPublicFields :: Text -> Value -> RunIndexRow -> IO ()
+assertPublicFields status activity row = do
+  let encoded = toJSON row
+  case encoded of
+    Aeson.Object fields ->
+      sort (KeyMap.keys fields) @?= sort ["runId", "agent", "principal", "trigger", "admittedAt", "status", "activity", "startedAt", "completedAt", "failure", "decisions", "reports"]
+    _ -> assertFailure "expected an object"
+  jsonField "status" encoded @?= Just (Aeson.String status)
+  jsonField "activity" encoded @?= Just activity
+  case row.status of
+    Classified classified _ -> do
+      jsonField "startedAt" encoded @?= Just (toJSON classified.startedAt)
+      jsonField "completedAt" encoded @?= Just (toJSON classified.completedAt)
+      case classified.failure of
+        Nothing -> jsonField "failure" encoded @?= Just Aeson.Null
+        Just _ -> pure ()
+    _ -> forM_ ["startedAt", "completedAt", "failure"] \field -> jsonField field encoded @?= Just Aeson.Null
+
+jsonField :: Aeson.Key -> Value -> Maybe Value
+jsonField key (Aeson.Object fields) = KeyMap.lookup key fields
+jsonField _ _ = Nothing
+
+compareStatus :: KirokuStore -> RunJob -> Status.RunLifecycle -> RunIndexRow -> IO ()
+compareStatus store runJob expected row = do
+  row.runId @?= runJobWorkflowId runJob
+  fromPublic <- right =<< Status.deriveRunStatus store runJob.agentName row.runId
+  case row.status of
+    Classified classified Nothing -> do
+      classified.lifecycle @?= expected
+      Just classified @?= fromPublic
+    other -> assertFailure (show other)
+
+withFixture :: DatabaseFixture -> (KirokuStore -> IO a) -> IO a
+withFixture fixture use =
+  withShikigamiFreshDatabase fixture \connection -> withStore (defaultConnectionSettings connection) use
+
+query :: KirokuStore -> Int -> Maybe AgentName -> Maybe RunCursor -> IO (Either RunIndexFailure RunIndexPage)
+query store count agent after = readRunIndex store RunIndexQuery {agent, after, limit = checked (mkRunIndexLimit count)}
+
+readPage :: KirokuStore -> Int -> Maybe AgentName -> Maybe RunCursor -> IO RunIndexPage
+readPage store count agent after = right =<< query store count agent after
+
+successor :: RunIndexPage -> IO RunCursor
+successor page = maybe (assertFailure "expected a next cursor") pure page.next
+
+seedInstance :: KirokuStore -> WorkflowId -> WorkflowStatus -> Maybe Text -> [(Text, Value)] -> IO ()
+seedInstance store (WorkflowId workflowId) status lastError steps =
+  right
+    =<< runStoreIO
+      store
+      ( runTransaction do
+          let WorkflowName workflowName = agentRunWorkflowName
+              generation = 2
+          upsertInstanceTx workflowId workflowName generation status lastError
+          forM_ steps \(stepName, result) ->
+            recordStepTx WorkflowStepRow {workflowId, workflowName, generation = fromIntegral generation, stepName, result, recordedAt = job.occurredAt}
+      )
+
+append :: KirokuStore -> WorkflowId -> Maybe AgentName -> Text -> Value -> IO ()
+append store runId agent kind payload =
+  right
+    =<< (postgresRecord store.pool).append
+      RecordEvent
+        { at = job.occurredAt,
+          run = Just runId,
+          principal = "test-principal",
+          tier = unspecifiedTier,
+          agent,
+          entry = checked (mkRecordEntry (checked (mkRecordKind kind)) payload)
+        }
+
+admit :: KirokuStore -> WorkflowId -> Maybe AgentName -> IO ()
+admit store runId agent = append store runId agent "run.admitted" (object ["trigger" .= ("schedule" :: Text)])
+
+deliver :: KirokuStore -> WorkflowId -> Text -> Text -> IO ()
+deliver store runId step path = append store runId Nothing "output.delivered" (object ["step" .= step, "location" .= path])
+
+older, middle, newer :: WorkflowId
+older = WorkflowId "older"
+middle = WorkflowId "middle"
+newer = WorkflowId "newer"
+
+alpha, beta :: AgentName
+alpha = checked (mkAgentName "alpha")
+beta = checked (mkAgentName "beta")
+
+right :: (Show e) => Either e a -> IO a
+right = either (assertFailure . show) pure
+
+checked :: (Show e) => Either e a -> a
+checked = either (error . show) id

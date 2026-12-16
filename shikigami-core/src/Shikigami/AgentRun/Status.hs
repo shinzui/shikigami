@@ -9,6 +9,7 @@ module Shikigami.AgentRun.Status
     RunStatusFailure (..),
     runStatusFailureText,
     gatherRunFacts,
+    gatherAdmittedRunFacts,
     classifyRun,
     deriveRunStatus,
     lifecycleText,
@@ -84,7 +85,30 @@ runStatusFailureText = \case
   RunStatusHistoryInvalid -> "The stored run history cannot be interpreted."
 
 gatherRunFacts :: KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
-gatherRunFacts store agent runId = do
+gatherRunFacts store agent runId =
+  gatherStoredFacts PublicStatus store agent runId >>= \case
+    Right (Just facts) -> do
+      let key = (.runKey) <$> facts.request <|> ((.idempotencyKey) <$> recordedJob facts.steps)
+      skipped <- maybe (pure (Right Nothing)) (lookupDrainSkip store.pool agent) key
+      -- Only requests with no workflow/refusal need queue reconciliation.
+      -- Existing terminal receipts avoid touching the queue on repeated reads.
+      refreshed <- case (facts.instance_, skipped, facts.request) of
+        (Nothing, Right Nothing, Just row) -> fmap Just <$> refreshRunDisposition store.pool row
+        _ -> pure (Right facts.request)
+      pure $ case (skipped, refreshed) of
+        (Right skip, Right request) -> Right (Just facts {request, skip})
+        _ -> Left RunStatusStoreUnavailable
+    other -> pure other
+
+-- | Read a retained instance for a known admission without reconciling the
+-- queue. The recorded job still has to establish ownership of the instance.
+gatherAdmittedRunFacts :: KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
+gatherAdmittedRunFacts = gatherStoredFacts AdmittedIndex
+
+data FactsRead = PublicStatus | AdmittedIndex
+
+gatherStoredFacts :: FactsRead -> KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
+gatherStoredFacts source store agent runId = do
   request <- lookupRunRequest store.pool agent runId
   case request of
     Left _ -> pure (Left unavailable)
@@ -96,35 +120,27 @@ gatherRunFacts store agent runId = do
               Just row -> lookupStepResult agentRunWorkflowName runId (fromIntegral row.generation) label
         ingest <- lookupAt "ingest-job"
         let job = recordedJob (maybe Map.empty (Map.singleton "ingest-job") ingest)
-            owned = maybe False (const True) accepted || maybe False ((== agent) . (.agentName)) job
-        if not owned || (isNothing accepted && isNothing instance_)
-          then pure (Right Nothing)
-          else do
-            linked <- forM ["open-session", "record", "complete"] \label -> (label,) <$> lookupAt label
-            let steps = Map.fromList [(label, value) | (label, Just value) <- ("ingest-job", ingest) : linked]
-            evidence <- runTransaction (inspectEvidenceTx runId)
-            case sessionLink steps of
-              Left err -> pure (Left err)
-              Right Nothing -> pure (Right (Just (RunFacts accepted instance_ steps Nothing Nothing evidence)))
-              Right (Just sid) ->
-                Session.getById shikigamiMemorySpace sid >>= \case
-                  Left _ -> pure (Left unavailable)
-                  Right session -> pure (Right (Just (RunFacts accepted instance_ steps session Nothing evidence)))
-      case stored of
-        Left _ -> pure (Left unavailable)
-        Right (Left err) -> pure (Left err)
-        Right (Right Nothing) -> pure (Right Nothing)
-        Right (Right (Just facts)) -> do
-          let key = (.runKey) <$> facts.request <|> ((.idempotencyKey) <$> recordedJob facts.steps)
-          skipped <- maybe (pure (Right Nothing)) (lookupDrainSkip store.pool agent) key
-          -- Only requests with no workflow/refusal need queue reconciliation.
-          -- Existing terminal receipts avoid touching the queue on repeated reads.
-          refreshed <- case (facts.instance_, skipped, facts.request) of
-            (Nothing, Right Nothing, Just row) -> fmap Just <$> refreshRunDisposition store.pool row
-            _ -> pure (Right facts.request)
-          pure $ case (skipped, refreshed) of
-            (Right skip, Right accepted') -> Right (Just (RunFacts accepted' facts.instance_ facts.steps facts.session skip facts.evidence))
-            _ -> Left unavailable
+            owned = maybe False ((== agent) . (.agentName)) job
+            gather extraLabels = do
+              linked <- forM (["open-session", "record", "complete"] <> extraLabels) \label -> (label,) <$> lookupAt label
+              let steps = Map.fromList [(label, value) | (label, Just value) <- ("ingest-job", ingest) : linked]
+              evidence <- runTransaction (inspectEvidenceTx runId)
+              case sessionLink steps of
+                Left err -> pure (Left err)
+                Right Nothing -> pure (Right (Just (RunFacts accepted instance_ steps Nothing Nothing evidence)))
+                Right (Just sid) ->
+                  Session.getById shikigamiMemorySpace sid >>= \case
+                    Left _ -> pure (Left unavailable)
+                    Right session -> pure (Right (Just (RunFacts accepted instance_ steps session Nothing evidence)))
+        case source of
+          PublicStatus
+            | isJust accepted || (isJust instance_ && owned) -> gather []
+            | otherwise -> pure (Right Nothing)
+          AdmittedIndex
+            | isNothing instance_ -> pure (Right Nothing)
+            | owned -> gather ["deliver-outputs"]
+            | otherwise -> pure (Left RunStatusHistoryInvalid)
+      pure (either (const (Left unavailable)) id stored)
   where
     unavailable = RunStatusStoreUnavailable
     sessionLink steps

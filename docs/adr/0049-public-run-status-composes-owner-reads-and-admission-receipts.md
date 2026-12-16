@@ -71,6 +71,24 @@ Those APIs could support reconciliation after release, subject to retention and
 moving-view paging constraints. The earlier callback-only prerequisite was too
 strong; choosing that reconciliation design would revise the DLQ exclusion above.
 
+## Local operator index
+
+The bounded local operator page selects the first `run.admitted` entry for
+each run from Shikigami's action record. Admission order and decision counts
+stay available after an instance is removed. A page can classify up to 100
+retained instances through the same owner reads and lifecycle classifier as
+public run status. A missing instance is reported as `not-retained`. Invalid
+journal history affects its own row, while a store failure fails the page.
+The list path performs no queue reconciliation. Its JSON exposes bounded
+failure evidence, decision counts and report locations.
+
+The journal is authoritative for successful inline deliveries and preserves
+paths beyond the action record's 512-character limit. The action record
+supplies separately published deliveries and recorded locations when the
+journal step is unavailable. The public HTTP history remains an acceptance
+index. [ExecPlan 146](../plans/146-index-every-admitted-agent-run-for-the-local-operator.md)
+records the local page size and measurements.
+
 ## References
 
 [ExecPlan 91](../plans/91-expose-agent-run-status-and-history-over-http.md),

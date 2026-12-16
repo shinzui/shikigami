@@ -1,5 +1,17 @@
 # Bundle Update Log
 
+## 2026-12-16
+
+* **Update**: FRIC-148 accepted: Recorded the bounded invocation in the plan so the full suite remains reproducible.
+
+
+* **Update**: FRIC-147 accepted: Recorded the staging requirement beside this plan's baseline command.
+
+
+* **Addition**: FRIC-148 records detour environment friction with mori://shinzui/shikigami: Default core Postgres test parallelism exhausts fixture connections
+
+* **Addition**: FRIC-147 records detour tooling friction with mori://shinzui/shikigami: Keiro scaffold reports unstaged handwritten source as generated drift
+
 ## 2026-12-15
 
 * **Update**: FRIC-146 accepted: Retain the socket workaround for native standalone qualification.
