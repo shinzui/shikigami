@@ -15,8 +15,8 @@ in  A.Agent::{
           { bundle = "playbook.dhall"
           , provider = A.CodingAgentProvider.ClaudeCode
           , access = A.WorkspaceAccess.EditWorkspace
-          , model = None Text
-          , effort = None A.CodingAgentEffort
+          , model = Some "claude-opus-5-5"
+          , effort = Some A.CodingAgentEffort.EffortHigh
           }
     , tools = ./tools.dhall
     }
