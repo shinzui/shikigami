@@ -3,6 +3,7 @@ module Main (main) where
 import Shikigami.ActionRecordStoreSpec qualified as ActionRecordStoreSpec
 import Shikigami.AdaptiveDeliverySpec qualified as AdaptiveDeliverySpec
 import Shikigami.AdaptiveWorkflowSpec qualified as AdaptiveWorkflowSpec
+import Shikigami.AgentRun.IndexSpec qualified as IndexSpec
 import Shikigami.AgentRun.LedgerSpec qualified as LedgerSpec
 import Shikigami.AgentWorkflowSpec qualified as AgentWorkflowSpec
 import Shikigami.AppSpec qualified as AppSpec
@@ -68,6 +69,7 @@ suite = withShikigamiMigratedSuite \databaseFixture ->
           ObjectiveTrackerStoreSpec.tests databaseFixture,
           ObjectiveCheckpointSpec.tests databaseFixture,
           ObjectiveWorkflowSpec.tests databaseFixture,
+          IndexSpec.tests databaseFixture,
           LedgerSpec.tests databaseFixture,
           AgentWorkflowSpec.tests databaseFixture,
           DecisionExecutionSpec.tests databaseFixture,

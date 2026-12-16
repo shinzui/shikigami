@@ -26,6 +26,7 @@ Shikigami.Agent.RunRecord
 Shikigami.Agent.Skill
 Shikigami.Agent.Workflow
 Shikigami.Agent.Workflow.Name
+Shikigami.AgentRun.Index
 Shikigami.AgentRun.Ledger
 Shikigami.AgentRun.RequestKey
 Shikigami.AgentRun.Status

@@ -70,6 +70,7 @@ library internal
     Shikigami.Agent.Workflow
     Shikigami.Agent.Workflow.Input
     Shikigami.Agent.Workflow.Name
+    Shikigami.AgentRun.Index
     Shikigami.AgentRun.Ledger
     Shikigami.AgentRun.RequestKey
     Shikigami.AgentRun.Status
@@ -584,6 +585,7 @@ library
     Shikigami.Agent.Skill,
     Shikigami.Agent.Workflow,
     Shikigami.Agent.Workflow.Name,
+    Shikigami.AgentRun.Index,
     Shikigami.AgentRun.Ledger,
     Shikigami.AgentRun.RequestKey,
     Shikigami.AgentRun.Status,
@@ -1202,6 +1204,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.ActionRecordStoreSpec
     Shikigami.AdaptiveDeliverySpec
     Shikigami.AdaptiveWorkflowSpec
+    Shikigami.AgentRun.IndexSpec
     Shikigami.AgentRun.LedgerSpec
     Shikigami.AgentWorkflowSpec
     Shikigami.AppSpec

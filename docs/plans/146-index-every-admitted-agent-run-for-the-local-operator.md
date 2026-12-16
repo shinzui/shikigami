@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-16T12:00:01Z
       mode: "update"
       note: "Specify read-only status and delivery recovery, bounded paging, representative measurements, milestone gates and an isolated approval trial."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-16T12:39:12Z
+      mode: "implement"
+      note: "Build and qualify the read-only admitted-run index and local command."
 ---
 
 # Index every admitted agent run for the local operator
@@ -65,7 +70,7 @@ then run `shikigami-local runs`. Three rows appear, two `succeeded` and one
 
 ## Progress
 
-- [ ] Milestone 1: `Shikigami.AgentRun.Index.readRunIndex` reads pages without changing run state. The Postgres tests cover lifecycle, tallies and reports. The core baseline passes and measurements cover both missing and retained workflows.
+- [x] Milestone 1 (2026-12-16). `readRunIndex` pages admitted runs without changing queue or receipt state. All 573 core PostgreSQL tests and 10 public status composition tests passed. The API baseline passed on all 21 surfaces after adding the index module. The measurements below cover missing and retained workflows.
 - [ ] Milestone 2: `shikigami-local runs` lists from the index with `--agent`, `--after` and `--json` and counts inbox asks. The CLI baseline and user docs pass validation and an isolated trial shows a parked run succeeding after approval.
 
 
@@ -87,6 +92,27 @@ admission per run, 1000 allowed and one refused decision, and five of eight loca
 with seven publisher events. The existing binaries and stub moved `portable-note`
 from `suspended` with one inbox ask to `completed` with a report and an empty inbox.
 These checks establish the fixtures. Both milestones still need implementation.
+
+
+2026-12-16 implementation measurement. On PostgreSQL 18.6 (arm64 macOS), a
+disposable fixture held 10,000 admissions across five agents and 20 decisions
+per run. The median of seven warm executions of `EXPLAIN (ANALYZE, BUFFERS)`
+was 0.620 ms unfiltered and 0.641 ms filtered for a page of 100. Both used
+a backward scan on `action_record_kind` for the page, with `action_record_run`
+for the duplicate check and decision tallies. The empty-delivery subquery used
+`action_record_kind`. The filtered page was below the 50 ms migration threshold.
+
+Median wall time over seven warm reads was 10.3 ms for 100 missing instances.
+After creating 100 distinct successful runs with the workflow harness, pages
+of 20 and 100 retained runs took 11.1 ms and 54.5 ms. Every timed retained row
+classified as succeeded.
+
+The Keiro gate's scaffold check compares the entire unstaged core source tree
+against the index. Staging the inspected handwritten files cleared its false
+generated-drift finding ([FRIC-147](../friction-log/147-keiro-scaffold-reports-unstaged-handwritten-source-as-generated-drift.md)).
+The full PostgreSQL suite exhausted fixture connections at default test
+concurrency. All 573 tests passed with four workers
+([FRIC-148](../friction-log/148-default-core-postgres-test-parallelism-exhausts-fixture-connections.md)).
 
 
 ## Decision Log
@@ -629,6 +655,8 @@ cabal test shikigami-core-postgres-test --test-options='-p RunIndex'
 ```
 
 Expect every `RunIndex` case to pass, including the real successful and failed runs.
+Stage the inspected core source changes before the baseline so the scaffold check sees only
+any fresh generator output in its unstaged source diff.
 Before each milestone's re-pin, build the programs and libraries the checks inspect.
 
 ```bash
@@ -644,7 +672,7 @@ not run. The final check for each milestone must exit 0.
 For Milestone 1, check the core and the existing public status reader.
 
 ```bash
-cabal test shikigami-core-postgres-test
+cabal test shikigami-core-postgres-test --test-options='--num-threads=4 +RTS -N4 -RTS'
 cabal test shikigami-workers-test --test-option=-p --test-option='run status composition'
 just api-baseline-pin core-exposed-modules
 git diff -- api-baseline/goldens/exposed/shikigami-core.txt
