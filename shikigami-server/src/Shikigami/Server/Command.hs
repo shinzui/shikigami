@@ -40,7 +40,9 @@ module Shikigami.Server.Command
     AdminAction,
     runAdmin,
     runAdminWith,
+    runAdminAs,
     repeatedVerbs,
+    reservedVerbs,
   )
 where
 
@@ -48,6 +50,7 @@ import Control.Lens ((&), (.~))
 import Data.Bifunctor (first)
 import Data.Generics.Labels ()
 import Data.List (nub, tails)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Time.Format.ISO8601 (iso8601ParseM)
 import Kiroku.Store.Connection (withStore)
@@ -59,6 +62,7 @@ import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Payload (payloadArgument)
 import Shikigami.Agent.Principal (principalText)
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
+import Shikigami.App.Cli (ProgramName, binaryProgramName, execParserAs, helpPrefs, programNameString, reservedFrontDoorWords, resolveProgramName)
 import Shikigami.App.Config (AppConfig (..), Role (AdminRole), revealSecretText)
 import Shikigami.App.Config.Load
   ( ConfigOptions (..),
@@ -105,6 +109,7 @@ import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.WorkerSession.Types (WorkerSessionId, workerSessionId)
 import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
 import Shikigami.Workspace.Value (workspaceCoordinate)
+import System.Environment (getArgs)
 import System.Exit (ExitCode (..), die, exitWith)
 import System.IO (hPutStrLn, stderr)
 
@@ -135,7 +140,7 @@ adminInfoWith packs =
   info
     ( ((,) <$> optional (subparser (foldMap snd (adminSubcommandsWith packs)) <|> opsAction) <*> configOptions)
         <**> helper
-        <**> versionOption "shikigami"
+        <**> versionOption "shikigami-admin"
     )
     ( fullDesc
         <> progDesc "shikigami declared-agent runtime: administrative commands"
@@ -170,20 +175,39 @@ runAdmin :: IO ()
 runAdmin = runAdminWith []
 
 -- | 'runAdmin' for a distribution: the same commands over more packs.
+--
+-- Usage and errors are rendered under the name the front door passed in
+-- @SHIKIGAMI_INVOKED_AS@, else the process's own name, else
+-- @shikigami-admin@ ("Shikigami.App.Cli").
 runAdminWith :: [FlowPack] -> IO ()
 runAdminWith packs = do
-  case repeatedVerbs (map fst (adminSubcommandsWith packs)) of
+  name <- resolveProgramName (binaryProgramName "shikigami-admin")
+  arguments <- getArgs
+  runAdminAs name packs arguments
+
+-- | The administration command under a known name and arguments: for a front
+-- door that links it, and for 'runAdminWith'.
+runAdminAs :: ProgramName -> [FlowPack] -> [String] -> IO ()
+runAdminAs name packs arguments = do
+  let verbs = map fst (adminSubcommandsWith packs)
+  case repeatedVerbs verbs of
     [] -> pure ()
     repeated -> do
-      hPutStrLn stderr ("shikigami: admin verb declared more than once: " <> unwords repeated)
+      hPutStrLn stderr (programNameString name <> ": admin verb declared more than once: " <> unwords repeated)
       exitWith (ExitFailure usageExitCode)
-  (chosen, options) <- customExecParser adminPrefs (adminInfoWith packs)
+  case reservedVerbs verbs of
+    [] -> pure ()
+    reserved -> do
+      hPutStrLn stderr (programNameString name <> ": admin verb takes a word the front door reserves: " <> unwords reserved)
+      exitWith (ExitFailure usageExitCode)
+  preferences <- helpPrefs subparserInline
+  (chosen, options) <- execParserAs name preferences (adminInfoWith packs) arguments
   case chosen of
     -- A diagnostic with no subcommand is legitimate, and 'runAppConfig' exits
     -- inside it. Reaching the next line therefore means no command was given.
     Nothing -> do
       _ <- runAppConfigWith settings AdminRole options
-      hPutStrLn stderr "shikigami: no command given; run 'shikigami --help' for the list"
+      hPutStrLn stderr (programNameString name <> ": no command given; run '" <> programNameString name <> " --help' for the list")
       exitWith (ExitFailure usageExitCode)
     Just (action, sources) -> do
       config <- runAppConfigWith settings AdminRole (options & #namedSources .~ (.namedSources) options <> sources)
@@ -192,6 +216,11 @@ runAdminWith packs = do
     -- The admin command reads the configuration file a composed worker reads,
     -- so it accepts the same pack settings.
     settings = concatMap (.settings) packs
+
+-- | Verb names a front door reserves for its planes and its own verbs
+-- ('reservedFrontDoorWords'): a pack's verb may never shadow a plane.
+reservedVerbs :: [String] -> [String]
+reservedVerbs names = nub [name | name <- names, Text.pack name `Set.member` reservedFrontDoorWords]
 
 -- | Verb names that appear more than once: a pack's verb may not shadow a
 -- kernel verb or another pack's.

@@ -14,13 +14,16 @@
 module Shikigami.App.Role
   ( RoleInfo (..),
     runRole,
+    runRoleAs,
   )
 where
 
-import Options.Applicative (ParserInfo, execParser)
+import Options.Applicative (ParserInfo)
+import Shikigami.App.Cli (ProgramName, binaryProgramName, execParserAs, helpPrefs, resolveProgramName)
 import Shikigami.App.Config (AppConfig, Role)
 import Shikigami.App.Config.Load (ConfigOptions, runAppConfigWith)
 import Shikigami.Pack.Setting (PackSetting)
+import System.Environment (getArgs)
 
 -- | One executable: what it is installed as, which role it plays for the
 -- purpose of required-key checking, and how its command line parses.
@@ -44,8 +47,21 @@ data RoleInfo = RoleInfo
 -- The ordering is what makes @--check-config@ honest: configuration is fully
 -- resolved and the role's required keys are checked before the action opens a
 -- database, joins a consumer group, or registers a processor.
+--
+-- Usage and errors are rendered under the name the front door passed in
+-- @SHIKIGAMI_INVOKED_AS@, else the process's own name, else 'binaryName'
+-- ("Shikigami.App.Cli").
 runRole :: RoleInfo -> IO ()
 runRole info = do
-  (action, options) <- execParser ((.parserInfo) info)
+  name <- resolveProgramName (binaryProgramName info.binaryName)
+  arguments <- getArgs
+  runRoleAs name arguments info
+
+-- | 'runRole' for a caller that already knows the name and the arguments: the
+-- front door running a plane in its own process.
+runRoleAs :: ProgramName -> [String] -> RoleInfo -> IO ()
+runRoleAs name arguments info = do
+  preferences <- helpPrefs mempty
+  (action, options) <- execParserAs name preferences info.parserInfo arguments
   config <- runAppConfigWith info.packSettings info.role options
   action config

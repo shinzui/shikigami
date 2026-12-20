@@ -136,7 +136,7 @@ field _ _ = Nothing
 
 cli :: Text -> [String] -> IO Value
 cli connection command = do
-  binary <- findExecutable "shikigami" >>= maybe (assertFailure "Cabal must supply the built administrative executable" >> fail "missing build tool") pure
+  binary <- findExecutable "shikigami-admin" >>= maybe (assertFailure "Cabal must supply the built administrative executable" >> fail "missing build tool") pure
   (status, output, errors) <- readProcessWithExitCode binary (["--database-url", Text.unpack connection, "--json"] <> command) ""
   assertEqual "native CLI exit" ExitSuccess status
   assertBool "connection string is redacted from audit output" (not (connection `Text.isInfixOf` Text.pack errors))

@@ -31,6 +31,7 @@ import Shikigami.Agent.Decl (AgentDecl (..), IdentityDecl (..), codingAgentAcces
 import Shikigami.Agent.DeclarationValue (declarationCoordinate, declarationCoordinateText)
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.Principal (compatibilityIdentity, identityText)
+import Shikigami.App.Cli (LocatedExecutable (..), locateExecutable, mkExecutableName)
 import Shikigami.Authority
 import Shikigami.CodingAgent.Local (LocalCodingAgentConfig (..), localCodingAgentRunner)
 import Shikigami.CodingAgent.Types (FailureReason (..))
@@ -46,9 +47,6 @@ import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Local.Worktree (RunWorktree (..), openRunWorktree, renderWorktreeError)
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
-import System.Directory (doesFileExist, findExecutable)
-import System.Environment (getExecutablePath, lookupEnv)
-import System.FilePath (takeDirectory, (</>))
 
 -- | Where the operator's approvals and the tier's state live.
 data LocalOperatorPaths = LocalOperatorPaths
@@ -143,35 +141,22 @@ repositorySelectorText named
   | "mori://" `Text.isPrefixOf` named = SelectByIdentity (repositoryId named)
   | otherwise = SelectByPath (Text.unpack named)
 
--- | The @shikigami-agent-launch@ that mounts Baikai's CLI:
--- @SHIKIGAMI_AGENT_LAUNCH@, the executable beside this one, or @PATH@.
+-- | The @shikigami-agent-launch@ that mounts Baikai's CLI, found by
+-- 'locateExecutable' from @SHIKIGAMI_AGENT_LAUNCH@.
 codingAgentLauncher :: IO FilePath
-codingAgentLauncher = do
-  configured <- lookupEnv "SHIKIGAMI_AGENT_LAUNCH"
-  case configured of
-    Just path -> pure path
-    Nothing -> do
-      self <- getExecutablePath
-      let sibling = takeDirectory self </> "shikigami-agent-launch"
-      exists <- doesFileExist sibling
-      if exists then pure sibling else maybe "shikigami-agent-launch" id <$> findExecutable "shikigami-agent-launch"
+codingAgentLauncher = siblingExecutable "SHIKIGAMI_AGENT_LAUNCH" "shikigami-agent-launch"
 
 -- | The @shikigami-local@ whose @gate@ command checks a coding agent's
--- shell and MCP calls: @SHIKIGAMI_LOCAL@, the executable beside this one,
--- or @PATH@.
+-- shell and MCP calls, found by 'locateExecutable' from @SHIKIGAMI_LOCAL@.
 gateExecutable :: IO FilePath
 gateExecutable = siblingExecutable "SHIKIGAMI_LOCAL" "shikigami-local"
 
-siblingExecutable :: String -> FilePath -> IO FilePath
-siblingExecutable variable name = do
-  configured <- lookupEnv variable
-  case configured of
-    Just path -> pure path
-    Nothing -> do
-      self <- getExecutablePath
-      let sibling = takeDirectory self </> name
-      exists <- doesFileExist sibling
-      if exists then pure sibling else maybe name id <$> findExecutable name
+-- | The located path, or the bare name when nothing is found, so the
+-- preflight checks report the missing helper by name.
+siblingExecutable :: String -> Text -> IO FilePath
+siblingExecutable variable name = case mkExecutableName name of
+  Left _ -> pure (Text.unpack name)
+  Right executableName -> either (const (Text.unpack name)) (.path) <$> locateExecutable (Just variable) executableName
 
 -- | The authority of a declaration that requests nothing.
 nothingGranted :: Authority

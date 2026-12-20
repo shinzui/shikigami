@@ -62,11 +62,19 @@ This plan changes how commands are reached. It does not change what any command 
       `cabal test api-baseline-test` with a new case for a grouped help text. Done
       2026-12-19: three new cases pass, every one of the 53 goldens yields the same
       command set as the old rule, and `just api-baseline` is clean.
-- [ ] M2. `Shikigami.App.Cli` exists in `shikigami-core`; every executable that calls
+- [x] M2. `Shikigami.App.Cli` exists in `shikigami-core`; every executable that calls
       `runRole`, and the administration command, renders help under the name in
       `SHIKIGAMI_INVOKED_AS`; the administration executable is built as `shikigami-admin`.
-- [ ] M3. `Shikigami.App.Cli.FrontDoor` resolves an argument list to a resolution purely,
-      with tests covering every rule in the routing order.
+      Done 2026-12-19: seven `CliSpec` cases pass; with the variable set to
+      `shikigami admin`, `shikigami-admin runs --help` prints
+      `Usage: shikigami admin runs COMMAND`, an invalid value falls back to the
+      process name, and `SHIKIGAMI_INVOKED_AS=shikigami shikigami-admin validate --help` is
+      byte-identical to `api-baseline/goldens/cli/shikigami.validate.txt`; 49 server
+      command-line cases still pass.
+- [x] M3. `Shikigami.App.Cli.FrontDoor` resolves an argument list to a resolution purely,
+      with tests covering every rule in the routing order. Done 2026-12-19: 20
+      `FrontDoorSpec` cases pass; `just haskell-conventions` and `just kernel-fitness`
+      pass.
 - [ ] M4. The `shikigami` executable is the front door: the five planes, `version` and the
       legacy spellings work from a Cabal build, proven by process tests and the transcripts
       in Validation and Acceptance.
@@ -122,6 +130,28 @@ This plan changes how commands are reached. It does not change what any command 
   "Available options:" with the same two-space indent as commands. The rule as first written
   read four goldens as offering those metavariables as commands, so renaming one would later
   have been reported as a removed command. Commands are `[a-z][a-z0-9-]*` everywhere.
+  Date: 2026-12-19
+
+- Decision: `runFrontDoor` and the `version` probes live in a third module,
+  `Shikigami.App.Cli.FrontDoor.Run`, in the public sublibrary `shikigami-core:local-host`;
+  the types, `mkFrontDoor`, `resolve`, `renderHelp` and `renderRefusal` stay in
+  `Shikigami.App.Cli.FrontDoor` in the main library.
+  Rationale: `shikigami version` starts sibling processes, and
+  [ADR 0125](../adr/0125-host-process-adapters-live-in-a-public-local-host-sublibrary.md)
+  keeps the `process` library out of the core's domain library (the architecture test
+  treats it as a provider adapter). `shikigami-agent` and the distributions already
+  depend on `local-host`. Plan 149 extends the pure module; plan 153 imports
+  `runFrontDoor` from the `Run` module.
+  Date: 2026-12-19
+
+- Decision: `Shikigami.App.Cli` also exports `shikigamiProgramName`,
+  `binaryProgramName`, `extendProgramName`, `programNameString`, `executableNameText`,
+  `executableNameString`, and `Locator`, `currentLocator` and `locateExecutableWith`;
+  `Shikigami.App.Cli.FrontDoor` also exports read accessors for the table and
+  `externalParts`. `Shikigami.Server.Command` exports `reservedVerbs`.
+  Rationale: literal fallbacks need a total constructor, the lookup rule needs a seam a
+  test can supply a directory tree through, and the runner and plan 149 need to walk
+  the table without its constructor.
   Date: 2026-12-19
 
 ## Outcomes & Retrospective
@@ -492,8 +522,8 @@ passed through `cabal test --test-options`):
 
 ```bash
 cabal build shikigami-core shikigami-server
-cabal test shikigami-core-test --test-options='-p /Cli/'
-cabal test shikigami-server-test --test-options='-p /Command/'
+cabal test shikigami-core-test --test-options='-p /Cli/||/FrontDoor/'
+cabal test shikigami-server-test --test-options='-p /admin/'
 just haskell-conventions
 just kernel-fitness
 ```

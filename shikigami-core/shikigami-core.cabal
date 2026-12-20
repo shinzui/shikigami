@@ -77,6 +77,8 @@ library internal
     Shikigami.AgentRun.RequestKey
     Shikigami.AgentRun.Status
     Shikigami.App
+    Shikigami.App.Cli
+    Shikigami.App.Cli.FrontDoor
     Shikigami.App.Config
     Shikigami.App.Config.Load
     Shikigami.App.Role
@@ -601,6 +603,8 @@ library
     Shikigami.AgentRun.RequestKey,
     Shikigami.AgentRun.Status,
     Shikigami.App,
+    Shikigami.App.Cli,
+    Shikigami.App.Cli.FrontDoor,
     Shikigami.App.Config,
     Shikigami.App.Config.Load,
     Shikigami.App.Role,
@@ -1074,6 +1078,8 @@ test-suite shikigami-core-test
     Shikigami.AgentLoaderSpec
     Shikigami.AgentRunValueSpec
     Shikigami.AgentValueSpec
+    Shikigami.App.Cli.FrontDoorSpec
+    Shikigami.App.CliSpec
     Shikigami.AppConfigSpec
     Shikigami.AttestationContractsSpec
     Shikigami.AuthoritySpec
@@ -1188,6 +1194,7 @@ test-suite shikigami-core-test
     kiroku-store,
     lens,
     mmzk-typeid,
+    optparse-applicative,
     pgmq-hasql,
     process,
     servant-client,

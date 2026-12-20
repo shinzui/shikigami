@@ -73,6 +73,8 @@
     "Shikigami.Api.OpenApi",
     "Shikigami.Api.Problem",
     "Shikigami.App",
+    "Shikigami.App.Cli",
+    "Shikigami.App.Cli.FrontDoor",
     "Shikigami.App.Config",
     "Shikigami.App.Config.Load",
     "Shikigami.App.Role",

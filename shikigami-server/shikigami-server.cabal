@@ -122,7 +122,7 @@ executable shikigami-server
     base,
     shikigami-server,
 
-executable shikigami
+executable shikigami-admin
   import: common
   main-is: Main.hs
   hs-source-dirs: app/admin
@@ -164,7 +164,7 @@ test-suite shikigami-server-test
     -rtsopts
     -with-rtsopts=-N
 
-  build-tool-depends: shikigami-server:shikigami
+  build-tool-depends: shikigami-server:shikigami-admin
   build-depends:
     aeson,
     async,
