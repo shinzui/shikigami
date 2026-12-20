@@ -12,6 +12,7 @@ import Shikigami.Agent.Decl (StreamMatch (..))
 import Shikigami.AgentLoaderSpec qualified as AgentLoaderSpec
 import Shikigami.AgentRunValueSpec qualified as AgentRunValueSpec
 import Shikigami.AgentValueSpec qualified as AgentValueSpec
+import Shikigami.App.Cli.CompletionsSpec qualified as CompletionsSpec
 import Shikigami.App.Cli.FrontDoorSpec qualified as FrontDoorSpec
 import Shikigami.App.CliSpec qualified as CliSpec
 import Shikigami.AppConfigSpec qualified as AppConfigSpec
@@ -115,6 +116,7 @@ suite = do
             ObjectiveToolsSpec.tests,
             CliSpec.tests,
             FrontDoorSpec.tests,
+            CompletionsSpec.tests,
             AppConfigSpec.tests,
             AttestationContractsSpec.tests,
             BehaviorInputSpec.tests,

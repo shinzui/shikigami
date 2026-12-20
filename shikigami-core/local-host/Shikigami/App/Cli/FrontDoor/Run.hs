@@ -12,6 +12,7 @@
 module Shikigami.App.Cli.FrontDoor.Run
   ( runFrontDoor,
     runResolution,
+    runCompletion,
     PartReport (..),
     PartState (..),
     probeParts,
@@ -42,6 +43,7 @@ import Shikigami.App.Cli
     programNameString,
     programNameText,
   )
+import Shikigami.App.Cli.Completions (completionScript)
 import Shikigami.App.Cli.FrontDoor
 import Shikigami.App.Version (appVersionWithGit, gitCommitShort)
 import System.Environment (getArgs, setEnv, unsetEnv)
@@ -57,7 +59,9 @@ runFrontDoor door = do
   -- A name meant for this process is not meant for what it starts.
   unsetEnv invokedAsVariable
   arguments <- getArgs
-  runResolution door (resolve door arguments)
+  case dispatch door arguments of
+    Complete request completion -> runCompletion request completion
+    Resolve resolution -> runResolution door resolution
 
 runResolution :: FrontDoor -> Resolution -> IO ()
 runResolution door = \case
@@ -74,6 +78,25 @@ runResolution door = \case
     exitWith (ExitFailure 2)
   RunNative name command arguments -> command name arguments
   RunExternal name executable arguments -> runExternal door name executable arguments
+  PrintCompletions shell -> TextIO.putStr (completionScript (frontDoorName door) shell)
+  ShowCompletionsHelp -> TextIO.putStr (completionsHelp door)
+
+-- | Answer a completion request. A shell shows whatever a completion
+-- function writes, so this never prints an error and always exits 0: a plane
+-- that is not installed completes nothing.
+runCompletion :: CompletionRequest -> CompletionResolution -> IO ()
+runCompletion original = \case
+  CompleteHere candidates typed -> TextIO.putStr (renderCandidates original.richness candidates typed)
+  CompleteNothing -> pure ()
+  CompleteNative name command request -> command name (encodeCompletionRequest request)
+  CompleteExternal name executable request -> do
+    located <- locateExecutable Nothing executable
+    case located of
+      Left _ -> pure ()
+      Right found -> do
+        setEnv invokedAsVariable (programNameString name)
+        _ <- try (executeFile found.path False (encodeCompletionRequest request) Nothing) :: IO (Either IOException ())
+        pure ()
 
 runExternal :: FrontDoor -> ProgramName -> ExecutableName -> [String] -> IO ()
 runExternal door name executable arguments = do

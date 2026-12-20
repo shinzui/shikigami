@@ -42,6 +42,18 @@ module Shikigami.App.Cli.FrontDoor
     resolve,
     renderHelp,
     renderRefusal,
+    completionsHelp,
+
+    -- * Completion
+    Richness (..),
+    CompletionRequest (..),
+    parseCompletionRequest,
+    encodeCompletionRequest,
+    CompletionResolution (..),
+    resolveCompletion,
+    renderCandidates,
+    Dispatch (..),
+    dispatch,
   )
 where
 
@@ -55,6 +67,8 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Shikigami.App.Cli (ExecutableName, ProgramName, extendProgramName, programNameText, reservedFrontDoorWords)
+import Shikigami.App.Cli.Completions (Shell (..), parseShell, shellName)
+import Text.Read (readMaybe)
 
 -- | One word of the command tree: @[a-z][a-z0-9-]*@, at most 32 characters.
 newtype CommandWord = CommandWord Text
@@ -186,6 +200,8 @@ data Refusal
   | -- | The words accepted before the unknown one, what was typed, and the
     -- known words close to it.
     UnknownCommand ![CommandWord] !Text ![CommandWord]
+  | -- | @completions@ without a shell, or with one it does not know.
+    NoShell !(Maybe Text)
   deriving stock (Eq, Show)
 
 data Resolution
@@ -196,6 +212,10 @@ data Resolution
   | ShowVersion
   | ReportVersions !VersionFormat
   | Refuse !Refusal
+  | -- | Print the completion script for a shell.
+    PrintCompletions !Shell
+  | -- | @completions --help@.
+    ShowCompletionsHelp
 
 -- | Read the arguments after the program name. The first rule that matches
 -- decides:
@@ -214,6 +234,16 @@ resolve door arguments = case arguments of
   "--version" : _ -> ShowVersion
   first : rest
     | Just (word, route) <- lookupWord first (toList door.routes) -> follow [word] route rest
+  "completions" : more -> case more of
+    [flag] | flag `elem` ["--help", "-h"] -> ShowCompletionsHelp
+    [shell] -> either (const (Refuse (NoShell (Just (Text.pack shell))))) PrintCompletions (parseShell (Text.pack shell))
+    [] -> Refuse (NoShell Nothing)
+    shell : _ -> Refuse (NoShell (Just (Text.pack shell)))
+  -- optparse-applicative's own script options, which installers and the
+  -- contract tests call; the path after them is ignored.
+  "--bash-completion-script" : _ -> PrintCompletions Bash
+  "--zsh-completion-script" : _ -> PrintCompletions Zsh
+  "--fish-completion-script" : _ -> PrintCompletions Fish
   ["version"] -> ReportVersions VersionText
   ["version", "--json"] -> ReportVersions VersionJson
   "version" : flag : _
@@ -303,6 +333,7 @@ renderHelp door path = case groupAt path of
           <> concatMap entry (toList door.routes)
           <> ["", "This command"]
           <> item "version" "Show every installed part and its build"
+          <> item "completions" "Print the Tab completion script for bash, zsh or fish"
           <> ["", "Available options:"]
           <> item "-h,--help" "Show this help text"
           <> item "--version" "Show version"
@@ -319,10 +350,6 @@ renderHelp door path = case groupAt path of
       _ -> Nothing
     descend _ [] = Nothing
     entry (word, route) = item (commandWordText word) (summaryOf route)
-    summaryOf = \case
-      Group summary _ -> summary
-      Native summary _ -> summary
-      External summary _ _ -> summary
     legacyFooter = case door.legacy of
       Nothing -> []
       Just legacy ->
@@ -332,6 +359,12 @@ renderHelp door path = case groupAt path of
               "Earlier top-level spellings of admin commands, such as '" <> root <> " " <> example <> "',",
               "are still accepted. Prefer '" <> root <> " admin " <> example <> "'."
             ]
+
+summaryOf :: Route -> Text
+summaryOf = \case
+  Group summary _ -> summary
+  Native summary _ -> summary
+  External summary _ _ -> summary
 
 -- | One help entry in optparse-applicative's layout: the name from column 2,
 -- the description from column 27, wrapped at 80 columns.
@@ -357,6 +390,13 @@ wrap width = go [] 0
 -- | The text of a refusal, for standard error.
 renderRefusal :: FrontDoor -> Refusal -> Text
 renderRefusal door = \case
+  NoShell typed ->
+    root
+      <> " completions: "
+      <> maybe "name a shell" (\shell -> "unknown shell '" <> shell <> "'") typed
+      <> ": bash, zsh or fish.\nRun '"
+      <> root
+      <> " completions --help' for how to enable completion.\n"
   NoCommand ->
     root <> ": no command given; run '" <> root <> " --help' for the list\n"
   UnknownCommand path typed suggestions ->
@@ -375,3 +415,150 @@ renderRefusal door = \case
           <> " --help' for the commands.\n"
   where
     root = programNameText door.name
+
+-- | The help of @completions@: the one line that enables each shell.
+completionsHelp :: FrontDoor -> Text
+completionsHelp door =
+  Text.unlines
+    [ "Usage: " <> root <> " completions (bash | zsh | fish)",
+      "",
+      "  Print the Tab completion script for a shell. The script asks " <> root <> " what to",
+      "  offer on every Tab, so it never needs regenerating.",
+      "",
+      "Enable it:",
+      "  bash   source <(" <> root <> " completions bash)            in ~/.bashrc",
+      "  zsh    source <(" <> root <> " completions zsh)             in ~/.zshrc, after compinit",
+      "  fish   " <> root <> " completions fish | source             in config.fish"
+    ]
+  where
+    root = programNameText door.name
+
+-- | Whether the completion protocol asks for descriptions.
+data Richness = Plain | Enriched
+  deriving stock (Eq, Show)
+
+-- | One completion request, as optparse-applicative's protocol states it.
+data CompletionRequest = CompletionRequest
+  { -- | The position of the word under the cursor, counting the program as 0.
+    index :: !Int,
+    -- | Every word of the command line, the program first.
+    words :: ![String],
+    richness :: !Richness,
+    -- | The protocol options other than index and words, passed on unchanged.
+    passthrough :: ![String]
+  }
+  deriving stock (Eq, Show)
+
+-- | Read an argument list that consists only of protocol options, with an
+-- index. Anything else is not a completion request.
+parseCompletionRequest :: [String] -> Maybe CompletionRequest
+parseCompletionRequest = go Nothing [] Plain []
+  where
+    go found collected richness passthrough = \case
+      [] -> (\index -> CompletionRequest {index, words = reverse collected, richness, passthrough = reverse passthrough}) <$> found
+      "--bash-completion-index" : value : rest -> readMaybe value >>= \index -> go (Just index) collected richness passthrough rest
+      "--bash-completion-word" : word : rest -> go found (word : collected) richness passthrough rest
+      "--bash-completion-enriched" : rest -> go found collected Enriched ("--bash-completion-enriched" : passthrough) rest
+      option : value : rest
+        | option `elem` ["--bash-completion-option-desc-length", "--bash-completion-command-desc-length"],
+          Just (_ :: Int) <- readMaybe value ->
+            go found collected richness (value : option : passthrough) rest
+      _ -> Nothing
+
+-- | The request in protocol form, for a plane binary.
+encodeCompletionRequest :: CompletionRequest -> [String]
+encodeCompletionRequest request =
+  request.passthrough
+    <> ["--bash-completion-index", show request.index]
+    <> concatMap (\word -> ["--bash-completion-word", word]) request.words
+
+data CompletionResolution
+  = -- | The cursor is on a word the front door owns: the candidates at that
+    -- level with their summaries, and what was typed of the word.
+    CompleteHere ![(Text, Text)] !String
+  | -- | A native route answers the rewritten request.
+    CompleteNative !ProgramName !NativeCommand !CompletionRequest
+  | -- | A plane binary answers the rewritten request.
+    CompleteExternal !ProgramName !ExecutableName !CompletionRequest
+  | CompleteNothing
+
+-- | Walk the request along the route tree as 'resolve' walks an argument
+-- list. While the cursor is on a plane or a group's child, the front door
+-- answers; past a leaf, the request is rewritten for the leaf: the route's
+-- words leave, its program name comes first, and the index moves with them.
+-- A legacy verb or option sends the request unchanged to the legacy target;
+-- legacy verbs are completed once typed but never offered.
+resolveCompletion :: FrontDoor -> CompletionRequest -> CompletionResolution
+resolveCompletion door request
+  | request.index < 1 || request.index > length request.words = CompleteNothing
+  | otherwise = at 1 [] rootCandidates (toList door.routes)
+  where
+    typed position = case drop position request.words of
+      word : _ -> word
+      [] -> ""
+    rootCandidates =
+      entries (toList door.routes)
+        <> [ ("version", "Show every installed part and its build"),
+             ("completions", "Print the Tab completion script for bash, zsh or fish"),
+             ("--help", "Show this help text"),
+             ("--version", "Show version")
+           ]
+    entries level = [(commandWordText word, summaryOf route) | (word, route) <- level]
+    -- The cursor is at or beyond @position@, which holds a word of @level@.
+    at position path candidates level
+      | request.index == position = CompleteHere candidates (typed position)
+      | otherwise =
+          let word = typed position
+           in case (lookupLevel word level, path) of
+                (Just (commandWord, route), _) -> leaf (position + 1) (path <> [commandWord]) route
+                (Nothing, [])
+                  | word == "completions" && request.index == position + 1 ->
+                      CompleteHere [(shellName shell, "") | shell <- [minBound .. maxBound]] (typed (position + 1))
+                  | word == "version" && request.index == position + 1 ->
+                      CompleteHere [("--json", "Report as one JSON object")] (typed (position + 1))
+                  | Just legacy <- door.legacy,
+                    isLegacy legacy word -> case legacy.target of
+                      LegacyExternal executable -> CompleteExternal door.name executable request
+                      LegacyNative command -> CompleteNative door.name command request
+                _ -> CompleteNothing
+    leaf position path route = case route of
+      Group _ children -> at position path (entries (toList children)) (toList children)
+      Native _ command -> CompleteNative (extendedName path) command (rewrite position path)
+      External _ executable _ -> CompleteExternal (extendedName path) executable (rewrite position path)
+    -- Words 1 .. position-1 were the route; the leaf sees its name, then the rest.
+    rewrite position path =
+      request
+        { index = request.index - (position - 1),
+          words = Text.unpack (programNameText (extendedName path)) : drop position request.words
+        }
+    extendedName path = maybe door.name id (extendProgramName door.name (map commandWordText path))
+    isLegacy legacy word =
+      either (const False) (`Set.member` legacy.verbs) (mkCommandWord (Text.pack word))
+        || ("-" `isPrefixOfString` word && word `notElem` ["--help", "-h", "--version"])
+    lookupLevel word level = case mkCommandWord (Text.pack word) of
+      Right commandWord -> (commandWord,) <$> lookup commandWord level
+      Left _ -> Nothing
+    isPrefixOfString prefix value = take (length prefix) value == prefix
+
+-- | The candidates that start with what was typed, one per line, with the
+-- summary after a tab when the request is enriched.
+renderCandidates :: Richness -> [(Text, Text)] -> String -> Text
+renderCandidates richness candidates typed =
+  Text.concat
+    [ line <> "\n"
+    | (word, summary) <- candidates,
+      Text.pack typed `Text.isPrefixOf` word,
+      let line = case richness of
+            Enriched | not (Text.null summary) -> word <> "\t" <> summary
+            _ -> word
+    ]
+
+-- | What the front door does with an argument list: answer a completion
+-- request, or resolve a command. A completion request is tested first, so
+-- rule 6 of 'resolve' never sees one.
+data Dispatch = Complete !CompletionRequest !CompletionResolution | Resolve !Resolution
+
+dispatch :: FrontDoor -> [String] -> Dispatch
+dispatch door arguments = case parseCompletionRequest arguments of
+  Just request -> Complete request (resolveCompletion door request)
+  Nothing -> Resolve (resolve door arguments)

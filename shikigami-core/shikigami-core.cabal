@@ -78,6 +78,7 @@ library internal
     Shikigami.AgentRun.Status
     Shikigami.App
     Shikigami.App.Cli
+    Shikigami.App.Cli.Completions
     Shikigami.App.Cli.FrontDoor
     Shikigami.App.Config
     Shikigami.App.Config.Load
@@ -604,6 +605,7 @@ library
     Shikigami.AgentRun.Status,
     Shikigami.App,
     Shikigami.App.Cli,
+    Shikigami.App.Cli.Completions,
     Shikigami.App.Cli.FrontDoor,
     Shikigami.App.Config,
     Shikigami.App.Config.Load,
@@ -1079,6 +1081,7 @@ test-suite shikigami-core-test
     Shikigami.AgentLoaderSpec
     Shikigami.AgentRunValueSpec
     Shikigami.AgentValueSpec
+    Shikigami.App.Cli.CompletionsSpec
     Shikigami.App.Cli.FrontDoorSpec
     Shikigami.App.CliSpec
     Shikigami.AppConfigSpec

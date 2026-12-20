@@ -8,6 +8,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Shikigami.App.Cli
+import Shikigami.App.Cli.Completions (shellName)
 import Shikigami.App.Cli.FrontDoor
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -82,6 +83,84 @@ tests =
       testCase "a long description wraps at column 27" do
         let help = renderHelp door []
         assertBool (Text.unpack help) ("  local                    Routine agents on this machine, under your own\n                           authority\n" `Text.isInfixOf` help),
+      testCase "completions prints a script, and refuses a missing or unknown shell" do
+        expect ["script", "zsh"] (resolve door ["completions", "zsh"])
+        expect ["script", "bash"] (resolve door ["--bash-completion-script", "/any/path"])
+        expect ["script", "fish"] (resolve door ["--fish-completion-script", "x"])
+        expect ["completions-help"] (resolve door ["completions", "--help"])
+        expect ["refuse"] (resolve door ["completions"])
+        expect ["refuse"] (resolve door ["completions", "tcsh"]),
+      testCase "a completion request is read only from protocol options" do
+        fmap (.index) (parseCompletionRequest (request 1 ["shikigami", "a"])) @?= Just 1
+        fmap (.richness) (parseCompletionRequest ("--bash-completion-enriched" : request 1 ["shikigami", "a"])) @?= Just Enriched
+        parseCompletionRequest ["--bash-completion-word", "x"] @?= Nothing
+        parseCompletionRequest ("--json" : request 1 ["shikigami"]) @?= Nothing,
+      testCase "every request the parser accepts is dispatched to completion, never to the legacy rule" $
+        mapM_
+          ( \arguments -> case dispatch door arguments of
+              Complete _ _ -> pure ()
+              Resolve other -> assertFailure (describe other)
+          )
+          [ request 1 ["shikigami", ""],
+            request 2 ["shikigami", "validate", "x"],
+            "--bash-completion-enriched" : "--bash-completion-command-desc-length" : "80" : request 1 ["shikigami", "l"]
+          ],
+      testCase "the cursor on the plane offers the planes with that prefix, in table order" $
+        case complete 1 ["shikigami", "a"] of
+          CompleteHere candidates typed -> do
+            renderCandidates Plain candidates typed @?= "agent\nadmin\n"
+            renderCandidates Enriched candidates typed @?= "agent\tRun one declared agent once\nadmin\tOperate a deployed service\n"
+          other -> assertFailure (describeCompletion other),
+      testCase "the root offers its own verbs and options but never a legacy verb" $
+        case complete 1 ["shikigami", ""] of
+          CompleteHere candidates _ -> do
+            map fst candidates @?= ["local", "agent", "admin", "version", "completions", "--help", "--version"]
+          other -> assertFailure (describeCompletion other),
+      testCase "a group's child is completed by the front door" $
+        case complete 2 ["shikigami", "agent", "r"] of
+          CompleteHere candidates "r" -> map fst candidates @?= ["run"]
+          other -> assertFailure (describeCompletion other),
+      testCase "past an external leaf the request is rewritten for it" $
+        case complete 3 ["shikigami", "admin", "runs", "sh"] of
+          CompleteExternal name executable rewritten -> do
+            programNameText name @?= "shikigami admin"
+            executableNameText executable @?= "fake-admin"
+            rewritten.index @?= 2
+            rewritten.words @?= ["shikigami admin", "runs", "sh"]
+          other -> assertFailure (describeCompletion other),
+      testCase "past a group's leaf every route word leaves the request" $
+        case complete 3 ["shikigami", "agent", "run", "--ag"] of
+          CompleteExternal name _ rewritten -> do
+            programNameText name @?= "shikigami agent run"
+            (rewritten.index, rewritten.words) @?= (1, ["shikigami agent run", "--ag"])
+          other -> assertFailure (describeCompletion other),
+      testCase "past a native leaf the rewritten request keeps its enrichment" $
+        case resolveCompletion door (requestOf ("--bash-completion-enriched" : request 2 ["shikigami", "local", "ru"])) of
+          CompleteNative name _ rewritten -> do
+            programNameText name @?= "shikigami local"
+            encodeCompletionRequest rewritten
+              @?= ["--bash-completion-enriched", "--bash-completion-index", "1", "--bash-completion-word", "shikigami local", "--bash-completion-word", "ru"]
+          other -> assertFailure (describeCompletion other),
+      testCase "a legacy verb or option sends the request unchanged to the legacy target" do
+        case complete 2 ["shikigami", "runs", "sh"] of
+          CompleteExternal name _ unchanged -> do
+            programNameText name @?= "shikigami"
+            unchanged.words @?= ["shikigami", "runs", "sh"]
+          other -> assertFailure (describeCompletion other)
+        case complete 3 ["shikigami", "--json", "wf", ""] of
+          CompleteExternal _ _ unchanged -> unchanged.index @?= 3
+          other -> assertFailure (describeCompletion other),
+      testCase "the shells and version's option are completed by the front door" do
+        case complete 2 ["shikigami", "completions", "z"] of
+          CompleteHere candidates typed -> renderCandidates Plain candidates typed @?= "zsh\n"
+          other -> assertFailure (describeCompletion other)
+        case complete 2 ["shikigami", "version", ""] of
+          CompleteHere candidates _ -> map fst candidates @?= ["--json"]
+          other -> assertFailure (describeCompletion other),
+      testCase "an unknown plane, a negative index and an index past the words complete nothing" do
+        mapM_
+          (\resolution -> case resolution of CompleteNothing -> pure (); other -> assertFailure (describeCompletion other))
+          [complete 2 ["shikigami", "lcoal", "x"], complete (-1) ["shikigami"], complete 5 ["shikigami", "local"]],
       testCase "the external parts are the routes in order, then the helpers" $
         map (\part -> (part.role, executableNameText part.executable)) (externalParts door)
           @?= [("agent run", "fake-agent-run"), ("admin", "fake-admin"), ("helper", "fake-helper")]
@@ -101,8 +180,22 @@ tests =
            ]
     build legacy = either (error . Text.unpack) id (mkFrontDoor shikigamiProgramName "Run and operate declared agents" routes legacy [executable "fake-helper"])
     door = build (Just (legacyOf ["validate", "runs", "wf"]))
+    complete index words' = resolveCompletion door (requestOf (request index words'))
     nativeDoor = build (Just LegacyVerbs {target = LegacyNative native, verbs = Set.fromList [word "validate"]})
     bareDoor = build Nothing
+
+request :: Int -> [String] -> [String]
+request index words' = ["--bash-completion-index", show index] <> concatMap (\word -> ["--bash-completion-word", word]) words'
+
+requestOf :: [String] -> CompletionRequest
+requestOf arguments = maybe (error ("not a completion request: " <> show arguments)) id (parseCompletionRequest arguments)
+
+describeCompletion :: CompletionResolution -> String
+describeCompletion = \case
+  CompleteHere candidates typed -> "here " <> show candidates <> " " <> typed
+  CompleteNative name _ rewritten -> "native " <> Text.unpack (programNameText name) <> " " <> show rewritten
+  CompleteExternal name _ rewritten -> "external " <> Text.unpack (programNameText name) <> " " <> show rewritten
+  CompleteNothing -> "nothing"
 
 -- | A resolution as words, since a native command cannot be compared.
 describe :: Resolution -> String
@@ -117,6 +210,8 @@ describeWords = \case
   ReportVersions VersionText -> ["versions", "text"]
   ReportVersions VersionJson -> ["versions", "json"]
   Refuse _ -> ["refuse"]
+  PrintCompletions shell -> ["script", shellName shell]
+  ShowCompletionsHelp -> ["completions-help"]
 
 expect :: [Text] -> Resolution -> Assertion
 expect expected resolution = describeWords resolution @?= expected

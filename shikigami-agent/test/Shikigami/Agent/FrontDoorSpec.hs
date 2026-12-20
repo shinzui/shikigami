@@ -11,7 +11,7 @@ import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy.Char8 qualified as LazyChar8
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf, sort)
 import Shikigami.Agent.Command.FrontDoor (stockFrontDoor, stockLegacyVerbs)
 import Shikigami.App.Cli.FrontDoor (commandWordText, frontDoorRoutes)
 import System.Directory (findExecutable, getTemporaryDirectory, removePathForcibly)
@@ -64,6 +64,60 @@ tests =
       testCase "the plane's exit status is the front door's" $ withFakes \run -> do
         (exit, _, _) <- run [] ["db", "status"]
         exit @?= ExitFailure 7,
+      testCase "a completion request past an external plane reaches its binary, rewritten" $ withFakes \run -> do
+        (exit, out, _) <- run [] (completion 3 ["shikigami", "admin", "runs", "sh"])
+        exit @?= ExitSuccess
+        lines out
+          @?= [ "invoked=shikigami admin",
+                "arg=--bash-completion-index",
+                "arg=2",
+                "arg=--bash-completion-word",
+                "arg=shikigami admin",
+                "arg=--bash-completion-word",
+                "arg=runs",
+                "arg=--bash-completion-word",
+                "arg=sh"
+              ],
+      testCase "a completion request past the local plane is answered by its real parser" $ withFakes \run -> do
+        (exit, out, _) <- run [] (completion 2 ["shikigami", "local", "ru"])
+        exit @?= ExitSuccess
+        words out `sameSet` ["run", "runs"],
+      testCase "the front door completes the planes itself" $ withFakes \run -> do
+        (_, out, _) <- run [] (completion 1 ["shikigami", "a"])
+        lines out @?= ["agent", "admin", "api"],
+      testCase "a plane that is not installed completes nothing and exits 0" $ withFakes \run -> do
+        (exit, out, err) <- run [("SHIKIGAMI_LIBEXEC", ""), ("PATH", "")] (completion 2 ["shikigami", "api", "ru"])
+        (exit, out, err) @?= (ExitSuccess, "", ""),
+      testCase "completions SHELL and the built-in script option print the same script" $ withFakes \run -> do
+        (_, viaVerb, _) <- run [] ["completions", "bash"]
+        (_, viaOption, _) <- run [] ["--bash-completion-script", "/elsewhere/shikigami"]
+        viaVerb @?= viaOption
+        assertBool viaVerb ("_shikigami_completions" `isInfixOf` viaVerb),
+      testCase "each script is valid syntax for its shell, where the shell is installed" $ withFakes \run ->
+        mapM_
+          ( \(shell, checker, flags) -> do
+              (_, script, _) <- run [] ["completions", shell]
+              found <- findExecutable checker
+              case found of
+                Nothing -> putStrLn ("skipped: " <> checker <> " is not installed")
+                Just path -> do
+                  (exit, _, err) <- readCreateProcessWithExitCode (proc path flags) script
+                  assertBool (shell <> ": " <> err) (exit == ExitSuccess)
+          )
+          [("bash", "bash", ["-n"]), ("zsh", "zsh", ["-n"]), ("fish", "fish", ["--no-execute"])],
+      testCase "a simulated Tab in bash offers run and runs" $ withFakes \run -> do
+        (_, script, _) <- run [] ["completions", "bash"]
+        frontDoor <- findExecutable "shikigami" >>= maybe (fail "Cabal must supply the built shikigami") pure
+        let simulate =
+              unlines
+                [ "shikigami() { " <> show frontDoor <> " \"$@\"; }",
+                  script,
+                  "COMP_WORDS=(shikigami local ru); COMP_CWORD=2; _shikigami_completions",
+                  "printf '%s\\n' \"${COMPREPLY[@]}\""
+                ]
+        (exit, out, err) <- readCreateProcessWithExitCode (proc "bash" ["-c", simulate]) ""
+        assertBool err (exit == ExitSuccess)
+        words out `sameSet` ["run", "runs"],
       testCase "version reports each part and fails on a revision that differs" $ withFakes \run -> do
         (exit, out, _) <- run [("PATH", "/usr/bin:/bin")] ["version", "--json"]
         case Aeson.decode (LazyChar8.pack out) of
@@ -81,6 +135,13 @@ tests =
               _ -> exit @?= ExitSuccess
           _ -> assertFailure ("not a JSON object: " <> out)
     ]
+
+-- | A completion request in protocol form.
+completion :: Int -> [String] -> [String]
+completion index words' = ["--bash-completion-index", show index] <> concatMap (\word -> ["--bash-completion-word", word]) words'
+
+sameSet :: [String] -> [String] -> IO ()
+sameSet actual expected = sort actual @?= sort expected
 
 -- | Run the built front door with fake plane binaries in @SHIKIGAMI_LIBEXEC@.
 withFakes :: (([(String, String)] -> [String] -> IO (ExitCode, String, String)) -> IO a) -> IO a

@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:54Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T06:26:29Z
+      mode: "implement"
+      note: "Implementing milestones"
 ---
 
 # Complete commands, options and names from the shell through the front door
@@ -41,10 +47,18 @@ only from a Nix install.
 
 ## Progress
 
-- [ ] M1. The front door answers the completion protocol across native and external routes,
-      proven by pure tests and by process tests against stand-in plane binaries.
-- [ ] M2. `shikigami completions bash|zsh|fish` prints a working script; in bash a
-      simulated Tab on `shikigami local ru` yields `run` and `runs`.
+- [x] M1. The front door answers the completion protocol across native and external routes,
+      proven by pure tests and by process tests against stand-in plane binaries. Done
+      2026-12-19: 13 new pure cases in `FrontDoorSpec` and 4 process cases pass. Mean cost
+      of one request over twenty, on this Mac: 38 ms at the root, 37 ms through the native
+      `local` route, 67 ms through the external `admin` route (bounds 150 and 250 ms).
+      `tests/cli/contracts.py` stops at the same `watchdog` check as before.
+- [x] M2. `shikigami completions bash|zsh|fish` prints a working script; in bash a
+      simulated Tab on `shikigami local ru` yields `run` and `runs`. Done 2026-12-19: five
+      `CompletionsSpec` cases; process cases show `completions bash` equals
+      `--bash-completion-script x`, `bash -n` and `zsh -n` accept the scripts (fish is not
+      installed here, so its check skips), and the simulated Tab prints `runs` and `run`.
+      An interactive zsh session has not been observed by hand yet.
 - [ ] M3. Agent names, declaration files, pending approval ids and closed option values
       complete from local files under a deadline, with an opt-in trace, and a new ADR
       records the rules.
@@ -52,7 +66,15 @@ only from a Nix install.
 
 ## Surprises & Discoveries
 
-(None yet.)
+- The enriched protocol cuts each description at 40 characters by default
+  (`--bash-completion-command-desc-length`), so `admin ru` answers
+  `runs\tInspect an agent run across its keiro...`, not the whole summary. The front door
+  passes those options through unchanged, so a script that wants longer descriptions can ask.
+- optparse-applicative lists a parser's commands in its own order, so the native `local`
+  route answers `runs` before `run`. Shells sort the candidates they show.
+- The development shell's `bash` is built without the `complete` builtin, so sourcing the
+  bash script there prints `complete: command not found`; the function still works, and
+  `/bin/bash` has the builtin.
 
 
 ## Decision Log
@@ -86,6 +108,25 @@ only from a Nix install.
   should teach only the planes.
   Date: 2026-12-16
 
+
+- Decision: `CompleteHere` carries `(Text, Text)` candidates rather than `CommandWord`s, and
+  the front door also completes `completions`' shells and `version`'s `--json`.
+  Rationale: the root offers `--help` and `--version`, which are not command words. Both
+  verbs are the front door's own, so no other parser could answer for them.
+  Date: 2026-12-19
+
+- Decision: The zsh script ends by calling its function when autoloaded from `fpath` and by
+  registering it with `compdef` when sourced.
+  Rationale: the plan's script only worked from `fpath`; `source <(shikigami completions
+  zsh)` would have run the function once at source time and registered nothing.
+  Date: 2026-12-19
+
+- Decision: `runFrontDoor` tests for a completion request through a pure `dispatch` in
+  `Shikigami.App.Cli.FrontDoor`, so the order (completion before `resolve`) is itself
+  tested; `runCompletion` in `Shikigami.App.Cli.FrontDoor.Run` acts on the result.
+  Rationale: plan 148 put the runner in `shikigami-core:local-host`; keeping the decision
+  pure keeps it testable there.
+  Date: 2026-12-19
 
 ## Outcomes & Retrospective
 

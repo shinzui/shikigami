@@ -74,6 +74,7 @@
     "Shikigami.Api.Problem",
     "Shikigami.App",
     "Shikigami.App.Cli",
+    "Shikigami.App.Cli.Completions",
     "Shikigami.App.Cli.FrontDoor",
     "Shikigami.App.Cli.FrontDoor.Run",
     "Shikigami.App.Config",
