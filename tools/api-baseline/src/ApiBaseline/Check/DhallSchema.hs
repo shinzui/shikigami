@@ -21,10 +21,11 @@ import Data.Text qualified as Text
 import Dhall qualified
 import Dhall.Core qualified
 import Dhall.Import qualified
-import Shikigami.Agent.Loader (LoadError (..), loadAgent)
-import Shikigami.Capability.Declared.Catalog (loadToolCatalog)
-import Shikigami.Playbook (loadBundle)
-import Shikigami.Trust.LocalOperator.Approvals (CheckoutResolver (..), loadLocalApprovals, renderApprovalsError)
+import Shikigami.Agent.Loader (LoadError (..), loadAgentPinned)
+import Shikigami.Capability.Declared.Catalog (loadToolCatalogPinned)
+import Shikigami.Playbook (loadBundlePinned)
+import Shikigami.Schema.Load (refuseNetwork)
+import Shikigami.Trust.LocalOperator.Approvals (CheckoutResolver (..), loadLocalApprovalsPinned, renderApprovalsError)
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (takeExtension, (</>))
 
@@ -73,15 +74,19 @@ corpusFiles directory = do
 -- the playbook loader, approvals files through the approvals loader with a
 -- resolver that accepts any repository, and tool ceilings through the catalog
 -- loader. A file of another schema is evaluated and type-checked.
+--
+-- Every loader runs with the network refused: a shikigami-schema import is
+-- answered from the embedded schema (plan 147), and any other remote import
+-- fails, so the check is offline and no cached fetch can answer it.
 loadCorpusFile :: Text -> FilePath -> IO (Either Text ())
 loadCorpusFile schema path
   | schema `elem` ["schema/Agent.dhall", "schema/outputs/Local.dhall"] =
-      loadAgent path >>= \case
+      loadAgentPinned refuseNetwork path >>= \case
         Left (LoadError problem) -> pure (Left problem)
         Right _ -> pure (Right ())
-  | schema == "schema/Playbook.dhall" = either (Left . Text.unlines) (const (Right ())) <$> loadBundle path
-  | schema == "schema/LocalOperator.dhall" = either (Left . renderApprovalsError) (const (Right ())) <$> loadLocalApprovals corpusResolver path
-  | schema == "schema/Tools.dhall" = fmap (const ()) <$> loadToolCatalog path
+  | schema == "schema/Playbook.dhall" = either (Left . Text.unlines) (const (Right ())) <$> loadBundlePinned refuseNetwork path
+  | schema == "schema/LocalOperator.dhall" = either (Left . renderApprovalsError) (const (Right ())) <$> loadLocalApprovalsPinned refuseNetwork corpusResolver path
+  | schema == "schema/Tools.dhall" = fmap (const ()) <$> loadToolCatalogPinned refuseNetwork path
   | otherwise = fmap (const ()) <$> semanticHash path
 
 -- | A corpus approvals file names real repositories that need not be checked

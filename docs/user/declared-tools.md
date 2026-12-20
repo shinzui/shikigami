@@ -84,11 +84,17 @@ granted, 3 when it awaits your confirmation and 1 when refused.
 
 `$XDG_CONFIG_HOME/shikigami/tools.dhall` (default `~/.config/shikigami/tools.dhall`) may
 bound a tool of a given name. A declaration then needs the same executable, patterns inside
-the ceiling's and an operation class no higher, or every run refuses before a model call:
+the ceiling's and an operation class no higher, or every run refuses before a model call.
+The file imports the schema at the commit and hashes that `shikigami-local schema pin` prints:
 
 ```dhall
-let A = ~/Keikaku/bokuno/shikigami/schema/Agent.dhall
-let T = ~/Keikaku/bokuno/shikigami/schema/Tools.dhall
+let A =
+      https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/Agent.dhall
+        sha256:<hash>
+
+let T =
+      https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/Tools.dhall
+        sha256:<hash>
 
 in  T.Catalog::{
     , cli =

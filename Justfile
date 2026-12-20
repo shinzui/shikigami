@@ -287,8 +287,34 @@ haskell-conventions:
     python3 tools/style/check_haskell.py
     python3 -m unittest discover -s tools/style -v
 
+# Check that the three places naming the embedded shikigami-schema commit agree
+# (docs/architecture/schema-publication.md): the `schema` submodule's gitlink,
+# `embeddedCommit` in Shikigami.Schema.Embedded, and the shikigami-schema-src
+# input in flake.nix and flake.lock. Also that the submodule is clean and its
+# commit is on the published main. Run it before merging, beside api-baseline.
+schema-pin-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fail() { echo "schema-pin-check: $*" >&2; exit 1; }
+    gitlink="$(git ls-tree HEAD schema | awk '$2 == "commit" { print $3 }')"
+    [ -n "$gitlink" ] || fail "schema is not a submodule at HEAD"
+    embedded="$(sed -n 's/.*mkSchemaCommit "\([0-9a-f]\{40\}\)".*/\1/p' shikigami-core/src/Shikigami/Schema/Embedded.hs)"
+    [ "$embedded" = "$gitlink" ] || fail "embeddedCommit is ${embedded:-missing} but the schema submodule records $gitlink"
+    flake="$(sed -n 's|.*"github:shinzui/shikigami-schema/\([0-9a-f]\{40\}\)".*|\1|p' flake.nix)"
+    [ "$flake" = "$gitlink" ] || fail "flake.nix pins shikigami-schema-src at ${flake:-nothing} but the schema submodule records $gitlink"
+    locked="$(python3 -c 'import json; print(json.load(open("flake.lock"))["nodes"]["shikigami-schema-src"]["locked"]["rev"])' 2>/dev/null || true)"
+    [ "$locked" = "$gitlink" ] || fail "flake.lock locks shikigami-schema-src at ${locked:-nothing} but the schema submodule records $gitlink; run: nix flake lock"
+    [ -e schema/Agent.dhall ] || fail "schema/ is empty: run git submodule update --init"
+    checkedOut="$(git -C schema rev-parse HEAD)"
+    [ "$checkedOut" = "$gitlink" ] || fail "schema/ has $checkedOut checked out but HEAD records $gitlink: run git submodule update, or commit the bump"
+    [ -z "$(git -C schema status --porcelain)" ] || fail "schema/ has uncommitted changes: commit and push them to shikigami-schema first"
+    git -C schema fetch --quiet origin main || fail "cannot fetch shikigami-schema's main to check that $gitlink is published"
+    git -C schema merge-base --is-ancestor "$gitlink" origin/main || fail "$gitlink is not on shikigami-schema's published main: push it first"
+    echo "schema-pin-check: shikigami-schema $gitlink (gitlink, embeddedCommit, flake input and lock agree; published on main)"
+
 # Check every registered public surface against its pinned baseline
-# (docs/architecture/api-baseline.md). Build the checked executables first:
+# (docs/architecture/api-baseline.md). Run `just schema-pin-check` beside it
+# before merging. Build the checked executables first:
 # cabal build api-baseline shikigami shikigami-agent-run shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding
 api-baseline *args:
     cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}

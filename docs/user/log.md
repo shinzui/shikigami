@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-19
+
+* **Addition**: DOC-3 explains importing the schema from outside this repository: the published `shinzui/shikigami-schema` URL at a commit with its hash, `shikigami-local schema pin`, `schema upgrade`, the notice for another commit and why a fragment's own import stays unhashed ([ExecPlan 147](../plans/147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md)).
+* **Update**: DOC-13 lists `shikigami-local schema pin` and `schema upgrade`. DOC-24 says `new` writes the pinned import and drops `SHIKIGAMI_SCHEMA`. DOC-21 and DOC-22 show the approvals and tools files importing the published schema.
+* **Validation scope**: Checked against the command parsers and the scaffold of plan 147; `schema pin` hashes were compared with `dhall hash` of the published files.
+
 ## 2026-12-16
 
 * **Update** DOC-13 and DOC-24 describe the admitted-run index, agent filters, cursor paging, JSON output and waiting approval asks in [ExecPlan 146](../plans/146-index-every-admitted-agent-run-for-the-local-operator.md).

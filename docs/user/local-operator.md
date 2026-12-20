@@ -221,11 +221,14 @@ the action and who decided.
 
 Instead of confirming in a terminal you may write the grant. An entry for an agent and a
 repository replaces the confirmation for that pair, and it is the only place a `workspace.exec`
-command rule is approved.
+command rule is approved. Import the schema at the commit and hash that
+`shikigami-local schema pin` prints.
 
 ```dhall
 -- ~/.config/shikigami/local-operator.dhall
-let L = /path/to/shikigami/schema/LocalOperator.dhall
+let L =
+      https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/LocalOperator.dhall
+        sha256:<hash>
 
 in  L.Approvals::{
     , repositories = [ L.Repository::{ identity = "mori://shinzui/fsrs-hs" } ]

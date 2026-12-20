@@ -30,6 +30,9 @@ let operatorPlan =
 let toolsPlan =
       "docs/plans/128-let-agents-declare-cli-tools-and-mcp-servers-with-authority-attached-to-the-declaration.md"
 
+let schemaPlan =
+      "docs/plans/147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md"
+
 let playbookPlan =
       "docs/plans/129-execute-dhall-declared-playbooks-with-fan-out-approval-gates-and-learning-capture.md"
 
@@ -177,6 +180,51 @@ in  [ { name = "agent-declaration"
             { schema = "schema/Playbook.dhall"
             , hash = "sha256:d9d0aea51e9b8f9c41585fabdd90bc5b796329e2d75b7bad10a7c8024c79ef9e"
             , corpus = "api-baseline/corpus/playbooks"
+            }
+      , freeze = S.Freeze.Declaration
+      , enforcement = S.Enforcement.Enforce
+      }
+    , -- Plan 147: a declaration outside the repository imports shikigami-schema
+      -- by its published URL. Under replay the commit selects no bytes, so these
+      -- guard the URL grammar and the hash clearing; schema compatibility stays
+      -- with the relative-import corpora above. Every load refuses the network.
+      { name = "agent-declaration-pinned"
+      , owner = schemaPlan
+      , stability = S.Stability.Stable
+      , rule =
+          "A declaration that imports shikigami-schema by its published URL keeps loading offline, whatever commit it names."
+      , check =
+          S.Check.DhallSchema
+            { schema = "schema/Agent.dhall"
+            , hash = "sha256:7aaf41775e4a020e1a0b61f8da9fd87adcd52eeea904c5f1d33756492866b7ce"
+            , corpus = "api-baseline/corpus/pinned/agents"
+            }
+      , freeze = S.Freeze.Declaration
+      , enforcement = S.Enforcement.Enforce
+      }
+    , { name = "agent-journal-codec-pinned"
+      , owner = schemaPlan
+      , stability = S.Stability.Stable
+      , rule =
+          "A declaration that imports shikigami-schema by its published URL keeps loading to the same value, whatever commit it names."
+      , check =
+          S.Check.JournalCodec
+            { corpus = "api-baseline/corpus/pinned/agents"
+            , goldens = "api-baseline/goldens/pinned"
+            }
+      , freeze = S.Freeze.Declaration
+      , enforcement = S.Enforcement.Enforce
+      }
+    , { name = "playbook-bundle-pinned"
+      , owner = schemaPlan
+      , stability = S.Stability.Stable
+      , rule =
+          "A bundle that imports shikigami-schema by its published URL keeps loading offline, whatever commit it names."
+      , check =
+          S.Check.DhallSchema
+            { schema = "schema/Playbook.dhall"
+            , hash = "sha256:d9d0aea51e9b8f9c41585fabdd90bc5b796329e2d75b7bad10a7c8024c79ef9e"
+            , corpus = "api-baseline/corpus/pinned/playbooks"
             }
       , freeze = S.Freeze.Declaration
       , enforcement = S.Enforcement.Enforce

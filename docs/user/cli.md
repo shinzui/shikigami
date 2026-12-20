@@ -489,11 +489,14 @@ $ shikigami-local tools <AGENT.dhall> [--workspace <DIR|mori://…>]
 $ shikigami-local playbook validate <BUNDLE.dhall>
 $ shikigami-local mcp <SERVER> [--workspace <DIR|mori://…>]
 $ shikigami-local mcp-bridge --socket <PATH>
+$ shikigami-local schema pin [--json]
+$ shikigami-local schema upgrade <FILE>… [--apply]
 ```
 
 The local operator's command under the `local-operator` trust tier. `new` writes a routine
-agent — a declaration of a few lines built on `schema/Routine.dhall` and, for a Skill, its
-`SKILL.md` — under `~/.config/shikigami/agents`; `run` runs one by name (or path) in the current
+agent — a declaration of a few lines built on `Routine.dhall`, imported from the published
+shikigami-schema at the commit the binary embeds, and, for a Skill, its `SKILL.md` — under
+`~/.config/shikigami/agents`; `run` runs one by name (or path) in the current
 checkout (its top level, or `--in`), with the words after it as the payload's `task`, asks once,
 and prints where its report went.
 
@@ -524,7 +527,14 @@ in the local approval inbox ([Where a run's result goes](./outputs.md)); `tools`
 granted, 3 awaiting confirmation, 1 refused); `mcp` starts a server bound in the tools file and
 lists its tools as approved, approved-schema-changed or not approved. `mcp-bridge` is not run by
 hand: a `claude-code` or `codex` session starts it as its MCP server, and it relays standard input
-and output to the run's private socket. → See [Running agents on your own machine](./local-operator.md)
+and output to the run's private socket. `schema pin` prints the shikigami-schema commit the binary
+embeds and a ready-to-paste import, with its hash, for every schema file (`--json`: one object with
+`commit` and `files`, each with `path`, `url` and `hash`). `schema upgrade` repins each file's
+schema imports, a published URL at another commit or a local path into a `schema/` directory, to
+that commit; it writes only with `--apply`, and for each file says whether its value, and so a
+stored grant, changes ([Importing the schema from outside this repository](./writing-agents.md#importing-the-schema-from-outside-this-repository)).
+`run`, `doctor` and `playbook validate` print a notice for a file that names another commit.
+→ See [Running agents on your own machine](./local-operator.md)
 and [Giving an agent your command-line tools](./declared-tools.md).
 
 ## `shikigami record`

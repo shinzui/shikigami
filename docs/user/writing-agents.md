@@ -29,6 +29,55 @@ The declaration can run on demand. Its result goes to the destination chosen by
 the composition. For a short Skill or coding-agent declaration, the
 [routine prelude](../../schema/Routine.dhall) supplies helpers.
 
+## Importing the schema from outside this repository
+
+The schema is published as the public repository
+[shinzui/shikigami-schema](https://github.com/shinzui/shikigami-schema), which this repository
+keeps as its `schema/` submodule. A declaration inside this repository imports it by a relative
+path, as above. A declaration anywhere else, such as a routine agent under
+`~/.config/shikigami/agents`, the approvals file or a campaign in another repository, imports one
+file at a fixed commit, with its integrity hash:
+
+```dhall
+let A =
+      https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/Agent.dhall
+        sha256:<hash>
+```
+
+Do not write the commit and hash by hand. `shikigami-local schema pin` prints the commit your
+binary embeds and this import for every schema file (`Agent.dhall`, `Routine.dhall`,
+`Playbook.dhall`, `Tools.dhall`, `LocalOperator.dhall` and `outputs/Local.dhall`);
+`--json` prints them for a script.
+
+Every Shikigami binary answers such an import from the schema it embeds, offline, whatever
+commit the URL names, and ignores the import's hash. The commit is a label for tools outside
+Shikigami: `dhall` and an editor's language server fetch it and check the hash as usual.
+A change to a stable schema file is additive with a default, so a declaration pinned to an
+older commit still loads, and gets the current defaults for the fields it does not set.
+
+When a file names another commit than the binary's, it still loads, and `run`, `doctor` and
+`playbook validate` print a notice naming both commits. The binary cannot tell an older commit
+from a newer one. If the declaration was written for a newer schema, it may not load, and its
+error carries the same note: upgrade Shikigami. Otherwise repin it:
+
+```bash
+shikigami-local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall           # report
+shikigami-local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall --apply   # write
+```
+
+`schema upgrade` rewrites each schema import, a published URL at another commit or a local
+path into a `schema/` directory such as `/path/to/shikigami/schema/Routine.dhall`, and keeps
+the rest of the file as it is. For each file it says whether the declaration's value changed.
+`value unchanged: stored grants still apply` is what you should see: a stored grant is keyed
+by the decoded declaration, not by its import line, so a repin alone never makes a grant ask
+again. `value changes` happens when a local path pointed at a schema that differs from the
+published one; the report shows the difference, and the next run asks for confirmation.
+
+Keep a local fragment's own import unhashed (`./tools.dhall`, not
+`./tools.dhall sha256:…`). Shikigami clears the hash of a schema import inside a fragment, but a
+hash on the fragment itself freezes the schema it was written against, and the fragment then
+fails Dhall's integrity check after a schema change.
+
 ## The schema at a glance
 
 | Field | Type | Meaning | Default |

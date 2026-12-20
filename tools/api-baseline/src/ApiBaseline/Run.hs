@@ -26,8 +26,10 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
 import Data.Text.IO qualified as TextIO
-import Shikigami.Agent.Loader (LoadError (..), loadAgent)
+import Shikigami.Agent.Decl (AgentDecl)
+import Shikigami.Agent.Loader (LoadError (..), loadAgentPinned)
 import Shikigami.Api.OpenApi (renderOpenApi, shikigamiOpenApi)
+import Shikigami.Schema.Load (Loaded (..), refuseNetwork)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, renameFile)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeBaseName, takeDirectory, (<.>), (</>))
@@ -50,7 +52,7 @@ checkSurface surface = case surface.check of
     findings <-
       mapM
         ( \file ->
-            loadAgent file >>= \case
+            loadCorpusAgent file >>= \case
               Left (LoadError problem) -> pure [Finding Breaking (Text.pack file <> " no longer loads:\n" <> excerpt problem)]
               Right declaration -> journalCodecFindings (Text.pack file) declaration <$> readOptional (goldenPath goldens file)
         )
@@ -119,7 +121,7 @@ pinSurface inventory surface = case surface.check of
               else pure (Left ("the inventory does not contain the pinned hash " <> hash <> " as text"))
   JournalCodec {corpus, goldens} -> do
     files <- corpusFiles (Text.unpack corpus)
-    loaded <- mapM (\file -> fmap (file,) <$> loadAgent file) files
+    loaded <- mapM (\file -> fmap (file,) <$> loadCorpusAgent file) files
     case sequence loaded of
       Left (LoadError problem) -> pure (Left ("a corpus declaration does not load, so its encoding cannot be pinned:\n" <> problem))
       Right declarations -> Right <$> mapM (\(file, declaration) -> writeBytes (goldenPath goldens file) (encodeGolden declaration)) declarations
@@ -217,3 +219,8 @@ decode = TextEncoding.decodeUtf8Lenient
 
 encode :: Text -> ByteString.ByteString
 encode = TextEncoding.encodeUtf8
+
+-- | A corpus declaration, loaded offline: shikigami-schema imports from the
+-- embedded schema, every other remote import refused (plan 147).
+loadCorpusAgent :: FilePath -> IO (Either LoadError AgentDecl)
+loadCorpusAgent file = fmap (.value) <$> loadAgentPinned refuseNetwork file

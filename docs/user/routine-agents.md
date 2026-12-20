@@ -44,10 +44,14 @@ For example, with Claude Code already on `PATH` and logged in, set
 `SHIKIGAMI_BEHAVIOR_PROVIDER=claude-code` in the environment of both the interactive command
 and the scheduled process. After creating your first declaration, run `shikigami-local doctor`.
 
-New declarations import the schema of the installed build. When upgrading, keep the old
-profile generation while declarations still import its schema, or update those imports before
-removing that generation. Set `SHIKIGAMI_SCHEMA` before running `new` to use your own absolute
-schema directory.
+New declarations import the schema from the published
+[shikigami-schema](https://github.com/shinzui/shikigami-schema) repository, at the commit your
+build embeds and with its hash, so they need no Shikigami checkout and load offline. After an
+upgrade an older declaration still loads, and `run` prints a notice naming both commits;
+`shikigami-local schema upgrade FILE --apply` repins it and says whether a stored grant still
+applies ([Importing the schema from outside this repository](writing-agents.md#importing-the-schema-from-outside-this-repository)).
+A declaration written before this imported a path into a checkout or an installed profile;
+`schema upgrade` rewrites that import too.
 
 ## Create and run one
 
@@ -60,7 +64,9 @@ This writes `~/.config/shikigami/agents/repo-digest.dhall` and
 give the declaration the tools it needs:
 
 ```dhall
-let R = /path/to/shikigami/schema/Routine.dhall
+let R =
+      https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/Routine.dhall
+        sha256:<hash>
 
 in  R.skill "repo-digest" "/Users/you/.config/shikigami/agents/skills/repo-digest"
       // { capabilityOverlays = R.reads
