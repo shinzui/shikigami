@@ -10,6 +10,18 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-12-16T16:06:27Z
+  reviews:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-16T16:34:50Z
+      verdict: "changes-requested"
+      note: "Checked against the working tree: Nix staging, Milestone 2 interfaces, baseline corpus layout and the approvals-file migration needed correction"
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-16T16:34:50Z
+      mode: "update"
+      note: "Applied the review's corrections; dropped the interim monorepo URL form and the licence file"
 ---
 
 # Publish the Dhall schemas as a pinned shikigami-schema repository
@@ -28,6 +40,8 @@ this repository's `schema/` directory. A declaration inside this repository impo
 schema by a relative path such as `../schema/Agent.dhall`. A declaration anywhere else has
 no good import today. `shikigami-local new` writes an absolute path into the user's checkout,
 for example `let R = /Users/shinzui/Keikaku/bokuno/shikigami/schema/Routine.dhall`. The
+operator's approvals file, `~/.config/shikigami/local-operator.dhall`, imports
+`…/schema/LocalOperator.dhall` the same way. The
 mori-keiro-ddd campaign, which moved to the Kikan repository on 2026-12-16 (commit
 `04cdc0d5` removed it here on purpose), imports
 `/Users/shinzui/Keikaku/bokuno/shikigami/schema/Agent.dhall` and `…/Playbook.dhall` the
@@ -49,8 +63,11 @@ let A =
 
 Every Shikigami binary embeds the schema it was built with and knows that schema's commit.
 It answers such an import from its own copy, offline, whatever commit the URL names. When the
-named commit is not its own, it still loads the declaration and prints a warning that says
-which commit the file names, which one the binary embeds and how to repin. `shikigami-local
+named commit is not its own, it still loads the declaration and prints a notice that says
+which commit the file names, which one the binary embeds and how to repin. The binary cannot
+tell an older commit from a newer one, so the notice also says that a declaration written
+for a newer schema needs a newer Shikigami, and a declaration that fails to load carries the
+same note in its error. `shikigami-local
 schema pin` prints the embedded commit and the import lines to use. `shikigami-local schema
 upgrade FILE…` rewrites a declaration's schema imports to the embedded commit. It also
 reports whether the declaration's value changed, so the operator knows before running it
@@ -77,12 +94,14 @@ again.
   including inside nested local fragments. Tests in `shikigami-core` prove it with the network
   refused.
 - [ ] Milestone 3: `shikigami-local schema pin`, `shikigami-local schema upgrade`, the
-  pin warning on load, and the pinned import written by `shikigami-local new`.
-- [ ] Milestone 4: the API baseline holds a corpus pinned to older shikigami-schema commits
-  that must keep loading, `just schema-pin-check` catches a drifted pin, and the user
-  documentation and an ADR describe the rule.
+  pin notice on load, and the pinned import written by `shikigami-local new`.
+- [ ] Milestone 4: the API baseline holds a corpus of declarations that import
+  shikigami-schema by URL, at the embedded commit and at older ones, and they must keep
+  loading offline. `just schema-pin-check` catches a drifted pin, and the user documentation
+  and an ADR describe the rule.
 - [ ] Milestone 5: existing declarations outside the repository are migrated:
-  `~/.config/shikigami/agents/repo-digest.dhall` here, and the mori-keiro-ddd campaign in
+  `~/.config/shikigami/agents/repo-digest.dhall` and
+  `~/.config/shikigami/local-operator.dhall` here, and the mori-keiro-ddd campaign in
   mori://shinzui/kikan through its owning session. Each reports an unchanged value, and each
   stored grant still applies.
 
@@ -141,6 +160,8 @@ again.
   every Shikigami commit is a candidate pin, not only schema releases. Recognizing the form
   after Milestone 2 makes the stopgap a stepping stone rather than a dead end.
   Date: 2026-12-16
+  Superseded in part on 2026-12-16 by the entry "The binary recognizes one URL form" below.
+  The binary does not recognize this form, and no declaration took it.
 
 - Decision: Declarations inside this repository keep their relative imports. The pinned form
   is for declarations outside the repository, and for documentation meant to be copied out.
@@ -163,6 +184,47 @@ again.
   Rationale: The worry behind this plan is that a campaign's in-place grants ask again
   partway through. That is fixed by decoupling the schema from the working tree, and the
   operator needs to see that a migration is safe before running it.
+  Date: 2026-12-16
+
+- Decision: The binary recognizes one URL form, the published
+  `https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/<path>`. It does not
+  recognize the interim monorepo form `…/shinzui/shikigami/<commit>/schema/<path>`. This
+  supersedes the part of the interim-form entry above that had the binary answer that form,
+  warn about it and rewrite it.
+  Rationale: Nothing uses the form. The one consumer that could have, the Kikan campaign,
+  keeps its absolute-path imports until this plan lands (the user's decision of 2026-12-16,
+  recorded in Kikan commit `4d219eb`). The form also stops existing at Milestone 1. Once
+  `schema/` is a submodule, GitHub serves no `schema/<file>` under a Shikigami commit, so only
+  commits before the conversion could ever be pinned that way. Recognizing it would add a
+  second URL grammar, a warning constructor, a rewrite rule, a test case and a corpus file
+  for a pin nobody holds. A declaration that does use the form still loads as it does today,
+  through Dhall's own fetch and hash check.
+  Date: 2026-12-16
+
+- Decision: The Nix builds read the schema from a non-flake input `shikigami-schema-src`,
+  declared in the seihou-managed `flake.nix` and passed to `nix/qualification-package.nix` as
+  a new `schema` argument. The packages keep installing the files under
+  `share/shikigami/schema`.
+  Rationale: A flake's own source holds no submodule content, so `${source}/schema` is empty
+  after Milestone 1. An input can be declared only in `flake.nix`, which seihou regenerates.
+  mori://shinzui/seihou carries its own `seihou-schema-src` input the same way and states the
+  cost in a comment: a later `seihou update` reports a conflict there, and it is resolved by
+  accepting the generated file and adding the block back. The installed copy stays because
+  the installed qualification fixtures import it by relative path
+  (`fixtures/qualification/agents/*.dhall` import `../../../schema/Agent.dhall`, which is
+  `share/shikigami/schema` once installed), and because a declaration written by an installed
+  `shikigami-local new` before this plan imports it by absolute path.
+  Date: 2026-12-16
+
+- Decision: The pinned corpus of Milestone 4 holds the import form. The existing corpora keep
+  holding schema compatibility.
+  Rationale: Under replay the commit in a URL selects no bytes. A corpus file pinned to an
+  older commit therefore loads exactly as the same file with a relative import does, and it
+  cannot catch a schema change that the relative-import corpora miss. What it can catch, and
+  nothing else in the baseline does, is a change to the URL grammar or to hash clearing in
+  an entry file or a fragment. So the new surface's rule is about the URL form, its value
+  check is a second `JournalCodec` surface (a `DhallSchema` check only proves a file loads),
+  and its acceptance breaks the URL recognition, not the schema.
   Date: 2026-12-16
 
 
@@ -239,34 +301,63 @@ re-pin in the same commit, and an additive change is a reviewed re-pin.
 
 **`shikigami-local new`.** `shikigami-agent/src/Shikigami/Agent/Command/Routine.hs`,
 `scaffoldRoutine`, writes `~/.config/shikigami/agents/<name>.dhall` with the prelude line
-`let R = <schemaDirectory>/Routine.dhall`. `schemaDirectory` reads `SHIKIGAMI_SCHEMA` or
+`let R = <schemaDirectory>/Routine.dhall`. `scaffoldRoutine` takes the schema directory as
+its second argument, and `shikigami-agent/test/Shikigami/Agent/RoutineSpec.hs` passes one.
+`schemaDirectory` reads `SHIKIGAMI_SCHEMA` or
 searches upward from the executable for a `schema/Routine.dhall`. The Nix packages set
 `SHIKIGAMI_SCHEMA` to a copy of `schema/` under `share/shikigami/schema`
-(`nix/qualification-package.nix`). The user's one routine agent today,
-`~/.config/shikigami/agents/repo-digest.dhall`, imports
-`/Users/shinzui/Keikaku/bokuno/shikigami/schema/Routine.dhall`.
+(`nix/qualification-package.nix`).
 
-**Declarations outside the repository.** Besides `repo-digest.dhall`, the mori-keiro-ddd
-campaign in mori://shinzui/kikan under `agents/campaigns/mori-keiro-ddd/` has three files.
+**Declarations outside the repository.** On this machine `~/.config/shikigami` holds two.
+The user's one routine agent, `agents/repo-digest.dhall`, imports
+`/Users/shinzui/Keikaku/bokuno/shikigami/schema/Routine.dhall`. The approvals file,
+`local-operator.dhall`, imports `/Users/shinzui/Keikaku/bokuno/shikigami/schema/LocalOperator.dhall`.
+The approvals file holds the operator's written grants, so it matters most that its value
+does not change. The mori-keiro-ddd campaign in mori://shinzui/kikan under
+`agents/campaigns/mori-keiro-ddd/` has four Dhall files, and three of them import the schema.
 `mori-keiro-ddd.dhall` and `tools.dhall` import
 `/Users/shinzui/Keikaku/bokuno/shikigami/schema/Agent.dhall`, and `playbook.dhall` imports
-`…/schema/Playbook.dhall`. `tools.dhall` is a fragment that `mori-keiro-ddd.dhall` imports,
+`…/schema/Playbook.dhall`. `repos.dhall` imports no schema file. `tools.dhall` is a fragment
+that `mori-keiro-ddd.dhall` imports,
 so the campaign has a schema import inside a nested local file. That campaign is driven by
 mori://shinzui/kikan/plans/58-adopt-mori-s-keiro-and-ddd-extensions-across-the-keiro-based-kikan-backends-with-a-shikigami-campaign,
 whose session asked for this plan. The Kikan binding's Dhall helpers
 (`packs/kikan-shikigami-binding/dhall/Outputs.dhall`) are a separate provisional surface owned
-by the binding. They are not published by this plan.
+by the binding. They import `../../../schema/Agent.dhall` by relative path, which keeps
+working inside this repository. They are not published by this plan, so a declaration
+outside the repository cannot import them by URL: GitHub serves no `schema/` under a
+Shikigami commit once it is a submodule.
+
+**The Nix builds.** `flake.nix` is generated by seihou and imports `flake.module.nix`, which
+is this project's own. `flake.module.nix` builds every package through
+`nix/qualification-package.nix` (five calls) and passes it `source = runtimeSource`: the
+flake's own source (`inputs.self`), filtered to the package directories, `schema` and
+`fixtures/qualification`. `nix/qualification-package.nix` copies each local package to
+`packages/<name>` (`stagePackage`) and builds there with a generated `cabal.project`
+(`packages: packages/*/*.cabal`). Its three install branches copy `${source}/schema` (the
+machine daemon branch copies only `LocalOperator.dhall`) to `$out/share/shikigami/schema`.
+The installed qualification fixtures import that copy by relative path. Two facts follow for
+this plan. A flake's own source contains no submodule content, so after Milestone 1
+`${source}/schema` is empty. And during the build `shikigami-core` sits at
+`packages/shikigami-core`, so `../schema` from that package is `packages/schema`, which
+nothing creates today. `tests/workspace/run-apple.sh` also copies `schema/Agent.dhall` and
+`schema/LocalOperator.dhall` out of the working tree, which needs the submodule checked out.
 
 **How mori does it** (the model this plan follows). mori://shinzui/mori keeps
 mori://shinzui/mori-schema as a submodule at `schema/`. Paths below are within
 mori://shinzui/mori; artifact-level URIs for source files are pending in Mori.
 `mori-core/src/Mori/Schema/Embedded.hs` embeds every schema file with Template Haskell
-(`file-embed`'s `embedDir`/`embedFile`) into a table keyed by repository-relative path.
+(`file-embed`'s `embedDir`/`embedFile`) into a table keyed by repository-relative path. It
+writes the path plainly, `$(embedDir "../schema/types")`, and `mori-core.cabal` does not list
+the schema files, so mori relies on a source edit to trigger a rebuild.
 `mori-schema-pin/src/Mori/Schema/TrustRoot.hs` defines the "trust root": the host
 `raw.githubusercontent.com`, the owner `shinzui`, the repository `mori-schema`, a 40-hex
 commit check, and `stripTrustRootUrl`. `mori-core/src/Mori/Config/EmbeddedResolver.hs`
 replaces Dhall's remote fetch (`Dhall.Import.Status`'s `_remote` and `_remoteBytes` fields)
-so that a trust-root URL at any commit returns the embedded bytes. It also strips the
+so that a trust-root URL at any commit returns the embedded bytes. Its fetch type is
+`type RemoteFetch = URL -> StateT Status IO Text`, the type of Dhall's own
+`Dhall.Import.fetchRemote`: the HTTP connection manager and the import stack that Dhall's
+cross-origin check reads both live in `Status`. It also strips the
 `sha256` from every trust-root import, in the entry file *and in every local file it
 imports* (`loadClearingNestedHashes`). The module comment records why: when only the entry
 file was cleared, a fragment kept its hash. That hash was then checked against the embedded
@@ -291,7 +382,11 @@ omits, decoder by decoder (`moduleDecoder`, `agentLaunchDecoder`, `blueprintMigr
 **Durable workflows.** `AGENTS.md` requires that any change to a workflow body under
 `shikigami-core/src/Shikigami/Agent/` or `shikigami-core/src/Shikigami/Flow/` follows
 `docs/workflow-versioning.md`. This plan edits `Shikigami/Agent/Loader.hs`, which is a
-loader, not a workflow body. It changes no step and no journaled value: the
+loader, not a workflow body. One loader is reached from a workflow body:
+`shikigami-core/src/Shikigami/Agent/Workflow.hs` runs `Shikigami.Playbook.pinPlaybook`, which
+calls `loadBundle`, inside its `playbook-admission` step, and journals the result. The plan
+changes how `loadBundle` resolves imports and nothing about what it returns for a bundle that
+loads today, so it changes no step and no journaled value: the
 `agent-journal-codec` baseline proves a corpus declaration still journals the same JSON. Run
 `just keiro-gate` once at the end of Milestone 2 to confirm it reports nothing.
 
@@ -319,33 +414,68 @@ Creating a public GitHub repository is outward-facing. Confirm with the user bef
 implements it.
 
 Split the history with `git subtree split --prefix=schema -b schema-split` from a clean
-checkout of `master`. Push that branch as `main` of the new repository. Add three files there
+checkout of `master`. Push that branch as `main` of the new repository. Add two files there
 in one further commit: `README.md` (usage, modelled on seihou-schema's: the import form, how to
 get the commit and hash from `shikigami-local schema pin`, and the compatibility promise from
-ADR-133), `mori.dhall` registering the project the way seihou-schema's does (type library,
-language dhall, the GitHub repository), and a `LICENSE` matching Shikigami's. Do not add a
+ADR-133) and `mori.dhall` registering the project the way seihou-schema's does (type library,
+language dhall, the GitHub repository). Add no licence file. Shikigami has none, its cabal
+files carry no `license` field, and neither mori-schema nor seihou-schema has one. Which
+licence a public repository carries is the user's decision; raise it in the same question
+that confirms creating the repository. Do not add a
 `package.dhall`. Every declaration imports the one file it needs, and per-file imports keep
 each hash narrow.
 
 In this repository, replace `schema/` with the submodule:
-`git rm -r schema`, `git submodule add https://github.com/shinzui/shikigami-schema.git schema`,
-then check the submodule out at the new repository's head. Use the HTTPS URL, so a clone
-without SSH keys works. Because the new repository's tree at that commit holds the same six
-files, `git diff HEAD~1 --stat -- schema` shows only the mode change to a gitlink, plus the
-three new top-level files inside the submodule.
+`git rm -r schema`, then `git submodule add https://github.com/shinzui/shikigami-schema.git schema`,
+which checks out the new repository's head. Use the HTTPS URL in `.gitmodules`, so a clone
+without SSH keys works (mori and seihou record the SSH URL, which a keyless clone cannot
+fetch). Pushing a later schema change then needs a push URL in the local checkout, which is
+not committed: `git -C schema remote set-url --push origin git@github.com:shinzui/shikigami-schema.git`.
+The new repository's tree holds the same six schema files, so the commit replaces six
+tracked files with one gitlink. Concrete Steps compares the bytes file by file.
 
-Nix: a flake's own source does not include submodules. Find where each Nix build reads
-`schema/`. `nix/qualification-package.nix` copies `${source}/schema` into
-`share/shikigami/schema`, and Milestone 2's Template Haskell embedding needs the files at
-compile time. Follow seihou: add a non-flake input `shikigami-schema-src` to `flake.nix`,
-pinned to the submodule's commit, and copy it to `schema/` in the source handed to each
-package build. Comment the input with "bump together with `git ls-tree HEAD schema`". Milestone
-4's `just schema-pin-check` checks that.
+A submodule changes what a checkout needs, and the plan must say so where a contributor
+looks. A plain `git clone` and every `git worktree add` leave `schema/` empty until
+`git submodule update --init` runs. An empty `schema/` breaks every relative import in the
+repository and, after Milestone 2, the build. Add that command to the Quick Start of
+`README.md` and a short "Schema submodule" section to `AGENTS.md`, since agents working in
+this repository often start from a fresh worktree.
+
+Nix: a flake's own source does not include submodule content (see "The Nix builds" in
+Context and Orientation). Follow seihou and add a non-flake input to `flake.nix`, pinned to
+the submodule's commit:
+
+```nix
+    # --- project-added input (NOT module-owned) ---------------------------------
+    # Inputs cannot be declared from an imported flake-parts module, so this one
+    # lives in the seihou-managed flake.nix: a future `seihou update` reports a
+    # conflict here. Accept the generated file and re-add this block.
+    #
+    # The Dhall schema at the commit the `schema` submodule records
+    # (`git ls-tree HEAD schema`); bump both together (`just schema-pin-check`).
+    shikigami-schema-src = {
+      url = "github:shinzui/shikigami-schema/<commit>";
+      flake = false;
+    };
+```
+
+Run `nix flake lock` so `flake.lock` gains the entry, and commit both files. Give
+`nix/qualification-package.nix` a new argument `schema`, pass
+`schema = inputs.shikigami-schema-src` at every call in `flake.module.nix`, and replace the
+three `${source}/schema` reads with `${schema}`. The installed `share/shikigami/schema` stays
+(see the Decision Log). In the configure phase, after the `verify-cohort.py` line so that the
+verifier still sees only package directories, add `rm -rf packages/schema` and
+`cp -R ${schema} packages/schema` when `dependenciesOnly` is false. The `rm` matters because
+a restored build cache carries the previous `packages/` tree. That copy is what Milestone 2's
+embedding reads as `../schema` from `packages/shikigami-core`. Remove `"schema"` from the
+filter list of `runtimeSource` in `flake.module.nix`, because the flake source no longer
+carries those files.
 
 Acceptance: `cabal build all` succeeds; `just api-baseline` reports no finding (every schema
 semantic hash is unchanged, because the bytes are unchanged); `bash
-tests/workspace/build-apple.sh shikigami-local` (or the configured remote builder) builds; and
-the raw URL serves the submodule's bytes (see Concrete Steps).
+tests/workspace/build-apple.sh shikigami-local` (or the configured remote builder) builds, and
+the built package still has `share/shikigami/schema/Agent.dhall`; and the raw URL serves the
+submodule's bytes (see Concrete Steps).
 
 ### Milestone 2: embed the schema and answer pinned imports from it
 
@@ -376,26 +506,19 @@ newtype SchemaPath = SchemaPath FilePath
 
 mkSchemaPath :: FilePath -> Either Text SchemaPath
 
--- | Which published form a URL used.
-data SchemaSource
-  = -- | raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/<path>
-    PublishedSchema
-  | -- | raw.githubusercontent.com/shinzui/shikigami/<commit>/schema/<path>, the interim form
-    MonorepoSchema
-  deriving stock (Eq, Show)
-
+-- | https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/<path>
 data SchemaUrl = SchemaUrl
-  { source :: !SchemaSource,
-    commit :: !SchemaCommit,
+  { commit :: !SchemaCommit,
     path :: !SchemaPath
   }
   deriving stock (Eq, Show)
 
--- | Recognize a trust-root URL. HTTPS only; any other host, owner, repository or
--- a malformed commit is Nothing, and Dhall resolves it as usual.
+-- | Recognize a trust-root URL. HTTPS only, with no query and no `using` headers;
+-- any other host, owner, repository or a malformed commit is Nothing, and Dhall
+-- resolves it as usual.
 parseSchemaUrl :: Dhall.Core.URL -> Maybe SchemaUrl
 
--- | The canonical HTTPS URL text, always the PublishedSchema form.
+-- | The canonical HTTPS URL text.
 renderSchemaUrl :: SchemaCommit -> SchemaPath -> Text
 ```
 
@@ -407,23 +530,28 @@ bytes and the commit:
 -- schema-pin-check` compares it with `git ls-tree HEAD schema`.
 embeddedCommit :: SchemaCommit
 
--- | Every *.dhall file under schema/, keyed by its path in the repository.
+-- | Every schema file under schema/, keyed by its path in the repository.
 embeddedFiles :: Map SchemaPath ByteString
 
 lookupEmbedded :: SchemaPath -> Maybe ByteString
-
--- | The semantic hash ("sha256:…") of an embedded file, computed by resolving it
--- against embeddedFiles. These are the hashes `schema pin` prints and `schema
--- upgrade` writes, so no hash constant can drift from the bytes.
-embeddedHash :: SchemaPath -> Either SchemaLoadError Text
 ```
 
-Embed with `file-embed` (already a `shikigami-core` dependency):
-`makeRelativeToProject "../schema" >>= embedDir`, keeping only `.dhall` files. List
-`../schema/**/*.dhall` in `extra-source-files` so cabal rebuilds when a schema file changes.
-If cabal refuses a path outside the package directory in `extra-source-files`, use
-`addDependentFile` from the Template Haskell splice instead. Record which one worked in
-Surprises & Discoveries.
+Embed with `file-embed`. It is a dependency of `shikigami-core`'s `inspection` sub-library
+only, so add it to the main library's `build-depends`. No new package enters the build plan,
+so `nix/qualification/cohort.json` does not change. Use
+`makeRelativeToProject "../schema" >>= embedDir` and keep the `.dhall` files, except
+`mori.dhall` and anything under `mori/`: the published repository carries its own Mori
+registration at the top level, and that is not a schema file. Have the splice fail with a
+plain message when the result holds no `Agent.dhall`: `schema/ is empty: run git submodule
+update --init`.
+
+`embedDir` registers each embedded file with GHC, but cabal decides whether to rebuild a
+package from the package's own file list, and `schema/` lies outside the package. Try listing
+`../schema/*.dhall` and `../schema/outputs/*.dhall` in `extra-source-files`. If cabal refuses
+a path outside the package directory, leave the list out, as mori does. Every committed
+schema change still rebuilds, because a bump always edits `embeddedCommit`, which sits in the
+same module as the splice. Only an uncommitted edit under `schema/` then needs a `touch` of
+`Embedded.hs` before a binary sees it. Record which one applied in Surprises & Discoveries.
 
 `Shikigami.Schema.Load` (`shikigami-core/src/Shikigami/Schema/Load.hs`) is the resolver:
 
@@ -435,42 +563,76 @@ data SchemaPin = SchemaPin
   }
   deriving stock (Eq, Show)
 
-data SchemaPinWarning
-  = -- | Pinned to a commit other than the embedded one; loaded against the embedded one.
-    PinnedElsewhere {file :: !FilePath, pinned :: !SchemaCommit, embedded :: !SchemaCommit}
-  | -- | The interim monorepo form.
-    MonorepoPin {file :: !FilePath, pinned :: !SchemaCommit}
+-- | A file pinned to a commit other than the embedded one. It was loaded against
+-- the embedded one. The binary cannot tell an older commit from a newer one.
+data SchemaPinWarning = SchemaPinWarning
+  { file :: !FilePath,
+    pinned :: !SchemaCommit,
+    embedded :: !SchemaCommit
+  }
   deriving stock (Eq, Show)
 
 data SchemaLoadError
   = -- | A trust-root URL names a file this binary does not embed, typically a
     -- newer schema; the message names the pinned and embedded commits.
     NotEmbedded {file :: !FilePath, url :: !SchemaUrl, embedded :: !SchemaCommit}
-  | DhallFailure !Text
+  | -- | Dhall's own parse, import or type error, as `show` renders it today, and
+    -- the pins seen before it failed.
+    DhallFailure {message :: !Text, pins :: ![SchemaPin]}
   deriving stock (Eq, Show)
 
--- | How a remote import other than the trust root is fetched. Production uses
--- Dhall's own fetch; tests pass 'refuseNetwork' to prove a load is offline.
-newtype RemoteFetch = RemoteFetch (Dhall.Core.URL -> IO ByteString)
+-- | Dhall's message unchanged. When a pin names another commit, one more
+-- paragraph names both commits and says "upgrade shikigami".
+renderSchemaLoadError :: SchemaLoadError -> Text
 
+-- | How a remote import other than the trust root is fetched. This is the type
+-- of Dhall's own 'Dhall.Import.fetchRemote', which reads its connection manager
+-- and the import stack of its cross-origin check from 'Status'.
+newtype RemoteFetch
+  = RemoteFetch (Dhall.Core.URL -> StateT Dhall.Import.Status IO Text)
+
+-- | Production: 'Dhall.Import.fetchRemote'. Tests and the API baseline:
+-- 'refuseNetwork', which throws an error naming the URL.
 dhallFetch, refuseNetwork :: RemoteFetch
 
 data Resolved = Resolved
-  { expression :: !(Dhall.Core.Expr Dhall.Src.Src Void),
+  { -- | Imports resolved, source positions kept, not yet normalized.
+    expression :: !(Dhall.Core.Expr Dhall.Src.Src Void),
+    file :: !FilePath,
     pins :: ![SchemaPin]
   }
 
--- | Parse, resolve every import (trust-root URLs from the embedded copy, with their
--- hashes cleared in this file and in every local file it imports), and normalize.
+-- | Parse and resolve every import: trust-root URLs from the embedded copy, with
+-- their hashes cleared in this file and in every local file it imports.
 resolveDeclaration :: RemoteFetch -> FilePath -> IO (Either SchemaLoadError Resolved)
 
--- | Decode a resolved declaration against a Haskell type, with the type check that
--- `Dhall.inputFile auto` performs today.
+-- | Decode a resolved declaration against a Haskell type, with the type check
+-- that `Dhall.inputFile auto` performs today.
 decodeResolved :: Dhall.Decoder a -> Resolved -> Either SchemaLoadError a
+
+-- | A decoded declaration and the pins its files named.
+data Loaded a = Loaded {value :: !a, pins :: ![SchemaPin]}
+
+-- | 'resolveDeclaration', then 'decodeResolved'.
+loadDeclaration ::
+  RemoteFetch -> Dhall.Decoder a -> FilePath -> IO (Either SchemaLoadError (Loaded a))
+
+-- | The semantic hash ("sha256:…") of a resolved expression: of its
+-- alpha-beta-normal form, as `dhall hash` prints it.
+semanticHash :: Resolved -> Text
+
+-- | The semantic hash of an embedded file, from resolving its canonical URL at
+-- 'embeddedCommit' with 'refuseNetwork'. These are the hashes `schema pin`
+-- prints and `schema upgrade` writes, so no hash constant can drift from the
+-- bytes.
+embeddedHash :: SchemaPath -> IO (Either SchemaLoadError Text)
 
 schemaPinWarnings :: [SchemaPin] -> [SchemaPinWarning]
 renderSchemaPinWarning :: SchemaPinWarning -> Text
 ```
+
+`embeddedHash` lives here, not in `Shikigami.Schema.Embedded`: it needs the resolver, which
+imports `Embedded`, and Dhall resolution runs in `IO`.
 
 Implement `resolveDeclaration` the way mori's `EmbeddedResolver` does, and read that module
 before starting. Build a `Dhall.Import.Status` from `emptyStatusWithManager`. Override
@@ -481,23 +643,47 @@ and set `hash = Nothing` on each trust-root import. Do the same for every local 
 expression imports, recursively (mori's `loadClearingNestedHashes`). Otherwise a fragment
 such as the campaign's `tools.dhall` keeps its hash. That hash is then checked against the
 embedded bytes, or answered from the Dhall cache with the old schema. Leave hashes on every
-other import alone. Their checks remain Dhall's.
+other import alone. Their checks remain Dhall's. One limit follows, and mori has it too: a
+fragment that the declaration imports *with its own hash* (`./tools.dhall sha256:…`), or a
+hashed remote import that is not the trust root, is checked by Dhall against a hash that
+froze the old schema. Such a file fails with Dhall's integrity error after a schema change.
+No declaration does this today; the user documentation of Milestone 4 says not to.
 
-`decodeResolved` must keep today's semantics exactly: annotate the expression with the
-decoder's `expected` type, type-check, then `extract`. This plan adds no tolerance in the
-decoders. Tolerance comes from replay plus additive schema evolution.
+`decodeResolved` must keep today's semantics exactly, error text included, because
+`LoadError` carries Dhall's message to the operator. Type-check the resolved expression
+against the decoder's `expected` type while it still carries source positions
+(`Dhall.expectWithSettings`, with `sourceName` and `rootDirectory` set from the file as
+`Dhall.inputFile` sets them), then normalize, then `extract`. Do not normalize in
+`resolveDeclaration`: a normalized expression has lost its positions, and a type error would
+no longer name the line. This plan adds no tolerance in the decoders. Tolerance comes from
+replay plus additive schema evolution.
 
-Then move each of the four loaders onto `resolveDeclaration dhallFetch` and `decodeResolved`,
-keeping each loader's existing type and behavior: `Shikigami.Agent.Loader.loadAgent`,
+Then move each of the four loaders onto `loadDeclaration`, keeping each loader's existing
+name, type and behavior: `Shikigami.Agent.Loader.loadAgent` and `loadAgentFile`,
 `Shikigami.Playbook.loadBundle`, `Shikigami.Capability.Declared.Catalog.loadToolCatalog`
-(both its current and its `ToolCatalogV1` attempt), and
-`Shikigami.Trust.LocalOperator.Approvals.loadLocalApprovals`. Add the warnings without
-changing those exported types. Add `loadAgentWithPins :: FilePath -> IO (Either LoadError
-(AgentDecl, [SchemaPinWarning]))` beside `loadAgent`, and have `loadAgentsLoud` log one line
-per warning:
+(resolve once, then decode twice, for its current and its `ToolCatalogV1` attempt), and
+`Shikigami.Trust.LocalOperator.Approvals.loadLocalApprovals`. Beside each, add a variant
+that takes the fetch and returns the pins. The existing function is that variant at
+`dhallFetch` with the pins dropped:
+
+```haskell
+loadAgentPinned :: RemoteFetch -> FilePath -> IO (Either LoadError (Loaded AgentDecl))
+loadAgentFilePinned :: RemoteFetch -> FilePath -> IO (Either LoadError (Loaded AgentDecl))
+loadBundlePinned :: RemoteFetch -> FilePath -> IO (Either [Text] (Loaded Bundle))
+loadToolCatalogPinned :: RemoteFetch -> FilePath -> IO (Either Text (Loaded ToolCatalog))
+loadLocalApprovalsPinned ::
+  RemoteFetch -> CheckoutResolver -> FilePath -> IO (Either ApprovalsError (Loaded LocalApprovals))
+```
+
+`loadAgentFilePinned` canonicalizes the path as `loadAgentFile` does. `shikigami-local run`,
+`up` and `doctor` load through `loadAgentFile`, so it is the variant Milestone 3 reads its
+notices from. The fetch argument is what lets Milestone 4 run the baseline corpus with
+`refuseNetwork`. Each loader's error text comes from `renderSchemaLoadError`, so a
+declaration that fails against the embedded schema while naming another commit says so.
+Have `loadAgentsLoud` log one line per warning:
 
 ```json
-{"event":"agents.manifest.schema_pin","path":"…","pinned":"<commit>","embedded":"<commit>","form":"published"}
+{"event":"agents.manifest.schema_pin","path":"…","pinned":"<commit>","embedded":"<commit>"}
 ```
 
 Acceptance is the test module `shikigami-core/test/Shikigami/Schema/LoadSpec.hs`, run with
@@ -507,12 +693,18 @@ written with real URLs and real hashes:
 1. A declaration importing `Agent.dhall` at `embeddedCommit` loads to the same `AgentDecl`
    as the same declaration with `../../../../schema/Agent.dhall`, and reports no warning.
 2. The same declaration pinned to an older shikigami-schema commit loads to the same value,
-   with one `PinnedElsewhere` warning naming both commits. Pick a commit from the
+   with one `SchemaPinWarning` naming both commits. Pick a commit from the
    subtree-split history after the declaration baseline of 2026-11-17 (`c54933b5`), so that
-   its `Agent.dhall` is additive-compatible with today's.
+   its `Agent.dhall` is additive-compatible with today's. Four commits touched `schema/`
+   after it (`git log --oneline c54933b5..HEAD -- schema`), so the split history has four
+   such commits, and the commit that adds `README.md` makes each of them older than the
+   embedded one.
 3. A declaration whose local fragment imports `Agent.dhall` at an older commit, with that
    commit's hash, loads. This is the mori nested-hash case.
-4. The interim monorepo form loads, with a `MonorepoPin` warning.
+4. A declaration pinned to another commit that sets a field the embedded `Agent.dhall` does
+   not have fails. Its rendered error keeps Dhall's type error and adds both commits and
+   "upgrade shikigami". This is the case of a declaration written for a newer schema than
+   the binary's.
 5. A trust-root URL naming a file the binary does not embed fails with `NotEmbedded`, and
    the rendered message names the pinned commit, the embedded commit and "upgrade
    shikigami".
@@ -542,23 +734,28 @@ schema file. `--json` prints one object with stable, additive keys:
 
 `shikigami-local schema upgrade FILE… [--apply]` finds, in each file, every import that names
 a Shikigami schema file and is not already the canonical form at `embeddedCommit`. That
-means a trust-root URL at another commit, the interim monorepo form, or a local import whose
+means a trust-root URL at another commit, or a local import, absolute, home-anchored
+(`~/…`) or relative, whose
 path ends in `schema/` followed by an embedded file's path (`schema/Agent.dhall`,
-`schema/outputs/Local.dhall`). Each such import is rewritten, by replacing exactly its
+`schema/outputs/Local.dhall`). The local rule also matches a path into an installed
+`share/shikigami/schema`. Each such import is rewritten, by replacing exactly its
 source span as mori's `rewriteRootSchemaImport` does, to `renderSchemaUrl embeddedCommit
 path` and `embeddedHash path`. Without `--apply` the command prints what it would change and
 writes nothing. With `--apply` it writes the file, then parses it again.
 
 For each file it also loads the whole file before and after the rewrite, through
-`resolveDeclaration`, and compares the semantic hashes of the two resolved expressions. Equal
+`resolveDeclaration`, and compares the two with `semanticHash`. It computes every file's
+"before" value first and writes afterwards, so that rewriting a fragment such as
+`tools.dhall` cannot hide a change in the "before" value of the file that imports it. Equal
 means the declaration's value, and so every grant digest and declaration digest computed
 from it, is unchanged. It prints `value unchanged: stored grants still apply`. Different
 prints `value changes: a stored grant for this declaration will ask again`, followed by the
 first lines of a structural diff of the two normal forms (`Dhall.Diff.diffNormalized`). When
 the "before" load fails, for example because an absolute path no longer exists, it prints
 `value before: not loadable (<reason>)` and still rewrites with `--apply`. The command exits
-0 when every file was rewritten or was already current, 1 when a file could not be parsed or
-would not load after the rewrite (that file is then left unchanged), and 2 on a usage error.
+0 when every file was rewritten or was already current, and 1 when a file could not be parsed
+or would not load after the rewrite (that file is then left unchanged). A usage error exits
+as every other `shikigami-local` command's does, through the option parser.
 
 `shikigami-local new` (`scaffoldRoutine` in
 `shikigami-agent/src/Shikigami/Agent/Command/Routine.hs`) writes the prelude as:
@@ -569,63 +766,108 @@ let R =
         sha256:<embeddedHash "Routine.dhall">
 ```
 
-`scaffoldRoutine` then no longer needs a schema directory. Remove its `FilePath` parameter
-and `schemaDirectory` if nothing else uses it; `grep -rn schemaDirectory shikigami-agent`
-decides. Keep `SHIKIGAMI_SCHEMA` in the Nix wrapper if another consumer reads it, and
-otherwise remove it in the same change.
+`scaffoldRoutine` then no longer needs a schema directory. Remove its second `FilePath`
+parameter and `schemaDirectory`; nothing else reads either. Update
+`shikigami-agent/test/Shikigami/Agent/RoutineSpec.hs`, which passes a schema directory today,
+and have it load the scaffolded file with `loadAgentPinned refuseNetwork`. Remove the
+`SHIKIGAMI_SCHEMA` wrapper line from `nix/qualification-package.nix` in the same change,
+since only `schemaDirectory` read it. Keep the `share/shikigami/schema` copy (see the
+Decision Log).
 
-Surface the warning where an operator looks. `shikigami-local run` prints each
-`renderSchemaPinWarning` line to stderr before it starts, for example:
+Surface the notice where an operator looks. `shikigami-local run` prints one
+`renderSchemaPinWarning` line to stderr for each file it loaded that names another commit,
+before the run starts. That covers the declaration and its fragments, and the tools and
+approvals files, through the `…Pinned` loaders. It does not cover the playbook bundle: the
+run loads the bundle inside the durable workflow (`pinPlaybook`, in the `playbook-admission`
+step of `shikigami-core/src/Shikigami/Agent/Workflow.hs`), where nothing prints to the
+operator's terminal. `doctor` and `shikigami-local playbook validate` report a bundle's pin.
+For example:
 
 ```text
-shikigami-local: repo-digest.dhall names shikigami-schema 3f1c…e2 but this binary embeds 9a07…41; loaded against 9a07…41. Repin with: shikigami-local schema upgrade /Users/…/repo-digest.dhall --apply
+shikigami-local: repo-digest.dhall names shikigami-schema 3f1c…e2 but this binary embeds 9a07…41; loaded against 9a07…41. Repin with: shikigami-local schema upgrade /Users/…/repo-digest.dhall --apply (if 3f1c…e2 is the newer commit, upgrade shikigami instead)
 ```
 
-`shikigami-local doctor` lists the same warnings for every declaration under
-`~/.config/shikigami/agents`. Workers get them through `loadAgentsLoud`'s JSON line from
-Milestone 2.
+`shikigami-local doctor` lists the same notices for every declaration under
+`~/.config/shikigami/agents`, for the bundle of a declaration whose behavior is a playbook,
+and for the approvals and tools files. Workers get them through
+`loadAgentsLoud`'s JSON line from Milestone 2.
 
 The CLI help of `shikigami-local` is a provisional API surface (`CliHelp`). The new `schema`
-subcommands are additive. Re-pin the surface with `just api-baseline-pin cli-shikigami-local`
+subcommands are additive. Add `[ "schema" ]`, `[ "schema", "pin" ]` and
+`[ "schema", "upgrade" ]` to `localVerbs` in `api-baseline/surfaces.dhall`, then re-pin the
+surface with `just api-baseline-pin cli-shikigami-local`
 in the same commit, and add a Decision Log line to the surface's owning plan if
 `docs/architecture/api-baseline.md` asks for one on a provisional surface.
 
 ### Milestone 4: hold the rule with the baseline, a drift check, docs and an ADR
 
-Scope: make "a declaration pinned to an older commit keeps loading" a checked rule, catch a
+Scope: make "a declaration that imports shikigami-schema by URL keeps loading, offline,
+whatever commit it names" a checked rule, catch a
 binary whose commit constant disagrees with its submodule, and document both.
 
-Add `api-baseline/corpus/pinned/`, a corpus of declarations that import shikigami-schema by
-URL. Include one at the embedded commit and one at each of at least two older commits from
-the split history, covering `Agent.dhall`, `Playbook.dhall` and `Routine.dhall`. Add one more
-whose fragment imports at an older commit. Wire it into `api-baseline/surfaces.dhall`. Either
-add it as a second corpus on the `agent-declaration` surface, if `Surface.dhall`'s
-`DhallSchema` check can take more than one, or add a new surface
-`agent-declaration-pinned` with `stability = Stable` and `rule = "A declaration pinned to any
-published shikigami-schema commit keeps loading to the same value"`. Make the API baseline's
-loader use `resolveDeclaration refuseNetwork`, so the check is offline and reproducible. Run
+Read the Decision Log entry on the pinned corpus first. Under replay an older pin loads the
+embedded schema, so this corpus guards the import form: the URL grammar and the hash
+clearing. Schema compatibility stays with the existing corpora, which already hold
+declarations as they were written against older schemas.
+
+The baseline tool shapes the layout. `loadCorpusFile` in
+`tools/api-baseline/src/ApiBaseline/Check/DhallSchema.hs` picks one loader per surface from
+the surface's `schema` string, and `corpusFiles` lists the `.dhall` files directly in the
+corpus directory, not in its subdirectories. So use one directory per loader, and keep a
+fragment in a subdirectory, where it is not itself loaded as a declaration:
+
+- `api-baseline/corpus/pinned/agents/`: one declaration importing `Agent.dhall` at the
+  embedded commit, one at an older commit, one importing `Routine.dhall` at a second older
+  commit, and one whose fragment `fragments/tools.dhall` imports `Agent.dhall` at an older
+  commit with that commit's hash.
+- `api-baseline/corpus/pinned/playbooks/`: one bundle importing `Playbook.dhall` at an older
+  commit.
+
+Wire them into `api-baseline/surfaces.dhall` as three surfaces, each `stability = Stable`
+and enforced. `agent-declaration-pinned` is a `DhallSchema` check with
+`schema = "schema/Agent.dhall"`, the same `hash` as `agent-declaration` and
+`corpus = "api-baseline/corpus/pinned/agents"`, with the rule "A declaration that imports
+shikigami-schema by its published URL keeps loading offline, whatever commit it names".
+`playbook-bundle-pinned` is the same for `schema/Playbook.dhall` and the playbooks directory.
+`agent-journal-codec-pinned` is a `JournalCodec` check over
+`api-baseline/corpus/pinned/agents` with goldens in `api-baseline/goldens/pinned`, created by
+`just api-baseline-pin agent-journal-codec-pinned`. It is what holds the value: a
+`DhallSchema` check only proves a file loads. Make `loadCorpusFile` call the `…Pinned`
+loaders with `refuseNetwork` for every corpus, so the whole check is offline and
+reproducible, and do the same for the two `loadAgent` calls of the `JournalCodec` check and
+pin in `tools/api-baseline/src/ApiBaseline/Run.hs`. Run
 it once with `XDG_CACHE_HOME` pointing at an empty scratch directory, to prove that no
 cached Dhall fetch is answering.
 
 Add `just schema-pin-check`. It fails, with a message naming both values, when `git ls-tree
 HEAD schema` and `embeddedCommit` differ, when `git -C schema status --porcelain` is
-non-empty, when the flake's `shikigami-schema-src` input names a different commit, or when
+non-empty, when the `shikigami-schema-src` input in `flake.nix` or its entry in `flake.lock`
+names a different commit, or when
 the submodule's commit is not on the published repository's `main` (`git -C schema branch -r
 --contains <commit>`). Call it from the same place `just api-baseline` is documented as a
 pre-merge check, in the `justfile` comment above it.
 
 Write the user documentation. Add a section to `docs/user/writing-agents.md`, "Importing the
 schema from outside this repository": the pinned form, `schema pin`, `schema upgrade`, what
-the warning means, and that a repin never changes a grant. Update `docs/user/routine-agents.md`
-where it shows what `new` writes. Write
+the notice means, that a repin never changes a grant, and that a fragment should not be
+imported with its own `sha256`. Four more pages show a schema import or the commands and need
+the same change. `docs/user/routine-agents.md` shows what `new` writes, and its paragraph on
+keeping an old profile generation and on `SHIKIGAMI_SCHEMA` no longer applies.
+`docs/user/local-operator.md` shows `let L = /path/to/shikigami/schema/LocalOperator.dhall`.
+`docs/user/declared-tools.md` shows `~/Keikaku/bokuno/shikigami/schema/Agent.dhall` and
+`Tools.dhall`. `docs/user/cli.md` lists the `shikigami-local` commands and gains the two
+`schema` commands. Write
 `docs/user/` content in the bundle's profile (`docs/user/profile.dhall`) and run
-`just user-docs-validate`. Document the developer workflow for a schema change in
-`docs/workflow-versioning.md` or a new short `docs/architecture/schema-publication.md`:
-commit in `schema/`, push shikigami-schema, bump the gitlink, the flake input and
-`embeddedCommit` together, re-pin the API baseline, run `just schema-pin-check`.
+`just user-docs-validate`. Document the developer workflow for a schema change in a new short
+`docs/architecture/schema-publication.md`, and link it from `AGENTS.md`'s "Schema submodule"
+section:
+commit in `schema/`, push shikigami-schema, then in one commit here bump the gitlink, the
+flake input with `nix flake lock`, and `embeddedCommit`, together with the Haskell that needs
+the change; re-pin the API baseline and run `just schema-pin-check`.
 
-Write the ADR, using the repository's existing filesystem convention (see the skill's ADR.md
-for how to choose the next number): "A declaration outside the repository imports
+Write the ADR. `docs/adr/` follows a plain filesystem convention, `NNNN-<slug>.md` with no
+OKF profile, and the highest number today is 0143, so the new record is 0144 unless another
+has landed (`ls docs/adr | tail -2`). Its title: "A declaration outside the repository imports
 shikigami-schema at a pinned commit, and the binary answers every pin from its embedded
 schema". It records the replay decision, the rejected seihou-style tolerant decoders and the
 rejected copy-publish, the in-repository relative-import rule, and the digest argument from
@@ -637,12 +879,17 @@ Scope: move the existing out-of-repository declarations to the pinned form witho
 disturbing their grants. At the end, no declaration on this machine imports the Shikigami
 checkout by absolute path.
 
-In this repository's reach: run `shikigami-local schema upgrade
-~/.config/shikigami/agents/repo-digest.dhall`, read the report, then run it again with
-`--apply`. It must say `value unchanged`. Then confirm that `shikigami-local run repo-digest
---no-confirm` in a repository where it already holds a stored grant runs without asking.
-`--no-confirm` refuses rather than asks, so success proves the digest held. Grep for any
-other absolute import: `grep -rln '/Keikaku/bokuno/shikigami/schema' ~/.config/shikigami`.
+In this repository's reach, `~/.config/shikigami` holds two files that import the checkout
+by absolute path: `agents/repo-digest.dhall` and the approvals file `local-operator.dhall`.
+Run `shikigami-local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall
+~/.config/shikigami/local-operator.dhall`, read the report, then run it again with
+`--apply`. It must say `value unchanged` for both. Then confirm that `shikigami-local run
+repo-digest --no-confirm` in a repository where it already holds a stored grant runs without
+asking. `--no-confirm` refuses rather than asks, so success proves the digest held. For the
+approvals file, run an agent that is granted only by an entry in it, again with
+`--no-confirm`; if the file grants nothing today, `shikigami-local doctor` loading it without
+a problem is the proof. Then check that nothing is left:
+`grep -rln '/Keikaku/bokuno/shikigami/schema' ~/.config/shikigami` prints nothing.
 
 The mori-keiro-ddd campaign lives in mori://shinzui/kikan. Do not commit to the Kikan
 repository from a Shikigami session unless the user asks. Send the plan 58 session (or the
@@ -651,7 +898,8 @@ agents/campaigns/mori-keiro-ddd/{mori-keiro-ddd,tools,playbook}.dhall`, then `--
 committed in Kikan with its own trailers. Record the reported value lines in this plan's
 Progress when they come back. On 2026-12-16 the user decided that the campaign keeps its
 absolute-path imports until this plan is implemented; it does not take the interim monorepo
-form. Kikan plan 58 cites this plan in its Decision Log (Kikan commit `0df6586`). Expect the
+form. Kikan plan 58 records that in its Decision Log and cites this plan (Kikan commit
+`4d219eb`). Expect the
 three files to still import `/Users/shinzui/Keikaku/bokuno/shikigami/schema/…` when this
 milestone runs.
 
@@ -675,16 +923,23 @@ gh repo create shinzui/shikigami-schema --public \
 git push git@github.com:shinzui/shikigami-schema.git schema-split:main
 ```
 
-Add `README.md`, `mori.dhall` and `LICENSE` in a scratch clone of the new repository, commit,
+Add `README.md` and `mori.dhall` in a scratch clone of the new repository, commit,
 and push. Then in this repository:
 
 ```bash
 git rm -r schema
 git submodule add https://github.com/shinzui/shikigami-schema.git schema
-git -C schema checkout <head commit of main>
-git ls-tree HEAD schema        # after committing: 160000 commit <commit>	schema
+git -C schema remote set-url --push origin git@github.com:shinzui/shikigami-schema.git
+# HEAD still holds the in-tree files. Each must equal the submodule's copy.
+for f in $(git ls-tree -r --name-only HEAD schema); do
+  git show "HEAD:$f" | cmp - "$f" || echo "DIFFERS: $f"
+done
+git commit    # .gitmodules and the gitlink, with the Nix changes of Milestone 1
+git ls-tree HEAD schema        # 160000 commit <commit>	schema
 git branch -D schema-split
 ```
+
+The loop prints nothing.
 
 Check that the published bytes equal the submodule's:
 
@@ -719,10 +974,24 @@ let P =
 …
 ```
 
+The hashes the binary computes from its embedded copy must be the ones the published files
+have. With network, and with the `dhall` and `jq` commands on `PATH`:
+
+```bash
+cabal run -v0 shikigami-local -- schema pin --json \
+  | jq -r '.files[] | "\(.url) \(.hash)"' \
+  | while read -r url hash; do
+      [ "$(echo "$url" | dhall hash)" = "$hash" ] || echo "HASH DIFFERS: $url"
+    done
+```
+
+It prints nothing.
+
 Milestone 5:
 
 ```bash
-cabal run -v0 shikigami-local -- schema upgrade ~/.config/shikigami/agents/repo-digest.dhall
+cabal run -v0 shikigami-local -- schema upgrade \
+  ~/.config/shikigami/agents/repo-digest.dhall ~/.config/shikigami/local-operator.dhall
 ```
 
 ```text
@@ -730,20 +999,12 @@ cabal run -v0 shikigami-local -- schema upgrade ~/.config/shikigami/agents/repo-
   line 2: /Users/shinzui/Keikaku/bokuno/shikigami/schema/Routine.dhall
        -> https://raw.githubusercontent.com/shinzui/shikigami-schema/9a07…41/Routine.dhall sha256:…
   value unchanged: stored grants still apply
+~/.config/shikigami/local-operator.dhall
+  line 5: /Users/shinzui/Keikaku/bokuno/shikigami/schema/LocalOperator.dhall
+       -> https://raw.githubusercontent.com/shinzui/shikigami-schema/9a07…41/LocalOperator.dhall sha256:…
+  value unchanged: stored grants still apply
 dry run: nothing written (pass --apply)
 ```
-
-Interim, for a declaration outside the repository that cannot wait for Milestone 2. This uses
-today's binaries and needs no code. The commit must be on `origin/master`:
-
-```bash
-git fetch origin && c=$(git rev-parse origin/master)
-echo "https://raw.githubusercontent.com/shinzui/shikigami/$c/schema/Agent.dhall" | dhall hash
-```
-
-Write `let A = https://raw.githubusercontent.com/shinzui/shikigami/<c>/schema/Agent.dhall
-sha256:<hash>`. It loads while the binary in use was built from a commit whose `schema/` equals
-`<c>`'s. Repin when the binary is rebuilt with a schema change.
 
 
 ## Validation and Acceptance
@@ -753,29 +1014,38 @@ The plan is accepted when all of the following hold on a fresh build of `master`
 1. Offline load at any commit. `cabal test shikigami-core` passes, including
    `Shikigami.Schema.LoadSpec`'s six cases under `refuseNetwork`. The cases are: the embedded
    commit loads with no warning; an older commit loads to the same value with a warning; a
-   nested fragment with an old hash loads; the monorepo form loads with a warning; a file the
+   nested fragment with an old hash loads; a declaration pinned elsewhere that does not
+   type-check fails with Dhall's error and both commits; a file the
    binary does not embed fails naming both commits; another remote import's integrity check
    still applies.
-2. Older pins are held by the baseline. `just api-baseline` reports no finding, and its corpus
-   includes `api-baseline/corpus/pinned/` with at least two older commits. Breaking it on
-   purpose shows the check works: temporarily remove a field from `schema/Agent.dhall`'s
-   `Agent.default` and run `just api-baseline`. It reports a pinned corpus file that "no longer
-   loads" and exits 1. Revert.
+2. The import form is held by the baseline. `just api-baseline` reports no finding with
+   `XDG_CACHE_HOME` set to an empty directory, and its corpus includes
+   `api-baseline/corpus/pinned/agents` and `api-baseline/corpus/pinned/playbooks`, which
+   between them name at least two older commits. Breaking it on purpose shows the check
+   works: temporarily change the repository name that `Shikigami.Schema.TrustRoot` recognizes
+   (for example to `shikigami-schema-x`) and run `just api-baseline`. Every pinned corpus
+   file is reported as "no longer loads", naming the URL that `refuseNetwork` refused, and
+   the command exits 1. Revert. Schema compatibility itself is held as before, by the
+   relative-import corpora.
 3. No drift. `just schema-pin-check` exits 0. Temporarily change one hex digit of
    `embeddedCommit`, rerun, see it exit non-zero naming both commits, and revert.
-4. The scaffold is portable. `HOME=$(mktemp -d) cabal run -v0 shikigami-local -- new hello`
-   writes a declaration whose prelude is the shikigami-schema URL at the embedded commit with
-   a hash. `dhall resolve --file <that file>` run from another directory, with network,
-   resolves it, which proves the hash is the real published one. `shikigami-local run hello`
-   inside a scratch Git repository loads it with networking unavailable (for example inside a
-   disposable Apple container with no network, or by asserting through the `LoadSpec` path).
+4. The scaffold is portable. `XDG_CONFIG_HOME=$(mktemp -d) "$(cabal list-bin shikigami-local)"
+   new hello` writes a declaration whose prelude is the shikigami-schema URL at the embedded
+   commit with a hash. Set only `XDG_CONFIG_HOME`, which is where the agents directory is
+   looked up; changing `HOME` would also move cabal's own store. `dhall resolve --file <that
+   file>` run from another directory, with network,
+   resolves it, which proves the hash is the real published one. The offline load is proved
+   by `RoutineSpec`, which loads the scaffolded file with `refuseNetwork`. To see it on a
+   real run, `shikigami-local run hello` inside a scratch Git repository loads it with the
+   network unavailable, for example in a disposable Apple container without network.
 5. Warning and repin. A copy of `repo-digest.dhall` pinned to an older commit makes
    `shikigami-local run` print the `names shikigami-schema … but this binary embeds …` line
    and still run. `shikigami-local schema upgrade <copy> --apply` rewrites it, reports
    `value unchanged`, and a second run prints no warning.
 6. Grants survive migration. After Milestone 5, `shikigami-local run repo-digest
    --no-confirm` in a repository with an existing stored grant runs without a grant prompt or
-   refusal.
+   refusal, `schema upgrade` reported `value unchanged` for the approvals file, and
+   `grep -rln '/Keikaku/bokuno/shikigami/schema' ~/.config/shikigami` prints nothing.
 7. Nothing durable moved. `just keiro-gate` reports no finding, and the `agent-journal-codec`
    goldens are unchanged.
 
@@ -796,9 +1066,14 @@ is safe.
 `shikigami-local schema upgrade` without `--apply` writes nothing and can be run any number
 of times. With `--apply` it rewrites only non-canonical imports, so running it twice changes
 nothing the second time and reports `already current`. A file that fails to parse or load
-after the rewrite is left as it was. Before migrating `~/.config/shikigami/agents`, copy it
-(`cp -a ~/.config/shikigami/agents ~/.config/shikigami/agents.bak-$(date +%Y%m%d)`), so the
-original imports can be restored by hand.
+after the rewrite is left as it was. Before migrating `~/.config/shikigami`, copy it
+(`cp -a ~/.config/shikigami ~/.config/shikigami.bak-$(date +%Y%m%d)`), so the
+original imports of the agents and of the approvals file can be restored by hand.
+
+A checkout whose `schema/` is empty (a fresh clone or worktree) is repaired with
+`git submodule update --init`. If the flake input and the gitlink disagree after a partial
+bump, `just schema-pin-check` names both commits; set all three places (gitlink, flake input
+with `nix flake lock`, `embeddedCommit`) to the submodule's commit and rerun it.
 
 Stored grants are never edited by this plan. If a migration reports `value changes`, the
 operator can restore the backup and keep running the old file until they choose to confirm
@@ -807,22 +1082,29 @@ the new value.
 
 ## Interfaces and Dependencies
 
-Dependencies already in `shikigami-core`: `dhall >= 1.42` (`Dhall.Import.Status` with
-`_remote`/`_remoteBytes`, `Dhall.Import.hashExpressionToCode`, `Dhall.Core.alphaNormalize`,
-`Dhall.Diff.diffNormalized`, `Dhall.Parser.exprFromText`, `Dhall.Src`) and `file-embed`.
-Check the exact field names of `Dhall.Import.Status` against the `dhall` version in the
-build plan: `mori registry show dhall-lang/dhall-haskell --full` gives the local source path.
+Dependencies already in the build plan: `dhall` (pinned to 1.42.3 in `cabal.project`;
+`Dhall.Import.Status` with `_remote`/`_remoteBytes`, `Dhall.Import.fetchRemote`,
+`emptyStatusWithManager`, `chainImport`, `localToPath`, `hashExpressionToCode`,
+`Dhall.Core.alphaNormalize`, `Dhall.expectWithSettings`,
+`Dhall.Diff.diffNormalized`, `Dhall.Parser.exprFromText`, `Dhall.Src`) and `file-embed`
+(0.0.16.0), which the main library of `shikigami-core` must add to its `build-depends`.
+These names were checked on 2026-12-16 against the local `dhall` source that
+`mori registry show dhall-lang/dhall-haskell --full` points to.
 Mori's `EmbeddedResolver` was written against the same API.
 
 New modules, all in `shikigami-core`, as sketched in Milestone 2:
-`Shikigami.Schema.TrustRoot` (`SchemaCommit`, `SchemaPath`, `SchemaSource`, `SchemaUrl`,
+`Shikigami.Schema.TrustRoot` (`SchemaCommit`, `SchemaPath`, `SchemaUrl`,
 `parseSchemaUrl`, `renderSchemaUrl`), `Shikigami.Schema.Embedded` (`embeddedCommit`,
-`embeddedFiles`, `lookupEmbedded`, `embeddedHash`) and `Shikigami.Schema.Load` (`SchemaPin`,
-`SchemaPinWarning`, `SchemaLoadError`, `RemoteFetch`, `dhallFetch`, `refuseNetwork`,
-`Resolved`, `resolveDeclaration`, `decodeResolved`, `schemaPinWarnings`,
-`renderSchemaPinWarning`). `Shikigami.Agent.Loader` gains `loadAgentWithPins`. No existing
-exported type changes. If `shikigami-core`'s exposed-module set is pinned by the `ExposedSet`
-surface, the three new modules are an additive re-pin, `just api-baseline-pin <surface>`.
+`embeddedFiles`, `lookupEmbedded`) and `Shikigami.Schema.Load` (`SchemaPin`,
+`SchemaPinWarning`, `SchemaLoadError`, `renderSchemaLoadError`, `RemoteFetch`, `dhallFetch`,
+`refuseNetwork`, `Resolved`, `resolveDeclaration`, `decodeResolved`, `Loaded`,
+`loadDeclaration`, `semanticHash`, `embeddedHash`, `schemaPinWarnings`,
+`renderSchemaPinWarning`). The four loader modules gain `loadAgentPinned`,
+`loadAgentFilePinned`, `loadBundlePinned`, `loadToolCatalogPinned` and
+`loadLocalApprovalsPinned`. No existing
+exported type changes. The exposed-module set of `shikigami-core` is pinned by the
+provisional `core-exposed-modules` surface (an `ExposedSet` check), so the three new modules
+are an additive re-pin: `just api-baseline-pin core-exposed-modules`.
 
 New commands: `shikigami-local schema pin [--json]` and `shikigami-local schema upgrade FILE…
 [--apply]`, in `shikigami-agent/src/Shikigami/Agent/Command/Schema.hs`.
@@ -837,4 +1119,18 @@ package depends on mori-core or seihou-core. Mirror the roughly 150 lines of res
 rather than taking a dependency. A shared Dhall "embedded trust root" library for all three
 tools is a possible follow-up and not part of this plan. The consumer that motivated it is
 mori://shinzui/kikan/plans/58-adopt-mori-s-keiro-and-ddd-extensions-across-the-keiro-based-kikan-backends-with-a-shikigami-campaign.
-It can proceed on the interim form today and moves to the published form in Milestone 5.
+Its campaign keeps its absolute-path imports until then and moves to the published form in
+Milestone 5.
+
+
+## Revision Notes
+
+2026-12-16: Review against the working tree, before implementation. Corrected the Nix wiring
+(the build stages packages under `packages/`, and the flake source carries no submodule
+content), the Milestone 2 interface sketch (an import cycle, a fetch type that could not wrap
+Dhall's, normalization that lost error positions, loader variants that return pins and take
+the fetch), and the baseline corpus layout to fit the baseline tool. Added the approvals
+file `~/.config/shikigami/local-operator.dhall` to the migration, and three more user pages
+to the documentation work. Dropped recognition of the interim monorepo URL form and the
+licence file, and corrected the Kikan commit that records the campaign's decision. The
+reasons are in the last three Decision Log entries.
