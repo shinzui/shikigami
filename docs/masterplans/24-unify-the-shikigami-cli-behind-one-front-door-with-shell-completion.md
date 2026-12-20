@@ -195,7 +195,7 @@ state. Nothing here writes a query against another library's tables.
 | 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | Complete |
 | 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Complete |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Complete |
-| 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | In Progress |
+| 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | Complete |
 | 6 | Give each distribution the same front door | docs/plans/153-give-each-distribution-the-same-front-door.md | EP-1 | EP-2, EP-3, EP-4 | Complete |
 
 Status values: Not Started, In Progress, Complete, Cancelled.
@@ -318,20 +318,20 @@ other documents.
 
 ## Progress
 
-EP-1, EP-2 and EP-3 are complete (2026-12-19): `shikigami` routes the five planes, keeps the
-pinned administration spellings and reports versions, from Cabal and from Nix; Tab
-completes the whole command line in bash, zsh and fish, names included, under a budget
-(ADR 0146); the agent plane runs in process, the local plane is grouped, every command
-answers `--help`, and help follows the terminal width. EP-4 is complete too:
-`shikigami api` and `shikigami db` speak under their plane's name, and `shikigami admin` is
-grouped, with object-and-verb spellings beside the earlier ones. EP-5 and EP-6 remain; EP-5's
-hard dependencies are all met.
+All six child plans are complete (2026-12-20). `shikigami` routes the five planes, keeps
+the pinned administration spellings and reports versions; Tab completes the whole command
+line in bash, zsh and fish, names included, under a budget (ADR 0146); the agent plane runs
+in process, every plane's help is grouped and follows the terminal width, and every plane
+speaks under the name typed. The installed package exposes `shikigami` alone, the documents
+teach the plane spellings, and `shikigami-agent-run` and `shikigami-run-behavior` are gone.
+`kikan-shikigami` and `shikigami-examples` are the same front door composed with their
+packs, and their agent-run executables are gone too.
 
-There is one cross-plan gate that no single child owns:
-
-- [ ] After EP-5, a fresh `nix build .#shikigami-local` on this Mac yields a `bin/` that
+- [x] After EP-5, a fresh `nix build .#shikigami-local` on this Mac yields a `bin/` that
       contains `shikigami` and no other Shikigami command, and in a new bash session
-      `shikigami local r<Tab>` offers `run` and `runs`.
+      `shikigami local r<Tab>` offers `run` and `runs`. (2026-12-20, commit 4562c32c: the
+      package and its install check exit 0; the installed script, sourced in a clean
+      `bash --norc`, offers `run`, `runs` and the earlier spelling `revoke`.)
 
 
 ## Surprises & Discoveries
@@ -385,8 +385,21 @@ There is one cross-plan gate that no single child owns:
 - The completion protocol needs no work in EP-4 to EP-6: a native parser built from
   `runRoleAs` or `runAdminAs` answers it, and the front door rewrites the request for it.
   Messages that name `shikigami-local` (for example the empty-agent refusal of
-  `grants add ""`) are EP-6's.
+  `grants add ""`) were left for EP-6, but EP-6's plan never took them; EP-5 did, by running
+  each role's action under the invoked name (see
+  `docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md`).
 
+- The shared PostgreSQL test fixture's client limit cost a serial rerun under two children:
+  `shikigami-workers-test` under EP-5 (30 load-dependent failures) and
+  `kikan-shikigami-test` under EP-6 (20 of 49), each passing with `-j1`; under EP-2,
+  `TypeSafeDecisionSpec` timed out the same way beside a Nix build. This is FRIC-145
+  (logged under plan 122) and FRIC-148 (accepted). Its recurrence across this initiative
+  and earlier ones makes it the strongest candidate in the log for an improvement request
+  on the fixture's capacity or the suites' default parallelism.
+- The documents quote program output, so renaming a command means renaming the hints the
+  programs print. EP-5 found this when its sweep met `then: shikigami-agent-run ...` and
+  `confirm it once ... with: shikigami-local grant`, and changed the hints with the
+  documents.
 
 ## Decision Log
 
@@ -483,4 +496,32 @@ There is one cross-plan gate that no single child owns:
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-20. The initiative's purpose holds: a person installs one command,
+`shikigami`, and reaches every part of Shikigami through it, with Tab completing planes,
+commands, options and local names in bash, zsh and fish. Each plane chooses its authority
+first (local, agent, admin, api, db), speaks under the name typed, and groups its help.
+Every pinned spelling still works: the frozen administration verbs at the top level, the
+earlier local spellings, and every pinned surface (`just api-baseline` clean on all 24).
+Two executables a person typed (`shikigami-agent-run`, `shikigami-run-behavior`) and two
+distribution executables (`kikan-shikigami-agent-run`, `shikigami-examples-agent-run`)
+are gone; `shikigami-local` and `shikigami-agent-launch` stay, because running agents and
+durable steps start them by path or name.
+
+Compared with the plan: the decomposition held, with removal concentrated in EP-5 and EP-6.
+Three things moved between children. The completion pins EP-2 missed were added later. The
+printed hints moved from EP-5 Milestone 3 into Milestone 2, because the documents quote them.
+Messages naming `shikigami-local`, assigned to EP-6, were done in EP-5 instead. The
+installed package links only `shikigami`'s completion scripts, not the runtime's whole
+`share/`.
+
+Durable context is in [ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)
+(the front door, its two amendments: retirement and the invoked name, and distributions)
+and [ADR 0146](../adr/0146-shell-completion-is-offline-bounded-and-routed-through-the-front-door.md)
+(completion). Friction: FRIC-117 (help fallbacks hidden in goldens) and FRIC-152 were
+resolved and FRIC-153 (the keiro gate and unstaged edits) accepted. The recurring one is the
+PostgreSQL fixture's client limit (FRIC-145, FRIC-148), met under EP-2, EP-5 and EP-6.
+
+Left open, by decision: the machine distribution keeps its own executables
+(`shikigami-machine-admin`, `shikigami-machine-agent-run`) until someone needs a front door
+for a kernel-and-machines deployment. `tests/cli/contracts.py` still stops at its earlier
+`watchdog inspect --help` check, a pack-only verb, which predates this initiative.

@@ -57,7 +57,7 @@ runUp UpOptions {forMinutes} config = do
   grants <- openGrantStore stateDirectory >>= either (const (pure [])) (\store -> either (const []) id <$> store.list)
   decided <- forM declarations \path ->
     loadAgentFile path >>= \case
-      Left failure -> pure (Left ("skipped   " <> Text.pack path <> "   does not load: " <> Text.take 120 (Text.pack (show failure)) <> "; check with: shikigami-local doctor"))
+      Left failure -> pure (Left ("skipped   " <> Text.pack path <> "   does not load: " <> Text.take 120 (Text.pack (show failure)) <> "; check with: shikigami local doctor"))
       Right decl -> case decl.trigger of
         Schedule {cron} -> case parseCron (cronExpressionText cron) of
           Left problem -> pure (Left ("skipped   " <> agentNameText decl.name <> "   invalid schedule: " <> problem))

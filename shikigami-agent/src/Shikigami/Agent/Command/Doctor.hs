@@ -68,7 +68,7 @@ runDoctor options config = do
   grants <- grantChecker
   catalog <- loadToolCatalog =<< defaultToolCatalogPath
   agentChecks <- forM loaded \(path, result) -> case result of
-    Left failure -> pure [Check (Text.pack path <> " loads") (Just (Problem (Text.take 300 (Text.pack (show failure))) "fix the declaration, or recreate it with: shikigami-local new NAME"))]
+    Left failure -> pure [Check (Text.pack path <> " loads") (Just (Problem (Text.take 300 (Text.pack (show failure))) "fix the declaration, or recreate it with: shikigami local new NAME"))]
     Right decl -> do
       let name = agentNameText decl.name
       located <- locateCliTools (cliTools decl.tools)
@@ -77,7 +77,7 @@ runDoctor options config = do
             (_, Left failure) -> Just (Problem (renderToolResolutionError failure) "install the executable or correct the declaration's tools")
             (Right tools, Right _) -> case (checkDeclaredTools tools (cliTools decl.tools), checkMcpRequests tools (mcpRequests decl.tools)) of
               (Left failure, _) -> Just (Problem (renderToolResolutionError failure) "widen the ceiling in ~/.config/shikigami/tools.dhall or narrow the declaration")
-              (_, Left failure) -> Just (Problem (renderToolResolutionError failure) "bind the server in ~/.config/shikigami/tools.dhall; shikigami-local mcp SERVER lists its tools")
+              (_, Left failure) -> Just (Problem (renderToolResolutionError failure) "bind the server in ~/.config/shikigami/tools.dhall; shikigami local mcp SERVER lists its tools")
               _ -> Nothing
       machine <- localRunChecks decl
       granted <- grants path decl
@@ -87,7 +87,7 @@ runDoctor options config = do
                   <> [Check (name <> ": flow resolves") (Just (Problem problem "use a declaration for this executable's built-in flow pack")) | problem <- flowDeclarationErrors builtinFlowRegistry decl]
             | otherwise = []
       pure (Check (name <> " loads") Nothing : selectedChecks <> [Check (name <> ": declared tools resolve") toolCheck | not (null decl.tools)] <> machine <> granted)
-  let directoryCheck = Check ("agents directory " <> Text.pack agentsDirectory) (if exists then Nothing else Just (Problem "missing" "create a routine agent: shikigami-local new NAME"))
+  let directoryCheck = Check ("agents directory " <> Text.pack agentsDirectory) (if exists then Nothing else Just (Problem "missing" "create a routine agent: shikigami local new NAME"))
       checks = [databaseCheck] <> [check | not options.agentOnly, check <- [providerCheck, directoryCheck]] <> concat agentChecks
   -- A file that names another shikigami-schema commit still loads; the
   -- notice says so and how to repin, without failing the check.

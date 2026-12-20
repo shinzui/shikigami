@@ -35,6 +35,7 @@ import Shikigami.Schema.TrustRoot (SchemaPath, renderSchemaUrl, schemaCommitText
 import Shikigami.Schema.Upgrade
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
 import System.Directory (doesFileExist)
+import System.Environment (getProgName)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -206,4 +207,4 @@ declarationSchemaFiles config decl = do
   pure (bundle <> [approvals, tools])
 
 die :: Text -> IO a
-die message = hPutStrLn stderr ("shikigami-local: " <> Text.unpack message) >> exitFailure
+die message = getProgName >>= \program -> hPutStrLn stderr (program <> ": " <> Text.unpack message) >> exitFailure

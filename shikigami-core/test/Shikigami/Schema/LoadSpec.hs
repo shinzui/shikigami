@@ -70,7 +70,7 @@ tests =
             let rendered = Text.unlines (renderSchemaPinWarning <$> schemaPinWarnings older.pins)
             assertBool "names the pinned commit" (schemaCommitText olderCommit `Text.isInfixOf` rendered)
             assertBool "names the embedded commit" (schemaCommitText embeddedCommit `Text.isInfixOf` rendered)
-            assertBool "says how to repin" ("shikigami-local schema upgrade" `Text.isInfixOf` rendered),
+            assertBool "says how to repin" ("shikigami local schema upgrade" `Text.isInfixOf` rendered),
           testCase "a local fragment pinned to an older commit, with that commit's hash, loads" do
             relative <- loaded "relative.dhall"
             nested <- loaded "nested.dhall"

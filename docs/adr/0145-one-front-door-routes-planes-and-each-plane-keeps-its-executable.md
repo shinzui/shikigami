@@ -121,6 +121,13 @@ in flight. Durable coding steps start `shikigami-agent-launch` by name. `shikiga
 processes. The distributions' own agent-run executables are separate programs, handled by
 [ExecPlan 153](../plans/153-give-each-distribution-the-same-front-door.md).
 
+Every plane speaks under the name typed: `runRoleAs` runs a role's action with the process
+name set to the invoked name, so `shikigami local` reports `shikigami local: ...` and the
+standalone `shikigami-local` reports `shikigami-local: ...`; `shikigami api` and
+`shikigami db` read the invoked-name variable themselves. Hints that tell a person what to
+type next name the plane spelling. `Shikigami.App.CliDocumentationSpec` fails when a user
+or operations document names a retired executable.
+
 ## Distributions, 2026-12-19
 
 A distribution's command is the stock table with two entries composed with its packs: `agent

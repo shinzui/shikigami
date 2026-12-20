@@ -40,6 +40,7 @@ import Shikigami.Trust.Tier (TrustTier (LocalOperator))
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (XdgDirectory (XdgConfig), createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getXdgDirectory, makeAbsolute)
+import System.Environment (getProgName)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
@@ -143,7 +144,7 @@ data RoutineRefusal
 
 renderRoutineRefusal :: RoutineRefusal -> Text
 renderRoutineRefusal = \case
-  AgentNotFound name agents -> "no routine agent " <> name <> " in " <> Text.pack agents <> "; create it with: shikigami-local new " <> name
+  AgentNotFound name agents -> "no routine agent " <> name <> " in " <> Text.pack agents <> "; create it with: shikigami local new " <> name
   AgentExists path -> "refusing to overwrite " <> Text.pack path <> "; edit it, or pick another name"
   NotInRepository directory -> Text.pack directory <> " is not inside a Git repository; run from a checkout or pass --in DIR|mori://…"
 
@@ -173,7 +174,8 @@ printSchemaNotices config path =
     Right decl -> do
       others <- declarationSchemaFiles config decl
       notices <- schemaNotices (path : others)
-      mapM_ (\notice -> hPutStrLn stderr ("shikigami-local: " <> Text.unpack (renderSchemaPinWarning notice))) notices
+      program <- getProgName
+      mapM_ (\notice -> hPutStrLn stderr (program <> ": " <> Text.unpack (renderSchemaPinWarning notice))) notices
 
 -- | A name is @<agents directory>/<name>.dhall@; a path is used as it is.
 resolveAgent :: String -> IO FilePath
@@ -190,4 +192,4 @@ routinePath :: SchemaPath
 routinePath = either (error . Text.unpack) id (mkSchemaPath "Routine.dhall")
 
 die :: Text -> IO a
-die message = hPutStrLn stderr ("shikigami-local: " <> Text.unpack message) >> exitFailure
+die message = getProgName >>= \program -> hPutStrLn stderr (program <> ": " <> Text.unpack message) >> exitFailure

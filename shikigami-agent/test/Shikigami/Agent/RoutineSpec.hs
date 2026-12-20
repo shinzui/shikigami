@@ -48,7 +48,7 @@ tests =
           (CodingAgent {}, Schedule {}) -> pure ()
           other -> assertFailure (show other),
       testCase "every routine refusal names the next step" do
-        renderRoutineRefusal (AgentNotFound "nope" "/agents") @?= "no routine agent nope in /agents; create it with: shikigami-local new nope"
+        renderRoutineRefusal (AgentNotFound "nope" "/agents") @?= "no routine agent nope in /agents; create it with: shikigami local new nope"
         renderRoutineRefusal (NotInRepository "/tmp") @?= "/tmp is not inside a Git repository; run from a checkout or pass --in DIR|mori://…"
         renderRoutineRefusal (AgentExists "/agents/x.dhall") @?= "refusing to overwrite /agents/x.dhall; edit it, or pick another name"
     ]

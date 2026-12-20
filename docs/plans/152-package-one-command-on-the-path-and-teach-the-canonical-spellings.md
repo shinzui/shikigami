@@ -44,8 +44,12 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
 
 ## Progress
 
-- [ ] M1. `nix build .#shikigami-local` yields a `bin/` holding only `shikigami`, with the
-      three completion scripts under `share/`, and the install check passes.
+- [x] M1. `nix build .#shikigami-local` yields a `bin/` holding only `shikigami`, with the
+      three completion scripts under `share/`, and the install check passes. (2026-12-20)
+      Built from commit 4562c32c (M1 and M3 together): the package and
+      `checks.aarch64-darwin.shikigami-local-install` both exit 0; `bin/` is `shikigami`,
+      each completion directory holds only its `shikigami` script, and the installed bash
+      script offers `run` and `runs` for `shikigami local r`.
 - [x] M2. The user and operations documents and the README use the plane spellings, the
       documentation bundles validate, and a test fails on a retired name. (2026-12-19)
       `docs/user/cli.md` is the command tree, with "Daemons", "Distributions" and "Earlier
@@ -84,6 +88,15 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
   standalone binary's output. With the binary gone, it now checks each command's own role:
   `behavior` needs nothing (exit 0), and `run` reports
   `shikigami agent run: database.connection_string is required ...` with exit 4.
+
+- Errors and hints of the local plane still said `shikigami-local: ...` and
+  `create it with: shikigami-local new ...` when typed as `shikigami local`. `runRoleAs`
+  now runs a role's action under `withProgName` with the invoked name, the local commands'
+  error helpers read `getProgName`, and the hints a person acts on (`new`, `doctor`,
+  `mcp`, `schema upgrade`) use the plane spelling. `shikigami local run nope` now prints
+  `shikigami local: no routine agent nope ...; create it with: shikigami local new nope`,
+  and the standalone executable still prints `shikigami-local:`. The playbook step's
+  recorded `check` field keeps its text, since it is part of a run's journaled result.
 
 - With a Nix build compiling beside it, 30 database-backed `shikigami-workers-test` cases
   timed out; each passes alone (`-j1`). This is the same load sensitivity seen with
@@ -153,8 +166,20 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+A person installs one command (2026-12-20). `nix profile add .#shikigami` puts `shikigami`
+alone on `PATH` with its bash, zsh and fish completion; the runtime keeps every other
+executable for the front door to find, so the Linux fixtures and the machine image were not
+touched. The documents teach the plane spellings, organized as the command tree, and
+`CliDocumentationSpec` keeps the two retired names out of them. `shikigami-agent-run` and
+`shikigami-run-behavior` are gone; the campaign tool, the baseline surface and the tests
+use `shikigami agent run`.
 
+What the plan did not foresee: the documents quote program output, so the hints the
+programs print had to change with them (Milestone 2, not 3), and an error printed under
+`shikigami local` still named `shikigami-local` until roles ran their action under the
+invoked name. Linking the runtime's whole `share/` would have installed completion for
+commands not on `PATH`. No friction entry was recorded under this plan; the database
+suites' sensitivity to parallel load met here is FRIC-145 and FRIC-148.
 
 ## Context and Orientation
 

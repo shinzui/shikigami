@@ -19,11 +19,11 @@ module Shikigami.App.Role
 where
 
 import Options.Applicative (ParserInfo)
-import Shikigami.App.Cli (ProgramName, binaryProgramName, execParserAs, helpPrefs, resolveProgramName)
+import Shikigami.App.Cli (ProgramName, binaryProgramName, execParserAs, helpPrefs, programNameString, resolveProgramName)
 import Shikigami.App.Config (AppConfig, Role)
 import Shikigami.App.Config.Load (ConfigOptions, runAppConfigWith)
 import Shikigami.Pack.Setting (PackSetting)
-import System.Environment (getArgs)
+import System.Environment (getArgs, withProgName)
 
 -- | One executable: what it is installed as, which role it plays for the
 -- purpose of required-key checking, and how its command line parses.
@@ -64,4 +64,7 @@ runRoleAs name arguments info = do
   preferences <- helpPrefs mempty
   (action, options) <- execParserAs name preferences info.parserInfo arguments
   config <- runAppConfigWith info.packSettings info.role options
-  action config
+  -- The action's own messages read the name the person typed through
+  -- 'getProgName', so @shikigami local@ and @shikigami-local@ each speak as
+  -- themselves.
+  withProgName (programNameString name) (action config)

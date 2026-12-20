@@ -152,7 +152,7 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
               failures <- filter (not . passed) <$> localRunChecks decl
               unless (null failures) do
                 mapM_ (TIO.hPutStrLn stderr . renderCheck) failures
-                dieAgentRun "this machine is not ready for the run; shikigami-local doctor --agent <declaration> checks it again"
+                dieAgentRun "this machine is not ready for the run; shikigami local doctor --agent <declaration> checks it again"
             interaction <-
               withGrantHint
                 ("  (to choose where it works, answer N and run: shikigami local grants add " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")

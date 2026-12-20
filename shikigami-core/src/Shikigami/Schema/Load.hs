@@ -115,7 +115,7 @@ renderSchemaPinWarning warning =
     <> schemaCommitText warning.embedded
     <> "; loaded against "
     <> schemaCommitText warning.embedded
-    <> ". Repin with: shikigami-local schema upgrade "
+    <> ". Repin with: shikigami local schema upgrade "
     <> Text.pack warning.file
     <> " --apply (if "
     <> schemaCommitText warning.pinned
@@ -159,7 +159,7 @@ renderSchemaLoadError = \case
         <> schemaCommitText warning.pinned
         <> " but this binary embeds "
         <> schemaCommitText warning.embedded
-        <> ". If the declaration was written for a newer schema, upgrade shikigami; otherwise repin it with: shikigami-local schema upgrade "
+        <> ". If the declaration was written for a newer schema, upgrade shikigami; otherwise repin it with: shikigami local schema upgrade "
         <> Text.pack warning.file
         <> " --apply"
 

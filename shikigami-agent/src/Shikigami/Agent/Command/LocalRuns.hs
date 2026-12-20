@@ -34,6 +34,7 @@ import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Record
+import System.Environment (getProgName)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (stderr)
 import Text.Read (readMaybe)
@@ -169,4 +170,4 @@ number :: (Show a) => a -> Text
 number = Text.pack . show
 
 die :: Int -> Text -> IO a
-die code message = TextIO.hPutStrLn stderr ("shikigami-local: " <> message) >> exitWith (ExitFailure code)
+die code message = getProgName >>= \program -> TextIO.hPutStrLn stderr (Text.pack program <> ": " <> message) >> exitWith (ExitFailure code)

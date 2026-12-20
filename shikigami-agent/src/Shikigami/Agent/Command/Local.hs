@@ -68,7 +68,7 @@ import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Site (SiteRefusal (..), WorkspaceSite (..), isCentralSite, renderSiteRefusal, workspaceSiteText)
 import System.Directory (getCurrentDirectory)
-import System.Environment (getEnvironment)
+import System.Environment (getEnvironment, getProgName)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.FilePath (takeDirectory, (</>))
 import System.IO (hPutStrLn, stderr)
@@ -432,5 +432,6 @@ renderConfirmed grant = case grant.grantedBy of
 
 die :: Text -> IO a
 die detail = do
-  hPutStrLn stderr ("shikigami-local: " <> Text.unpack detail)
+  program <- getProgName
+  hPutStrLn stderr (program <> ": " <> Text.unpack detail)
   exitFailure
