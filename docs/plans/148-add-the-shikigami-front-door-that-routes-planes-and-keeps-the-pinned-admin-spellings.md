@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:54Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T05:48:39Z
+      mode: "implement"
+      note: "Implementing milestones"
 ---
 
 # Add the shikigami front door that routes planes and keeps the pinned admin spellings
@@ -52,8 +58,10 @@ This plan changes how commands are reached. It does not change what any command 
 
 ## Progress
 
-- [ ] M1. The API baseline tool reads commands under a group heading, proven by
-      `cabal test api-baseline-test` with a new case for a grouped help text.
+- [x] M1. The API baseline tool reads commands under a group heading, proven by
+      `cabal test api-baseline-test` with a new case for a grouped help text. Done
+      2026-12-19: three new cases pass, every one of the 53 goldens yields the same
+      command set as the old rule, and `just api-baseline` is clean.
 - [ ] M2. `Shikigami.App.Cli` exists in `shikigami-core`; every executable that calls
       `runRole`, and the administration command, renders help under the name in
       `SHIKIGAMI_INVOKED_AS`; the administration executable is built as `shikigami-admin`.
@@ -107,6 +115,14 @@ This plan changes how commands are reached. It does not change what any command 
   the dependency cohort.
   Date: 2026-12-16
 
+
+- Decision: A word in a help section counts as a command only when it starts with a
+  lower-case letter, not merely when it does not start with `-`.
+  Rationale: optparse lists positional arguments (`RUN-ID`, `TOKEN`, `WORKFLOW_ID`) under
+  "Available options:" with the same two-space indent as commands. The rule as first written
+  read four goldens as offering those metavariables as commands, so renaming one would later
+  have been reported as a removed command. Commands are `[a-z][a-z0-9-]*` everywhere.
+  Date: 2026-12-19
 
 ## Outcomes & Retrospective
 

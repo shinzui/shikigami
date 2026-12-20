@@ -11,7 +11,7 @@ module ApiBaseline.Check.CliHelp
 where
 
 import ApiBaseline.Types (Finding (..), Severity (..))
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, isLower)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -32,7 +32,7 @@ cliHelpFindings executable verb pinned current = case pinned of
     command = Text.unwords (executable : verb)
 
 -- | The names a help text offers: its long and short options, and the
--- subcommands listed under "Available commands".
+-- subcommands listed in any section, whatever its heading.
 helpVocabulary :: Text -> Set Text
 helpVocabulary text = Set.fromList (options <> commands)
   where
@@ -50,11 +50,31 @@ helpVocabulary text = Set.fromList (options <> commands)
     nameCharacter character = isAlphaNum character || character == '-'
     commands =
       [ command
-      | line <- takeWhile (not . Text.null . Text.strip) (drop 1 (dropWhile (not . Text.isPrefixOf "Available commands") (Text.lines text))),
-        command : _ <- [Text.words line],
-        "  " `Text.isPrefixOf` line,
-        not ("   " `Text.isPrefixOf` Text.drop 2 line)
+      | body <- sections (Text.lines text),
+        line <- body,
+        Just rest <- [Text.stripPrefix "  " line],
+        command : _ <- [Text.words rest],
+        not (" " `Text.isPrefixOf` rest),
+        Just (first, _) <- [Text.uncons command],
+        isLower first
       ]
+
+-- | The bodies of a help text's sections. A section starts at a heading, a
+-- non-empty line with no leading space other than the usage line, and runs to
+-- the next blank line. optparse-applicative lists commands under
+-- "Available commands" or under a group heading such as "Routine agents"; an
+-- option section contributes nothing because its entries start with @-@ or
+-- are upper-case argument names, and the program description follows a blank
+-- line with no heading.
+sections :: [Text] -> [[Text]]
+sections lines' = case dropWhile (not . heading) lines' of
+  [] -> []
+  _ : rest -> let (body, after) = break (Text.null . Text.strip) rest in body : sections after
+  where
+    heading line =
+      not (Text.null (Text.strip line))
+        && not (" " `Text.isPrefixOf` line)
+        && not ("Usage:" `Text.isPrefixOf` line)
 
 -- | The golden file of a verb: @shikigami@, @shikigami runs show@ and so on.
 goldenName :: Text -> [Text] -> FilePath

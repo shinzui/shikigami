@@ -10,6 +10,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:50Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T05:48:39Z
+      mode: "implement"
+      note: "Coordinating EP-1 onward"
 ---
 
 # Unify the Shikigami CLI behind one front door with shell completion
@@ -185,7 +191,7 @@ state. Nothing here writes a query against another library's tables.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | Not Started |
+| 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | In Progress |
 | 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | Not Started |
 | 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Not Started |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Not Started |
@@ -309,8 +315,8 @@ other documents.
 
 ## Progress
 
-No child plan has started. The MasterPlan and all six child plans were drafted on
-2026-12-16. The next step is EP-1.
+EP-1 is in progress (started 2026-12-19). The MasterPlan and all six child plans were
+drafted on 2026-12-16.
 
 There is one cross-plan gate that no single child owns:
 

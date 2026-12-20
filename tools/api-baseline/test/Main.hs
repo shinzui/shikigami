@@ -203,9 +203,38 @@ cliTests =
         severities (cliHelpFindings "tool" [] (Just help) (help <> "  --verbose                Say more\n")) @?= [Changed]
         severities (cliHelpFindings "tool" [] (Just help) (Text.replace "Continue a run" "Continue an interrupted run" help)) @?= [Changed],
       testCase "an unpinned verb is a change" do
-        severities (cliHelpFindings "tool" ["new"] Nothing help) @?= [Changed]
+        severities (cliHelpFindings "tool" ["new"] Nothing help) @?= [Changed],
+      testCase "commands under group headings are read as commands" do
+        helpVocabulary grouped @?= Set.fromList ["-h", "--help", "--config", "run", "new", "runs", "grants"],
+      testCase "moving a command between groups is not a removal" do
+        let regrouped = Text.replace "Routine agents\n  run" "Inspect\n  run" grouped
+        assertBool "same vocabulary" (helpVocabulary regrouped == helpVocabulary grouped),
+      testCase "an option section and the description contribute no command" do
+        let described = Text.unlines ["Usage: tool [--config PATH]", "", "  Describe the tool", "", "Available options:", "  RUN-ID                   The run", "", "Configuration", "  --config PATH            Read configuration"]
+        helpVocabulary described @?= Set.fromList ["--config"]
     ]
   where
+    grouped =
+      Text.unlines
+        [ "Usage: tool COMMAND [--config PATH]",
+          "",
+          "  Run things",
+          "",
+          "Available options:",
+          "  -h,--help                Show this help text",
+          "",
+          "Configuration",
+          "  --config PATH            Read configuration from PATH",
+          "",
+          "Routine agents",
+          "  run                      Run a routine agent",
+          "  new                      Create a routine agent",
+          "                           from a template",
+          "",
+          "Inspect",
+          "  runs                     List runs",
+          "  grants                   List grants"
+        ]
     help =
       Text.unlines
         [ "Usage: tool runs --agent NAME|FILE [--payload JSON|-] [--resume WORKFLOW_ID]",
