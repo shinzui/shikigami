@@ -26,6 +26,8 @@ module Shikigami.App.Cli
     resolveProgramName,
     execParserAs,
     helpPrefs,
+    maxAutoColumns,
+    clampColumns,
 
     -- * Sibling executables
     ExecutableName,
@@ -58,16 +60,18 @@ import Options.Applicative
     ParserPrefs,
     ParserResult (..),
     PrefsMod,
+    columns,
     execCompletion,
     execParserPure,
     prefs,
     renderFailure,
   )
+import System.Console.Terminal.Size qualified as Terminal
 import System.Directory (Permissions, canonicalizePath, doesFileExist, executable, getPermissions)
 import System.Environment (getExecutablePath, getProgName, lookupEnv, unsetEnv)
 import System.Exit (ExitCode (..), exitSuccess, exitWith)
 import System.FilePath (takeDirectory, (</>))
-import System.IO (hPutStrLn, stderr)
+import System.IO (hIsTerminalDevice, hPutStrLn, stderr, stdout)
 
 -- | The words a person typed to reach a parser, such as @shikigami admin@.
 -- One to four words of lower-case letters, digits and hyphens, separated by
@@ -149,11 +153,25 @@ execParserAs name preferences parser arguments =
       execCompletion completion (programNameString name) >>= putStr
       exitSuccess
 
+-- | Widest help an automatically detected terminal gets.
+maxAutoColumns :: Int
+maxAutoColumns = 120
+
 -- | The parser preferences every Shikigami command line renders help with,
--- over the caller's own modifiers. One place, so help layout (such as the
--- terminal width) is decided once.
+-- over the caller's own modifiers. When standard output is a terminal whose
+-- width is known, help is laid out to that width, at least 80 and at most
+-- 'maxAutoColumns'. Otherwise the layout is optparse's default of 80 columns,
+-- so piped help, which the API baseline pins, is the same bytes on every
+-- machine.
 helpPrefs :: PrefsMod -> IO ParserPrefs
-helpPrefs modifiers = pure (prefs modifiers)
+helpPrefs modifiers = do
+  terminal <- hIsTerminalDevice stdout
+  window <- if terminal then Terminal.size else pure Nothing
+  pure (prefs (modifiers <> foldMap (columns . clampColumns . Terminal.width) window))
+
+-- | A detected terminal width, held between 80 and 'maxAutoColumns'.
+clampColumns :: Int -> Int
+clampColumns = max 80 . min maxAutoColumns
 
 -- | A file name with no directory part.
 newtype ExecutableName = ExecutableName Text

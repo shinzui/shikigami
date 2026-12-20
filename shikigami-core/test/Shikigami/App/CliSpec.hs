@@ -78,6 +78,9 @@ tests =
                     root </> "bin" </> "tool",
                     root </> "path" </> "tool"
                   ],
+      testCase "a detected terminal width is held between 80 columns and the maximum" do
+        map clampColumns [0, 40, 79, 80, 100, 120, 121, 300] @?= [80, 80, 80, 80, 100, 120, 120, 120]
+        maxAutoColumns @?= 120,
       testCase "the reserved words are the planes and the front door's verbs" do
         assertBool "planes" (all (`elem` reservedFrontDoorWords) ["local", "agent", "admin", "api", "db"])
         assertBool "own verbs" (all (`elem` reservedFrontDoorWords) ["version", "completions"])

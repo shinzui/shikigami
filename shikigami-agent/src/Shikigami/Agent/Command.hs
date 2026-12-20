@@ -168,19 +168,22 @@ localRole commands =
     }
 
 -- | What a person types after @shikigami local@, grouped by what they are
--- doing. The four daily verbs are bare: their object, a routine agent, is
+-- doing. Every group after the first is 'hidden', which keeps it in the
+-- command listing but out of the usage line, so that reads @COMMAND@ once. The four daily verbs are bare: their object, a routine agent, is
 -- implied by the plane (docs/adr/0145).
 localOperatorCommands :: Parser (AppConfig -> IO ())
 localOperatorCommands =
   hsubparser (commandGroup "Routine agents" <> runRoutineCommand <> newRoutine <> up <> doctor)
-    <|> hsubparser (commandGroup "Runs and record" <> runsCommand <> local "ledger" "Print the action record, oldest first" ledgerParser)
+    <|> hsubparser (commandGroup "Runs and record" <> hidden <> runsCommand <> local "ledger" "Print the action record, oldest first" ledgerParser)
     <|> hsubparser
       ( commandGroup "Authority"
+          <> hidden
           <> local "grants" "List, add and revoke a declaration's confirmations on repositories" grantsParser
           <> local "approvals" "Asks waiting in the local approval inbox (pending, resolve); alone, it lists grants as grants does" approvalsParser
       )
     <|> hsubparser
       ( commandGroup "Declarations"
+          <> hidden
           <> local "tools" "Check a declaration's CLI tools: located, within any ceiling, and granted (exit 0), awaiting confirmation (3) or refused (1)" toolsParser
           <> local "mcp" "Connect to a bound MCP server and list its tools as approved, approved-schema-changed or not approved" mcpParser
           <> local "playbook" "Work with playbook bundles" playbookParser
@@ -188,6 +191,7 @@ localOperatorCommands =
       )
     <|> hsubparser
       ( commandGroup "Earlier spellings"
+          <> hidden
           <> local "grant" "Confirm a declaration on a repository in this terminal, without starting a run (also grants add)" grantParser
           <> local "revoke" "Delete a stored confirmation (also grants revoke)" revokeParser
       )

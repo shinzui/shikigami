@@ -70,8 +70,14 @@ Every spelling that works today keeps working.
       DOC-21 and DOC-24 use the new spellings. The `cli-shikigami-local` and
       `cli-shikigami-agent-run` surfaces were re-pinned here, not in M4 (see the Decision
       Log); `just api-baseline` is clean on all 24 surfaces.
-- [ ] M4. Help wraps to the terminal width when standard output is a terminal and is
+- [x] M4. Help wraps to the terminal width when standard output is a terminal and is
       byte-stable when it is not; `just api-baseline` is clean after a reviewed re-pin.
+      Done 2026-12-19: under a pseudo-terminal the longest line of `shikigami local --help`
+      is 100 characters at 100 columns and 120 at 200; at 40 columns help keeps 80; piped
+      it stays within 80. `terminal-size` 0.3.4 is the only package the regenerated cohort
+      adds. The later help groups are `hidden`, so the usage line reads `COMMAND` once;
+      that re-pinned `cli-shikigami-local`'s root golden, and `just api-baseline` is clean
+      on all 24 surfaces.
 
 
 ## Surprises & Discoveries
@@ -85,6 +91,17 @@ Every spelling that works today keeps working.
   names. The parser-walking test matches the build's form.
 - `approvals --help` already printed its own help once the command was inside an
   `hsubparser`, with its default (`pure ShowApprovals`) kept.
+- Five `hsubparser` groups render the usage line as `(COMMAND | COMMAND | COMMAND |
+  COMMAND | COMMAND)`. Marking every group after the first `hidden` keeps all of them in
+  the command listing and leaves one `COMMAND` in the usage line.
+- `just keiro-gate` (inside `just api-baseline`'s `durable-wire` check) diffs the whole of
+  `shikigami-core/src` against the index, so an unstaged hand edit anywhere under it, here
+  `Shikigami/App/Cli.hs`, reports the generated layer as out of date and the surface as
+  BREAKING. Staging the edit clears it.
+- The acceptance transcript's `grant ""` comparison prints the same refusal for both
+  spellings, not nothing: `no routine agent  in …/agents; create it with: shikigami-local
+  new `. That message still names the executable and doubles a space; plan 153 owns the
+  wording of messages.
 
 
 ## Decision Log
@@ -153,7 +170,18 @@ Every spelling that works today keeps working.
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Complete on 2026-12-19. `shikigami agent run|behavior|launch` run in the front door's
+process; `shikigami local` is grouped, gives `grants` and `runs` their verbs while keeping
+every earlier spelling, and leaves the three hooks to `shikigami-local`, where they still
+parse but are hidden. Every command of both planes answers `--help` (FRIC-117 resolved),
+proven by a test that walks the parser, so a later command is covered without editing it.
+Help follows the terminal's width between 80 and 120 columns and is the pinned 80-column
+text when piped.
+
+The hard part was keeping the API baseline honest: four goldens had pinned the wrong help
+for years, and their correction reads like a removal. The surface stays provisional until
+the plans that follow settle the remaining wording (plan 153). New friction: none beyond
+the `keiro-gate` behaviour recorded above, which cost one rerun.
 
 
 ## Context and Orientation

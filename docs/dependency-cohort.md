@@ -747,3 +747,14 @@ Every other package's version and every immutable repository selection is unchan
 `packages.aarch64-linux.shikigami-machine-central` built in an Apple container
 (`tests/workspace/build-apple.sh`).
 
+
+## Terminal-width help — 2026-12-19
+
+[Plan 150](plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md) adds
+`terminal-size` 0.3.4, the latest Hackage release (2023-03-13, revision 1 of 2024-08-14),
+to `shikigami-core`'s internal library, so `helpPrefs` in `Shikigami.App.Cli` can lay
+help out to the terminal's width. Outside Windows it depends only on `base`; its Windows
+dependencies (`process`, `Win32`) are not in this solve, so ADR 0125's rule that the core
+library does not link `process` still holds. The regenerated
+`nix/qualification/cohort.json` adds only this package; every other version and immutable
+repository selection is unchanged.

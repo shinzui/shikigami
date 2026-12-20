@@ -4538,6 +4538,19 @@
       },
       "version": "1.3"
     },
+    "terminal-size": {
+      "components": [
+        "lib"
+      ],
+      "flags": {},
+      "source": {
+        "hash": "sha256-sPBw1pJs2qzzpBLFUY5cI6/KHg7QCAilMoyW5Gi2f0k=",
+        "metadata_hash": "sha256-IdfxMg7rhhd+hg7Aej2OdRCXextBWpbrti7krXKVV3A=",
+        "type": "hackage",
+        "url": "https://hackage.haskell.org/package/terminal-size-0.3.4/terminal-size-0.3.4.tar.gz"
+      },
+      "version": "0.3.4"
+    },
     "text-builder": {
       "components": [
         "lib"

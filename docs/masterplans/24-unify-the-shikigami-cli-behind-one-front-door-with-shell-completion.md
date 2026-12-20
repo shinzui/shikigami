@@ -193,7 +193,7 @@ state. Nothing here writes a query against another library's tables.
 |---|-------|------|-----------|-----------|--------|
 | 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | Complete |
 | 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | In Progress |
-| 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | In Progress |
+| 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Complete |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Not Started |
 | 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | Not Started |
 | 6 | Give each distribution the same front door | docs/plans/153-give-each-distribution-the-same-front-door.md | EP-1 | EP-2, EP-3, EP-4 | Not Started |
@@ -318,9 +318,11 @@ other documents.
 
 ## Progress
 
-EP-1 is complete (2026-12-19): `shikigami` routes the five planes, keeps the pinned
-administration spellings and reports versions, from Cabal and from Nix. EP-2, EP-3, EP-4 and
-EP-6 are unblocked; the recommended next step is EP-2 M1 and M2.
+EP-1 and EP-3 are complete (2026-12-19): `shikigami` routes the five planes, keeps the
+pinned administration spellings and reports versions, from Cabal and from Nix; the agent
+plane runs in process, and the local plane is grouped, every command answers `--help`, and
+help follows the terminal width. EP-2 M1 and M2 are done; EP-2 M3 (completers) is next, then
+EP-4, EP-5 and EP-6.
 
 There is one cross-plan gate that no single child owns:
 
