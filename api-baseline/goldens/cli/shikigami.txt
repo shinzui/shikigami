@@ -12,6 +12,7 @@ Planes
 
 This command
   version                  Show every installed part and its build
+  completions              Print the Tab completion script for bash, zsh or fish
 
 Available options:
   -h,--help                Show this help text
