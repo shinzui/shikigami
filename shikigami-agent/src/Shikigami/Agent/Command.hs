@@ -40,6 +40,7 @@ import Shikigami.Agent.Command.Local (LedgerOptions (..), LocalCommand (..), run
 import Shikigami.Agent.Command.LocalRuns (RunsFormat (..), RunsQuery (..), runLocalRuns)
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNewRoutine, runRoutine)
 import Shikigami.Agent.Command.RunBehavior (runRunBehavior)
+import Shikigami.Agent.Command.Schema (SchemaCommand (..), runSchema)
 import Shikigami.Agent.Command.Up (UpOptions (..), runUp)
 import Shikigami.Agent.Payload (payloadArgument)
 import Shikigami.AgentRun.Index (defaultRunIndexLimit, maxRunIndexLimit, runIndexLimitInt)
@@ -134,10 +135,35 @@ localRoleInfo =
         withConfigOptions
           "shikigami-local"
           "Inspect local-operator grants and the action record"
-          (subparser (newRoutine <> runRoutineCommand <> runsCommand <> doctor <> up) <|> (runLocal <$> subparser (approvals <> grant <> revoke <> ledger <> tools <> mcp <> gate <> mcpBridge <> toolAttempt <> playbook)))
+          (subparser (newRoutine <> runRoutineCommand <> runsCommand <> doctor <> up <> schema) <|> (runLocal <$> subparser (approvals <> grant <> revoke <> ledger <> tools <> mcp <> gate <> mcpBridge <> toolAttempt <> playbook)))
           (pure [])
     }
   where
+    schema =
+      command
+        "schema"
+        ( info
+            ( runSchema
+                <$> hsubparser
+                  ( command
+                      "pin"
+                      ( info
+                          (SchemaPin <$> switch (long "json" <> help "Print the commit and every file's URL and hash as JSON"))
+                          (progDesc "Print the shikigami-schema commit this binary embeds and an import line for every schema file")
+                      )
+                      <> command
+                        "upgrade"
+                        ( info
+                            ( SchemaUpgrade
+                                <$> some (strArgument (metavar "FILE…" <> help "A declaration, approvals, tools or playbook file"))
+                                <*> switch (long "apply" <> help "Write the rewritten files (default: report only)")
+                            )
+                            (progDesc "Repin each file's schema imports to the embedded commit and say whether its value, and so its stored grants, changes")
+                        )
+                  )
+            )
+            (progDesc "Import the Shikigami schema from outside this repository: print the pinned imports, or repin a file")
+        )
     tools =
       command
         "tools"

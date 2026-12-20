@@ -221,6 +221,7 @@ Shikigami.RuntimePolicy
 Shikigami.Schema.Embedded
 Shikigami.Schema.Load
 Shikigami.Schema.TrustRoot
+Shikigami.Schema.Upgrade
 Shikigami.Sink
 Shikigami.Sink.Auth
 Shikigami.Sink.Coordinate

@@ -216,9 +216,6 @@ pkgs.stdenv.mkDerivation {
         shikigami-workspace-collector shikigami-workspace-supervisor''}; do
         cp "$(cabal list-bin --offline exe:$executable)" "$out/bin/$executable"
         case "$executable" in
-          shikigami-local)
-            wrapProgram "$out/bin/$executable" --set-default SHIKIGAMI_SCHEMA "$out/share/shikigami/schema"
-            ;;
           shikigami|shikigami-server|shikigami-worker|shikigami-scheduler)
             wrapProgram "$out/bin/$executable" --set-default shikigami_core_datadir "$out/share/shikigami"
             ;;

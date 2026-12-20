@@ -332,6 +332,7 @@ library internal
     Shikigami.Schema.Embedded
     Shikigami.Schema.Load
     Shikigami.Schema.TrustRoot
+    Shikigami.Schema.Upgrade
     Shikigami.Sink
     Shikigami.Sink.Auth
     Shikigami.Sink.Authorization
@@ -526,12 +527,14 @@ library internal
     kioku-core,
     kiroku-store,
     lens >=5.2,
+    megaparsec,
     memory >=0.18 && <0.19,
     mmzk-typeid,
     network,
     network-uri,
     optparse-applicative >=0.19 && <0.20,
     pgmq-hasql,
+    prettyprinter,
     relay-pagination,
     relay-pagination-hasql,
     servant-client >=0.20 && <0.21,
@@ -788,6 +791,7 @@ library
     Shikigami.Schema.Embedded,
     Shikigami.Schema.Load,
     Shikigami.Schema.TrustRoot,
+    Shikigami.Schema.Upgrade,
     Shikigami.Sink,
     Shikigami.Sink.Auth,
     Shikigami.Sink.Coordinate,
@@ -1131,6 +1135,7 @@ test-suite shikigami-core-test
     Shikigami.RouterDecisionSpec
     Shikigami.RouterDeclarationSpec
     Shikigami.Schema.LoadSpec
+    Shikigami.Schema.UpgradeSpec
     Shikigami.SinkAuthSpec
     Shikigami.SinkIntentSpec
     Shikigami.StdioMcpSpec

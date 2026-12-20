@@ -29,16 +29,19 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
+import Shikigami.Agent.Command.Schema (declarationSchemaFiles, pinnedImportLines, schemaNotices)
+import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.App.Config (AppConfig (..))
+import Shikigami.Schema.Load (embeddedHash, renderSchemaLoadError, renderSchemaPinWarning)
+import Shikigami.Schema.TrustRoot (SchemaPath, mkSchemaPath)
 import Shikigami.Trust.LocalOperator.Approvals (CheckoutResolver (..))
 import Shikigami.Trust.Tier (TrustTier (LocalOperator))
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (XdgDirectory (XdgConfig), createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getXdgDirectory, makeAbsolute)
-import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (exitFailure)
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
 data NewRoutine = NewRoutine
@@ -64,50 +67,54 @@ defaultAgentsDirectory = (</> "agents") <$> getXdgDirectory XdgConfig "shikigami
 runNewRoutine :: NewRoutine -> AppConfig -> IO ()
 runNewRoutine request _config = do
   agents <- defaultAgentsDirectory
-  schema <- schemaDirectory
-  scaffoldRoutine agents schema request >>= \case
+  scaffoldRoutine agents request >>= \case
     Left problem -> die problem
     Right written -> do
       mapM_ (\path -> TextIO.putStrLn ("wrote " <> Text.pack path)) written
       TextIO.putStrLn ("run it with: shikigami-local run " <> request.name)
 
 -- | Write the declaration (and a Skill's @SKILL.md@) under an agents
--- directory, importing the prelude from a schema directory.
-scaffoldRoutine :: FilePath -> FilePath -> NewRoutine -> IO (Either Text [FilePath])
-scaffoldRoutine agents schema NewRoutine {name, coder, every} = case mkAgentName name of
+-- directory. The prelude is imported from shikigami-schema at the commit this
+-- binary embeds, with its hash, so the declaration loads on any machine and
+-- needs no Shikigami checkout.
+scaffoldRoutine :: FilePath -> NewRoutine -> IO (Either Text [FilePath])
+scaffoldRoutine agents NewRoutine {name, coder, every} = case mkAgentName name of
   Left problem -> pure (Left problem)
-  Right agentName -> do
-    let declaration = agents </> (Text.unpack (agentNameText agentName) <> ".dhall")
-        skillDirectory = agents </> "skills" </> Text.unpack (agentNameText agentName)
-        skillFile = skillDirectory </> "SKILL.md"
-        trigger = maybe "" (\cron -> "\n      // { trigger = R.every \"" <> cron <> "\" }") every
-        prelude = "let R = " <> Text.pack (schema </> "Routine.dhall")
-    exists <- doesFileExist declaration
-    if exists
-      then pure (Left (renderRoutineRefusal (AgentExists declaration)))
-      else do
-        createDirectoryIfMissing True agents
-        if coder
-          then
-            TextIO.writeFile declaration $
-              Text.unlines
-                [ "-- A routine coding agent; run it with: shikigami-local run " <> name,
-                  prelude,
-                  "",
-                  "in  R.coder \"" <> name <> "\" \"Describe the one change to make in this repository.\"" <> trigger
-                ]
+  Right agentName ->
+    embeddedHash routinePath >>= \case
+      Left problem -> pure (Left ("cannot hash the embedded Routine.dhall: " <> renderSchemaLoadError problem))
+      Right hash -> do
+        let declaration = agents </> (Text.unpack (agentNameText agentName) <> ".dhall")
+            skillDirectory = agents </> "skills" </> Text.unpack (agentNameText agentName)
+            skillFile = skillDirectory </> "SKILL.md"
+            trigger = maybe "" (\cron -> "\n      // { trigger = R.every \"" <> cron <> "\" }") every
+            prelude = Text.stripEnd (pinnedImportLines "R" routinePath hash)
+        exists <- doesFileExist declaration
+        if exists
+          then pure (Left (renderRoutineRefusal (AgentExists declaration)))
           else do
-            createDirectoryIfMissing True skillDirectory
-            TextIO.writeFile declaration $
-              Text.unlines
-                [ "-- A routine agent; run it with: shikigami-local run " <> name <> " [TASK…]",
-                  prelude,
-                  "",
-                  "in  R.skill \"" <> name <> "\" \"" <> Text.pack skillDirectory <> "\"",
-                  "      // { capabilityOverlays = R.reads }" <> trigger
-                ]
-            TextIO.writeFile skillFile (skillTemplate name)
-        pure (Right (declaration : [skillFile | not coder]))
+            createDirectoryIfMissing True agents
+            if coder
+              then
+                TextIO.writeFile declaration $
+                  Text.unlines
+                    [ "-- A routine coding agent; run it with: shikigami-local run " <> name,
+                      prelude,
+                      "",
+                      "in  R.coder \"" <> name <> "\" \"Describe the one change to make in this repository.\"" <> trigger
+                    ]
+              else do
+                createDirectoryIfMissing True skillDirectory
+                TextIO.writeFile declaration $
+                  Text.unlines
+                    [ "-- A routine agent; run it with: shikigami-local run " <> name <> " [TASK…]",
+                      prelude,
+                      "",
+                      "in  R.skill \"" <> name <> "\" \"" <> Text.pack skillDirectory <> "\"",
+                      "      // { capabilityOverlays = R.reads }" <> trigger
+                    ]
+                TextIO.writeFile skillFile (skillTemplate name)
+            pure (Right (declaration : [skillFile | not coder]))
 
 skillTemplate :: Text -> Text
 skillTemplate name =
@@ -151,8 +158,22 @@ runRoutine RunRoutine {agent, task, repository = requested, noConfirm} config = 
       processCheckoutResolver.toplevelOf here >>= \case
         Right top -> pure (Just top)
         Left _ -> die (renderRoutineRefusal (NotInRepository here))
+  printSchemaNotices config path
   let payload = if null task then Nothing else Just (LazyChar8.unpack (Aeson.encode (Aeson.object ["task" .= Text.unwords task])))
   runAgentRun [] path Nothing repository CentralSite payload noConfirm Nothing Nothing False config {trustTier = LocalOperator}
+
+-- | One stderr line for each file the run loads that names another
+-- shikigami-schema commit than this binary's: the declaration and its
+-- fragments, its playbook bundle, and the approvals and tools files. The run
+-- itself reports a file that does not load.
+printSchemaNotices :: AppConfig -> FilePath -> IO ()
+printSchemaNotices config path =
+  loadAgentFile path >>= \case
+    Left _ -> pure ()
+    Right decl -> do
+      others <- declarationSchemaFiles config decl
+      notices <- schemaNotices (path : others)
+      mapM_ (\notice -> hPutStrLn stderr ("shikigami-local: " <> Text.unpack (renderSchemaPinWarning notice))) notices
 
 -- | A name is @<agents directory>/<name>.dhall@; a path is used as it is.
 resolveAgent :: String -> IO FilePath
@@ -165,22 +186,8 @@ resolveAgent agent
       unless exists (die (renderRoutineRefusal (AgentNotFound (Text.pack agent) agents)))
       pure path
 
--- | @SHIKIGAMI_SCHEMA@, or the @schema@ directory of the checkout this
--- executable was built in.
-schemaDirectory :: IO FilePath
-schemaDirectory =
-  lookupEnv "SHIKIGAMI_SCHEMA" >>= \case
-    Just directory -> pure directory
-    Nothing -> getExecutablePath >>= search . takeDirectory
-  where
-    search directory = do
-      found <- doesFileExist (directory </> "schema" </> "Routine.dhall")
-      if found
-        then pure (directory </> "schema")
-        else
-          if takeDirectory directory == directory
-            then die "cannot find the Shikigami schema; set SHIKIGAMI_SCHEMA to its schema directory"
-            else search (takeDirectory directory)
+routinePath :: SchemaPath
+routinePath = either (error . Text.unpack) id (mkSchemaPath "Routine.dhall")
 
 die :: Text -> IO a
 die message = hPutStrLn stderr ("shikigami-local: " <> Text.unpack message) >> exitFailure

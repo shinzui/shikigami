@@ -1,0 +1,6 @@
+Invalid option `--help'
+
+Usage: shikigami-local schema COMMAND
+
+  Import the Shikigami schema from outside this repository: print the pinned
+  imports, or repin a file

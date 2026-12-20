@@ -56,9 +56,10 @@ import Shikigami.Capability.Mcp.Remote (RemoteDiscovery (..), discoverRemoteMcp,
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText, capabilityRevisionText)
 import Shikigami.DeclaredTool.Local (ToolAttemptResult (..))
 import Shikigami.Migrations (verifyShikigamiMigrations)
-import Shikigami.Playbook (loadBundle, renderStepTree)
+import Shikigami.Playbook (loadBundlePinned, renderStepTree)
 import Shikigami.Record
 import Shikigami.Repository (repositoryId, repositoryIdText)
+import Shikigami.Schema.Load (Loaded (..), dhallFetch, renderSchemaPinWarning, schemaPinWarnings)
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant
 import Shikigami.Trust.LocalOperator.Host (compatibilityPrincipal, recordGrantIn)
@@ -230,9 +231,11 @@ runLocal command config = case command of
   Gate toolsFile -> runGate toolsFile
   McpBridge socket -> runMcpRelay socket >>= exitWith
   ValidatePlaybook path ->
-    loadBundle path >>= \case
+    loadBundlePinned dhallFetch path >>= \case
       Left problems -> mapM_ (TextIO.putStrLn . ("refused: " <>)) problems >> exitFailure
-      Right bundle -> mapM_ TextIO.putStrLn (renderStepTree bundle)
+      Right Loaded {value = bundle, pins} -> do
+        mapM_ TextIO.putStrLn (renderStepTree bundle)
+        mapM_ (\notice -> TextIO.putStrLn ("note: " <> renderSchemaPinWarning notice)) (schemaPinWarnings pins)
   ToolAttempt seconds outputBytes stdoutFile stderrFile program arguments -> do
     located <- resolveProgram (Text.pack program) >>= maybe (die ("the executable " <> Text.pack program <> " is not found")) pure
     deadline <- either die pure (mkLaunchDeadline seconds)

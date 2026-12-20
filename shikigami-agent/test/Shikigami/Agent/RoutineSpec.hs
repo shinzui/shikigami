@@ -2,11 +2,16 @@
 -- writes is a short, ordinary declaration with the routine defaults.
 module Shikigami.Agent.RoutineSpec (tests) where
 
+import Data.List (isInfixOf)
+import Data.Text qualified as Text
 import Data.Unique (hashUnique, newUnique)
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RoutineRefusal (..), renderRoutineRefusal, scaffoldRoutine)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), Trigger (..))
-import Shikigami.Agent.Loader (loadAgent)
-import System.Directory (getTemporaryDirectory, makeAbsolute, removePathForcibly)
+import Shikigami.Agent.Loader (loadAgentPinned)
+import Shikigami.Schema.Embedded (embeddedCommit)
+import Shikigami.Schema.Load (Loaded (..), refuseNetwork, schemaPinWarnings)
+import Shikigami.Schema.TrustRoot (SchemaPath, mkSchemaPath, renderSchemaUrl)
+import System.Directory (getTemporaryDirectory, removePathForcibly)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -16,25 +21,29 @@ tests =
   testGroup
     "routine agents"
     [ testCase "new writes a short Skill declaration that loads with a manual trigger and no outputs" $ withDirectory \agents -> do
-        schema <- makeAbsolute "../schema"
-        Right [declaration, skill] <- scaffoldRoutine agents schema NewRoutine {name = "repo-digest", coder = False, every = Nothing}
+        Right [declaration, skill] <- scaffoldRoutine agents NewRoutine {name = "repo-digest", coder = False, every = Nothing}
         skill @?= agents </> "skills" </> "repo-digest" </> "SKILL.md"
-        lines' <- lines <$> readFile declaration
-        assertBool "at most fifteen lines" (length lines' <= 15)
-        loaded <- loadAgent declaration
-        decl <- either (assertFailure . show) pure loaded
+        source <- readFile declaration
+        assertBool "at most fifteen lines" (length (lines source) <= 15)
+        -- The prelude is shikigami-schema at the embedded commit, with its
+        -- hash, and loads with the network refused.
+        assertBool
+          ("imports the pinned prelude:\n" <> source)
+          (Text.unpack (renderSchemaUrl embeddedCommit routine) `isInfixOf` source && "sha256:" `isInfixOf` source)
+        loaded <- loadAgentPinned refuseNetwork declaration
+        Loaded {value = decl, pins} <- either (assertFailure . show) pure loaded
+        schemaPinWarnings pins @?= []
         decl.trigger @?= Manual
         decl.outputs @?= []
         case decl.behavior of
           Skill {} -> pure ()
           other -> assertFailure (show other)
-        again <- scaffoldRoutine agents schema NewRoutine {name = "repo-digest", coder = False, every = Nothing}
+        again <- scaffoldRoutine agents NewRoutine {name = "repo-digest", coder = False, every = Nothing}
         either (const True) (const False) again @?= True,
       testCase "new --coder --every writes a scheduled coding agent" $ withDirectory \agents -> do
-        schema <- makeAbsolute "../schema"
-        Right [declaration] <- scaffoldRoutine agents schema NewRoutine {name = "readme-keeper", coder = True, every = Just "*/2 * * * *"}
-        loaded <- loadAgent declaration
-        decl <- either (assertFailure . show) pure loaded
+        Right [declaration] <- scaffoldRoutine agents NewRoutine {name = "readme-keeper", coder = True, every = Just "*/2 * * * *"}
+        loaded <- loadAgentPinned refuseNetwork declaration
+        Loaded {value = decl} <- either (assertFailure . show) pure loaded
         case (decl.behavior, decl.trigger) of
           (CodingAgent {}, Schedule {}) -> pure ()
           other -> assertFailure (show other),
@@ -43,6 +52,9 @@ tests =
         renderRoutineRefusal (NotInRepository "/tmp") @?= "/tmp is not inside a Git repository; run from a checkout or pass --in DIR|mori://…"
         renderRoutineRefusal (AgentExists "/agents/x.dhall") @?= "refusing to overwrite /agents/x.dhall; edit it, or pick another name"
     ]
+
+routine :: SchemaPath
+routine = either (error . Text.unpack) id (mkSchemaPath "Routine.dhall")
 
 withDirectory :: (FilePath -> IO a) -> IO a
 withDirectory action = do

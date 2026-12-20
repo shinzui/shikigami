@@ -15,6 +15,7 @@ import Data.List (isSuffixOf, sort)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Shikigami.Agent.Command.Routine (defaultAgentsDirectory)
+import Shikigami.Agent.Command.Schema (declarationSchemaFiles, schemaNotices)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Name (agentNameText)
@@ -29,6 +30,7 @@ import Shikigami.Flow.Builtin (builtinFlowRegistry)
 import Shikigami.Flow.Pack (PackFlow (..), RegisteredFlow (..), flowDeclarationErrors, lookupFlow)
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.RuntimePolicy (DefaultModelRequirement (..))
+import Shikigami.Schema.Load (renderSchemaPinWarning)
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath, loadLocalApprovals, renderApprovalsError)
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory, openGrantStore)
 import Shikigami.Trust.LocalOperator.Host (repositorySelectorText)
@@ -87,7 +89,15 @@ runDoctor options config = do
       pure (Check (name <> " loads") Nothing : selectedChecks <> [Check (name <> ": declared tools resolve") toolCheck | not (null decl.tools)] <> machine <> granted)
   let directoryCheck = Check ("agents directory " <> Text.pack agentsDirectory) (if exists then Nothing else Just (Problem "missing" "create a routine agent: shikigami-local new NAME"))
       checks = [databaseCheck] <> [check | not options.agentOnly, check <- [providerCheck, directoryCheck]] <> concat agentChecks
+  -- A file that names another shikigami-schema commit still loads; the
+  -- notice says so and how to repin, without failing the check.
+  notices <- do
+    others <- concat <$> forM [decl | (_, Right decl) <- loaded] (declarationSchemaFiles config)
+    approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
+    toolsPath <- defaultToolCatalogPath
+    schemaNotices ((fst <$> loaded) <> others <> [approvalsPath, toolsPath])
   mapM_ (TextIO.putStrLn . renderCheck) checks
+  mapM_ (\notice -> TextIO.putStrLn ("note  " <> renderSchemaPinWarning notice)) notices
   unless (all passed checks) exitFailure
   where
     whenAgentMissing =

@@ -62,6 +62,7 @@ import Shikigami.RouterCatalogSpec qualified as RouterCatalogSpec
 import Shikigami.RouterDecisionSpec qualified as RouterDecisionSpec
 import Shikigami.RouterDeclarationSpec qualified as RouterDeclarationSpec
 import Shikigami.Schema.LoadSpec qualified as SchemaLoadSpec
+import Shikigami.Schema.UpgradeSpec qualified as SchemaUpgradeSpec
 import Shikigami.SinkAuthSpec qualified as SinkAuthSpec
 import Shikigami.SinkIntentSpec qualified as SinkIntentSpec
 import Shikigami.StdioMcpSpec qualified as StdioMcpSpec
@@ -104,6 +105,7 @@ suite = do
             WorkspaceAdapterSpec.tests,
             AgentLoaderSpec.tests,
             SchemaLoadSpec.tests,
+            SchemaUpgradeSpec.tests,
             ObjectiveSpec.tests,
             MandateSpec.tests,
             AdaptiveProposalSpec.tests,

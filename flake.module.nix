@@ -119,7 +119,6 @@
       checks.shikigami-local-install = pkgs.runCommand "shikigami-local-install" { nativeBuildInputs = [ pkgs.git ]; } ''
         export XDG_CONFIG_HOME="$TMPDIR/config"
         export PATH="${localOperator}/bin:$PATH"
-        unset SHIKIGAMI_SCHEMA
         git init -q "$TMPDIR/unrelated"
         cd "$TMPDIR/unrelated"
         for executable in shikigami-local shikigami-agent-run shikigami-agent-launch shikigami-migrate; do
@@ -127,13 +126,16 @@
         done
         shikigami-migrate plan +RTS -N2 -RTS > migration-plan
         grep -F 'shikigami depends=' migration-plan
+        test -f "${runtime}/share/shikigami/schema/Routine.dhall"
+        # `new` imports the prelude from shikigami-schema at the embedded
+        # commit, with its hash; `schema pin` prints the same import offline.
         shikigami-local new install-smoke +RTS -N2 -RTS
-        schema="${runtime}/share/shikigami/schema"
-        test -f "$schema/Routine.dhall"
-        grep -Fx "let R = $schema/Routine.dhall" "$XDG_CONFIG_HOME/shikigami/agents/install-smoke.dhall"
+        shikigami-local schema pin +RTS -N2 -RTS > schema-pin
+        url="$(grep -F '/Routine.dhall' schema-pin | tr -d ' ')"
+        case "$url" in https://raw.githubusercontent.com/shinzui/shikigami-schema/*/Routine.dhall) ;; *) echo "unexpected pin: $url"; exit 1 ;; esac
+        grep -F "$url" "$XDG_CONFIG_HOME/shikigami/agents/install-smoke.dhall"
+        grep -F "sha256:" "$XDG_CONFIG_HOME/shikigami/agents/install-smoke.dhall"
         test -f "$XDG_CONFIG_HOME/shikigami/agents/skills/install-smoke/SKILL.md"
-        SHIKIGAMI_SCHEMA="${localOperator}/share/shikigami/schema" shikigami-local new custom-schema +RTS -N2 -RTS
-        grep -Fx "let R = ${localOperator}/share/shikigami/schema/Routine.dhall" "$XDG_CONFIG_HOME/shikigami/agents/custom-schema.dhall"
         touch "$out"
       '';
       # Reuse only the frozen dependency build. Application and fixture sources

@@ -1,0 +1,9 @@
+Usage: shikigami-local schema pin [--json]
+
+  Print the shikigami-schema commit this binary embeds and an import line for
+  every schema file
+
+Available options:
+  --json                   Print the commit and every file's URL and hash as
+                           JSON
+  -h,--help                Show this help text

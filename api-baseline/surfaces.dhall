@@ -53,6 +53,9 @@ let localVerbs =
       , [ "tools" ]
       , [ "mcp" ]
       , [ "playbook", "validate" ]
+      , [ "schema" ]
+      , [ "schema", "pin" ]
+      , [ "schema", "upgrade" ]
       ]
 
 let adminVerbs =

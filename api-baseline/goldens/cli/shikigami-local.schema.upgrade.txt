@@ -1,0 +1,9 @@
+Usage: shikigami-local schema upgrade FILE… [--apply]
+
+  Repin each file's schema imports to the embedded commit and say whether its
+  value, and so its stored grants, changes
+
+Available options:
+  FILE…                    A declaration, approvals, tools or playbook file
+  --apply                  Write the rewritten files (default: report only)
+  -h,--help                Show this help text

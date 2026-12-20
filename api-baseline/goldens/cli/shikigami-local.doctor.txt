@@ -32,6 +32,8 @@ Available commands:
   up                       Run scheduled routine agents on this machine: arms
                            each agent with a stored approval and says why the
                            others are not armed
+  schema                   Import the Shikigami schema from outside this
+                           repository: print the pinned imports, or repin a file
   approvals                Validate the approvals file and list every grant; or
                            `pending` / `resolve` approval asks
   grant                    Confirm a declaration on a repository in this
