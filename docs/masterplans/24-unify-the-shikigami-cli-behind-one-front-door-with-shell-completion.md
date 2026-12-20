@@ -192,7 +192,7 @@ state. Nothing here writes a query against another library's tables.
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | Complete |
-| 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | In Progress |
+| 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | Complete |
 | 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Complete |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Not Started |
 | 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | Not Started |
@@ -318,11 +318,11 @@ other documents.
 
 ## Progress
 
-EP-1 and EP-3 are complete (2026-12-19): `shikigami` routes the five planes, keeps the
-pinned administration spellings and reports versions, from Cabal and from Nix; the agent
-plane runs in process, and the local plane is grouped, every command answers `--help`, and
-help follows the terminal width. EP-2 M1 and M2 are done; EP-2 M3 (completers) is next, then
-EP-4, EP-5 and EP-6.
+EP-1, EP-2 and EP-3 are complete (2026-12-19): `shikigami` routes the five planes, keeps the
+pinned administration spellings and reports versions, from Cabal and from Nix; Tab
+completes the whole command line in bash, zsh and fish, names included, under a budget
+(ADR 0146); the agent plane runs in process, the local plane is grouped, every command
+answers `--help`, and help follows the terminal width. EP-4, EP-5 and EP-6 remain.
 
 There is one cross-plan gate that no single child owns:
 
@@ -369,6 +369,20 @@ There is one cross-plan gate that no single child owns:
 - `terminal-size` is not in `nix/qualification/cohort.json`, so terminal-aware help width
   costs one cohort export. `unix`, which the front door needs to replace its process, is a
   GHC boot package and costs nothing.
+- Each plan that changes help text owes a re-pin of its own surfaces in the same commit.
+  EP-2's completion commit missed two (the root `completions` verb and the exposed
+  `Shikigami.App.Cli.Completions` module); they were pinned in a follow-up. Run
+  `just api-baseline` before each commit of EP-4 to EP-6, with every hand edit staged:
+  `just keiro-gate` inside it reports `durable-wire` as BREAKING for any unstaged edit under
+  `shikigami-core/src` (FRIC-153, accepted).
+- EP-3 found that four pinned `shikigami-local` goldens had held the root help, because
+  those verbs printed it for `--help` (FRIC-117). Correct goldens read like removals in the
+  baseline's report; EP-4 to EP-6 should expect the same when a parser stops falling back to
+  the root.
+- The completion protocol needs no work in EP-4 to EP-6: a native parser built from
+  `runRoleAs` or `runAdminAs` answers it, and the front door rewrites the request for it.
+  Messages that name `shikigami-local` (for example the empty-agent refusal of
+  `grants add ""`) are EP-6's.
 
 
 ## Decision Log

@@ -2,6 +2,9 @@
 
 ## 2026-12-19
 
+* **Addition**: DOC-13 gains "Shell completion": the line that enables it in bash, zsh and fish, what Tab completes and what it does not, the 150 ms bound, and `SHIKIGAMI_COMPLETION_TRACE`; it says `agent` now runs in the front door's process too ([ExecPlan 149](../plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md), ADR 0146).
+* **Validation scope**: Checked against the completion process tests of plan 149 and a bash simulated Tab; zsh and fish loading was checked for syntax only.
+
 * **Update**: DOC-13, DOC-21 and DOC-24 show local commands as `shikigami local …`, with `runs list`, `runs show`, `grants`, `grants add` and `grants revoke`; DOC-13 lists the earlier spellings that still work, the help groups, and the hooks (`gate`, `mcp-bridge`, `tool-attempt`) that only the `shikigami-local` executable takes ([ExecPlan 150](../plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md)). Lines that quote program output keep the text the programs print today.
 * **Validation scope**: Checked against `shikigami local --help` and the parser tests of plan 150.
 

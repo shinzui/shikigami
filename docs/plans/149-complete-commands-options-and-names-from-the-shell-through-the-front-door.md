@@ -17,6 +17,11 @@ provenance:
       at: 2026-12-20T06:26:29Z
       mode: "implement"
       note: "Implementing milestones"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T07:02:38Z
+      mode: "implement"
+      note: "Completed M1-M3"
 ---
 
 # Complete commands, options and names from the shell through the front door
@@ -59,9 +64,16 @@ only from a Nix install.
       `--bash-completion-script x`, `bash -n` and `zsh -n` accept the scripts (fish is not
       installed here, so its check skips), and the simulated Tab prints `runs` and `run`.
       An interactive zsh session has not been observed by hand yet.
-- [ ] M3. Agent names, declaration files, pending approval ids and closed option values
+- [x] M3. Agent names, declaration files, pending approval ids and closed option values
       complete from local files under a deadline, with an opt-in trace, and a new ADR
-      records the rules.
+      records the rules. Done 2026-12-19: nine `CompletersSpec` cases pass, including a
+      FIFO, a dangling link and a directory left out without blocking, a listing that
+      sleeps five seconds answered empty at the 150 ms deadline, five hundred agents cut
+      at two hundred, and the real `shikigami local run ni` offering `nightly-triage` with
+      a trace that holds `local` but neither typed word. Over twenty requests through the
+      routine-agent completer with fifty agents the mean was 42 ms. In zsh, sourcing the
+      script registers `_shikigami` for `shikigami`. ADR 0146 written; DOC-13 has "Shell
+      completion".
 
 
 ## Surprises & Discoveries
@@ -115,6 +127,20 @@ only from a Nix install.
   verbs are the front door's own, so no other parser could answer for them.
   Date: 2026-12-19
 
+- Decision: `offlineCompleter` takes the completer's name as its first argument
+  (`offlineCompleter :: Text -> CompletionBudget -> (String -> IO [String]) -> Completer`),
+  and runs the listing on its own thread, waiting on an `MVar` under `timeout`.
+  Rationale: the trace line names the completer; and `timeout` cannot interrupt a thread
+  blocked in a file-system call, while a waiting `takeMVar` can be, so the deadline holds
+  even when a listing does not return.
+  Date: 2026-12-19
+
+- Decision: Completers follow symbolic links with `stat` rather than skipping links.
+  Rationale: `stat` reads metadata and opens nothing, so a FIFO is still never opened and a
+  dangling link still fails and is skipped, while an agent a person linked into
+  `~/.config/shikigami/agents` is offered.
+  Date: 2026-12-19
+
 - Decision: The zsh script ends by calling its function when autoloaded from `fpath` and by
   registering it with `compdef` when sourced.
   Rationale: the plan's script only worked from `fpath`; `source <(shikigami completions
@@ -130,7 +156,19 @@ only from a Nix install.
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Complete on 2026-12-19. Tab completes the whole `shikigami` command line in bash, zsh and
+fish from three static scripts that ask the program: the front door answers planes and
+group commands itself, rewrites the request for a native or external leaf, and passes
+legacy administration spellings through unchanged. Names complete from a directory listing
+under a 150 ms and 200-candidate budget, and an opt-in trace explains an empty Tab without
+recording what was typed (ADR 0146).
+
+Measured cost on this Mac: about 38 ms per request at the root, 37 ms through `local`,
+42 ms through a routine-agent completer and 67 ms through the external `admin` plane.
+Not observed: an interactive zsh or fish session by hand, and fish at all (not installed
+here); zsh was checked by loading the script under `compinit`. Two baseline pins this plan
+owed (the root `completions` verb and the `Completions` module) were made in a follow-up
+commit, because the completion commit was made before running `just api-baseline`.
 
 
 ## Context and Orientation

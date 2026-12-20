@@ -45,6 +45,7 @@ import Data.Bifunctor (first)
 import Data.Text qualified as Text
 import Options.Applicative
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
+import Shikigami.Agent.Command.Completers (declarationFileCompleter, pendingApprovalCompleter, routineAgentCompleter)
 import Shikigami.Agent.Command.Doctor (DoctorOptions (..), runDoctor)
 import Shikigami.Agent.Command.Local (LedgerOptions (..), LocalCommand (..), runLocal)
 import Shikigami.Agent.Command.LocalRuns (RunsFormat (..), RunsQuery (..), runLocalRuns)
@@ -90,7 +91,7 @@ runBehaviorRoleInfo =
           "shikigami-run-behavior"
           "Run an agent's behavior once, with no database and no recalled memory"
           ( runRunBehavior
-              <$> strOption (long "agent" <> metavar "FILE" <> help "Agent manifest (.dhall)")
+              <$> strOption (long "agent" <> metavar "FILE" <> help "Agent manifest (.dhall)" <> completer declarationFileCompleter)
               <*> payloadArgument
               <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Repository for requested capability overlays: a checkout path or a Mori identity"))
               <*> switch (long "no-confirm" <> help "Never ask to grant a declaration; use only stored or file grants")
@@ -124,7 +125,7 @@ agentRunRoleInfoWith packs =
               <$> parserOptionGroup
                 "Agent"
                 ( (,,)
-                    <$> strOption (long "agent" <> metavar "NAME|FILE" <> help "Agent name (agents/<name>.dhall) or manifest path")
+                    <$> strOption (long "agent" <> metavar "NAME|FILE" <> help "Agent name (agents/<name>.dhall) or manifest path" <> completer declarationFileCompleter)
                     <*> optional (strOption (long "from-activity" <> metavar "FILE" <> help "Record an activity.v1 envelope as a memory instead of running"))
                     <*> payloadArgument
                 )
@@ -242,7 +243,7 @@ localOperatorCommands =
             ( fmap
                 runRoutine
                 ( RunRoutine
-                    <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path")
+                    <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path" <> completer routineAgentCompleter)
                     <*> many (Text.pack <$> strArgument (metavar "TASK…" <> help "What to do this time; becomes the payload's task"))
                     <*> optional (strOption (long "in" <> metavar "DIR|mori://…" <> help "The repository (default: the current checkout)"))
                     <*> switch (long "no-confirm" <> help "Never ask; use only stored or file grants")
@@ -264,7 +265,7 @@ localOperatorCommands =
             ( fmap
                 runDoctor
                 ( DoctorOptions
-                    <$> many (strOption (long "agent" <> metavar "AGENT.dhall" <> help "Also check this declaration, for example a playbook campaign"))
+                    <$> many (strOption (long "agent" <> metavar "AGENT.dhall" <> help "Also check this declaration, for example a playbook campaign" <> completer declarationFileCompleter))
                     <*> optional (Text.pack <$> strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Also check that each declaration is granted on this repository"))
                     <*> switch (long "agent-only" <> help "Check only the declarations given with --agent")
                 )
@@ -313,9 +314,9 @@ grantsParser =
 grantParser :: Parser LocalCommand
 grantParser =
   GrantDeclaration
-    <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's")
+    <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's" <> completer routineAgentCompleter)
     <*> optional (strOption (long "in" <> metavar "DIR|mori://…" <> help "The repository (default: the current checkout)"))
-    <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> help "Where its runs work (default: the stored grant's, else the approvals file's, else separate-worktree)"))
+    <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> completeWith ["in-place", "separate-worktree"] <> help "Where its runs work (default: the stored grant's, else the approvals file's, else separate-worktree)"))
     <*> siteOption
 
 revokeParser :: Parser LocalCommand
@@ -325,7 +326,7 @@ approvalsParser :: Parser LocalCommand
 approvalsParser =
   hsubparser
     ( command "pending" (info (pure PendingApprovals) (progDesc "List the asks waiting in the local approval inbox"))
-        <> command "resolve" (info (ResolveApproval . Text.pack <$> strArgument (metavar "REVIEW-ID") <*> optional (Text.pack <$> strOption (long "reject" <> metavar "REASON" <> help "Reject instead of approving"))) (progDesc "Approve (or reject) one ask; then continue the run with --resume"))
+        <> command "resolve" (info (ResolveApproval . Text.pack <$> strArgument (metavar "REVIEW-ID" <> completer pendingApprovalCompleter) <*> optional (Text.pack <$> strOption (long "reject" <> metavar "REASON" <> help "Reject instead of approving"))) (progDesc "Approve (or reject) one ask; then continue the run with --resume"))
     )
     <|> pure ShowApprovals
 
@@ -343,7 +344,7 @@ ledgerParser =
 toolsParser :: Parser LocalCommand
 toolsParser =
   CheckTools
-    <$> strArgument (metavar "AGENT.dhall" <> help "The declaration whose tools to check")
+    <$> strArgument (metavar "AGENT.dhall" <> help "The declaration whose tools to check" <> completer declarationFileCompleter)
     <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "The repository it would run in (default: the current directory)"))
 
 mcpParser :: Parser LocalCommand
@@ -353,7 +354,7 @@ mcpParser =
     <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "The repository to start it in (default: the current directory)"))
 
 playbookParser :: Parser LocalCommand
-playbookParser = hsubparser (command "validate" (info (ValidatePlaybook <$> strArgument (metavar "BUNDLE.dhall")) (progDesc "Load and check a playbook bundle and print its step tree")))
+playbookParser = hsubparser (command "validate" (info (ValidatePlaybook <$> strArgument (metavar "BUNDLE.dhall" <> completer declarationFileCompleter)) (progDesc "Load and check a playbook bundle and print its step tree")))
 
 -- | @runs@: @list@ and @show@, and the earlier @runs [RUN-ID]@, which a run
 -- id (a UUID) can never confuse with either word.

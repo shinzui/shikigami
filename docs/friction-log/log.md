@@ -2,6 +2,12 @@
 
 ## 2026-12-20
 
+* **Update**: FRIC-153 accepted: Accepted at plan 150's completion: a narrower diff needs the scaffolder to report its outputs
+
+
+* **Addition**: FRIC-153 records slowdown tooling friction with mori://shinzui/shikigami: keiro-gate reports durable-wire BREAKING for any unstaged edit under shikigami-core/src
+
+
 * **Update**: FRIC-117 resolved: Resolved by plan 150 M2: the local plane's commands all carry a help option
 
 

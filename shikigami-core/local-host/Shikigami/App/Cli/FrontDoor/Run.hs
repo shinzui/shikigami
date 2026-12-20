@@ -13,6 +13,8 @@ module Shikigami.App.Cli.FrontDoor.Run
   ( runFrontDoor,
     runResolution,
     runCompletion,
+    completionTraceVariable,
+    traceLine,
     PartReport (..),
     PartState (..),
     probeParts,
@@ -31,6 +33,8 @@ import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
+import Data.Time (getCurrentTime)
+import GHC.Clock (getMonotonicTimeNSec)
 import Shikigami.App.Cli
   ( ExecutableName,
     LocatedExecutable (..),
@@ -46,7 +50,7 @@ import Shikigami.App.Cli
 import Shikigami.App.Cli.Completions (completionScript)
 import Shikigami.App.Cli.FrontDoor
 import Shikigami.App.Version (appVersionWithGit, gitCommitShort)
-import System.Environment (getArgs, setEnv, unsetEnv)
+import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hPutStr, stderr)
 import System.Posix.Process (executeFile)
@@ -60,7 +64,17 @@ runFrontDoor door = do
   unsetEnv invokedAsVariable
   arguments <- getArgs
   case dispatch door arguments of
-    Complete request completion -> runCompletion request completion
+    Complete request completion -> do
+      started <- getMonotonicTimeNSec
+      case completion of
+        CompleteHere _ _ -> do
+          runCompletion request completion
+          finished <- getMonotonicTimeNSec
+          appendTrace (traceLine request completion (Just (fromIntegral (finished - started) `div` 1000000)))
+        _ -> do
+          -- Written before an external route replaces this process.
+          appendTrace (traceLine request completion Nothing)
+          runCompletion request completion
     Resolve resolution -> runResolution door resolution
 
 runResolution :: FrontDoor -> Resolution -> IO ()
@@ -80,6 +94,42 @@ runResolution door = \case
   RunExternal name executable arguments -> runExternal door name executable arguments
   PrintCompletions shell -> TextIO.putStr (completionScript (frontDoorName door) shell)
   ShowCompletionsHelp -> TextIO.putStr (completionsHelp door)
+
+-- | @SHIKIGAMI_COMPLETION_TRACE@: when it names a file, each completion
+-- request appends one JSON line to it, for diagnosing a Tab that offers
+-- nothing.
+completionTraceVariable :: String
+completionTraceVariable = "SHIKIGAMI_COMPLETION_TRACE"
+
+-- | One trace line: the time is added by the writer. It holds the route words
+-- the front door consumed, which are words of its own table, and never a word
+-- the person typed beyond them, because a command line can hold a token.
+traceLine :: CompletionRequest -> CompletionResolution -> Maybe Int -> [(Aeson.Key, Value)]
+traceLine request completion elapsed =
+  [ "routeWords" .= routeWords,
+    "index" .= request.index,
+    "words" .= length request.words,
+    "handling" .= handling
+  ]
+    <> maybe [] (\milliseconds -> ["elapsedMs" .= milliseconds]) elapsed
+  where
+    (handling, routeWords) = case completion of
+      -- Every word before the cursor was a plane, a group's command or one
+      -- of the front door's own verbs, or it would not be answered here.
+      CompleteHere _ _ -> ("here" :: Text, map Text.pack (take (request.index - 1) (drop 1 request.words)))
+      CompleteNative name _ _ -> ("native", drop 1 (Text.words (programNameText name)))
+      CompleteExternal name _ _ -> ("external", drop 1 (Text.words (programNameText name)))
+      CompleteNothing -> ("nothing", [])
+
+appendTrace :: [(Aeson.Key, Value)] -> IO ()
+appendTrace fields = do
+  target <- lookupEnv completionTraceVariable
+  case target of
+    Just path | not (null path) -> do
+      at <- getCurrentTime
+      _ <- try (LazyChar8.appendFile path (Aeson.encode (object (("at" .= at) : fields)) <> "\n")) :: IO (Either IOException ())
+      pure ()
+    _ -> pure ()
 
 -- | Answer a completion request. A shell shows whatever a completion
 -- function writes, so this never prints an error and always exits 0: a plane

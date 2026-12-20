@@ -41,13 +41,13 @@ administration command is reached as `shikigami admin VERB`.
 
 `shikigami` is a front door, not a merged binary
 ([ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)):
-`local` runs in its own process, and every other plane replaces it with that plane's
+`local` and `agent` run in its own process, and every other plane replaces it with that plane's
 executable, found in `SHIKIGAMI_LIBEXEC`, in `../libexec/shikigami/` or beside the real
 `shikigami`, or on `PATH`. A plane whose executable is missing exits 127 and names the
 package that installs it. `shikigami version` lists every part it can find with its build and
 path; it exits 1 when one reports a different Git revision, which in a development tree also
 shows an executable Cabal did not rebuild. GHC runtime options written as `+RTS ... -RTS` on
-the `shikigami` command line apply to the front door and to the `local` plane, not to an
+the `shikigami` command line apply to the front door and to the `local` and `agent` planes, not to an
 executable it hands over to; set `GHCRTS` to reach those.
 
 In the dev shell, build the executables and link them where the front door finds them:
@@ -57,6 +57,34 @@ $ cabal build exe:shikigami exe:shikigami-admin exe:shikigami-client exe:shikiga
 $ just cli-bin
 $ export PATH="$PWD/build/cli-bin:$PATH"
 ```
+
+## Shell completion
+
+Enable Tab completion once per shell:
+
+```bash
+# bash, in ~/.bashrc
+source <(shikigami completions bash)
+# zsh, in ~/.zshrc after compinit (or save the script as _shikigami on your fpath)
+source <(shikigami completions zsh)
+# fish
+shikigami completions fish > ~/.config/fish/completions/shikigami.fish
+```
+
+The script asks `shikigami` what to offer on each Tab, so a new command completes without a
+new script. zsh and fish also show each command's one-line summary. Tab completes the
+planes, every command and option of every plane, `--placement`'s two values, routine agent
+names (`shikigami local run <Tab>`), `.dhall` files for options that take a declaration, and
+the review ids waiting in the local approval inbox (`approvals resolve <Tab>`). It does not
+complete run ids, MCP server names or anything the administration plane would have to ask a
+service for, and it never reads a declaration's contents or opens a database. A name that
+takes longer than 150 ms to list completes nothing rather than holding the shell
+([ADR 0146](../adr/0146-shell-completion-is-offline-bounded-and-routed-through-the-front-door.md)).
+
+If Tab offers nothing where you expect a name, set `SHIKIGAMI_COMPLETION_TRACE` to a file
+and press Tab again: each request appends one JSON line saying how it was routed, how many
+candidates each completer found, how long it took and whether it hit the deadline. The trace
+records only the command's own plane and command words, never other words you typed.
 
 ## The executables
 

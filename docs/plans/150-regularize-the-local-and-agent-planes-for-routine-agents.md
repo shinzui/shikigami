@@ -97,7 +97,7 @@ Every spelling that works today keeps working.
 - `just keiro-gate` (inside `just api-baseline`'s `durable-wire` check) diffs the whole of
   `shikigami-core/src` against the index, so an unstaged hand edit anywhere under it, here
   `Shikigami/App/Cli.hs`, reports the generated layer as out of date and the surface as
-  BREAKING. Staging the edit clears it.
+  BREAKING. Staging the edit clears it (FRIC-153, accepted).
 - The acceptance transcript's `grant ""` comparison prints the same refusal for both
   spellings, not nothing: `no routine agent  in …/agents; create it with: shikigami-local
   new `. That message still names the executable and doubles a space; plan 153 owns the
@@ -180,8 +180,8 @@ text when piped.
 
 The hard part was keeping the API baseline honest: four goldens had pinned the wrong help
 for years, and their correction reads like a removal. The surface stays provisional until
-the plans that follow settle the remaining wording (plan 153). New friction: none beyond
-the `keiro-gate` behaviour recorded above, which cost one rerun.
+the plans that follow settle the remaining wording (plan 153). Friction: FRIC-117 resolved; FRIC-153 (the `keiro-gate` behaviour above, one rerun) logged and
+accepted.
 
 
 ## Context and Orientation
