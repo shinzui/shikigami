@@ -75,6 +75,7 @@
     "Shikigami.App",
     "Shikigami.App.Cli",
     "Shikigami.App.Cli.FrontDoor",
+    "Shikigami.App.Cli.FrontDoor.Run",
     "Shikigami.App.Config",
     "Shikigami.App.Config.Load",
     "Shikigami.App.Role",

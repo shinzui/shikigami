@@ -43,6 +43,7 @@ library
     Shikigami.Agent.Command
     Shikigami.Agent.Command.AgentRun
     Shikigami.Agent.Command.Doctor
+    Shikigami.Agent.Command.FrontDoor
     Shikigami.Agent.Command.Launch
     Shikigami.Agent.Command.Local
     Shikigami.Agent.Command.LocalRuns
@@ -86,6 +87,19 @@ library
     text >=2.1,
     time,
     uuid,
+
+executable shikigami
+  import: common
+  main-is: Main.hs
+  hs-source-dirs: app/front-door
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    base,
+    shikigami-agent,
 
 executable shikigami-run-behavior
   import: common
@@ -148,11 +162,15 @@ test-suite shikigami-agent-test
     Shikigami.Agent.Capability.OneOffSpec
     Shikigami.Agent.Capability.WorkspaceSpec
     Shikigami.Agent.CommandSpec
+    Shikigami.Agent.FrontDoorSpec
     Shikigami.Agent.LaunchSpec
     Shikigami.Agent.LocalSiteSpec
     Shikigami.Agent.RoutineSpec
 
-  build-tool-depends: shikigami-agent:shikigami-local
+  build-tool-depends:
+    shikigami-agent:shikigami,
+    shikigami-agent:shikigami-local,
+
   build-depends:
     aeson,
     baikai,
@@ -180,4 +198,5 @@ test-suite shikigami-agent-test
     tasty,
     tasty-hunit,
     text,
+    unix,
     vector,

@@ -29,6 +29,9 @@ with tempfile.TemporaryDirectory(prefix="shikigami-cli-contract-") as directory:
     os.mkfifo(poison)
     clean = {key: value for key, value in os.environ.items()
              if not key.startswith(("SHIKIGAMI_", "PG", "DATABASE_URL", "OPENAI_", "ANTHROPIC_"))}
+    # The shikigami front door executes its plane binaries; `just cli-bin`
+    # links them into build/cli-bin.
+    clean["PATH"] = str(ROOT / "build/cli-bin") + os.pathsep + clean.get("PATH", "")
     for binary in ["shikigami", "shikigami-server", "shikigami-worker",
                    "shikigami-scheduler", "shikigami-agent-run",
                    "shikigami-run-behavior", "shikigami-agent-launch",

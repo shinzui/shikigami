@@ -75,9 +75,13 @@ This plan changes how commands are reached. It does not change what any command 
       with tests covering every rule in the routing order. Done 2026-12-19: 20
       `FrontDoorSpec` cases pass; `just haskell-conventions` and `just kernel-fitness`
       pass.
-- [ ] M4. The `shikigami` executable is the front door: the five planes, `version` and the
+- [x] M4. The `shikigami` executable is the front door: the five planes, `version` and the
       legacy spellings work from a Cabal build, proven by process tests and the transcripts
-      in Validation and Acceptance.
+      in Validation and Acceptance. Done 2026-12-19: 11 `FrontDoorSpec` process cases and
+      the whole `shikigami-agent-test` suite (63) pass, the architecture test passes, and
+      every transcript in Validation and Acceptance behaves as written;
+      `tests/cli/contracts.py`, which now puts `build/cli-bin` on its `PATH`, stops at the
+      same `watchdog` check (line 50) as before the plan.
 - [ ] M5. `just api-baseline` is clean after a reviewed re-pin under a new ADR, the Nix
       runtime builds with the renamed executable, and `docs/user/cli.md` describes the
       front door.
@@ -85,7 +89,15 @@ This plan changes how commands are reached. It does not change what any command 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- `shikigami version` reports a mixed revision in an ordinary Cabal tree. The Git
+  revision is compiled in by Template Haskell, so an executable Cabal did not need to
+  rebuild keeps the revision of its last build: on 2026-12-19 `shikigami-migrate` showed
+  `bf38647` beside `0b609bc` for every other part, and the command exited 1. That is the
+  behavior the plan asked for; a Nix build has one revision throughout.
+- `tests/cli/contracts.py` ran every binary from `dist-newstyle` with a cleaned
+  environment, so the front door could not find `shikigami-admin` and the script stopped
+  at its first `shikigami` check with exit 127. It now prepends `build/cli-bin` to the
+  `PATH` it passes.
 
 
 ## Decision Log

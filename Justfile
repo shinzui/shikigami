@@ -312,16 +312,34 @@ schema-pin-check:
     git -C schema merge-base --is-ancestor "$gitlink" origin/main || fail "$gitlink is not on shikigami-schema's published main: push it first"
     echo "schema-pin-check: shikigami-schema $gitlink (gitlink, embeddedCommit, flake input and lock agree; published on main)"
 
+# Link every built stock Shikigami executable into build/cli-bin, so the
+# shikigami front door finds the plane binaries it executes when that
+# directory is on PATH. Skips an executable that is not built.
+cli-bin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p build/cli-bin
+    for name in shikigami shikigami-admin shikigami-client shikigami-migrate shikigami-local shikigami-agent-run shikigami-run-behavior shikigami-agent-launch shikigami-server shikigami-worker shikigami-scheduler shikigami-workspace-supervisor shikigami-workspace-collector; do
+      binary="$(cabal list-bin -v0 "exe:$name" 2>/dev/null || true)"
+      if [ -n "$binary" ] && [ -x "$binary" ]; then
+        ln -sfn "$binary" "build/cli-bin/$name"
+      else
+        rm -f "build/cli-bin/$name"
+        echo "cli-bin: $name is not built; skipped" >&2
+      fi
+    done
+
 # Check every registered public surface against its pinned baseline
 # (docs/architecture/api-baseline.md). Run `just schema-pin-check` beside it
-# before merging. Build the checked executables first:
-# cabal build api-baseline shikigami shikigami-agent-run shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding
+# before merging. Build the checked executables, then link them, first:
+# cabal build api-baseline shikigami shikigami-admin shikigami-agent-run shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding && just cli-bin
+# The shikigami front door reaches shikigami-admin through build/cli-bin.
 api-baseline *args:
-    cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}
+    PATH="{{justfile_directory()}}/build/cli-bin:$PATH" cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}
 
 # Re-pin one surface after a deliberate, reviewed change.
 api-baseline-pin surface:
-    cabal run -v0 api-baseline -- pin api-baseline/surfaces.dhall {{surface}}
+    PATH="{{justfile_directory()}}/build/cli-bin:$PATH" cabal run -v0 api-baseline -- pin api-baseline/surfaces.dhall {{surface}}
 
 # The kernel fitness check (docs/adr/0129): every top-level shikigami-core
 # namespace is classified in tools/style/module-ownership.json, the leaving

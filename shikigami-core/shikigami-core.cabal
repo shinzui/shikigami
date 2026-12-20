@@ -1023,6 +1023,7 @@ library local-host
   visibility: public
   hs-source-dirs: local-host
   exposed-modules:
+    Shikigami.App.Cli.FrontDoor.Run
     Shikigami.Behavior.CliSession.Bridge
     Shikigami.Behavior.CliSession.Mcp
     Shikigami.Behavior.CliSession.Vendor

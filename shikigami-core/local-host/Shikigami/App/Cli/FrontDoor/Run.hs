@@ -1,0 +1,197 @@
+-- | Acting on a front door's 'Resolution': print help, refuse, run a native
+-- command, or replace this process with a plane binary.
+--
+-- This is the effectful half of "Shikigami.App.Cli.FrontDoor". It lives in
+-- @shikigami-core:local-host@ because @version@ starts each sibling with
+-- @--version@, and the core's domain library links no process library
+-- (docs/adr/0125).
+--
+-- An external route replaces the process ('executeFile') rather than starting
+-- a child: no parent lingers, signals and the terminal belong to the plane,
+-- and the exit status is the plane's own.
+module Shikigami.App.Cli.FrontDoor.Run
+  ( runFrontDoor,
+    runResolution,
+    PartReport (..),
+    PartState (..),
+    probeParts,
+    renderVersionReport,
+    versionReportJson,
+    versionsAgree,
+  )
+where
+
+import Control.Exception (IOException, try)
+import Data.Aeson (Value, object, (.=))
+import Data.Aeson qualified as Aeson
+import Data.ByteString.Lazy.Char8 qualified as LazyChar8
+import Data.List (find)
+import Data.Maybe (mapMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as TextIO
+import Shikigami.App.Cli
+  ( ExecutableName,
+    LocatedExecutable (..),
+    MissingExecutable (..),
+    ProgramName,
+    executableNameString,
+    executableNameText,
+    invokedAsVariable,
+    locateExecutable,
+    programNameString,
+    programNameText,
+  )
+import Shikigami.App.Cli.FrontDoor
+import Shikigami.App.Version (appVersionWithGit, gitCommitShort)
+import System.Environment (getArgs, setEnv, unsetEnv)
+import System.Exit (ExitCode (..), exitWith)
+import System.IO (hPutStr, stderr)
+import System.Posix.Process (executeFile)
+import System.Process (proc, readCreateProcessWithExitCode)
+import System.Timeout (timeout)
+
+-- | The whole @main@ of a front door.
+runFrontDoor :: FrontDoor -> IO ()
+runFrontDoor door = do
+  -- A name meant for this process is not meant for what it starts.
+  unsetEnv invokedAsVariable
+  arguments <- getArgs
+  runResolution door (resolve door arguments)
+
+runResolution :: FrontDoor -> Resolution -> IO ()
+runResolution door = \case
+  ShowHelp path -> TextIO.putStr (renderHelp door path)
+  ShowVersion -> putStrLn (appVersionWithGit (programNameString (frontDoorName door)))
+  ReportVersions format -> do
+    parts <- probeParts door
+    case format of
+      VersionText -> TextIO.putStr (renderVersionReport door parts)
+      VersionJson -> LazyChar8.putStrLn (Aeson.encode (versionReportJson door parts))
+    if versionsAgree parts then pure () else exitWith (ExitFailure 1)
+  Refuse refusal -> do
+    hPutStr stderr (Text.unpack (renderRefusal door refusal))
+    exitWith (ExitFailure 2)
+  RunNative name command arguments -> command name arguments
+  RunExternal name executable arguments -> runExternal door name executable arguments
+
+runExternal :: FrontDoor -> ProgramName -> ExecutableName -> [String] -> IO ()
+runExternal door name executable arguments = do
+  located <- locateExecutable Nothing executable
+  case located of
+    Left missing -> do
+      hPutStr stderr (Text.unpack (renderMissing door missing))
+      exitWith (ExitFailure 127)
+    Right found -> do
+      setEnv invokedAsVariable (programNameString name)
+      replaced <- try (executeFile found.path False arguments Nothing) :: IO (Either IOException ())
+      case replaced of
+        Right () -> pure ()
+        Left failure -> do
+          hPutStr stderr (programNameString (frontDoorName door) <> ": cannot run " <> found.path <> ": " <> show failure <> "\n")
+          exitWith (ExitFailure 126)
+
+renderMissing :: FrontDoor -> MissingExecutable -> Text
+renderMissing door missing =
+  Text.unlines
+    ( [root <> ": " <> what <> " is not installed: " <> executableNameText missing.name <> " was not found."]
+        <> maybe [] (\package -> ["  It ships with the " <> package <> " package."]) (part >>= (.package))
+        <> ["  Searched: " <> Text.intercalate ", " (map Text.pack missing.searched)]
+    )
+  where
+    root = programNameText (frontDoorName door)
+    part = find (\candidate -> candidate.executable == missing.name) (externalParts door)
+    what = maybe "the command" (\found -> if found.role == "helper" then "the helper" else "the " <> found.role <> " plane") part
+
+-- | One part of an install, as @version@ found it.
+data PartReport = PartReport
+  { part :: !ExternalPart,
+    state :: !PartState
+  }
+
+data PartState
+  = NotInstalled ![FilePath]
+  | -- | The path, and the first line of its @--version@.
+    Reported !FilePath !Text
+  | -- | The path, and why it gave no answer.
+    Unreadable !FilePath !Text
+
+-- | Ask every external part for its version, at most two seconds each, with
+-- an empty standard input.
+probeParts :: FrontDoor -> IO [PartReport]
+probeParts door = traverse probe (externalParts door)
+  where
+    probe part = do
+      located <- locateExecutable Nothing part.executable
+      state <- case located of
+        Left missing -> pure (NotInstalled missing.searched)
+        Right found -> do
+          answered <- try (timeout 2_000_000 (readCreateProcessWithExitCode (proc found.path ["--version"]) "")) :: IO (Either IOException (Maybe (ExitCode, String, String)))
+          pure case answered of
+            Left failure -> Unreadable found.path (Text.pack (show failure))
+            Right Nothing -> Unreadable found.path "no answer within two seconds"
+            Right (Just (ExitSuccess, output, _)) -> Reported found.path (Text.strip (Text.takeWhile (/= '\n') (Text.pack output)))
+            Right (Just (ExitFailure code, _, _)) -> Unreadable found.path ("exited " <> Text.pack (show code))
+      pure PartReport {part, state}
+
+-- | The seven-character revision in parentheses at the end of a version line.
+revisionOf :: Text -> Maybe Text
+revisionOf line = case Text.breakOnEnd "(" (Text.strip line) of
+  (before, after)
+    | not (Text.null before),
+      Just revision <- Text.stripSuffix ")" after,
+      not (Text.null revision) ->
+        Just revision
+  _ -> Nothing
+
+-- | No installed part reports a build revision other than the front door's.
+versionsAgree :: [PartReport] -> Bool
+versionsAgree parts = case gitCommitShort of
+  Nothing -> True
+  Just own -> all (\revision -> revision == own) (mapMaybe reportedRevision parts)
+  where
+    reportedRevision report = case report.state of
+      Reported _ line -> revisionOf line
+      _ -> Nothing
+
+renderVersionReport :: FrontDoor -> [PartReport] -> Text
+renderVersionReport door parts =
+  Text.unlines (Text.pack (appVersionWithGit (programNameString (frontDoorName door))) : map line parts)
+  where
+    roleWidth = maximum (0 : map (Text.length . (.role) . (.part)) parts)
+    executableWidth = maximum (0 : map (Text.length . executableNameText . (.executable) . (.part)) parts)
+    pad width text = text <> Text.replicate (width - Text.length text + 2) " "
+    line report =
+      let name = executableNameText report.part.executable
+       in Text.stripEnd
+            ( "  "
+                <> pad roleWidth report.part.role
+                <> pad executableWidth name
+                <> case report.state of
+                  NotInstalled _ -> "not installed"
+                  Reported path reported -> withoutName name reported <> "  " <> Text.pack path
+                  Unreadable path reason -> "unreadable (" <> reason <> ")  " <> Text.pack path
+            )
+    withoutName name reported = maybe reported Text.strip (Text.stripPrefix (name <> " ") reported)
+
+versionReportJson :: FrontDoor -> [PartReport] -> Value
+versionReportJson door parts =
+  object
+    [ "name" .= programNameText (frontDoorName door),
+      "version" .= Text.pack (appVersionWithGit (programNameString (frontDoorName door))),
+      "revision" .= gitCommitShort,
+      "consistent" .= versionsAgree parts,
+      "parts" .= map part parts
+    ]
+  where
+    part report =
+      object
+        ( [ "role" .= report.part.role,
+            "executable" .= executableNameString report.part.executable,
+            "package" .= report.part.package
+          ]
+            <> case report.state of
+              NotInstalled searched -> ["installed" .= False, "searched" .= searched]
+              Reported path reported -> ["installed" .= True, "path" .= path, "reported" .= reported, "revision" .= revisionOf reported]
+              Unreadable path reason -> ["installed" .= True, "path" .= path, "unreadable" .= reason]
+        )
