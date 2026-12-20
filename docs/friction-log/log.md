@@ -1,5 +1,20 @@
 # Bundle Update Log
 
+## 2026-12-20
+
+* **Update**: FRIC-151 accepted: Accept: the hook does what it should and the retry is mechanical.
+
+
+* **Update**: FRIC-150 accepted: Accept: the workaround costs one reordering and FRIC-6 already tracks the cause.
+
+
+* **Addition**: FRIC-151 records nuisance tooling friction with mori://shinzui/shikigami: The treefmt pre-commit hook reformats and aborts the commit
+
+
+* **Addition**: FRIC-150 records nuisance tooling friction with mori://shinzui/shikigami: keiro-scaffold fails on any uncommitted core source edit
+
+* **Addition**: FRIC-149 records detour environment friction with mori://shinzui/shikigami/packages/shikigami-core: Parallel core tests time out their decision-provider fixtures beside a Nix build
+
 ## 2026-12-16
 
 * **Update**: FRIC-148 accepted: Recorded the bounded invocation in the plan so the full suite remains reproducible.

@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-16T16:34:50Z
       mode: "update"
       note: "Applied the review's corrections; dropped the interim monorepo URL form and the licence file"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T05:02:25Z
+      mode: "implement"
+      note: "Milestones 1-5 implemented; Kikan campaign repin handed to its owning session"
 ---
 
 # Publish the Dhall schemas as a pinned shikigami-schema repository
@@ -86,29 +91,70 @@ again.
 
 ## Progress
 
-- [ ] Milestone 1: `shinzui/shikigami-schema` exists, is public, and carries the history of
+- [x] Milestone 1 (2026-12-19, commit `836301b8`): `shinzui/shikigami-schema` exists, is public, and carries the history of
   `schema/`. This repository's `schema/` is a Git submodule of it, and every build
   (cabal and Nix) and `just api-baseline` pass unchanged.
-- [ ] Milestone 2: `shikigami-core` embeds the schema and its commit, and every declaration
+  Evidence: the split history (32 commits) plus `f6651118` (README, `mori.dhall`) is on
+  `main`; the in-tree files compared byte for byte with the submodule and with the raw URLs;
+  `cabal build all`, `just api-baseline` (21 surfaces clean) and `nix build .#shikigami-local`
+  on aarch64-darwin passed, with the six schema files under `share/shikigami/schema`.
+- [x] Milestone 2 (2026-12-19, commit `f2cc1c70`): `shikigami-core` embeds the schema and its commit, and every declaration
   loader answers a shikigami-schema import from the embedded copy, offline, at any commit,
   including inside nested local fragments. Tests in `shikigami-core` prove it with the network
   refused.
-- [ ] Milestone 3: `shikigami-local schema pin`, `shikigami-local schema upgrade`, the
+  Evidence: `Shikigami.Schema.LoadSpec` 13/13 with an empty `XDG_CACHE_HOME`; disabling
+  nested clearing fails the nested case with "Import integrity check failed"; real `dhall`
+  loads the older and nested fixtures over the network, so their hashes are real; `just
+  keiro-gate` PASS; a Nix build of `shikigami-local` at this commit succeeded, so the
+  Template Haskell embed works in the sandbox.
+- [x] Milestone 3 (2026-12-19, commit `7d5d5f29`): `shikigami-local schema pin`, `shikigami-local schema upgrade`, the
   pin notice on load, and the pinned import written by `shikigami-local new`.
-- [ ] Milestone 4: the API baseline holds a corpus of declarations that import
+  Evidence: all six `schema pin --json` hashes equal `dhall hash` of the published URLs with
+  an empty cache; `new hello` in an empty config writes the pinned `Routine.dhall` import and
+  `dhall resolve` accepts it; an older-pinned copy prints the notice on `run` and in `doctor`,
+  `schema upgrade --apply` repins it with `value unchanged`, and the next `run` prints none;
+  `Shikigami.Schema.UpgradeSpec` 6/6; `shikigami-agent` tests 52/52.
+- [x] Milestone 4 (2026-12-19, commit `1b71a799`): the API baseline holds a corpus of declarations that import
   shikigami-schema by URL, at the embedded commit and at older ones, and they must keep
   loading offline. `just schema-pin-check` catches a drifted pin, and the user documentation
   and an ADR describe the rule.
+  Evidence: `just api-baseline` with an empty cache: 24 surfaces, all clean; renaming the
+  recognized repository to `shikigami-schema-x` makes the three pinned surfaces BREAKING
+  with "network refused"; `just schema-pin-check` passes, and one flipped hex digit in
+  `embeddedCommit` fails it naming both commits; `just user-docs-validate` OK (25 concepts);
+  [ADR 0144](../adr/0144-shikigami-schema-is-published-and-every-binary-answers-its-imports-from-the-embedded-copy.md).
 - [ ] Milestone 5: existing declarations outside the repository are migrated:
   `~/.config/shikigami/agents/repo-digest.dhall` and
   `~/.config/shikigami/local-operator.dhall` here, and the mori-keiro-ddd campaign in
   mori://shinzui/kikan through its owning session. Each reports an unchanged value, and each
   stored grant still applies.
+  Done here (2026-12-19): after a backup at `~/.config/shikigami.bak-20261219`, `schema
+  upgrade --apply` reported `value unchanged` for both files; `shikigami-local run repo-digest
+  --in mori://shinzui/kanmon --no-confirm` ran on its stored grant (exit 0, report written);
+  `doctor` loads both; `grep -rln '/Keikaku/bokuno/shikigami/schema' ~/.config/shikigami`
+  prints nothing; no tracked file outside `docs/plans` names the checkout's schema path.
+  Remaining: the three mori-keiro-ddd files in Kikan. A dry run reports `value unchanged`
+  for all three; the commands went to the plan 58 session on 2026-12-19, and the Kikan
+  commit is that session's.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- Cabal accepts `extra-source-files: ../schema/*.dhall` outside the package directory. It
+  warns (`relative-path-outside`) on configure, but it tracks the files: editing
+  `schema/Tools.dhall` rebuilds `Shikigami.Schema.Embedded`. No copy step into the package
+  was needed.
+  Evidence: a one-character edit to `schema/Tools.dhall` recompiled the module.
+- Dhall's `subExpressions` traversal is one level deep. Finding every import, including
+  those inside `let` bodies, needs `universeOf subExpressions`. The first upgrade draft
+  found only the top-level import.
+- The Template Haskell helpers that list and embed the directory must live in their own
+  module (`Shikigami.Schema.Splice`), because of GHC's stage restriction.
+- The full `shikigami-core` suite failed 18 of 900 decision-provider fixtures by timeout
+  while a Nix build loaded the machine, and all 18 pass with `-j1`. They are unrelated to
+  this plan and recur from FRIC-72 and FRIC-130. See FRIC-149 in `docs/friction-log/`.
+- `just keiro-gate` reports drift for any uncommitted `shikigami-core/src` edit, so it is
+  run after committing (FRIC-150 in `docs/friction-log/`, a recurrence of FRIC-6).
 
 
 ## Decision Log
@@ -227,10 +273,48 @@ again.
   and its acceptance breaks the URL recognition, not the schema.
   Date: 2026-12-16
 
+- Decision: The import rewrite lives in the core as `Shikigami.Schema.Upgrade`, and the
+  command in `shikigami-agent` only renders it. The rewrite replaces each import at its exact
+  source span from the Dhall parser, keeps the whitespace before the hash, and reparses the
+  result before writing. `schema upgrade` computes every file's "before" value first, writes
+  only with `--apply`, and reloads the written files from disk to report the "after" value.
+  Rationale: A pretty-printed rewrite would reformat the operator's file and drop comments.
+  The rewrite is also testable without the executable.
+  Date: 2026-12-19
+
+- Decision: The pin notice is computed by resolving the file with `resolveDeclaration`,
+  without decoding. `run` covers the declaration, its playbook bundle, the approvals file and
+  the tools file, and `doctor` prints `note` lines that never fail it.
+  Rationale: A file at another commit loads correctly. The notice is advice to repin, not a
+  defect, and a nonzero `doctor` would block scheduling for no fault.
+  Date: 2026-12-19
+
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Declarations outside this repository no longer depend on where a Shikigami checkout or
+profile lives. A routine agent written by `shikigami-local new` imports
+`https://raw.githubusercontent.com/shinzui/shikigami-schema/<commit>/Routine.dhall` with its
+hash. Every binary loads it offline from its embedded schema, and tools outside Shikigami can
+fetch and check it. The local operator's real configuration was migrated with values
+unchanged, and its stored grant still ran `repo-digest` without asking. The guarantee is
+enforced in three places. The pinned baseline surfaces guard the URL grammar and hash
+clearing. `just schema-pin-check` guards the single commit named in three places. ADR 0144
+records the rule.
+
+What remains is the Kikan campaign repin. Its dry run is clean, and the plan 58 session owns
+the commit. The plan's estimate held: the resolver mirrored mori's, the span-preserving
+rewrite needed only megaparsec positions from the Dhall parser, and grant digests were
+unaffected by design.
+
+Friction recorded under this plan:
+- FRIC-149 (provider-fixture timeouts under parallel load) stays `logged`. It is the third
+  occurrence of the same cause after FRIC-72 and FRIC-130. That makes it a candidate for an
+  improvement request on the fixtures' deadlines or the suite's default concurrency.
+- FRIC-150 (keiro-scaffold fails on uncommitted core edits) is `accepted`: committing first
+  is cheap, and FRIC-6 tracks the cause.
+- FRIC-151 (treefmt aborts a commit it reformats) is `accepted`: the retry with the same
+  message file is mechanical.
 
 
 ## Context and Orientation
