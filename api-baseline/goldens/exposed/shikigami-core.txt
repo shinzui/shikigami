@@ -31,6 +31,8 @@ Shikigami.AgentRun.Ledger
 Shikigami.AgentRun.RequestKey
 Shikigami.AgentRun.Status
 Shikigami.App
+Shikigami.App.Cli
+Shikigami.App.Cli.FrontDoor
 Shikigami.App.Config
 Shikigami.App.Config.Load
 Shikigami.App.Role

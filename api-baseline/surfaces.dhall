@@ -81,6 +81,9 @@ let adminVerbs =
       , [ "record", "list" ]
       , [ "directory" ]
       , [ "directory", "check" ]
+      , -- The administration command under its plane: every option and command
+        -- the root listed before the front door took the name (docs/adr/0145).
+        [ "admin" ]
       ]
 
 in  [ { name = "agent-declaration"
