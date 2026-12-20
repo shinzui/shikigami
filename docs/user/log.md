@@ -2,6 +2,9 @@
 
 ## 2026-12-19
 
+* **Update**: DOC-13, DOC-21 and DOC-24 show local commands as `shikigami local …`, with `runs list`, `runs show`, `grants`, `grants add` and `grants revoke`; DOC-13 lists the earlier spellings that still work, the help groups, and the hooks (`gate`, `mcp-bridge`, `tool-attempt`) that only the `shikigami-local` executable takes ([ExecPlan 150](../plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md)). Lines that quote program output keep the text the programs print today.
+* **Validation scope**: Checked against `shikigami local --help` and the parser tests of plan 150.
+
 * **Update**: DOC-13 opens with the `shikigami` command: its five planes, `version`, the top-level administration spellings it still accepts, where it finds each plane's executable, and `just cli-bin` for a development tree. The administration binary is named `shikigami-admin` ([ExecPlan 148](../plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md)).
 
 * **Addition**: DOC-3 explains importing the schema from outside this repository: the published `shinzui/shikigami-schema` URL at a commit with its hash, `shikigami-local schema pin`, `schema upgrade`, the notice for another commit and why a fragment's own import stays unhashed ([ExecPlan 147](../plans/147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md)).

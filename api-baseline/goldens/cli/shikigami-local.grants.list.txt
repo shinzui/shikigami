@@ -1,0 +1,6 @@
+Usage: shikigami-local grants list 
+
+  Validate the approvals file and list every grant
+
+Available options:
+  -h,--help                Show this help text

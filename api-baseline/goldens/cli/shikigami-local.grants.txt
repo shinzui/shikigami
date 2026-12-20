@@ -1,0 +1,13 @@
+Usage: shikigami-local grants [COMMAND]
+
+  List, add and revoke a declaration's confirmations on repositories
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  list                     Validate the approvals file and list every grant
+  add                      Confirm a declaration on a repository in this
+                           terminal, without starting a run; choose where its
+                           runs work
+  revoke                   Delete a stored confirmation

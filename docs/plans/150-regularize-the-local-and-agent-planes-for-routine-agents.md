@@ -55,17 +55,36 @@ Every spelling that works today keeps working.
       `shikigami agent run --agent x --check-config` give the same status and bytes as the
       standalone executables (`configuration valid`, exit 0; the missing
       `database.connection_string`, exit 4). All 71 agent tests pass.
-- [ ] M2. Every local and agent command answers `--help` (closing FRIC-117); the three hook
+- [x] M2. Every local and agent command answers `--help` (closing FRIC-117); the three hook
       commands are absent from `shikigami local` and hidden in `shikigami-local --help`.
-- [ ] M3. `grants` and `runs` have verbs, the earlier spellings parse to the same actions,
-      and `shikigami local --help` and `shikigami agent run --help` are grouped.
+      Done 2026-12-19: a test walks the command tree of `localPlaneRoleInfo`,
+      `localRoleInfo`, `agentRunRoleInfo` and `runBehaviorRoleInfo` and asks each path for
+      `--help`; every one exits 0 with a usage line. Neither help names a hook;
+      `shikigami-local gate tools.json` parses and the plane refuses it; Tab on
+      `shikigami local ` offers no hook. FRIC-117 resolved.
+- [x] M3. `grants` and `runs` have verbs, the earlier spellings parse to the same actions,
+      and `shikigami local --help` and `shikigami agent run --help` are grouped. Done
+      2026-12-19: `grants [list|add|revoke]`, `runs list` and `runs show` parse to the same
+      `LocalCommand` and `RunsQuery` values as `approvals`, `grant`, `revoke`, `runs` and
+      `runs RUN-ID`; both helps list their groups in order. 79 agent tests pass. DOC-13,
+      DOC-21 and DOC-24 use the new spellings. The `cli-shikigami-local` and
+      `cli-shikigami-agent-run` surfaces were re-pinned here, not in M4 (see the Decision
+      Log); `just api-baseline` is clean on all 24 surfaces.
 - [ ] M4. Help wraps to the terminal width when standard output is a terminal and is
       byte-stable when it is not; `just api-baseline` is clean after a reviewed re-pin.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- Four pinned goldens (`doctor`, `up`, `approvals`, `ledger`) held the root help, because
+  those verbs printed the root usage for `--help` (FRIC-117). Re-pinning showed their own
+  help for the first time, so the baseline reported them as no longer offering the root
+  options. That was the fix showing, not a removal.
+- The optparse-applicative build this project uses has `CmdReader (Maybe String)
+  [(String, ParserInfo a)]`; the newer source in the local corpus has `NonEmpty String`
+  names. The parser-walking test matches the build's form.
+- `approvals --help` already printed its own help once the command was inside an
+  `hsubparser`, with its default (`pure ShowApprovals`) kept.
 
 
 ## Decision Log
@@ -105,6 +124,32 @@ Every spelling that works today keeps working.
   removed.
   Date: 2026-12-16
 
+
+- Decision: The fourth help group is "Declarations" (`tools`, `mcp`, `playbook`, `schema`)
+  rather than "Declared tools".
+  Rationale: `schema` checks and repins declaration files and is not a tool; the plan's
+  list left it out. The five titles and their order are otherwise as planned.
+  Date: 2026-12-19
+
+- Decision: `grants add ""` is shown to be refused like `grant ""` by parsing both to the
+  same `GrantDeclaration` value.
+  Rationale: the parser accepts an empty name and `runLocal` refuses it, so equal values
+  give the same message without opening the grant store in a unit test.
+  Date: 2026-12-19
+
+- Decision: Re-pin `cli-shikigami-local` and `cli-shikigami-agent-run` with M2 and M3, and
+  leave M4 to re-pin only what the width change touches.
+  Rationale: the baseline has to be clean at each commit. M2 is a provisional break (the
+  hooks leave help), recorded here as the surface's rule requires; M3 is additive. Piped
+  help, which the goldens capture, does not change in M4.
+  Date: 2026-12-19
+
+- Decision: The local plane's parsers are separate exported values (`grantsParser`,
+  `grantParser`, `revokeParser`, `approvalsParser`, `runsParser`) and `LocalCommand`,
+  `LedgerOptions` and `RunsQuery` derive `Eq` and `Show`.
+  Rationale: the "same value" tests compare what two spellings parse to, which the
+  role's `AppConfig -> IO ()` result cannot show.
+  Date: 2026-12-19
 
 ## Outcomes & Retrospective
 

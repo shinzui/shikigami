@@ -28,6 +28,16 @@ module Shikigami.Agent.Command
     agentRunRoleInfo,
     agentRunRoleInfoWith,
     localRoleInfo,
+    localPlaneRoleInfo,
+
+    -- * The local plane's parsers
+    localOperatorCommands,
+    localHookCommands,
+    grantsParser,
+    grantParser,
+    revokeParser,
+    approvalsParser,
+    runsParser,
   )
 where
 
@@ -44,7 +54,7 @@ import Shikigami.Agent.Command.Schema (SchemaCommand (..), runSchema)
 import Shikigami.Agent.Command.Up (UpOptions (..), runUp)
 import Shikigami.Agent.Payload (payloadArgument)
 import Shikigami.AgentRun.Index (defaultRunIndexLimit, maxRunIndexLimit, runIndexLimitInt)
-import Shikigami.App.Config (Role (..))
+import Shikigami.App.Config (AppConfig, Role (..))
 import Shikigami.App.Config.Load (withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..), runRole)
 import Shikigami.Flow.Pack (FlowPack (..))
@@ -59,7 +69,8 @@ agentRoles :: [RoleInfo]
 agentRoles =
   [ runBehaviorRoleInfo,
     agentRunRoleInfo,
-    localRoleInfo
+    localRoleInfo,
+    localPlaneRoleInfo
   ]
 
 -- | @shikigami-run-behavior@: run one agent's behavior, with no database.
@@ -109,35 +120,77 @@ agentRunRoleInfoWith packs =
         withConfigOptions
           "shikigami-agent-run"
           "Run an agent with the durable workflow and kioku memory lifecycle"
-          ( runAgentRun packs
-              <$> strOption (long "agent" <> metavar "NAME|FILE" <> help "Agent name (agents/<name>.dhall) or manifest path")
-              <*> optional (strOption (long "from-activity" <> metavar "FILE" <> help "Record an activity.v1 envelope as a memory instead of running"))
-              <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Repository for requested capability overlays: a checkout path or a Mori identity"))
-              <*> siteOption
-              <*> payloadArgument
-              <*> switch (long "no-confirm" <> help "Never ask to grant a declaration; use only stored or file grants")
-              <*> optional (strOption (long "resume" <> metavar "WORKFLOW_ID" <> help "Continue an interrupted run of this agent from its journal; an in-flight coding agent is reattached, never relaunched"))
-              <*> optional (strOption (long "run-id" <> metavar "UUID" <> help "Start or recover a run using a caller-assigned workflow ID and the same payload and workspace"))
-              <*> switch (long "json" <> help "Print a JSON workflow status and result")
+          ( (\(agent, activity, payload) (workspace, site, noConfirm) (resume, runId) json -> runAgentRun packs agent activity workspace site payload noConfirm resume runId json)
+              <$> parserOptionGroup
+                "Agent"
+                ( (,,)
+                    <$> strOption (long "agent" <> metavar "NAME|FILE" <> help "Agent name (agents/<name>.dhall) or manifest path")
+                    <*> optional (strOption (long "from-activity" <> metavar "FILE" <> help "Record an activity.v1 envelope as a memory instead of running"))
+                    <*> payloadArgument
+                )
+              <*> parserOptionGroup
+                "Workspace"
+                ( (,,)
+                    <$> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Repository for requested capability overlays: a checkout path or a Mori identity"))
+                    <*> siteOption
+                    <*> switch (long "no-confirm" <> help "Never ask to grant a declaration; use only stored or file grants")
+                )
+              <*> parserOptionGroup
+                "Recovery"
+                ( (,)
+                    <$> optional (strOption (long "resume" <> metavar "WORKFLOW_ID" <> help "Continue an interrupted run of this agent from its journal; an in-flight coding agent is reattached, never relaunched"))
+                    <*> optional (strOption (long "run-id" <> metavar "UUID" <> help "Start or recover a run using a caller-assigned workflow ID and the same payload and workspace"))
+                )
+              <*> parserOptionGroup "Output" (switch (long "json" <> help "Print a JSON workflow status and result"))
           )
           (pure [])
     }
 
--- | @shikigami-local@: what the local operator granted and what their agents
--- did, under the @local-operator@ trust tier.
+-- | @shikigami-local@: routine agents and what the local operator granted,
+-- under the @local-operator@ trust tier. Its parser is the local plane's
+-- commands and, hidden from help, the hooks that other programs call by this
+-- executable's absolute path.
 localRoleInfo :: RoleInfo
-localRoleInfo =
+localRoleInfo = localRole (localOperatorCommands <|> localHookCommands)
+
+-- | @shikigami local@: the same role without the hooks, so Tab never offers
+-- them (optparse-applicative completes a hidden command).
+localPlaneRoleInfo :: RoleInfo
+localPlaneRoleInfo = localRole localOperatorCommands
+
+localRole :: Parser (AppConfig -> IO ()) -> RoleInfo
+localRole commands =
   RoleInfo
     { binaryName = "shikigami-local",
       role = LocalRole,
       packSettings = [],
-      parserInfo =
-        withConfigOptions
-          "shikigami-local"
-          "Inspect local-operator grants and the action record"
-          (subparser (newRoutine <> runRoutineCommand <> runsCommand <> doctor <> up <> schema) <|> (runLocal <$> subparser (approvals <> grant <> revoke <> ledger <> tools <> mcp <> gate <> mcpBridge <> toolAttempt <> playbook)))
-          (pure [])
+      parserInfo = withConfigOptions "shikigami-local" "Routine agents on this machine, under your own authority" commands (pure [])
     }
+
+-- | What a person types after @shikigami local@, grouped by what they are
+-- doing. The four daily verbs are bare: their object, a routine agent, is
+-- implied by the plane (docs/adr/0145).
+localOperatorCommands :: Parser (AppConfig -> IO ())
+localOperatorCommands =
+  hsubparser (commandGroup "Routine agents" <> runRoutineCommand <> newRoutine <> up <> doctor)
+    <|> hsubparser (commandGroup "Runs and record" <> runsCommand <> local "ledger" "Print the action record, oldest first" ledgerParser)
+    <|> hsubparser
+      ( commandGroup "Authority"
+          <> local "grants" "List, add and revoke a declaration's confirmations on repositories" grantsParser
+          <> local "approvals" "Asks waiting in the local approval inbox (pending, resolve); alone, it lists grants as grants does" approvalsParser
+      )
+    <|> hsubparser
+      ( commandGroup "Declarations"
+          <> local "tools" "Check a declaration's CLI tools: located, within any ceiling, and granted (exit 0), awaiting confirmation (3) or refused (1)" toolsParser
+          <> local "mcp" "Connect to a bound MCP server and list its tools as approved, approved-schema-changed or not approved" mcpParser
+          <> local "playbook" "Work with playbook bundles" playbookParser
+          <> schema
+      )
+    <|> hsubparser
+      ( commandGroup "Earlier spellings"
+          <> local "grant" "Confirm a declaration on a repository in this terminal, without starting a run (also grants add)" grantParser
+          <> local "revoke" "Delete a stored confirmation (also grants revoke)" revokeParser
+      )
   where
     schema =
       command
@@ -163,26 +216,6 @@ localRoleInfo =
                   )
             )
             (progDesc "Import the Shikigami schema from outside this repository: print the pinned imports, or repin a file")
-        )
-    tools =
-      command
-        "tools"
-        ( info
-            ( CheckTools
-                <$> strArgument (metavar "AGENT.dhall" <> help "The declaration whose tools to check")
-                <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "The repository it would run in (default: the current directory)"))
-            )
-            (progDesc "Check a declaration's CLI tools: located, within any ceiling, and granted (exit 0), awaiting confirmation (3) or refused (1)")
-        )
-    mcp =
-      command
-        "mcp"
-        ( info
-            ( DiscoverMcp . Text.pack
-                <$> strArgument (metavar "SERVER" <> help "A server bound in the tools file")
-                <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "The repository to start it in (default: the current directory)"))
-            )
-            (progDesc "Connect to a bound MCP server and list its tools as approved, approved-schema-changed or not approved")
         )
     newRoutine =
       command
@@ -234,86 +267,108 @@ localRoleInfo =
             )
             (progDesc "Check every prerequisite of routine agents; each failure names its fix")
         )
-    defaultLimit = runIndexLimitInt defaultRunIndexLimit
-    runsCommand =
-      command
-        "runs"
-        ( info
-            ( runLocalRuns
-                <$> ( RunsQuery
-                        <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs"))
-                        <*> strOption (long "limit" <> metavar "N" <> value (Text.pack (show defaultLimit)) <> help ("Page size (1–" <> show maxRunIndexLimit <> ", default " <> show defaultLimit <> ")"))
-                        <*> optional (strOption (long "agent" <> metavar "NAME" <> help "List only this agent's runs"))
-                        <*> optional (strOption (long "after" <> metavar "CURSOR" <> help "Continue from the previous page's cursor"))
-                        <*> flag RunsText RunsJson (long "json" <> help "Print one page as JSON")
-                    )
-                  <**> helper
-            )
-            (progDesc "List recent runs with outcome, decisions and report, or show one run")
-        )
+    runsCommand = command "runs" (info (runLocalRuns <$> runsParser) (progDesc "List recent runs with outcome, decisions and report (list), or show one run (show)"))
+
+-- | What other programs call by @shikigami-local@'s path: Claude Code's
+-- tool hook, a governed session's MCP server, and one durable tool step. A
+-- coding agent launched before an upgrade calls these for as long as its
+-- session lasts, so they always parse; they are hidden from help.
+localHookCommands :: Parser (AppConfig -> IO ())
+localHookCommands =
+  hsubparser
+    ( internal
+        <> local "gate" "Claude Code's PreToolUse hook: allow or deny one call against a run's declared tools" (Gate <$> strArgument (metavar "TOOLS.json" <> help "The run's declared tools, written by the coding-agent runner"))
+        <> local "mcp-bridge" "The MCP server a governed Claude Code or Codex session runs: relays its standard streams to the run's bridge" (McpBridge <$> strOption (long "socket" <> metavar "PATH" <> help "The CLI session's socket, written by the session bridge"))
+        <> local "tool-attempt" "Internal: run one declared command for a durable step and print its result" toolAttempt
+    )
+  where
     toolAttempt =
-      command
-        "tool-attempt"
-        ( info
-            ( ToolAttempt
-                <$> option auto (long "deadline-seconds" <> metavar "N")
-                <*> option auto (long "output-limit" <> metavar "BYTES")
-                <*> strOption (long "stdout" <> metavar "FILE")
-                <*> strOption (long "stderr" <> metavar "FILE")
-                <*> strArgument (metavar "PROGRAM")
-                <*> many (Text.pack <$> strArgument (metavar "ARG…"))
-            )
-            (progDesc "Internal: run one declared command for a durable step and print its result")
-        )
-    playbook =
-      command
-        "playbook"
-        ( info
-            (hsubparser (command "validate" (info (ValidatePlaybook <$> strArgument (metavar "BUNDLE.dhall")) (progDesc "Load and check a playbook bundle and print its step tree"))))
-            (progDesc "Work with playbook bundles")
-        )
-    mcpBridge = command "mcp-bridge" (info (McpBridge <$> strOption (long "socket" <> metavar "PATH" <> help "The CLI session's socket, written by the session bridge")) (progDesc "The MCP server a governed Claude Code or Codex session runs: relays its standard streams to the run's bridge"))
-    gate = command "gate" (info (Gate <$> strArgument (metavar "TOOLS.json" <> help "The run's declared tools, written by the coding-agent runner")) (progDesc "Claude Code's PreToolUse hook: allow or deny one call against a run's declared tools"))
-    approvals =
-      command
-        "approvals"
-        ( info
-            ( hsubparser
-                ( command "pending" (info (pure PendingApprovals) (progDesc "List the asks waiting in the local approval inbox"))
-                    <> command "resolve" (info (ResolveApproval . Text.pack <$> strArgument (metavar "REVIEW-ID") <*> optional (Text.pack <$> strOption (long "reject" <> metavar "REASON" <> help "Reject instead of approving"))) (progDesc "Approve (or reject) one ask; then continue the run with --resume"))
-                )
-                <|> pure ShowApprovals
-            )
-            (progDesc "Validate the approvals file and list every grant; or `pending` / `resolve` approval asks")
-        )
-    grant =
-      command
-        "grant"
-        ( info
-            ( GrantDeclaration
-                <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's")
-                <*> optional (strOption (long "in" <> metavar "DIR|mori://…" <> help "The repository (default: the current checkout)"))
-                <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> help "Where its runs work (default: the stored grant's, else the approvals file's, else separate-worktree)"))
-                <*> siteOption
-            )
-            (progDesc "Confirm a declaration on a repository in this terminal, without starting a run; choose where its runs work")
-        )
-    revoke = command "revoke" (info (RevokeGrant . Text.pack <$> strArgument (metavar "DIGEST" <> help "At least eight characters of a stored grant's digest")) (progDesc "Delete a stored confirmation"))
-    ledger =
-      command
-        "ledger"
-        ( info
-            ( fmap
-                Ledger
-                ( LedgerOptions
-                    <$> optional (Text.pack <$> strOption (long "run" <> metavar "WORKFLOW-ID" <> help "Only events of this run"))
-                    <*> switch (long "refusals" <> help "Only decisions that did not allow")
-                    <*> optional (option auto (long "limit" <> metavar "N" <> help "Most recent N events (1-1000, default 50)"))
-                    <*> switch (long "json" <> help "Print JSON Lines")
-                )
-            )
-            (progDesc "Print the action record, oldest first")
-        )
+      ToolAttempt
+        <$> option auto (long "deadline-seconds" <> metavar "N")
+        <*> option auto (long "output-limit" <> metavar "BYTES")
+        <*> strOption (long "stdout" <> metavar "FILE")
+        <*> strOption (long "stderr" <> metavar "FILE")
+        <*> strArgument (metavar "PROGRAM")
+        <*> many (Text.pack <$> strArgument (metavar "ARG…"))
+
+-- | A command whose parser produces a 'LocalCommand', run by 'runLocal'.
+local :: String -> String -> Parser LocalCommand -> Mod CommandFields (AppConfig -> IO ())
+local name description parser = command name (info (runLocal <$> parser) (progDesc description))
+
+-- | @grants@: list (also alone), @add@ and @revoke@; the same values as
+-- @approvals@, @grant@ and @revoke@.
+grantsParser :: Parser LocalCommand
+grantsParser =
+  hsubparser
+    ( command "list" (info (pure ShowApprovals) (progDesc "Validate the approvals file and list every grant"))
+        <> command "add" (info grantParser (progDesc "Confirm a declaration on a repository in this terminal, without starting a run; choose where its runs work"))
+        <> command "revoke" (info revokeParser (progDesc "Delete a stored confirmation"))
+    )
+    <|> pure ShowApprovals
+
+grantParser :: Parser LocalCommand
+grantParser =
+  GrantDeclaration
+    <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's")
+    <*> optional (strOption (long "in" <> metavar "DIR|mori://…" <> help "The repository (default: the current checkout)"))
+    <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> help "Where its runs work (default: the stored grant's, else the approvals file's, else separate-worktree)"))
+    <*> siteOption
+
+revokeParser :: Parser LocalCommand
+revokeParser = RevokeGrant . Text.pack <$> strArgument (metavar "DIGEST" <> help "At least eight characters of a stored grant's digest")
+
+approvalsParser :: Parser LocalCommand
+approvalsParser =
+  hsubparser
+    ( command "pending" (info (pure PendingApprovals) (progDesc "List the asks waiting in the local approval inbox"))
+        <> command "resolve" (info (ResolveApproval . Text.pack <$> strArgument (metavar "REVIEW-ID") <*> optional (Text.pack <$> strOption (long "reject" <> metavar "REASON" <> help "Reject instead of approving"))) (progDesc "Approve (or reject) one ask; then continue the run with --resume"))
+    )
+    <|> pure ShowApprovals
+
+ledgerParser :: Parser LocalCommand
+ledgerParser =
+  fmap
+    Ledger
+    ( LedgerOptions
+        <$> optional (Text.pack <$> strOption (long "run" <> metavar "WORKFLOW-ID" <> help "Only events of this run"))
+        <*> switch (long "refusals" <> help "Only decisions that did not allow")
+        <*> optional (option auto (long "limit" <> metavar "N" <> help "Most recent N events (1-1000, default 50)"))
+        <*> switch (long "json" <> help "Print JSON Lines")
+    )
+
+toolsParser :: Parser LocalCommand
+toolsParser =
+  CheckTools
+    <$> strArgument (metavar "AGENT.dhall" <> help "The declaration whose tools to check")
+    <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "The repository it would run in (default: the current directory)"))
+
+mcpParser :: Parser LocalCommand
+mcpParser =
+  DiscoverMcp . Text.pack
+    <$> strArgument (metavar "SERVER" <> help "A server bound in the tools file")
+    <*> optional (strOption (long "workspace" <> metavar "DIR|mori://…" <> help "The repository to start it in (default: the current directory)"))
+
+playbookParser :: Parser LocalCommand
+playbookParser = hsubparser (command "validate" (info (ValidatePlaybook <$> strArgument (metavar "BUNDLE.dhall")) (progDesc "Load and check a playbook bundle and print its step tree")))
+
+-- | @runs@: @list@ and @show@, and the earlier @runs [RUN-ID]@, which a run
+-- id (a UUID) can never confuse with either word.
+runsParser :: Parser RunsQuery
+runsParser =
+  hsubparser
+    ( command "list" (info listing (progDesc "List recent runs with outcome, decisions and report, newest first"))
+        <> command "show" (info showing (progDesc "Show one run's record and outputs"))
+    )
+    <|> (RunsQuery <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs")) <*> limitOption <*> agentOption <*> afterOption <*> format)
+  where
+    listing = RunsQuery Nothing <$> limitOption <*> agentOption <*> afterOption <*> format
+    showing = (\run json -> RunsQuery {run = Just run, limit = defaultLimitText, agent = Nothing, after = Nothing, json}) <$> strArgument (metavar "RUN-ID" <> help "The run's id") <*> format
+    defaultLimit = runIndexLimitInt defaultRunIndexLimit
+    defaultLimitText = Text.pack (show defaultLimit)
+    limitOption = strOption (long "limit" <> metavar "N" <> value defaultLimitText <> help ("Page size (1–" <> show maxRunIndexLimit <> ", default " <> show defaultLimit <> ")"))
+    agentOption = optional (strOption (long "agent" <> metavar "NAME" <> help "List only this agent's runs"))
+    afterOption = optional (strOption (long "after" <> metavar "CURSOR" <> help "Continue from the previous page's cursor"))
+    format = flag RunsText RunsJson (long "json" <> help "Print one page as JSON")
 
 -- | @--site PROVIDER:TARGET@: where the run's workspace lives, such as an
 -- enrolled machine (@machines:mac-b@). The default is this host.

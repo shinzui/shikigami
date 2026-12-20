@@ -6,7 +6,7 @@ generated:
   by: "claude-code/claude-opus-5-5"
   at: "2026-11-18T03:23:58Z"
 frictionId: FRIC-117
-status: logged
+status: "resolved"
 impact: nuisance
 kind: interface
 origin: "mori://shinzui/shikigami"
@@ -17,6 +17,11 @@ workaround: "Pinned the usage text these verbs print with the refusal; the surfa
 tags:
   - "cli"
   - "local-operator"
+resolution: "Every shikigami-local and shikigami local command is now built with hsubparser, so each answers --help with its own usage and exit 0; a parser-walking test covers every path."
+amended:
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-20T06:42:59Z"
+    change: "Resolved by plan 150 M2: the local plane's commands all carry a help option"
 ---
 # Several shikigami-local verbs refuse --help
 

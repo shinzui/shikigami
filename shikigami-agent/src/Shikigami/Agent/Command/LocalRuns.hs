@@ -45,6 +45,7 @@ data RunsQuery = RunsQuery
     after :: !(Maybe Text),
     json :: !RunsFormat
   }
+  deriving stock (Eq, Show)
 
 data RunsFormat = RunsText | RunsJson
   deriving stock (Eq, Show)

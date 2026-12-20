@@ -1,56 +1,12 @@
-Usage: shikigami-local (COMMAND | COMMAND) [--config PATH] [--set KEY=VALUE] 
-                       [--explain-config | --explain-config-json | 
-                         --check-config | --describe-config | 
-                         --describe-config-json] [--version]
+Usage: shikigami-local doctor [--agent AGENT.dhall] [--workspace DIR|mori://…] 
+                              [--agent-only]
 
-  Inspect local-operator grants and the action record
-
-Configuration
-  --config PATH            Read configuration from PATH
-  --set KEY=VALUE          Override one configuration key
-
-Diagnostics
-  --explain-config         Explain the resolved configuration as text
-  --explain-config-json    Explain the resolved configuration as JSON
-  --check-config           Validate configuration and exit
-  --describe-config        Print the static configuration schema
-  --describe-config-json   Print the static configuration schema as JSON
+  Check every prerequisite of routine agents; each failure names its fix
 
 Available options:
+  --agent AGENT.dhall      Also check this declaration, for example a playbook
+                           campaign
+  --workspace DIR|mori://… Also check that each declaration is granted on this
+                           repository
+  --agent-only             Check only the declarations given with --agent
   -h,--help                Show this help text
-  --version                Show version
-
-Available commands:
-  new                      Write a routine agent's declaration and skill under
-                           ~/.config/shikigami/agents
-  run                      Run a routine agent in this repository under the
-                           local-operator tier
-  runs                     List recent runs with outcome, decisions and report,
-                           or show one run
-  doctor                   Check every prerequisite of routine agents; each
-                           failure names its fix
-  up                       Run scheduled routine agents on this machine: arms
-                           each agent with a stored approval and says why the
-                           others are not armed
-  schema                   Import the Shikigami schema from outside this
-                           repository: print the pinned imports, or repin a file
-  approvals                Validate the approvals file and list every grant; or
-                           `pending` / `resolve` approval asks
-  grant                    Confirm a declaration on a repository in this
-                           terminal, without starting a run; choose where its
-                           runs work
-  revoke                   Delete a stored confirmation
-  ledger                   Print the action record, oldest first
-  tools                    Check a declaration's CLI tools: located, within any
-                           ceiling, and granted (exit 0), awaiting confirmation
-                           (3) or refused (1)
-  mcp                      Connect to a bound MCP server and list its tools as
-                           approved, approved-schema-changed or not approved
-  gate                     Claude Code's PreToolUse hook: allow or deny one call
-                           against a run's declared tools
-  mcp-bridge               The MCP server a governed Claude Code or Codex
-                           session runs: relays its standard streams to the
-                           run's bridge
-  tool-attempt             Internal: run one declared command for a durable step
-                           and print its result
-  playbook                 Work with playbook bundles

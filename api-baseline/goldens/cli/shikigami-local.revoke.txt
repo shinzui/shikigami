@@ -1,5 +1,7 @@
-Invalid option `--help'
-
 Usage: shikigami-local revoke DIGEST
 
-  Delete a stored confirmation
+  Delete a stored confirmation (also grants revoke)
+
+Available options:
+  DIGEST                   At least eight characters of a stored grant's digest
+  -h,--help                Show this help text

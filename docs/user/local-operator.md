@@ -55,17 +55,17 @@ agent-run: no stored grant for this declaration on mori://shinzui/fsrs-hs; confi
 ```
 
 To confirm without starting a run, for example before a long playbook or for a run you will
-start unattended, use `shikigami-local grant`. It takes a routine agent's name or any declaration
+start unattended, use `shikigami local grants add`. It takes a routine agent's name or any declaration
 path, shows the same request and asks once:
 
 ```bash
-shikigami-local grant agents/campaigns/keiro-modernization/keiro-modernization.dhall \
+shikigami local grants add agents/campaigns/keiro-modernization/keiro-modernization.dhall \
   --in mori://shinzui/keiei --placement in-place
 ```
 
 It must run in a terminal. A pipe such as `| tee` makes its output not a terminal, and it then
 refuses rather than ask. It prints `already granted` when the stored grant already has that
-placement, and leaves an approvals-file grant to the file. `shikigami-local doctor --agent <file>
+placement, and leaves an approvals-file grant to the file. `shikigami local doctor --agent <file>
 --workspace <repository>` shows each grant's placement and the `grant` command for a missing one.
 
 The local runner writes a [local report](outputs.md) by default. It refuses a declaration
@@ -159,7 +159,7 @@ With the default `SeparateWorktree` placement your checkout stays on its current
 A run works where its grant says. A grant from the approvals file takes the placement of the
 file's repository entry. A confirmation takes the placement shown when you confirmed it, which is
 the file's entry, or a separate worktree for an unlisted repository, unless you chose another with
-`shikigami-local grant --placement`. Confirming again with another placement replaces the stored
+`shikigami local grants add --placement`. Confirming again with another placement replaces the stored
 grant.
 
 A repository worked `in-place` (`placement = L.Placement.InPlace` in the file, or
@@ -179,7 +179,7 @@ by its `shikigami-machine` daemon. Confirm the declaration for the machine's sit
 it with `shikigami-machine-agent-run`, the run command composed with the machine pack:
 
 ```bash
-shikigami-local grant agents/local-maintainer.dhall --in mori://shinzui/fsrs-hs --site machines:mac-b
+shikigami local grants add agents/local-maintainer.dhall --in mori://shinzui/fsrs-hs --site machines:mac-b
 shikigami-machine-agent-run --set trust.tier=local-operator \
   --set behavior.provider=openai --set behavior.model=gpt-5.4-mini \
   --agent agents/local-maintainer.dhall --workspace mori://shinzui/fsrs-hs --site machines:mac-b \
@@ -207,10 +207,10 @@ it has been rehearsed on one Mac, including with Claude Code as the model.
 ## What you granted, and what happened
 
 ```bash
-shikigami-local approvals                 # the approvals file and every stored grant, with its placement
-shikigami-local grant <AGENT> --in <REPO> # confirm without a run (--placement in-place|separate-worktree, --site machines:<NAME>)
-shikigami-local revoke 7a43f1bf4d53       # delete a stored confirmation (8+ digest characters)
-shikigami-local ledger --run <workflow-id> [--refusals] [--limit N] [--json]
+shikigami local grants                    # the approvals file and every stored grant, with its placement
+shikigami local grants add <AGENT> --in <REPO> # confirm without a run (--placement in-place|separate-worktree, --site machines:<NAME>)
+shikigami local grants revoke 7a43f1bf4d53 # delete a stored confirmation (8+ digest characters)
+shikigami local ledger --run <workflow-id> [--refusals] [--limit N] [--json]
 ```
 
 The ledger is the action record: one `authority.granted` event per confirmation and one
@@ -222,7 +222,7 @@ the action and who decided.
 Instead of confirming in a terminal you may write the grant. An entry for an agent and a
 repository replaces the confirmation for that pair, and it is the only place a `workspace.exec`
 command rule is approved. Import the schema at the commit and hash that
-`shikigami-local schema pin` prints.
+`shikigami local schema pin` prints.
 
 ```dhall
 -- ~/.config/shikigami/local-operator.dhall

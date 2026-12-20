@@ -1,0 +1,7 @@
+Usage: shikigami-local grants revoke DIGEST
+
+  Delete a stored confirmation
+
+Available options:
+  DIGEST                   At least eight characters of a stored grant's digest
+  -h,--help                Show this help text

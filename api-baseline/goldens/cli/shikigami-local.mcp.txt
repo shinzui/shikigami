@@ -1,6 +1,10 @@
-Invalid option `--help'
-
 Usage: shikigami-local mcp SERVER [--workspace DIR|mori://…]
 
   Connect to a bound MCP server and list its tools as approved,
   approved-schema-changed or not approved
+
+Available options:
+  SERVER                   A server bound in the tools file
+  --workspace DIR|mori://… The repository to start it in (default: the current
+                           directory)
+  -h,--help                Show this help text

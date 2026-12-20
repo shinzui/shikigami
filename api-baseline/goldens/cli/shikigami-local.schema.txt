@@ -1,6 +1,14 @@
-Invalid option `--help'
-
 Usage: shikigami-local schema COMMAND
 
   Import the Shikigami schema from outside this repository: print the pinned
   imports, or repin a file
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  pin                      Print the shikigami-schema commit this binary embeds
+                           and an import line for every schema file
+  upgrade                  Repin each file's schema imports to the embedded
+                           commit and say whether its value, and so its stored
+                           grants, changes

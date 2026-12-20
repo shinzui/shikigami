@@ -1,7 +1,8 @@
-Usage: shikigami-local runs [RUN-ID] [--limit N] [--agent NAME] [--after CURSOR]
-                            [--json]
+Usage: shikigami-local runs [COMMAND | [RUN-ID] [--limit N] [--agent NAME] 
+                              [--after CURSOR] [--json]]
 
-  List recent runs with outcome, decisions and report, or show one run
+  List recent runs with outcome, decisions and report (list), or show one run
+  (show)
 
 Available options:
   RUN-ID                   Show one run's record and outputs
@@ -10,3 +11,8 @@ Available options:
   --after CURSOR           Continue from the previous page's cursor
   --json                   Print one page as JSON
   -h,--help                Show this help text
+
+Available commands:
+  list                     List recent runs with outcome, decisions and report,
+                           newest first
+  show                     Show one run's record and outputs

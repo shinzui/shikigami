@@ -39,12 +39,19 @@ let playbookPlan =
 -- shikigami-local's verbs: the local-operator commands (EP-1), the declared-tool
 -- checks (EP-3; there is no separate shikigami-tools executable), the playbook
 -- check (EP-4), the approval inbox (EP-8) and the routine-agent commands (EP-9).
--- gate and tool-attempt are internal hooks, not operator commands.
+-- gate, mcp-bridge and tool-attempt are internal hooks, not operator commands:
+-- they still parse but are hidden from help (plan 150), so no golden names them.
 let localVerbs =
       [ [] : List Text
       , [ "new" ]
       , [ "run" ]
       , [ "runs" ]
+      , [ "runs", "list" ]
+      , [ "runs", "show" ]
+      , [ "grants" ]
+      , [ "grants", "list" ]
+      , [ "grants", "add" ]
+      , [ "grants", "revoke" ]
       , [ "doctor" ]
       , [ "up" ]
       , [ "approvals" ]
@@ -278,9 +285,8 @@ in  [ { name = "agent-declaration"
       }
     , { name = "cli-shikigami-local"
       , owner = operatorPlan
-      , -- Provisional at the declaration baseline: several verbs refuse --help
-      -- (FRIC-117) and the grant and placement commands are still to come
-      -- (FRIC-102, FRIC-103).
+      , -- Provisional while plan 150 settles the local plane's spellings; every
+      -- verb now answers --help (FRIC-117).
       stability = S.Stability.Provisional
       , rule =
           "An option or command that existed keeps its name and meaning; new ones may be added."

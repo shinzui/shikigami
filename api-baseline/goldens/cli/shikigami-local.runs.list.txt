@@ -1,0 +1,11 @@
+Usage: shikigami-local runs list [--limit N] [--agent NAME] [--after CURSOR] 
+                                 [--json]
+
+  List recent runs with outcome, decisions and report, newest first
+
+Available options:
+  --limit N                Page size (1–100, default 20)
+  --agent NAME             List only this agent's runs
+  --after CURSOR           Continue from the previous page's cursor
+  --json                   Print one page as JSON
+  -h,--help                Show this help text

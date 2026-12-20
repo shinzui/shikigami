@@ -1,0 +1,18 @@
+Usage: shikigami-local grants add AGENT [--in DIR|mori://…] 
+                                  [--placement in-place|separate-worktree] 
+                                  [--site PROVIDER:TARGET]
+
+  Confirm a declaration on a repository in this terminal, without starting a
+  run; choose where its runs work
+
+Available options:
+  AGENT                    A routine agent's name, or a declaration path such as
+                           a playbook campaign's
+  --in DIR|mori://…        The repository (default: the current checkout)
+  --placement in-place|separate-worktree
+                           Where its runs work (default: the stored grant's,
+                           else the approvals file's, else separate-worktree)
+  --site PROVIDER:TARGET   Where the run's workspace lives: central (this host,
+                           the default) or a site a pack serves, such as
+                           machines:mac-b
+  -h,--help                Show this help text

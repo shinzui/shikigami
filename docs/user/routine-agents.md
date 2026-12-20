@@ -42,13 +42,13 @@ For a model, follow the [local operator provider setup](local-operator.md#one-co
 or use an existing [Claude Code or Codex login](local-operator.md#your-claude-code-or-codex-login-as-the-model).
 For example, with Claude Code already on `PATH` and logged in, set
 `SHIKIGAMI_BEHAVIOR_PROVIDER=claude-code` in the environment of both the interactive command
-and the scheduled process. After creating your first declaration, run `shikigami-local doctor`.
+and the scheduled process. After creating your first declaration, run `shikigami local doctor`.
 
 New declarations import the schema from the published
 [shikigami-schema](https://github.com/shinzui/shikigami-schema) repository, at the commit your
 build embeds and with its hash, so they need no Shikigami checkout and load offline. After an
 upgrade an older declaration still loads, and `run` prints a notice naming both commits;
-`shikigami-local schema upgrade FILE --apply` repins it and says whether a stored grant still
+`shikigami local schema upgrade FILE --apply` repins it and says whether a stored grant still
 applies ([Importing the schema from outside this repository](writing-agents.md#importing-the-schema-from-outside-this-repository)).
 A declaration written before this imported a path into a checkout or an installed profile;
 `schema upgrade` rewrites that import too.
@@ -56,7 +56,7 @@ A declaration written before this imported a path into a checkout or an installe
 ## Create and run one
 
 ```bash
-shikigami-local new repo-digest
+shikigami local new repo-digest
 ```
 
 This writes `~/.config/shikigami/agents/repo-digest.dhall` and
@@ -80,7 +80,7 @@ Run it in a checkout; the words after the name become the run's `task`:
 
 ```bash
 cd ~/src/keiro
-shikigami-local run repo-digest "focus on the release"
+shikigami local run repo-digest "focus on the release"
 ```
 
 The first run asks once, listing the repository, tools and budget; later runs do not, for the same repository and declaration digest. A new repository or changed declaration needs its own grant. The run ends with the report's path:
@@ -89,7 +89,7 @@ The first run asks once, listing the repository, tools and budget; later runs do
 report  ~/.local/state/shikigami/reports/repo-digest/4b2ca292-…-0.md
 ```
 
-`R.coder NAME PROMPT` (or `shikigami-local new NAME --coder`) is a Claude Code coding agent
+`R.coder NAME PROMPT` (or `shikigami local new NAME --coder`) is a Claude Code coding agent
 that commits a change on a run branch with the default separate-worktree placement. The [local operator](local-operator.md) can also grant in-place placement.
 
 ## Schedule it
@@ -101,8 +101,8 @@ Add a schedule, confirm the changed declaration once by hand, then start the loc
 ```
 
 ```bash
-shikigami-local run repo-digest            # confirm the new declaration once
-shikigami-local up                         # keep it running; --for MINUTES to stop
+shikigami local run repo-digest            # confirm the new declaration once
+shikigami local up                         # keep it running; --for MINUTES to stop
 ```
 
 `up` prints what it will run and why it skips the rest:
@@ -118,11 +118,11 @@ declaration changed since its approval is skipped until you run it by hand again
 ## See and fix
 
 ```bash
-shikigami-local runs                          # admitted runs, newest first
-shikigami-local runs --agent digest --limit 5   # one agent's latest five runs
-shikigami-local runs <RUN-ID>                   # one run's record and outputs
-shikigami-local approvals pending              # asks waiting in the local inbox
-shikigami-local doctor                         # every prerequisite, with a fix for each failure
+shikigami local runs list                      # admitted runs, newest first
+shikigami local runs list --agent digest --limit 5 # one agent's latest five runs
+shikigami local runs show <RUN-ID>                 # one run's record and outputs
+shikigami local approvals pending              # asks waiting in the local inbox
+shikigami local doctor                         # every prerequisite, with a fix for each failure
 ```
 
 The list shows how each run started, its lifecycle, duration, authority decisions and

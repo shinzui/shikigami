@@ -101,6 +101,7 @@ data LocalCommand
   | -- | The stdio MCP server a vendor CLI runs in a governed session (plan
     -- 144): copies its standard streams to and from the session's socket.
     McpBridge !FilePath
+  deriving stock (Eq, Show)
 
 data LedgerOptions = LedgerOptions
   { run :: !(Maybe Text),
@@ -108,6 +109,7 @@ data LedgerOptions = LedgerOptions
     limit :: !(Maybe Int),
     json :: !Bool
   }
+  deriving stock (Eq, Show)
 
 approvalInboxDirectory :: AppConfig -> IO FilePath
 approvalInboxDirectory config =

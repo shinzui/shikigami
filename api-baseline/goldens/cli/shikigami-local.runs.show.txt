@@ -1,0 +1,8 @@
+Usage: shikigami-local runs show RUN-ID [--json]
+
+  Show one run's record and outputs
+
+Available options:
+  RUN-ID                   The run's id
+  --json                   Print one page as JSON
+  -h,--help                Show this help text

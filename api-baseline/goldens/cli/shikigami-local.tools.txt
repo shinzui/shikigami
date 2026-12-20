@@ -1,6 +1,10 @@
-Invalid option `--help'
-
 Usage: shikigami-local tools AGENT.dhall [--workspace DIR|mori://…]
 
   Check a declaration's CLI tools: located, within any ceiling, and granted
   (exit 0), awaiting confirmation (3) or refused (1)
+
+Available options:
+  AGENT.dhall              The declaration whose tools to check
+  --workspace DIR|mori://… The repository it would run in (default: the current
+                           directory)
+  -h,--help                Show this help text

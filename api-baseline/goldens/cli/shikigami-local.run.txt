@@ -1,5 +1,10 @@
-Invalid option `--help'
-
 Usage: shikigami-local run AGENT [TASK…] [--in DIR|mori://…] [--no-confirm]
 
   Run a routine agent in this repository under the local-operator tier
+
+Available options:
+  AGENT                    A routine agent's name, or a declaration path
+  TASK…                    What to do this time; becomes the payload's task
+  --in DIR|mori://…        The repository (default: the current checkout)
+  --no-confirm             Never ask; use only stored or file grants
+  -h,--help                Show this help text

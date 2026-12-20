@@ -342,7 +342,7 @@ directory, authority and output registrations. Activity ingestion uses
 `--resume <WORKFLOW_ID>` continues an interrupted run of the same agent from its journal,
 for example after the command was killed. Use the original agent and trust tier. Omit
 `--workspace` to use the repository recorded in the journal, or pass the same workspace
-explicitly. Find the workflow ID with `shikigami-local runs`. The runner reads completed steps
+explicitly. Find the workflow ID with `shikigami local runs`. The runner reads completed steps
 from the journal and reattaches to a `CodingAgent` launcher that is still running. If the
 launcher is gone without a result, the run ends `uncertain` and leaves the worktree for you
 to inspect. Resuming a finished run prints its recorded result.
@@ -520,27 +520,26 @@ no cache to invalidate. **Needs the DB** (`database.connection_string`).
 
 → See [Sinks](./sinks.md).
 
-## `shikigami-local`
+## `shikigami local`
 
 ```bash
-$ shikigami-local new <NAME> [--coder] [--every <CRON>]
-$ shikigami-local run <AGENT> [TASK…] [--in <DIR|mori://…>] [--no-confirm]
-$ shikigami-local runs [--agent <NAME>] [--limit <N>] [--after <CURSOR>] [--json]
-$ shikigami-local runs <RUN-ID>
-$ shikigami-local doctor [--agent <AGENT.dhall>]… [--workspace <DIR|mori://…>]
-$ shikigami-local up [--for <MINUTES>]
-$ shikigami-local approvals
-$ shikigami-local approvals pending
-$ shikigami-local approvals resolve <REVIEW-ID> [--reject <REASON>]
-$ shikigami-local grant <AGENT> [--in <DIR|mori://…>] [--placement in-place|separate-worktree] [--site <PROVIDER:TARGET>]
-$ shikigami-local revoke <DIGEST>
-$ shikigami-local ledger [--run <WORKFLOW-ID>] [--refusals] [--limit <N>] [--json]
-$ shikigami-local tools <AGENT.dhall> [--workspace <DIR|mori://…>]
-$ shikigami-local playbook validate <BUNDLE.dhall>
-$ shikigami-local mcp <SERVER> [--workspace <DIR|mori://…>]
-$ shikigami-local mcp-bridge --socket <PATH>
-$ shikigami-local schema pin [--json]
-$ shikigami-local schema upgrade <FILE>… [--apply]
+$ shikigami local new <NAME> [--coder] [--every <CRON>]
+$ shikigami local run <AGENT> [TASK…] [--in <DIR|mori://…>] [--no-confirm]
+$ shikigami local runs list [--agent <NAME>] [--limit <N>] [--after <CURSOR>] [--json]
+$ shikigami local runs show <RUN-ID>
+$ shikigami local doctor [--agent <AGENT.dhall>]… [--workspace <DIR|mori://…>]
+$ shikigami local up [--for <MINUTES>]
+$ shikigami local grants [list]
+$ shikigami local approvals pending
+$ shikigami local approvals resolve <REVIEW-ID> [--reject <REASON>]
+$ shikigami local grants add <AGENT> [--in <DIR|mori://…>] [--placement in-place|separate-worktree] [--site <PROVIDER:TARGET>]
+$ shikigami local grants revoke <DIGEST>
+$ shikigami local ledger [--run <WORKFLOW-ID>] [--refusals] [--limit <N>] [--json]
+$ shikigami local tools <AGENT.dhall> [--workspace <DIR|mori://…>]
+$ shikigami local playbook validate <BUNDLE.dhall>
+$ shikigami local mcp <SERVER> [--workspace <DIR|mori://…>]
+$ shikigami local schema pin [--json]
+$ shikigami local schema upgrade <FILE>… [--apply]
 ```
 
 The local operator's command under the `local-operator` trust tier. `new` writes a routine
@@ -557,7 +556,17 @@ and delegation. It shows lifecycle, start time, duration, decision counts and re
 follow the printed `--after` command for the next page. The page size defaults to 20 and
 accepts 1–100. Use `--json` for one document with `runs`, the next cursor (or null), and the
 inbox-wide `pendingApprovalAsks` count. The text footer directs you to `approvals pending`
-when asks are waiting. Pass a run ID to see its action record and reports.
+when asks are waiting. `runs show` with a run ID shows its action record and reports.
+The earlier spellings `runs`, `runs <RUN-ID>`, bare `approvals`, `grant` and `revoke` still
+work and do the same thing as `runs list`, `runs show`, `grants`, `grants add` and
+`grants revoke`.
+
+`shikigami local --help` groups its commands under Routine agents, Runs and record,
+Authority, Declarations and Earlier spellings; every command answers `--help`. The
+standalone `shikigami-local` executable takes the same commands, and also the hooks that
+other programs call by its path: `gate` (Claude Code's tool hook), `mcp-bridge --socket
+<PATH>` (a governed session's MCP server) and `tool-attempt` (one durable tool step).
+Those are hidden from its help and are not part of `shikigami local`.
 
 `doctor` checks the database, the model
 provider, the agents directory, each declaration and its tools and vendor CLI, the helpers
@@ -575,9 +584,7 @@ deletes a stored confirmation (give at least eight characters of its digest); `l
 action record oldest first; `approvals pending` and `approvals resolve` list and answer the asks
 in the local approval inbox ([Where a run's result goes](./outputs.md)); `tools` checks a declaration's CLI tools without running it (exit 0
 granted, 3 awaiting confirmation, 1 refused); `mcp` starts a server bound in the tools file and
-lists its tools as approved, approved-schema-changed or not approved. `mcp-bridge` is not run by
-hand: a `claude-code` or `codex` session starts it as its MCP server, and it relays standard input
-and output to the run's private socket. `schema pin` prints the shikigami-schema commit the binary
+lists its tools as approved, approved-schema-changed or not approved. `schema pin` prints the shikigami-schema commit the binary
 embeds and a ready-to-paste import, with its hash, for every schema file (`--json`: one object with
 `commit` and `files`, each with `path`, `url` and `hash`). `schema upgrade` repins each file's
 schema imports, a published URL at another commit or a local path into a `schema/` directory, to

@@ -2,6 +2,9 @@
 
 ## 2026-12-20
 
+* **Update**: FRIC-117 resolved: Resolved by plan 150 M2: the local plane's commands all carry a help option
+
+
 * **Update**: FRIC-152 resolved: Status set to resolved.
 
 

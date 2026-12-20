@@ -20,7 +20,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Shikigami.Agent.Command (agentRunRoleInfo, localRoleInfo, runBehaviorRoleInfo)
+import Shikigami.Agent.Command (agentRunRoleInfo, localPlaneRoleInfo, runBehaviorRoleInfo)
 import Shikigami.Agent.Command.Launch (runLaunchAs)
 import Shikigami.App.Cli (ExecutableName, mkExecutableName, shikigamiProgramName)
 import Shikigami.App.Cli.FrontDoor
@@ -34,7 +34,7 @@ stockFrontDoor =
   either (error . Text.unpack) id do
     routes <-
       sequence
-        ( plane "local" (Native "Routine agents on this machine, under your own authority" \name arguments -> runRoleAs name arguments localRoleInfo)
+        ( plane "local" (Native "Routine agents on this machine, under your own authority" \name arguments -> runRoleAs name arguments localPlaneRoleInfo)
             :| [ plane "agent" . Group "Run one declared agent once"
                    =<< sequence
                      ( plane "run" (Native "Run an agent with the durable workflow and memory lifecycle" \name arguments -> runRoleAs name arguments agentRunRoleInfo)

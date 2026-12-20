@@ -1,5 +1,9 @@
-Invalid option `--help'
-
 Usage: shikigami-local new NAME [--coder] [--every CRON]
 
   Write a routine agent's declaration and skill under ~/.config/shikigami/agents
+
+Available options:
+  NAME                     The agent's name
+  --coder                  A Claude Code coding agent instead of a Skill
+  --every CRON             Run on this schedule instead of by hand
+  -h,--help                Show this help text

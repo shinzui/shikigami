@@ -26,14 +26,21 @@ import Data.Text qualified as Text
 import GHC.Clock (getMonotonicTimeNSec)
 import Keiro.Workflow (WorkflowId (..))
 import Options.Applicative
+import Options.Applicative.Types (OptReader (..), Option (..), Parser (..))
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), localInboxDirectory)
 import Shikigami.Agent.Command
   ( RoleInfo (..),
     agentRoles,
     agentRunRoleInfo,
+    approvalsParser,
+    grantParser,
+    grantsParser,
+    localPlaneRoleInfo,
     localRoleInfo,
+    revokeParser,
     runBehaviorRoleInfo,
+    runsParser,
   )
 import Shikigami.Agent.Command.Local (readLocalPendingApprovals)
 import Shikigami.Agent.Command.LocalRuns (renderRunsJson, renderRunsText)
@@ -74,6 +81,7 @@ tests =
   testGroup
     "one-off command lines"
     [ localRunsTests,
+      localPlaneTests,
       testCase "preflight reads claude's login from its JSON, which exits 0 either way (FRIC-124)" do
         claudeLogin "{\"loggedIn\": false, \"authMethod\": \"none\"}" @?= Just (False, Nothing)
         claudeLogin "{\"loggedIn\": true, \"loginExpiresAt\": \"2026-12-18T21:59:10.259Z\"}" @?= Just (True, Just "2026-12-18T21:59:10.259Z")
@@ -87,11 +95,11 @@ tests =
                 ("Usage:" `isInfixOf` rendered)
           )
           agentRoles,
-      testCase "the two one-off roles are named exactly once each" $
+      testCase "the roles are the three binaries and the local plane, which is shikigami-local's" $
         fmap (.binaryName) agentRoles
-          @?= ["shikigami-run-behavior", "shikigami-agent-run", "shikigami-local"],
+          @?= ["shikigami-run-behavior", "shikigami-agent-run", "shikigami-local", "shikigami-local"],
       testCase "each binary is wired to the role whose requirements it must meet" $
-        fmap (.role) agentRoles @?= [RunBehaviorRole, AgentRunRole, LocalRole],
+        fmap (.role) agentRoles @?= [RunBehaviorRole, AgentRunRole, LocalRole, LocalRole],
       testCase "every one-off executable offers the same configuration and diagnostic options" $
         mapM_ (`assertHasAll` configurationFlags) agentRoles,
       testCase "every one-off executable reports its version offline" $
@@ -114,6 +122,109 @@ tests =
             assertBool "the refusal names the profile" ("sanctioned-review" `Text.isInfixOf` refusal)
             assertBool "the refusal directs the caller to the resolving command" ("shikigami-agent-run" `Text.isInfixOf` refusal)
     ]
+
+-- | The local and agent planes' command lines (plan 150).
+localPlaneTests :: TestTree
+localPlaneTests =
+  testGroup
+    "local plane"
+    [ testCase "every command path answers --help with exit 0" $
+        forM_ [localPlaneRoleInfo, localRoleInfo, agentRunRoleInfo, runBehaviorRoleInfo] \role ->
+          forM_ ([] : commandPaths (infoParser role.parserInfo)) \path ->
+            case execParserPure defaultPrefs role.parserInfo (path <> ["--help"]) of
+              Failure failure -> do
+                let (message, code) = renderFailure failure "shikigami-local"
+                assertBool (unwords path <> ": --help exited " <> show code <> ":\n" <> message) (code == ExitSuccess && "Usage:" `isInfixOf` message)
+              _ -> assertFailure (unwords path <> ": --help did not ask for help"),
+      testCase "the walk reaches nested verbs and the hooks" do
+        let plane = commandPaths (infoParser localPlaneRoleInfo.parserInfo)
+            everything = commandPaths (infoParser localRoleInfo.parserInfo)
+        forM_ [["grants", "add"], ["runs", "show"], ["approvals", "resolve"], ["schema", "upgrade"], ["playbook", "validate"]] \path ->
+          assertBool (unwords path) (path `elem` plane)
+        forM_ hookWords \word -> do
+          assertBool word ([word] `elem` everything)
+          assertBool word ([word] `notElem` plane),
+      testCase "neither help names a hook" $
+        forM_ [localPlaneRoleInfo, localRoleInfo] \role ->
+          forM_ hookWords \word ->
+            assertBool (word <> " is listed") (not (any ((== [word]) . take 1 . words) (lines (helpTextOf role)))),
+      testCase "shikigami-local still parses a hook; the plane refuses it" do
+        case execParserPure defaultPrefs localRoleInfo.parserInfo ["gate", "tools.json"] of
+          Success _ -> pure ()
+          _ -> assertFailure "shikigami-local refused gate"
+        case execParserPure defaultPrefs localPlaneRoleInfo.parserInfo ["gate", "tools.json"] of
+          Success _ -> assertFailure "the local plane accepted gate"
+          _ -> pure (),
+      testCase "each new spelling parses to its earlier spelling's value" do
+        let authority =
+              info
+                ( hsubparser
+                    ( command "grants" (info grantsParser mempty)
+                        <> command "grant" (info grantParser mempty)
+                        <> command "revoke" (info revokeParser mempty)
+                        <> command "approvals" (info approvalsParser mempty)
+                    )
+                )
+                mempty
+        forM_
+          [ (["grants"], ["approvals"]),
+            (["grants", "list"], ["approvals"]),
+            (["grants", "add", "reviewer", "--in", "mori://shinzui/x", "--placement", "in-place"], ["grant", "reviewer", "--in", "mori://shinzui/x", "--placement", "in-place"]),
+            (["grants", "add", ""], ["grant", ""]),
+            (["grants", "revoke", "0123abcd"], ["revoke", "0123abcd"])
+          ]
+          \(new, earlier) -> sameParse authority new earlier
+        let runs = info runsParser mempty
+        forM_
+          [ (["list"], []),
+            (["list", "--limit", "5", "--agent", "a", "--after", "c", "--json"], ["--limit", "5", "--agent", "a", "--after", "c", "--json"]),
+            (["show", "0b2f5d9e-1c1a-4c7a-9a43-6b1b8f1d2e3f"], ["0b2f5d9e-1c1a-4c7a-9a43-6b1b8f1d2e3f"]),
+            (["show", "0b2f5d9e-1c1a-4c7a-9a43-6b1b8f1d2e3f", "--json"], ["0b2f5d9e-1c1a-4c7a-9a43-6b1b8f1d2e3f", "--json"])
+          ]
+          \(new, earlier) -> sameParse runs new earlier,
+      testCase "the plane itself accepts every spelling" $
+        forM_
+          [ ["grants"],
+            ["grants", "list"],
+            ["grants", "add", "reviewer"],
+            ["grants", "revoke", "0123abcd"],
+            ["grant", "reviewer"],
+            ["revoke", "0123abcd"],
+            ["runs"],
+            ["runs", "list", "--limit", "5"],
+            ["runs", "show", "id"],
+            ["runs", "id"]
+          ]
+          \arguments -> case execParserPure defaultPrefs localPlaneRoleInfo.parserInfo arguments of
+            Success _ -> pure ()
+            _ -> assertFailure ("refused " <> show arguments),
+      testCase "the plane's help is grouped, in order" do
+        let titles = filter (`elem` groupTitles) (lines (helpTextOf localPlaneRoleInfo))
+        titles @?= groupTitles,
+      testCase "agent run's options are grouped before configuration" do
+        let titles = filter (`elem` ["Agent", "Workspace", "Recovery", "Output", "Configuration", "Diagnostics"]) (lines (helpTextOf agentRunRoleInfo))
+        titles @?= ["Agent", "Workspace", "Recovery", "Output", "Configuration", "Diagnostics"]
+    ]
+  where
+    hookWords = ["gate", "mcp-bridge", "tool-attempt"]
+    groupTitles = ["Routine agents", "Runs and record", "Authority", "Declarations", "Earlier spellings"]
+
+sameParse :: (Eq a, Show a) => ParserInfo a -> [String] -> [String] -> IO ()
+sameParse parser new earlier = case (execParserPure defaultPrefs parser new, execParserPure defaultPrefs parser earlier) of
+  (Success a, Success b) -> a @?= b
+  _ -> assertFailure ("did not both parse: " <> show new <> " and " <> show earlier)
+
+-- | Every command path of a parser, found by walking it, so a command added
+-- later is covered without editing a list.
+commandPaths :: Parser a -> [[String]]
+commandPaths = \case
+  NilP _ -> []
+  OptP option -> case optMain option of
+    CmdReader _ commands -> concat [[name] : map (name :) (commandPaths (infoParser sub)) | (name, sub) <- commands]
+    _ -> []
+  MultP left right -> commandPaths left <> commandPaths right
+  AltP left right -> commandPaths left <> commandPaths right
+  BindP inner _ -> commandPaths inner
 
 localRunsTests :: TestTree
 localRunsTests =
