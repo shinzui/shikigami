@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-workers", "shikigami-migrations", "kikan-shikigami-binding", "kikan-shikigami"]
-interface: ["shikigami-scheduler", "kikan-shikigami-consume-stream", "kikan-shikigami-consume-events", "shikigami enqueue-run", "Shikigami.RunJobs", "Shikigami.Trigger.Enqueue"]
+interface: ["shikigami-scheduler", "kikan-shikigami-consume-stream", "kikan-shikigami-consume-events", "shikigami admin runs enqueue", "Shikigami.RunJobs", "Shikigami.Trigger.Enqueue"]
 tags: ["durable-trigger-intake"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:55:22Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-1"]
 evidence:
   - kind: module
@@ -37,7 +37,7 @@ Manual declarations skip automatic intake. An operator can explicitly enqueue th
 
 ## Adopt
 
-Choose a trigger in [Triggers](../user/triggers.md), migrate the database, and run the corresponding worker role. Stream matching combines the declared verb, source, subject type, and verb-list predicates. `shikigami enqueue-run AGENT --payload JSON` supplies a direct addressed job; `--key` selects the logical idempotency key and `--conversation` explicitly selects the conversation route. Without a key override, the key derives from the agent and payload rather than wall-clock time.
+Choose a trigger in [Triggers](../user/triggers.md), migrate the database, and run the corresponding worker role. Stream matching combines the declared verb, source, subject type, and verb-list predicates. `shikigami admin runs enqueue AGENT --payload JSON` supplies a direct addressed job; `--key` selects the logical idempotency key and `--conversation` explicitly selects the conversation route. Without a key override, the key derives from the agent and payload rather than wall-clock time.
 
 Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md).
 

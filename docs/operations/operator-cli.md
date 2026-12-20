@@ -328,7 +328,7 @@ Every mutating verb from the Keiro half previews by default: it prints what it
 would do, prints the exact command to run for real, and exits non-zero.
 
 ```text
-$ shikigami wf cancel shikigami.agent-run heartbeat:evt:0aa8…
+$ shikigami admin wf cancel shikigami.agent-run heartbeat:evt:0aa8…
 preview only; re-run with --force: 'keiro-ops' 'wf' 'cancel' 'shikigami.agent-run' 'heartbeat:evt:0aa8…' '--force'
 operation  name                 id                  disposition       status
 ---------  -------------------  ------------------  ----------------  ---------
@@ -371,9 +371,9 @@ second visibility lease so concurrent inspections do not collide. A `redrive` or
 rows, cheerfully said it would affect them all:
 
 ```text
-$ shikigami pgmq dlq read --queue shikigami_run_jobs      # 1 row shown, now hidden for 30s
-$ shikigami pgmq dlq redrive --queue shikigami_run_jobs   # preview: available 1, would_affect 1
-$ shikigami pgmq dlq redrive --queue shikigami_run_jobs --force
+$ shikigami admin pgmq dlq read --queue shikigami_run_jobs      # 1 row shown, now hidden for 30s
+$ shikigami admin pgmq dlq redrive --queue shikigami_run_jobs   # preview: available 1, would_affect 1
+$ shikigami admin pgmq dlq redrive --queue shikigami_run_jobs --force
 redrive    shikigami_run_jobs  0                          # <-- nothing moved
 ```
 
@@ -445,7 +445,7 @@ events. See [the domain inventory](../architecture/shikigami-domain-inventory.md
 
 ## Foreground model/agent launches
 
-The light agent package supplies `shikigami-agent-launch interactive` for attended sessions and `shikigami-agent-launch unattended agent run|show|list` for mounted Baikai named jobs. Explicit safety and operator ceilings remain mode-specific. These return process results and create no durable run, memory session or sink receipt. See [Baikai execution](baikai-execution.md) for configuration, exit semantics and login ownership.
+The light agent package supplies `shikigami agent launch interactive` for attended sessions and `shikigami agent launch unattended agent run|show|list` for mounted Baikai named jobs. Explicit safety and operator ceilings remain mode-specific. These return process results and create no durable run, memory session or sink receipt. See [Baikai execution](baikai-execution.md) for configuration, exit semantics and login ownership.
 
 The public HTTP equivalent of the declared-agent inventory is `GET /agents`
 (with Relay pagination) and `GET /agents/{agentName}`. The typed client exposes

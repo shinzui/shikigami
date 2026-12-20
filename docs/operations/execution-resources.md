@@ -9,7 +9,7 @@ allowance. Resource admission complements the existing authority checks.
 Inspect one admitted root with:
 
 ```bash
-shikigami resources inspect ROOT --json
+shikigami admin resources inspect ROOT --json
 ```
 
 The bounded response includes the admitted limits, policy revision, cutoff,

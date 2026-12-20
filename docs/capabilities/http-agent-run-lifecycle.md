@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core","shikigami-api","shikigami-server","shikigami-client","shikigami-workers"]
-interface: ["GET /agents/{agentName}/runs/{runId}","GET /agents/{agentName}/runs","shikigami-client runs show|list|wait","shikigami runs show --json"]
+interface: ["GET /agents/{agentName}/runs/{runId}","GET /agents/{agentName}/runs","shikigami api runs show|list|wait","shikigami admin runs show --json"]
 tags: ["http-agent-run-lifecycle"]
 generated:
   by: "process:shikigami-documentation-refresh"
-  at: "2026-10-25T00:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-24"]
 evidence:
   - kind: module
@@ -36,7 +36,7 @@ The separate history connection lists HTTP acceptance receipts newest first with
 
 ## Adopt
 
-Use `shikigami-client runs show AGENT RUN_ID`, `runs list AGENT`, and `runs wait AGENT RUN_ID`. Pass the returned workflow UUID verbatim. See the [HTTP API guide](../user/http-api.md#follow-status-and-history) for status meanings and wait exit codes, and the [operator runbook](../operations/operator-cli.md) for pre-workflow JSON inspection and DLQ retention.
+Use `shikigami api runs show AGENT RUN_ID`, `runs list AGENT`, and `runs wait AGENT RUN_ID`. Pass the returned workflow UUID verbatim. See the [HTTP API guide](../user/http-api.md#follow-status-and-history) for status meanings and wait exit codes, and the [operator runbook](../operations/operator-cli.md) for pre-workflow JSON inspection and DLQ retention.
 
 Builds on [CAP-24: Idempotent addressed runs over HTTP](idempotent-http-agent-runs.md).
 

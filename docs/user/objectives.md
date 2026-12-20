@@ -6,7 +6,7 @@ docId: "DOC-16"
 tags: ["objectives", "continuity"]
 generated:
   by: process:codex-cli
-  at: 2026-11-02T09:53:52Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Durable objectives
@@ -27,9 +27,9 @@ An operator must enable tracking and configure an operator identity; the HTTP
 surface additionally requires a verified caller. See [operations](../operations/objective-tracking.md).
 
 ```bash
-shikigami --config config.json objectives create --operation-key delivery-create --file create.json --json
-shikigami --config config.json objectives inspect OBJECTIVE --after 0 --limit 20 --json
-shikigami --config config.json objectives history OBJECTIVE --limit 20 --json
+shikigami admin --config config.json objectives create --operation-key delivery-create --file create.json --json
+shikigami admin --config config.json objectives inspect OBJECTIVE --after 0 --limit 20 --json
+shikigami admin --config config.json objectives history OBJECTIVE --limit 20 --json
 ```
 
 Use the returned `objectiveId` for `OBJECTIVE`. A create document has this shape:
@@ -93,7 +93,7 @@ Commands require a stable operation key and expected revision. For example,
 ```
 
 ```bash
-shikigami --config config.json objectives command OBJECTIVE --operation-key delivery-next --expected-revision 0 --file command.json --json
+shikigami admin --config config.json objectives command OBJECTIVE --operation-key delivery-next --expected-revision 0 --file command.json --json
 ```
 
 After an uncertain response, retry the exact key, revision and document. An

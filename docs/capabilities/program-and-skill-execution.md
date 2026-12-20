@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-agent"]
-interface: ["Shikigami.Behavior.Run", "Shikigami.Program.Registry", "shikigami-run-behavior"]
+interface: ["Shikigami.Behavior.Run", "Shikigami.Program.Registry", "shikigami agent behavior"]
 tags: ["program-and-skill-execution"]
 generated:
   by: "process:claude-code"
-  at: "2026-12-03T18:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-1"]
 evidence:
   - kind: module
@@ -37,7 +37,7 @@ The synchronous runner supplies trigger payload and recalled memory to registere
 
 ## Adopt
 
-Run `shikigami-run-behavior --agent agents/proof/code-researcher.dhall` for a behavior-only invocation without memory or sinks. Follow [Behaviors](../user/behaviors.md) and [provider configuration](../operations/baikai-execution.md) for Skills and live HTTP models.
+Run `shikigami agent behavior --agent agents/proof/code-researcher.dhall` for a behavior-only invocation without memory or sinks. Follow [Behaviors](../user/behaviors.md) and [provider configuration](../operations/baikai-execution.md) for Skills and live HTTP models.
 
 Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md).
 

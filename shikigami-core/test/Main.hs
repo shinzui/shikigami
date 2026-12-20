@@ -14,6 +14,7 @@ import Shikigami.AgentRunValueSpec qualified as AgentRunValueSpec
 import Shikigami.AgentValueSpec qualified as AgentValueSpec
 import Shikigami.App.Cli.CompletionsSpec qualified as CompletionsSpec
 import Shikigami.App.Cli.FrontDoorSpec qualified as FrontDoorSpec
+import Shikigami.App.CliDocumentationSpec qualified as CliDocumentationSpec
 import Shikigami.App.CliSpec qualified as CliSpec
 import Shikigami.AppConfigSpec qualified as AppConfigSpec
 import Shikigami.AttestationContractsSpec qualified as AttestationContractsSpec
@@ -117,6 +118,7 @@ suite = do
             CliSpec.tests,
             FrontDoorSpec.tests,
             CompletionsSpec.tests,
+            CliDocumentationSpec.tests,
             AppConfigSpec.tests,
             AttestationContractsSpec.tests,
             BehaviorInputSpec.tests,

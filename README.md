@@ -109,18 +109,26 @@ and migration qualification status. Build inside the development shell:
 
 ```sh
 cabal build all
+just cli-bin
+export PATH="$PWD/build/cli-bin:$PATH"
 ```
+
+`just cli-bin` links the built executables where the `shikigami` command finds them;
+an installed Shikigami (`nix profile add .#shikigami`) needs neither step. Every command
+below is a plane of `shikigami`: `local` and `agent` on this machine, `admin`, `api` and
+`db` for a deployed service. Tab completes all of them once
+`source <(shikigami completions bash)` (or `zsh`, or `fish`) is in your shell's startup.
 
 Validate a sample declared agent:
 
 ```sh
-cabal run shikigami-admin -- validate agents/heartbeat.dhall
+shikigami admin agents validate agents/heartbeat.dhall
 ```
 
 Run only its behavior with deterministic stubs, without a database or model key:
 
 ```sh
-cabal run shikigami-run-behavior -- --agent agents/heartbeat.dhall
+shikigami agent behavior --agent agents/heartbeat.dhall
 ```
 
 The one-off commands recognize `--workspace` for declared `workspace.read` overlays,
@@ -144,7 +152,7 @@ just create-database
 Run an agent through the full memory-backed lifecycle:
 
 ```sh
-cabal run shikigami-agent-run -- --agent heartbeat
+shikigami agent run --agent heartbeat
 ```
 
 For a fuller walkthrough, start with
@@ -152,17 +160,17 @@ For a fuller walkthrough, start with
 
 ## Main Commands
 
-Shikigami is several binaries, not one. Each long-running role is its own executable so an
-operator can scale and restart them independently.
+A person types one command, `shikigami`, whose first word is a plane. Each long-running
+role is its own executable so an operator can scale and restart them independently.
 
 ```text
-shikigami validate <FILE>              # administrative, from shikigami-server
-shikigami render-lifecycle <FILE>
-shikigami enqueue-run <AGENT> [--payload <JSON>]
-shikigami grants list|grant|revoke
+shikigami admin agents validate <FILE>    # administrative, from shikigami-server
+shikigami admin agents render-lifecycle <FILE>
+shikigami admin runs enqueue <AGENT> [--payload <JSON>]
+shikigami admin grants list|grant|revoke
 
-shikigami-run-behavior --agent <FILE> [--workspace <DIR>]  # one-off, from shikigami-agent
-shikigami-agent-run --agent <NAME|FILE> [--workspace <DIR>]
+shikigami agent behavior --agent <FILE> [--workspace <DIR>]  # one-off, from shikigami-agent
+shikigami agent run --agent <NAME|FILE> [--workspace <DIR>]
 
 shikigami-worker [--agents <DIR>]      # long-running, from shikigami-workers
 shikigami-scheduler [--agents <DIR>]
@@ -171,15 +179,15 @@ kikan-shikigami-consume-stream [--agents <DIR>]  # stream intake, Kikan distribu
 kikan-shikigami-consume-events [--agents <DIR>]
 
 shikigami-server                       # the public HTTP API
-shikigami-migrate up                   # database migrations
+shikigami db up                        # database migrations
 ```
 
-`shikigami-run-behavior` and `shikigami-agent-run` live in `shikigami-agent`, which depends
+`shikigami agent behavior` and `shikigami agent run` live in `shikigami-agent`, which depends
 only on `shikigami-core`. A consumer who is not running the Kikan platform can build and use
 just those two without acquiring the messaging, queueing, or telemetry stack the deployed
 service needs. Under `trust.tier=local-operator` the operator authorizes a declaration once.
-Under a deployment tier, `shikigami-run-behavior` uses a deny-all authorizer, and
-`shikigami-agent-run` decides actions with the authority `authorization.actions.mode` selects
+Under a deployment tier, `shikigami agent behavior` uses a deny-all authorizer, and
+`shikigami agent run` decides actions with the authority `authorization.actions.mode` selects
 among its composed packs; the stock command composes none, so only `disabled` (deny-all) works
 there, and the Kikan distribution's `kikan-shikigami-agent-run` composes the Kikan-En
 authority and runs as the declaration's admitted principal. See the

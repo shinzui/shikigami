@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-workers", "shikigami-migrations", "kikan-shikigami-binding", "kikan-shikigami"]
-interface: ["Shikigami.Sink", "Shikigami.Agent.Workflow.publishSinkIntent", "shikigami grants", "shikigami-worker"]
+interface: ["Shikigami.Sink", "Shikigami.Agent.Workflow.publishSinkIntent", "shikigami admin grants", "shikigami-worker"]
 tags: ["authorized-sink-outbox"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-7"]
 evidence:
   - kind: test

@@ -8,11 +8,11 @@ status: shipped
 stability: experimental
 since: unreleased
 packages: ["shikigami-core", "shikigami-workers", "shikigami-server", "shikigami-migrations"]
-interface: ["Shikigami.WorkerSession.Capability", "Shikigami.Flow.Workers", "shikigami workers"]
+interface: ["Shikigami.WorkerSession.Capability", "Shikigami.Flow.Workers", "shikigami admin workers"]
 tags: [continuing-worker-primitives]
 generated:
   by: process:shikigami-documentation-refresh
-  at: "2026-10-29T00:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: [CAP-1]
 evidence:
   - kind: module

@@ -7,7 +7,7 @@ timestamp: "2026-12-03T12:00:00Z"
 tags: ["navigation", "agents"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Shikigami — User Guide
@@ -21,13 +21,14 @@ when the procedure needs a Haskell implementation.
 ## Your first local run
 
 After [setting up the database](getting-started.md), run these commands from the
-Shikigami checkout inside the dev shell. Edit the generated `SKILL.md` to
+Shikigami checkout inside the dev shell, with the `shikigami` command on `PATH` (an
+installed Shikigami, or `just cli-bin` as the guide shows). Edit the generated `SKILL.md` to
 describe the report you want before running the second command.
 
 ```sh
-cabal run shikigami-local -- new repo-digest
-cabal run shikigami-local -- run repo-digest "summarize this checkout"
-cabal run shikigami-local -- runs
+shikigami local new repo-digest
+shikigami local run repo-digest "summarize this checkout"
+shikigami local runs list
 ```
 
 The local operator confirms the declaration for the selected repository.
@@ -55,12 +56,12 @@ up PostgreSQL, use [Getting Started](getting-started.md).
 
 ## Which executable runs my declaration?
 
-Stock commands supply the kernel behaviors. `shikigami-local run` selects the
+Stock commands supply the kernel behaviors. `shikigami local run` selects the
 local-operator tier and defaults to a Markdown report. The Kikan distribution
 adds service adapters and organizational Flows. Its worker can deliver a Kawa
 digest for the same declaration. A declaration that explicitly requests a
 Kikan output or Flow needs an executable composed with its pack. Use
-`shikigami flows` or `kikan-shikigami flows` to inspect the composition.
+`shikigami admin flows` or `kikan-shikigami flows` to inspect the composition.
 
 Durable coding-agent launches, declared CLI/MCP tools and the Claude Code or
 Codex model providers currently require local-operator authority. The Kikan

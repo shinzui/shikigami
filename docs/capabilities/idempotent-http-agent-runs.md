@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core","shikigami-api","shikigami-server","shikigami-client","shikigami-migrations"]
-interface: ["POST /agents/{agentName}/runs","Shikigami.AgentRun.Ledger","shikigami-client runs request"]
+interface: ["POST /agents/{agentName}/runs","Shikigami.AgentRun.Ledger","shikigami api runs request"]
 tags: ["idempotent-http-agent-runs"]
 generated:
   by: "process:shikigami-documentation-refresh"
-  at: "2026-10-25T00:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-22","CAP-2"]
 evidence:
   - kind: test
@@ -31,7 +31,7 @@ An authenticated client addresses any enabled, lifecycle-admitted declared agent
 
 ## Adopt
 
-Follow [Request a run](../user/http-api.md#request-a-run). Supply a 1–200 character non-control idempotency key and a JSON-object payload of at most 65,536 encoded bytes. Run the server and worker against the same migrated database and declaration set. Use `shikigami-client runs request AGENT --key KEY --payload JSON` and retain the returned ID for status reads.
+Follow [Request a run](../user/http-api.md#request-a-run). Supply a 1–200 character non-control idempotency key and a JSON-object payload of at most 65,536 encoded bytes. Run the server and worker against the same migrated database and declaration set. Use `shikigami api runs request AGENT --key KEY --payload JSON` and retain the returned ID for status reads.
 
 Builds on [CAP-22: Declared-agent HTTP catalog](declared-agent-http-catalog.md) and [CAP-2: Durable trigger intake](durable-trigger-intake.md).
 

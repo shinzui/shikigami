@@ -6,7 +6,7 @@ docId: "DOC-22"
 tags: ["tools", "local-operator", "authority", "record"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-12-03T12:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Giving an agent your command-line tools
@@ -74,7 +74,7 @@ Changing a tool changes the declaration, so the next run asks again; a run witho
 terminal then refuses. Check a declaration without running it:
 
 ```bash
-shikigami-local tools agents/repo-inventory.dhall --workspace mori://shinzui/keiro
+shikigami local tools agents/repo-inventory.dhall --workspace mori://shinzui/keiro
 ```
 
 It prints each tool's located executable, revision and model-facing name, and exits 0 when
@@ -85,7 +85,7 @@ granted, 3 when it awaits your confirmation and 1 when refused.
 `$XDG_CONFIG_HOME/shikigami/tools.dhall` (default `~/.config/shikigami/tools.dhall`) may
 bound a tool of a given name. A declaration then needs the same executable, patterns inside
 the ceiling's and an operation class no higher, or every run refuses before a model call.
-The file imports the schema at the commit and hashes that `shikigami-local schema pin` prints:
+The file imports the schema at the commit and hashes that `shikigami local schema pin` prints:
 
 ```dhall
 let A =
@@ -143,7 +143,7 @@ seconds. You do not choose the era for a stdio server.
   ]
 ```
 
-`shikigami-local mcp git --workspace mori://shinzui/keiro` starts the bound server, prints
+`shikigami local mcp git --workspace mori://shinzui/keiro` starts the bound server, prints
 the protocol era it settled on (for example `modern 2026-07-28` or `legacy 2025-11-25`) and
 lists each tool it offers as `approved`, `approved-schema-changed` or `not approved`, printing
 a ready-to-edit entry with the exact schema for each one you have not approved. A tool whose
@@ -203,7 +203,7 @@ handshake. `ModernOnly` refuses older servers, `LegacyStreamableHttp` skips the 
 request, a reply's size, and discovery's pages, tools, bytes and time. The defaults are 30
 seconds, 60 seconds, 4 MiB, 10 pages, 512 tools, 4 MiB and 60 seconds.
 
-`shikigami-local mcp weather` connects with your credential, lists each offered tool as
+`shikigami local mcp weather` connects with your credential, lists each offered tool as
 `approved`, `approved-schema-changed` or `not approved`, and prints a ready-to-edit entry
 with the exact input and output schemas. A remote server needs no `--workspace`.
 
@@ -279,13 +279,13 @@ A.Agent::{
 ```
 
 ```bash
-shikigami-agent-run --set trust.tier=local-operator --agent build-step.dhall \
+shikigami agent run --set trust.tier=local-operator --agent build-step.dhall \
   --workspace mori://shinzui/fsrs-hs --payload '{"tool":"cabal","args":["build","all"],"deadlineMinutes":30}'
 ```
 
 The step runs in the run's worktree, with a deadline of 1 to 720 minutes, and any operation
 class the declaration states and you granted. It is launched at most once: if the command is
-interrupted, `shikigami-agent-run --resume <WORKFLOW_ID>` collects its result or reattaches to
+interrupted, `shikigami agent run --resume <WORKFLOW_ID>` collects its result or reattaches to
 it, and if its launcher was lost the step ends `uncertain` and is never repeated.
 
 For automation, use `--no-confirm --json` and pass the JSON payload as an argument
@@ -301,12 +301,12 @@ Use `--run-id UUID` to persist a workflow ID before launch. Reissue the same
 command with the same ID, declaration, workspace and payload to start or recover
 that run. Serialize launchers that share an ID. Use `--resume` if the workflow
 is already journaled and you only have its ID. To check the database, grant and
-executables for one declaration, run `shikigami-local doctor --agent-only
+executables for one declaration, run `shikigami local doctor --agent-only
 --agent DECLARATION --workspace REPOSITORY`.
 
 ## What the record shows
 
-`shikigami-local ledger --run <WORKFLOW-ID>` shows the authority's decision for each tool
+`shikigami local ledger --run <WORKFLOW-ID>` shows the authority's decision for each tool
 call and one `tool.called` entry:
 
 ```text

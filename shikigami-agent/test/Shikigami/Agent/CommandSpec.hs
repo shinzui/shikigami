@@ -120,7 +120,7 @@ tests =
           Nothing -> assertBool "a required profile must be refused" False
           Just refusal -> do
             assertBool "the refusal names the profile" ("sanctioned-review" `Text.isInfixOf` refusal)
-            assertBool "the refusal directs the caller to the resolving command" ("shikigami-agent-run" `Text.isInfixOf` refusal)
+            assertBool "the refusal directs the caller to the resolving command" ("shikigami agent run" `Text.isInfixOf` refusal)
     ]
 
 -- | The local and agent planes' command lines (plan 150).
@@ -259,8 +259,8 @@ localRunsTests =
             "report  /example/report",
             "(+6 more)",
             "failure  behavior_failed: refused input",
-            "next page: shikigami-local runs --limit 1 --agent 'parent'\\''s agent' --after r7",
-            "1 approval ask waiting: shikigami-local approvals pending"
+            "next page: shikigami local runs list --limit 1 --agent 'parent'\\''s agent' --after r7",
+            "1 approval ask waiting: shikigami local approvals pending"
           ]
           \part -> assertBool ("Missing " <> show part <> " from:\n" <> Text.unpack text) (part `Text.isInfixOf` text)
         case renderRunsJson 1 listedPage of
@@ -284,7 +284,7 @@ localRunsTests =
           count <- length <$> readLocalPendingApprovals config
           count @?= 2
           renderRunsText filteredQuery count empty
-            @?= "no admitted runs in the action record\n2 approval asks waiting: shikigami-local approvals pending\n"
+            @?= "no admitted runs in the action record\n2 approval asks waiting: shikigami local approvals pending\n"
           renderRunsText filteredQuery 0 empty @?= "no admitted runs in the action record\n"
           renderRunsJson count empty
             @?= object ["runs" .= ([] :: [Value]), "next" .= Null, "pendingApprovalAsks" .= (2 :: Int)],

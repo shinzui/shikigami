@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-server", "kikan-shikigami-binding"]
-interface: ["Shikigami.Directory", "Shikigami.Agent.Principal", "Kikan.Shikigami.Binding.Directory", "shikigami agents list", "shikigami agents sync", "shikigami directory check"]
+interface: ["Shikigami.Directory", "Shikigami.Agent.Principal", "Kikan.Shikigami.Binding.Directory", "shikigami admin agents list", "shikigami admin agents sync", "shikigami admin directory check"]
 tags: ["principal-lifecycle-and-continuity"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-1"]
 evidence:
   - kind: test
@@ -33,7 +33,7 @@ evidence:
 
 ## Provides
 
-A configured directory admits active principals, skips paused or deactivated agents, rejects unknown identities, and refuses invalid initial snapshots. Refresh keeps the last valid snapshot on invalid input, and a snapshot older than `directory.max_snapshot_age_seconds` admits no new work ([ADR-0142](../adr/0142-a-directory-snapshot-admits-work-only-within-its-freshness-bound-and-a-live-source-is-a-binding.md)). In the Kikan distribution, `directory.mode=meibo` refreshes the snapshot from Meibo's HTTP API with a Shōmei `meibo:read` service token, with a one-minute default bound. `shikigami directory check` prints the loaded snapshot and one admission decision, and `--watch` prints each change. Operator commands report declaration/principal joins and reconcile explicit aliases without creating replacement principals or granting new authority.
+A configured directory admits active principals, skips paused or deactivated agents, rejects unknown identities, and refuses invalid initial snapshots. Refresh keeps the last valid snapshot on invalid input, and a snapshot older than `directory.max_snapshot_age_seconds` admits no new work ([ADR-0142](../adr/0142-a-directory-snapshot-admits-work-only-within-its-freshness-bound-and-a-live-source-is-a-binding.md)). In the Kikan distribution, `directory.mode=meibo` refreshes the snapshot from Meibo's HTTP API with a Shōmei `meibo:read` service token, with a one-minute default bound. `shikigami admin directory check` prints the loaded snapshot and one admission decision, and `--watch` prints each change. Operator commands report declaration/principal joins and reconcile explicit aliases without creating replacement principals or granting new authority.
 
 ## Adopt
 

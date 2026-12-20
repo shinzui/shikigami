@@ -65,7 +65,7 @@ runUp UpOptions {forMinutes} config = do
             granted <- grantedCheckout approvals grants decl
             pure case granted of
               Just (repository, checkout) -> Right (Armed path (agentNameText decl.name) schedule checkout, "armed     " <> agentNameText decl.name <> "   " <> cronExpressionText cron <> "   " <> repository)
-              Nothing -> Left ("skipped   " <> agentNameText decl.name <> "   " <> cronExpressionText cron <> "   no stored approval; run once by hand: shikigami-local run " <> agentNameText decl.name <> " --in DIR")
+              Nothing -> Left ("skipped   " <> agentNameText decl.name <> "   " <> cronExpressionText cron <> "   no stored approval; run once by hand: shikigami local run " <> agentNameText decl.name <> " --in DIR")
         _ -> pure (Left ("skipped   " <> agentNameText decl.name <> "   manual trigger"))
   forM_ decided (TextIO.putStrLn . either id snd)
   let armed = [entry | Right (entry, _) <- decided]

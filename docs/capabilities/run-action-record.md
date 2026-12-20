@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-agent", "shikigami-server"]
-interface: ["shikigami record list", "shikigami record check", "shikigami-local ledger"]
+interface: ["shikigami admin record list", "shikigami admin record check", "shikigami local ledger"]
 tags: ["authority", "evidence"]
 generated:
   by: "process:codex-cli"
-  at: "2026-11-21T13:31:35Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-7"]
 evidence:
   - kind: test
@@ -31,7 +31,7 @@ The kernel-owned action record connects admissions, decisions and effects to a p
 
 ## Adopt
 
-Read a durable run with `shikigami record list --run ID` and `shikigami record check --run ID`. A local operator can filter refusals with `shikigami-local ledger --run ID --refusals`. See the [CLI reference](../user/cli.md).
+Read a durable run with `shikigami admin record list --run ID` and `shikigami admin record check --run ID`. A local operator can filter refusals with `shikigami local ledger --run ID --refusals`. See the [CLI reference](../user/cli.md).
 
 Requires [CAP-7](exact-action-authorization.md).
 

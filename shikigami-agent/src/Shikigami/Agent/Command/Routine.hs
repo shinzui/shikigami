@@ -71,7 +71,7 @@ runNewRoutine request _config = do
     Left problem -> die problem
     Right written -> do
       mapM_ (\path -> TextIO.putStrLn ("wrote " <> Text.pack path)) written
-      TextIO.putStrLn ("run it with: shikigami-local run " <> request.name)
+      TextIO.putStrLn ("run it with: shikigami local run " <> request.name)
 
 -- | Write the declaration (and a Skill's @SKILL.md@) under an agents
 -- directory. The prelude is imported from shikigami-schema at the commit this
@@ -98,7 +98,7 @@ scaffoldRoutine agents NewRoutine {name, coder, every} = case mkAgentName name o
               then
                 TextIO.writeFile declaration $
                   Text.unlines
-                    [ "-- A routine coding agent; run it with: shikigami-local run " <> name,
+                    [ "-- A routine coding agent; run it with: shikigami local run " <> name,
                       prelude,
                       "",
                       "in  R.coder \"" <> name <> "\" \"Describe the one change to make in this repository.\"" <> trigger
@@ -107,7 +107,7 @@ scaffoldRoutine agents NewRoutine {name, coder, every} = case mkAgentName name o
                 createDirectoryIfMissing True skillDirectory
                 TextIO.writeFile declaration $
                   Text.unlines
-                    [ "-- A routine agent; run it with: shikigami-local run " <> name <> " [TASK…]",
+                    [ "-- A routine agent; run it with: shikigami local run " <> name <> " [TASK…]",
                       prelude,
                       "",
                       "in  R.skill \"" <> name <> "\" \"" <> Text.pack skillDirectory <> "\"",

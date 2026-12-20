@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-agent"]
-interface: ["shikigami-agent-launch interactive", "shikigami-agent-launch unattended agent"]
+interface: ["shikigami agent launch interactive", "shikigami agent launch unattended agent"]
 tags: ["foreground-agent-launches"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 evidence:
   - kind: test
     resource: "shikigami-agent/test/Shikigami/Agent/LaunchSpec.hs"

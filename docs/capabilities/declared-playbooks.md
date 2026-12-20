@@ -8,11 +8,11 @@ status: "shipped"
 stability: "stable"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-agent"]
-interface: ["schema/Playbook.dhall", "Behavior.Playbook", "shikigami-local playbook validate"]
+interface: ["schema/Playbook.dhall", "Behavior.Playbook", "shikigami local playbook validate"]
 tags: ["playbook", "durability"]
 generated:
   by: "process:codex-cli"
-  at: "2026-11-21T13:31:35Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-33"]
 evidence:
   - kind: test
@@ -31,7 +31,7 @@ One durable interpreter runs named sibling playbooks. It can iterate over a lite
 
 ## Adopt
 
-Check the bundle with `shikigami-local playbook validate FILE`. Start the owning declaration with its repository grants and payload, answer any inbox request, then resume with the workflow ID. See [playbooks](../user/playbooks.md) and the [campaign results](../plans/132-modernize-the-keiro-services-with-a-declared-campaign-playbook.md#outcomes--retrospective).
+Check the bundle with `shikigami local playbook validate FILE`. Start the owning declaration with its repository grants and payload, answer any inbox request, then resume with the workflow ID. See [playbooks](../user/playbooks.md) and the [campaign results](../plans/132-modernize-the-keiro-services-with-a-declared-campaign-playbook.md#outcomes--retrospective).
 
 Requires [CAP-33](local-operator-runs.md).
 

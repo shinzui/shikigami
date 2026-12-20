@@ -12,7 +12,7 @@ interface: ["behavior.provider=claude-code", "behavior.provider=codex", "Shikiga
 tags: ["local-operator", "providers", "authority"]
 generated:
   by: "process:claude-code"
-  at: "2026-12-03T18:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-3", "CAP-33", "CAP-38"]
 evidence:
   - kind: test
@@ -34,7 +34,7 @@ A local-operator run can set `behavior.provider` to `claude-code` or `codex`. Th
 
 ## Adopt
 
-Follow [Your Claude Code or Codex login as the model](../user/local-operator.md#your-claude-code-or-codex-login-as-the-model): log the vendor CLI in, keep `shikigami-local` reachable, and run `shikigami-agent-run --set trust.tier=local-operator --set behavior.provider=claude-code`. [ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md) records the turn mapping and its tier scope.
+Follow [Your Claude Code or Codex login as the model](../user/local-operator.md#your-claude-code-or-codex-login-as-the-model): log the vendor CLI in, keep `shikigami-local` reachable, and run `shikigami agent run --set trust.tier=local-operator --set behavior.provider=claude-code`. [ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md) records the turn mapping and its tier scope.
 
 Requires [CAP-3](program-and-skill-execution.md), [CAP-33](local-operator-runs.md) and [CAP-38](run-action-record.md).
 
@@ -48,6 +48,6 @@ The tier refusals and the real Claude Code runs that committed on the central si
 
 ## Limits
 
-Only `shikigami-agent-run` under the local-operator tier composes a CLI session. Other tiers refuse before the run starts, naming the tier, and `shikigami-worker` refuses to start with either provider. On macOS a session gets process-group teardown, a cleared environment, an enforced deadline and bounded output, but no kernel sandbox; the vendor's own flags switch its tools off. `maxModelTurns` counts the CLI's tool calls. Usage arrives once per session, at its final turn. `response_format`, `temperature`, `thinking`, `top_p`, `seed` and `stop_sequences` are refused. After a vendor upgrade the flags must be requalified with the probe.
+Only `shikigami agent run` under the local-operator tier composes a CLI session. Other tiers refuse before the run starts, naming the tier, and `shikigami-worker` refuses to start with either provider. On macOS a session gets process-group teardown, a cleared environment, an enforced deadline and bounded output, but no kernel sandbox; the vendor's own flags switch its tools off. `maxModelTurns` counts the CLI's tool calls. Usage arrives once per session, at its final turn. `response_format`, `temperature`, `thinking`, `top_p`, `seed` and `stop_sequences` are refused. After a vendor upgrade the flags must be requalified with the probe.
 
 The same run on an enrolled machine (`--site machines:<name>`, [CAP-39](enrolled-machine-daemons.md)) has been rehearsed on one Mac over loopback. Plan 144's Milestone 4 stays open until the operator's run against a second real Mac, which is plan 122's real-use gate.

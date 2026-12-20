@@ -36,7 +36,7 @@ main = do
     "git-fixture" -> getArgs >>= proxy "git"
     "mori" -> getArgs >>= proxy "mori"
     "seihou" -> getArgs >>= proxy "seihou"
-    "shikigami-agent-run" -> getArgs >>= proxy "shikigami-agent-run"
+    "shikigami" -> getArgs >>= proxy "shikigami"
     _ -> do
       integration <- (== Just "1") <$> lookupEnv "OPENAPI_CAMPAIGN_INTEGRATION"
       defaultMain $
@@ -91,7 +91,7 @@ qualification = do
     forM_ [socket, installed, bin, checkout, root </> "remotes/shinzui"] (createDirectoryIfMissing True)
     executable <- getExecutablePath
     createFileLink executable (bin </> "gh")
-    forM_ ["git", "nix", "mori", "seihou", "shikigami-agent-run"] \tool -> do
+    forM_ ["git", "nix", "mori", "seihou", "shikigami"] \tool -> do
       origin <- findExecutable tool >>= maybe (fail ("missing " <> tool)) pure
       setEnv (proxyVariable tool) origin
       if tool == "git"
@@ -449,7 +449,7 @@ proxy tool args = do
           renameFile path (path <> ".triggered")
           exitWith (ExitFailure code)
   case (tool, args) of
-    ("shikigami-agent-run", _) -> failOnce "before-launch" 73
+    ("shikigami", "agent" : "run" : _) -> failOnce "before-launch" 73
     ("nix", ["develop", "-c", "just", "generate"]) -> failOnce "failing-generator" 77
     ("mori", "register" : "--local" : "--no-seihou-discovery" : "--path" : _) ->
       failOnce "before-register" 76

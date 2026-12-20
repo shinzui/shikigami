@@ -8,11 +8,11 @@ status: shipped
 stability: experimental
 since: unreleased
 packages: ["shikigami-core", "shikigami-agent", "shikigami-workers", "shikigami-server", "shikigami-migrations"]
-interface: ["Shikigami.Execution.Start", "Shikigami.Execution.Store", "shikigami executions inspect"]
+interface: ["Shikigami.Execution.Start", "Shikigami.Execution.Store", "shikigami admin executions inspect"]
 tags: [recoverable-skill-execution]
 generated:
   by: process:shikigami-documentation-refresh
-  at: "2026-10-29T00:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: [CAP-1]
 evidence:
   - kind: module
@@ -31,7 +31,7 @@ New leaf Skills and conversation turns freeze instructions, input, model binding
 
 ## Adopt
 
-Follow [durable execution policies](../operations/durable-execution.md). Inspect bounded metadata with `shikigami executions inspect EXECUTION --json`.
+Follow [durable execution policies](../operations/durable-execution.md). Inspect bounded metadata with `shikigami admin executions inspect EXECUTION --json`.
 
 Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md).
 

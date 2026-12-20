@@ -234,7 +234,7 @@ lightComposition config sites organization organizationAuthority interaction rec
                             Left problem -> Left (CompositionFailed problem)
                             Right capabilities -> done capabilities Nothing (fixedCodingAgentRunner (refusingCodingAgentRunner containedCodingAgents)) noDeclaredTools (pure ())
                     else case run of
-                      Nothing -> pure (Left (CompositionFailed "workspace.edit, workspace.exec, workspace.git and coding agents need a durable run; use shikigami-agent-run"))
+                      Nothing -> pure (Left (CompositionFailed "workspace.edit, workspace.exec, workspace.git and coding agents need a durable run; use shikigami agent run"))
                       Just runId ->
                         openLocalRun stateDirectory record decl runAuthority grant repo runId >>= \case
                           Left problem -> pure (Left (CompositionFailed problem))
@@ -282,7 +282,7 @@ lightComposition config sites organization organizationAuthority interaction rec
     -- and runs every workspace tool; coding agents and declared tools were
     -- refused above.
     siteRuntime stateDirectory decl principal run grant repo site = case (run, sites.appEnv) of
-      (Nothing, _) -> pure (Left (CompositionFailed "a workspace on another site needs a durable run; use shikigami-agent-run"))
+      (Nothing, _) -> pure (Left (CompositionFailed "a workspace on another site needs a durable run; use shikigami agent run"))
       (_, Nothing) -> pure (Left (CompositionFailed ("this command cannot host a workspace on site " <> workspaceSiteText site)))
       (Just runId, Just env) -> do
         let runAuthority = localRunAuthority record decl run grant

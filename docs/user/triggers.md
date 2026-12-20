@@ -6,7 +6,7 @@ docId: "DOC-4"
 tags: ["triggers", "scheduling", "events"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Triggers — *when* an agent fires
@@ -25,7 +25,7 @@ let Trigger =
 
 | Class | Constructor | Fires when… | Reaches the agent via… |
 | --- | --- | --- | --- |
-| **Manual** | `Trigger.Manual` | an operator requests a run | `shikigami-local run` or explicit admission |
+| **Manual** | `Trigger.Manual` | an operator requests a run | `shikigami local run` or explicit admission |
 | **Schedule** | `Trigger.Schedule` | the clock matches a cron expression | a due-time job on the worker queue |
 | **Stream** | `Trigger.Stream` | a matching `activity.v1` envelope is published | the Kafka stream consumer |
 | **Event** | `Trigger.Event` | a public integration event or direct command addresses the agent | the integration-event consumer or run queue |
@@ -34,7 +34,7 @@ let Trigger =
 
 Omit `trigger` or write `trigger = A.Trigger.Manual`. Schedulers and consumers
 skip a manual declaration. For a local cron agent, use `trigger = R.every "0 7 * * *"`
-for a daily run and start `shikigami-local up` after granting access to
+for a daily run and start `shikigami local up` after granting access to
 the repository. See [routine agents](routine-agents.md).
 
 ## Schedule — the clock
@@ -141,13 +141,13 @@ must not read Danwa's database, private event store, read models, or outbox tabl
 Enqueue an addressed run by hand with `enqueue-run`:
 
 ```bash
-$ cabal run shikigami-admin -- enqueue-run my-agent --payload '{"ticketId":"T-42"}'
+$ shikigami admin runs enqueue my-agent --payload '{"ticketId":"T-42"}'
 ```
 
 The worker drains the queue and runs the named agent with that payload. Manual enqueueing is
 useful for local smoke tests and command-style integrations that do not use a broker.
 
-Remote callers can use `POST /agents/{agentName}/runs` or `shikigami-client runs
+Remote callers can use `POST /agents/{agentName}/runs` or `shikigami api runs
 request` with an agent-scoped idempotency key. This path addresses any enabled,
 lifecycle-admitted declaration directly, regardless of its normal trigger. It
 atomically records acceptance and queues the job; the worker executes later.

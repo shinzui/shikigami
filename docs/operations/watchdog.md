@@ -23,7 +23,7 @@ directory, and replace its placeholder principal with your directory's verified,
 active watchdog principal. The proof declaration uses a five-minute cron. Configure
 both scheduler and worker with the same `watchdog` object; omission disables it.
 Use the directory setup in [configuration](configuration.md) and inspect the
-loaded declaration with `shikigami agents list` before enabling its schedule.
+loaded declaration with `shikigami admin agents list` before enabling its schedule.
 For example, set `directory.mode` to `file` and `directory.file.path` to your
 projection file, containing an entry such as:
 
@@ -86,8 +86,8 @@ Configure the Danwa sink endpoint, C11 grant and exact C13 action authorization
 for the intended destinations ([action authorization](action-authorization.md)):
 
 ```bash
-shikigami --config config.json grants grant watchdog danwa.conversation --by operator
-shikigami --config config.json grants list
+shikigami admin --config config.json grants grant watchdog danwa.conversation --by operator
+shikigami admin --config config.json grants list
 ```
 
 A trusted objective conversation receives its own finding. Unbound work goes to

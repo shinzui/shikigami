@@ -6,7 +6,7 @@ docId: "DOC-7"
 tags: ["practice-reviews", "operations"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Architecture-practice reviews
@@ -199,9 +199,9 @@ an equivalent review will link another review id to the same reservation, not cr
 signal.
 
 ```bash
-cabal run shikigami-admin -- outbox show <outbox-message-id>
-cabal run shikigami-admin -- outbox requeue-stuck
-cabal run shikigami-admin -- outbox maintenance-pass
+shikigami admin outbox show <outbox-message-id>
+shikigami admin outbox requeue-stuck
+shikigami admin outbox maintenance-pass
 ```
 
 The outbox is kernel, so the stock `shikigami` command serves these; `kikan-shikigami` does

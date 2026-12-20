@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-agent", "shikigami-migrations"]
-interface: ["Shikigami.Agent.Run", "Shikigami.Flow.Capability", "shikigami-agent-run"]
+interface: ["Shikigami.Agent.Run", "Shikigami.Flow.Capability", "shikigami agent run"]
 tags: ["agent-memory-and-sessions"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-1"]
 evidence:
   - kind: test
@@ -34,7 +34,7 @@ Shikigami maps runs to dependency-owned sessions and learnings, passes recalled 
 
 ## Adopt
 
-Set `memory.recallLimit` and `memory.recordPolicy` in the manifest and use `shikigami-agent-run` or the durable worker. `--from-activity` captures an activity payload as a learning without executing the behavior.
+Set `memory.recallLimit` and `memory.recordPolicy` in the manifest and use `shikigami agent run` or the durable worker. `--from-activity` captures an activity payload as a learning without executing the behavior.
 
 Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md).
 

@@ -113,5 +113,5 @@ profileRequirementRefusal AgentDecl {sanctionedProfile} =
       Just
         ( "agent requires sanctioned profile "
             <> profileId.value
-            <> "; use shikigami-agent-run so it can resolve the profile before dispatch"
+            <> "; use shikigami agent run so it can resolve the profile before dispatch"
         )

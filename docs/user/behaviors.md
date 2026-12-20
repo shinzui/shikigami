@@ -7,7 +7,7 @@ timestamp: "2026-11-15T12:00:00Z"
 tags: ["behaviors"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Behaviors — *what* an agent does
@@ -106,7 +106,7 @@ delegation limits, permitted models and finite worker slots. The dedicated
 Instructions and `delegates` request capabilities; they do not grant control.
 
 An ordinary `Skill` with delegates continues to use the existing fixed supervisor.
-`CoordinatingSkill` cannot run through `shikigami-run-behavior`, conversation
+`CoordinatingSkill` cannot run through `shikigami agent behavior`, conversation
 fallback, or a routed declaration. Objective-backed coordination requires
 enabled tracking and retained admitted associations. Repository transfer also
 requires the configured process-backed workspace supervisor; file-only settings
@@ -131,7 +131,7 @@ A `CodingAgent` behavior runs Claude Code (`ClaudeCode`) or Codex (`Codex`) on t
 repository through Baikai's unattended agent command. It works in the run's own worktree
 and branch by default (or in the checkout for an `in-place` grant), and when it completes Shikigami commits its changes there with the trailers
 `Shikigami-Run` and `Shikigami-Agent`. The agent may propose a Conventional Commit subject on a `Commit: …` line in its final message. The step is a durable child workflow: its launch,
-its attempt and its settlement are journaled, so `shikigami runs show shikigami.agent-run <id>` prints the
+its attempt and its settlement are journaled, so `shikigami admin runs show shikigami.agent-run <id>` prints the
 outcome, the commit, the changed files and the evidence summary.
 
 * `access` is Baikai's capability: `ReadOnly`, `EditWorkspace` (edit inside the
@@ -149,17 +149,17 @@ The outcome is one of `completed` (with the exit code, commit and changes), `fai
 uncommitted) or `uncertain`. A run ends `uncertain` when the launcher was lost without a
 result after a restart; Shikigami never launches a second agent on the same worktree, so
 an operator inspects the worktree and the attempt directory instead. If the command running
-the step is interrupted, `shikigami-agent-run --resume <WORKFLOW_ID>` continues it and
+the step is interrupted, `shikigami agent run --resume <WORKFLOW_ID>` continues it and
 reattaches to the agent if it is still running.
 
 Coding agents run only under the `local-operator` trust tier, as the operator's own
 `claude` or `codex` would ([local operator](local-operator.md)). The first run asks to
 confirm the declaration, naming the provider and its workspace access; every launch is
-recorded as a `launch_coding_agent` decision in `shikigami record list`. Under the
+recorded as a `launch_coding_agent` decision in `shikigami admin record list`. Under the
 `contained` and `multi-tenant` tiers the step is refused before any process starts.
 
 ```bash
-shikigami-agent-run --set trust.tier=local-operator \
+shikigami agent run --set trust.tier=local-operator \
   --agent agents/coding-agent-example.dhall --workspace mori://shinzui/mina
 ```
 
@@ -202,7 +202,7 @@ acknowledgement, and escalates on timeout. See **[Flows](./flows.md)**.
 The synchronous arms are provable with deterministic stubs:
 
 ```bash
-$ cabal run shikigami-run-behavior -- --agent agents/proof/code-researcher.dhall
+$ shikigami agent behavior --agent agents/proof/code-researcher.dhall
 {"agent":"code-researcher","finding":"The code path should spawn child workflows before awaiting their results."}
 ```
 

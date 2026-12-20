@@ -128,7 +128,7 @@ runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy bas
         go accepted [] = pure (Right (reverse accepted))
         go accepted ((position, invocation) : remaining) = case either (Left . ExecutionPolicyRefused) (validateToolInvocation policy bindings bindings assistant) (parseToolPosition position) of
           Left err -> pure (refused (Text.pack (show err)))
-          Right ToolNeedsPermission {} -> pure (refused "human permission requires shikigami-agent-run")
+          Right ToolNeedsPermission {} -> pure (refused "human permission requires shikigami agent run")
           Right (ToolAdmitted binding) -> case find ((== executionCoordinateText binding.name) . someToolName) tools of
             Nothing -> pure (refused "accepted tool is unavailable")
             Just tool -> do

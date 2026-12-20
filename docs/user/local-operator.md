@@ -6,7 +6,7 @@ docId: "DOC-21"
 tags: ["local-operator", "trust", "authority", "record"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-12-03T12:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Running agents on your own machine
@@ -21,7 +21,7 @@ records the design.
 ## One command, one confirmation
 
 ```bash
-shikigami-agent-run --set trust.tier=local-operator \
+shikigami agent run --set trust.tier=local-operator \
   --set behavior.provider=openai --set behavior.model=gpt-5.4-mini \
   --agent agents/local-maintainer.dhall --workspace mori://shinzui/fsrs-hs \
   --payload '{"task":"Summarize what src/ implements and which module owns scheduling."}'
@@ -42,7 +42,7 @@ Grant this declaration? [y/N] y
 reply:
 `src/` implements the FSRS spaced-repetition library. …
 local-operator: repository mori://shinzui/fsrs-hs (/Users/shinzui/Keikaku/bokuno/fsrs-hs)
-local-operator: record 17 approved, 0 refused — shikigami-local ledger --run 5c4414c8-…
+local-operator: record 17 approved, 0 refused — shikigami local ledger --run 5c4414c8-…
 ```
 
 The answer is stored against the digest of the declaration and the repository, so the next run
@@ -51,7 +51,7 @@ redirected, or `--no-confirm`) never asks; with no stored grant it refuses befor
 model:
 
 ```text
-agent-run: no stored grant for this declaration on mori://shinzui/fsrs-hs; confirm it once in a terminal with: shikigami-local grant <DECLARATION> --in mori://shinzui/fsrs-hs
+agent-run: no stored grant for this declaration on mori://shinzui/fsrs-hs; confirm it once in a terminal with: shikigami local grants add <DECLARATION> --in mori://shinzui/fsrs-hs
 ```
 
 To confirm without starting a run, for example before a long playbook or for a run you will
@@ -80,7 +80,7 @@ output kind kizashi.signal is not registered here (registered: local.report)
 A Skill can use your own Claude Code or Codex login as its model instead of an API key:
 
 ```bash
-shikigami-agent-run --set trust.tier=local-operator \
+shikigami agent run --set trust.tier=local-operator \
   --set behavior.provider=claude-code --set behavior.model=sonnet \
   --agent agents/local-maintainer.dhall --workspace mori://shinzui/fsrs-hs \
   --payload '{"task":"Append the line `cli session 2026` to NOTES.md and commit."}'
@@ -102,7 +102,7 @@ The CLI never touches the repository itself. The run's last lines name the sessi
 
 ```text
 local-operator: commit 770f0e2 on shikigami/machine-editor/59cdd919a41f
-local-operator: record 7 approved, 0 refused — shikigami-local ledger --run b4532a77-…
+local-operator: record 7 approved, 0 refused — shikigami local ledger --run b4532a77-…
 cli-session: claude-code 2.1.334 (Claude Code), 5 turns, 4 tool calls, usage reported once per session
 ```
 
@@ -143,7 +143,7 @@ where command rules are approved) and the agent works in its own Git worktree on
 ```text
 local-operator: worktree ~/.local/state/shikigami/worktrees/shinzui-fsrs-hs/598f19875bf8 on shikigami/local-maintainer/598f19875bf8 from a53bcfe
 local-operator: commit f7e88a0 on shikigami/local-maintainer/598f19875bf8
-local-operator: record 17 approved, 1 refused — shikigami-local ledger --run b96bfa61-…
+local-operator: record 17 approved, 1 refused — shikigami local ledger --run b96bfa61-…
 ```
 
 `workspace.edit` reads and replaces files (a `replace` names the digest it read, so a stale edit
@@ -304,12 +304,12 @@ declarations on your machine, so a long run survives the terminal that started i
 
 ```bash
 shikigami-worker --set trust.tier=local-operator          # keep it running
-shikigami enqueue-run haddock-gaps --workspace mori://shinzui/mina
+shikigami admin runs enqueue haddock-gaps --workspace mori://shinzui/mina
 ```
 
 `--workspace` is a Mori identity or an absolute checkout path; the run journals it and
 the worker opens the run's worktree there. A worker never asks for a grant: confirm the
-declaration once with `shikigami-agent-run`, or list it in the approvals file. If the
+declaration once with `shikigami agent run`, or list it in the approvals file. If the
 worker stops while the agent runs, start it again; once the old worker's lease expires
 (about five minutes), it collects the agent's result or reattaches to it, and never
 launches a second agent. A worker under `local-operator` runs only coding-agent steps

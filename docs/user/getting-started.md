@@ -6,13 +6,35 @@ docId: "DOC-2"
 tags: ["getting-started", "installation"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Getting Started
 
 This guide takes you from a fresh checkout to validating your first declared agent and
 running its behavior — with no model key and no running services required.
+
+## Installing
+
+To use Shikigami rather than develop it, install the command from a checkout:
+
+```bash
+$ nix profile add .#shikigami
+```
+
+That puts one command on `PATH`, `shikigami`, with its bash, zsh and fish completion. Every
+part of Shikigami is a plane of it: `shikigami local` for routine agents on this machine,
+`shikigami agent` for one-off runs, `shikigami admin`, `shikigami api` and `shikigami db` for
+a deployed service ([the command reference](cli.md)). A shell that loads completions from
+the Nix profile needs no setup; for one that does not, add the line for your shell:
+
+```bash
+source <(shikigami completions bash)    # ~/.bashrc
+source <(shikigami completions zsh)     # ~/.zshrc, after compinit
+shikigami completions fish > ~/.config/fish/completions/shikigami.fish
+```
+
+The rest of this guide works from a checkout instead.
 
 ## Prerequisites
 
@@ -28,10 +50,13 @@ The dev shell provides GHC, `cabal`, `psql`/`createdb`, and the `PG*` environmen
 below assumes you are **inside the dev shell**.
 
 Cabal resolves the pinned dependencies from [cabal.project](../../cabal.project).
-Build the commands for this tutorial from the repository root.
+Build the commands for this tutorial from the repository root, and put them where the
+`shikigami` command finds them:
 
 ```bash
-cabal build exe:shikigami-admin exe:shikigami-run-behavior exe:shikigami-local
+cabal build exe:shikigami exe:shikigami-admin exe:shikigami-migrate
+just cli-bin
+export PATH="$PWD/build/cli-bin:$PATH"
 ```
 
 ## Validate a stock declaration
@@ -41,7 +66,7 @@ principal. Omitting `trigger` gives it a manual trigger. Omitting `outputs` lets
 the running composition choose the destination.
 
 ```bash
-cabal run shikigami-admin -- validate agents/proof/portable-note.dhall
+shikigami admin agents validate agents/proof/portable-note.dhall
 ```
 
 The stock validator prints the decoded declaration, its output choice and
@@ -59,7 +84,7 @@ The synchronous runner can execute a registered program or a Skill and print its
 JSON result. Try this deterministic program with the default stub provider.
 
 ```bash
-cabal run shikigami-run-behavior -- --agent agents/proof/code-researcher.dhall
+shikigami agent behavior --agent agents/proof/code-researcher.dhall
 ```
 
 Its output names `code-researcher` and includes a `finding`. This checks the
@@ -67,9 +92,9 @@ behavior locally. The next path adds durable execution and memory.
 
 ## Set up the database (for sessions, queues, and consumers)
 
-The `agent-run` and `worker` commands record sessions and memory via **kioku**. The
-`enqueue-run`, `consume-stream`, and `consume-events` commands use the run queue or Keiro
-inbox. All of those paths need Postgres. Start the bundled service in another dev-shell
+`shikigami agent run` and the worker record sessions and memory via **kioku**.
+`shikigami admin runs enqueue` and the Kikan stream and event consumers use the run queue or
+Keiro inbox. All of those paths need Postgres. Start the bundled service in another dev-shell
 terminal; it runs `just create-database` after PostgreSQL is ready:
 
 ```bash
@@ -94,8 +119,8 @@ dependency order and reconciles Keiro's read-model registry. The connection stri
 From the checkout, run the portable declaration with an explicit task.
 
 ```bash
-cabal run shikigami-local -- run agents/proof/portable-note.dhall "Summarize this note: the build passed."
-cabal run shikigami-local -- runs
+shikigami local run agents/proof/portable-note.dhall "Summarize this note: the build passed."
+shikigami local runs list
 ```
 
 At the first interactive run, review the declaration and repository and confirm

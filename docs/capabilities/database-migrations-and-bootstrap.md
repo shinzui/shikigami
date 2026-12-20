@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-migrations"]
-interface: ["Shikigami.Migrations", "shikigami-migrate", "Shikigami.Migrations.TestSupport"]
+interface: ["Shikigami.Migrations", "shikigami db", "Shikigami.Migrations.TestSupport"]
 tags: ["migrations", "database", "bootstrap"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:55:22Z"
+  at: "2026-12-19T12:00:00Z"
 evidence:
   - kind: module
     resource: "shikigami-migrations/src/Shikigami/Migrations.hs"
@@ -48,7 +48,7 @@ and clones an isolated database for each example, releasing it after the callbac
 
 ## Adopt
 
-Set `DATABASE_URL` for `shikigami-migrate`, then inspect the plan and apply `up`.
+Set `DATABASE_URL` for `shikigami db` (the `shikigami-migrate` executable), then inspect the plan with `shikigami db plan` and apply `shikigami db up`.
 The repository's `just migrate` recipe supplies that dedicated configuration
 boundary. Embedders can consume `shikigamiMigrationPlan` and
 `verifyShikigamiMigrations`; tests can use the `test-support` sublibrary.

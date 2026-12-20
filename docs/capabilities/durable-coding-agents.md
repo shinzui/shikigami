@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-agent", "shikigami-core", "shikigami-workers"]
-interface: ["Behavior.CodingAgent", "shikigami-agent-run --resume", "shikigami.coding-agent-step"]
+interface: ["Behavior.CodingAgent", "shikigami agent run --resume", "shikigami.coding-agent-step"]
 tags: ["coding-agent", "recovery"]
 generated:
   by: "process:codex-cli"
-  at: "2026-11-21T13:31:35Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-33"]
 evidence:
   - kind: example

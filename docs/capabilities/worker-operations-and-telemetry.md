@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-workers", "shikigami-server", "shikigami-core"]
-interface: ["shikigami-worker", "shikigami runs", "shikigami wf", "--check-config", "--explain-config", "SHIKIGAMI_INSPECTION"]
+interface: ["shikigami-worker", "shikigami admin runs", "shikigami admin wf", "--check-config", "--explain-config", "SHIKIGAMI_INSPECTION"]
 tags: ["worker-operations-and-telemetry"]
 generated:
   by: "process:claude-code"
-  at: "2026-12-03T18:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 evidence:
   - kind: module
     resource: "shikigami-server/src/Shikigami/Server/Command/Runs.hs"
@@ -57,7 +57,7 @@ Separate binaries own queue execution, schedule intake, stream intake, and integ
 
 ## Adopt
 
-Resolve each role's configuration and use `--describe-config`, `--describe-config-json`, `--check-config`, or `--explain-config` before launch; the shared configuration resolver keeps diagnostics free of runtime resource acquisition and redacts secrets. Configure telemetry export and use [the operator CLI](../operations/operator-cli.md) for runtime inspection and explicitly selected maintenance operations. `shikigami runs show WORKFLOW_NAME WORKFLOW_ID --json` joins workflow state to the journal-recorded session, distinguishes unopened/refused/unreadable/missing sessions, and includes recorded turns when available. Request logging includes safe trace correlation and redaction while excluding routine health traffic.
+Resolve each role's configuration and use `--describe-config`, `--describe-config-json`, `--check-config`, or `--explain-config` before launch; the shared configuration resolver keeps diagnostics free of runtime resource acquisition and redacts secrets. Configure telemetry export and use [the operator CLI](../operations/operator-cli.md) for runtime inspection and explicitly selected maintenance operations. `shikigami admin runs show WORKFLOW_NAME WORKFLOW_ID --json` joins workflow state to the journal-recorded session, distinguishes unopened/refused/unreadable/missing sessions, and includes recorded turns when available. Request logging includes safe trace correlation and redaction while excluding routine health traffic.
 
 ## Evidence
 

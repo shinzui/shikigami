@@ -6,13 +6,13 @@ docId: "DOC-14"
 tags: ["http", "agents", "runs"]
 generated:
   by: process:shikigami-documentation-refresh
-  at: 2026-10-25T00:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # HTTP API — agents and runs
 
 The public API serves the deployment's declared-agent catalog and durable agent
-runs. Use `shikigami-client` from another process, or integrate against the
+runs. Use `shikigami api` from another process, or integrate against the
 [OpenAPI contract](../api/openapi.json). The server accepts work into PostgreSQL;
 `shikigami-worker` executes it independently.
 
@@ -52,8 +52,8 @@ and exact-action authorization still apply during admission and execution.
 ## Discover agents
 
 ```sh
-cabal run shikigami-client -- agents list --first 10
-cabal run shikigami-client -- agents show heartbeat
+shikigami api agents list --first 10
+shikigami api agents show heartbeat
 ```
 
 `GET /agents` returns a Relay connection with `edges` and `pageInfo`.
@@ -75,7 +75,7 @@ the same route; malformed cursors and invalid sizes return 400.
 ## Request a run
 
 ```sh
-cabal run shikigami-client -- runs request heartbeat \
+shikigami api runs request heartbeat \
   --key heartbeat-manual-1 --payload '{"source":"manual"}'
 ```
 
@@ -115,9 +115,9 @@ sink delivery. A run can stay accepted until a worker drains its queue.
 Replace `RUN_ID` with the ID returned above:
 
 ```sh
-cabal run shikigami-client -- runs show heartbeat RUN_ID
-cabal run shikigami-client -- runs wait heartbeat RUN_ID --timeout 600 --interval 5
-cabal run shikigami-client -- runs list heartbeat --first 10
+shikigami api runs show heartbeat RUN_ID
+shikigami api runs wait heartbeat RUN_ID --timeout 600 --interval 5
+shikigami api runs list heartbeat --first 10
 ```
 
 `GET /agents/{agentName}/runs/{runId}` derives status from acceptance, workflow
@@ -159,7 +159,7 @@ recorded; archive, redrive, or purge beforehand can erase the only evidence.
 History listing alone does not perform this reconciliation.
 
 The [operator runbook](../operations/operator-cli.md) documents the retention and
-recovery procedure, including `shikigami runs show shikigami.agent-run RUN_ID --json`
+recovery procedure, including `shikigami admin runs show shikigami.agent-run RUN_ID --json`
 before a workflow exists. Workflow state takes precedence if a redrive later
 creates a workflow. Sink delivery remains a separate receipt: successful agent
 completion is not a remote delivery acknowledgement.

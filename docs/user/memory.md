@@ -6,7 +6,7 @@ docId: "DOC-10"
 tags: ["memory", "sessions"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Memory & Sessions
@@ -83,7 +83,7 @@ bookkeeping.
 ## Run an agent with memory
 
 ```bash
-$ cabal run shikigami-agent-run -- --agent tests/hurl/agents/heartbeat.dhall
+$ shikigami agent run --agent tests/hurl/agents/heartbeat.dhall
 agent "heartbeat" run run_01k…
 recalled 0 prior memories:
 recorded learning mem_01k…
@@ -92,7 +92,7 @@ recorded learning mem_01k…
 Run it again and `recalled` grows — the previous run's learning comes back:
 
 ```bash
-$ cabal run shikigami-agent-run -- --agent tests/hurl/agents/heartbeat.dhall
+$ shikigami agent run --agent tests/hurl/agents/heartbeat.dhall
 agent "heartbeat" run run_01k…
 recalled 1 prior memories:
   - mem_01k… [Pattern/Medium] <the prior run's summary>
@@ -112,7 +112,7 @@ agent's memory** with `--from-activity`. The envelope's `payload` becomes the me
 and its `verb`/`subject.type` become searchable tags:
 
 ```bash
-$ cabal run shikigami-agent-run -- --agent tests/hurl/agents/heartbeat.dhall --from-activity fixtures/envelope.json
+$ shikigami agent run --agent tests/hurl/agents/heartbeat.dhall --from-activity fixtures/envelope.json
 recorded activity memory mem_01k…
 ```
 

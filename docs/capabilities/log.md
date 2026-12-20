@@ -1,5 +1,10 @@
 # Bundle Update Log
 
+## 2026-12-19
+
+- Updated every capability whose interface or adoption text names a command a person types to its `shikigami` plane spelling (`shikigami local`, `shikigami agent run`, `shikigami agent behavior`, `shikigami agent launch`, `shikigami admin`, `shikigami api`, `shikigami db`), for Milestone 2 of [ExecPlan 152](../plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md). Package lists and evidence paths keep the executable and package names.
+- Checked against the front door's help and the parser tests of plans 148–151; no capability's behavior changed.
+
 ## 2026-12-05
 
 - Updated CAP-6 with the freshness bound on directory snapshots, the Kikan binding's Meibo directory source and `shikigami directory check` (ADR-0142), for Milestone 5 of `mori://tan/tan-ng-labs/plans/27-deploy-meibo-as-the-labs-directory`.

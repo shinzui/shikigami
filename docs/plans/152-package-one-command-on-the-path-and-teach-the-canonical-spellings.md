@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:54Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T07:22:22Z
+      mode: "implement"
+      note: "Implementing milestones"
 ---
 
 # Package one command on the path and teach the canonical spellings
@@ -40,8 +46,14 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
 
 - [ ] M1. `nix build .#shikigami-local` yields a `bin/` holding only `shikigami`, with the
       three completion scripts under `share/`, and the install check passes.
-- [ ] M2. The user and operations documents and the README use the plane spellings, the
-      documentation bundles validate, and a test fails on a retired name.
+- [x] M2. The user and operations documents and the README use the plane spellings, the
+      documentation bundles validate, and a test fails on a retired name. (2026-12-19)
+      `docs/user/cli.md` is the command tree, with "Daemons", "Distributions" and "Earlier
+      names"; 19 user concepts, 25 capabilities, the operations pages, the architecture pages
+      that name commands and `README.md` were swept. `Shikigami.App.CliDocumentationSpec`
+      (3 cases) passes. The hints the commands print, which the documents quote, were moved
+      to the plane spellings too, and the OpenAPI client campaign now starts
+      `shikigami agent run`; its suite passes.
 - [ ] M3. `shikigami-agent-run` and `shikigami-run-behavior` are removed, every caller in
       the repository uses the front door, and `just api-baseline` is clean after the
       provisional surface is re-pointed.
@@ -49,7 +61,14 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
 
 ## Surprises & Discoveries
 
-(None yet.)
+- The documents quote program output, and that output named the executables: the resume
+  hint `then: shikigami-agent-run --agent … --resume`, the grant refusal's
+  `shikigami-local grant <DECLARATION> --in …`, the record summary's
+  `shikigami-local ledger --run …`, the runs footer and `up`'s skip line. A sweep that left
+  quoted output alone would have kept `shikigami-agent-run` in `docs/user` and failed the
+  new test, so the hints changed in Milestone 2 rather than Milestone 3.
+  Evidence: `shikigami-agent/test/Shikigami/Agent/CommandSpec.hs` and
+  `shikigami-core/test/Shikigami/LocalOperatorSpec.hs` assert the new hints.
 
 
 ## Decision Log
@@ -88,6 +107,29 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
   distributions' own agent-run executables are separate programs and are handled by
   `docs/plans/153-give-each-distribution-the-same-front-door.md`.
   Date: 2026-12-16
+
+
+- Decision: The printed hints a person acts on use the plane spellings from Milestone 2:
+  `shikigami local grants add`, `shikigami local ledger`, `shikigami local runs list`,
+  `shikigami local approvals …` and `shikigami agent run … --resume`. The configuration
+  diagnostics' prefix (`roleBinary`) and the remaining labels stay for Milestone 3.
+  Rationale: the documents quote these lines; changing both together keeps every quoted
+  transcript true. The machine distribution's resume hint names the stock command, as it
+  did before; `docs/plans/153-give-each-distribution-the-same-front-door.md` gives that
+  distribution its own front door.
+  Date: 2026-12-19
+
+- Decision: `docs/user/log.md` is exempt from the retired-name test, beside the "Earlier
+  names" section of the CLI reference.
+  Rationale: the log records what each change said when it was made, like the historical
+  directories that are not swept.
+  Date: 2026-12-19
+
+- Decision: The OpenAPI client campaign moved to `shikigami agent run` in Milestone 2.
+  Rationale: its operations page builds and puts the executable it starts on `PATH`; the
+  page cannot name the plane spelling while the tool starts the other. The move is the
+  first step of Milestone 3 and does not depend on the removal.
+  Date: 2026-12-19
 
 
 ## Outcomes & Retrospective

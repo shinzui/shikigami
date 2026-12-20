@@ -13,14 +13,14 @@ Audited on 2026-11-17 at the tree of commit `b931599f`.
 
 The action record is the common evidence. Every durable run appends its admission, each
 authority decision, each effect and its finish to `shikigami.action_record`, and
-`shikigami record check --run <id>` (`Shikigami.Record.Invariant.checkRun`) verifies K1, K2
+`shikigami admin record check --run <id>` (`Shikigami.Record.Invariant.checkRun`) verifies K1, K2
 with K3, K4, K5, K6 and K8 from that record alone. K7 holds by construction and is not
 decidable from the record.
 
 **The two runs cited below** ran `agents/proof/portable-note.dhall` unchanged on one
 disposable PostgreSQL with the stub behavior provider (plan 135, M6):
 
-* stock, `shikigami-agent-run` under `trust.tier=local-operator`, run `0d24eabf-213e-5af8-9b82-19585c8fc294`;
+* stock, `shikigami agent run` under `trust.tier=local-operator`, run `0d24eabf-213e-5af8-9b82-19585c8fc294`;
 * distribution, `kikan-shikigami-agent-run` under the contained tier with the loopback
   fixture Kikan-En and `kikan-shikigami-worker` publishing to `stub-kawa`, run
   `cfde3961-6722-5a02-b409-144fc9caa5be`.
@@ -182,7 +182,7 @@ is unknown is never retried automatically.*
 ## The three requirements
 
 * **Routine agents are easy.** Accepted by EP-9 on 2026-11-15: `repo-digest` ran by hand in
-  keiro and on a local schedule under `shikigami-local up` (three runs), and `readme-keeper`
+  keiro and on a local schedule under `shikigami local up` (three runs), and `readme-keeper`
   committed in fsrs-hs (MasterPlan 22, Progress).
 * **Portability.** Accepted by EP-10 M6 on 2026-11-17: the two runs above, one declaration
   unchanged under both compositions with K1 to K8 holding in both.

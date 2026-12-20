@@ -46,7 +46,7 @@ Each credential is required only by its matching selected HTTP API. Both remain
 opaque until the shared builder's Baikai API-key boundary.
 
 ```sh
-shikigami-run-behavior --check-config --config /private/path/response.yaml
+shikigami agent behavior --check-config --config /private/path/response.yaml
 shikigami-worker --explain-config --config /private/path/worker.yaml
 ```
 
@@ -141,7 +141,7 @@ catalog price estimates never become measured cost. A terminal transport release
 its active slot while retaining missing billing holds. An uncertain transport keeps
 its active reservation until reconciliation.
 
-`shikigami runs show WORKFLOW_NAME WORKFLOW_ID --json` includes `execution` with
+`shikigami admin runs show WORKFLOW_NAME WORKFLOW_ID --json` includes `execution` with
 descriptor, current binding availability and up to 100 normalized attempt facts.
 It keeps requested model identity separate from provider-reported identity and
 omits effective options, credentials and request bodies. This accounting boundary
@@ -155,7 +155,7 @@ exist, roll forward. Keep accounting facts beyond terminal workflow GC.
 
 ## Attended launches
 
-`shikigami-agent-launch interactive` is a foreground terminal session. It opens
+`shikigami agent launch interactive` is a foreground terminal session. It opens
 no memory session or workflow and creates no sink receipt. The vendor CLI owns
 the terminal and Shikigami propagates its exit status. Omitted model means the
 visibly reported vendor default.
@@ -170,8 +170,8 @@ launch:
 ```
 
 ```sh
-shikigami-agent-launch interactive --check-config --config /private/path/launch.yaml
-shikigami-agent-launch interactive --config /private/path/launch.yaml \
+shikigami agent launch interactive --check-config --config /private/path/launch.yaml
+shikigami agent launch interactive --config /private/path/launch.yaml \
   --prompt 'Describe the current directory without changing files.'
 ```
 
@@ -198,11 +198,11 @@ or prompt is exit 2. An executed vendor failure preserves that vendor exit.
 The public Baikai parser retains its own `agent` group:
 
 ```sh
-shikigami-agent-launch unattended agent --help
-shikigami-agent-launch unattended agent list
-shikigami-agent-launch unattended agent show inspect
+shikigami agent launch unattended agent --help
+shikigami agent launch unattended agent list
+shikigami agent launch unattended agent show inspect
 printf '%s\n' 'Describe this disposable repository without changing files.' \
-  | shikigami-agent-launch unattended agent run inspect --prompt-stdin
+  | shikigami agent launch unattended agent run inspect --prompt-stdin
 ```
 
 `.baikai/agents.kdl` names repository jobs; `~/.config/baikai/agents.kdl` supplies
@@ -248,13 +248,13 @@ behavior = A.Behavior.CodingAgent
 ```
 
 ```sh
-shikigami-agent-run --set trust.tier=local-operator --agent agents/haddock-gaps.dhall \
+shikigami agent run --set trust.tier=local-operator --agent agents/haddock-gaps.dhall \
   --workspace mori://shinzui/mina
-shikigami-agent-run --set trust.tier=local-operator --agent agents/haddock-gaps.dhall \
+shikigami agent run --set trust.tier=local-operator --agent agents/haddock-gaps.dhall \
   --resume <WORKFLOW_ID>                      # after an interruption
-shikigami enqueue-run haddock-gaps --workspace mori://shinzui/mina   # for a local-operator worker
-shikigami runs show shikigami.agent-run <WORKFLOW_ID> [--json]
-shikigami-local ledger --run <WORKFLOW_ID>
+shikigami admin runs enqueue haddock-gaps --workspace mori://shinzui/mina   # for a local-operator worker
+shikigami admin runs show shikigami.agent-run <WORKFLOW_ID> [--json]
+shikigami local ledger --run <WORKFLOW_ID>
 ```
 
 What happens, in order:
@@ -266,7 +266,7 @@ What happens, in order:
 * **Attempt.** The step writes `job.kdl` (one job, `shikigami-step`: the provider, `working-dir
   "."`, the deadline as `timeout`, captured JSON output bounded at 1 MiB per stream, and the
   `safety { capability }`) and `prompt.md`, then runs
-  `shikigami-agent-launch unattended agent run shikigami-step --config job.kdl --prompt-file
+  `shikigami agent launch unattended agent run shikigami-step --config job.kdl --prompt-file
   prompt.md --run-id <child id> --evidence-file evidence.json --json` detached in its own
   session. Baikai's loader, the operator ceiling in `~/.config/baikai/agents.kdl`, its
   deadline and output bounds and its exit codes all apply; the job file cannot raise the

@@ -155,7 +155,7 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
                 dieAgentRun "this machine is not ready for the run; shikigami-local doctor --agent <declaration> checks it again"
             interaction <-
               withGrantHint
-                ("  (to choose where it works, answer N and run: shikigami-local grant " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")
+                ("  (to choose where it works, answer N and run: shikigami local grants add " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")
                 <$> terminalInteraction noConfirm
             runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) (FlowPack.packDirectorySources packs config.packSettings) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId json
 
@@ -378,8 +378,8 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
                 -- Every pending child waits on the operator.
                 pendingAsks <- listPendingApprovals (localInboxDirectory stateDirectory)
                 TIO.putStrLn ("Run " <> (runJobWorkflowId job).unWorkflowId <> " waits for approval:")
-                mapM_ (\pendingAsk -> TIO.putStrLn ("  shikigami-local approvals resolve " <> pendingAsk.reviewId <> "    # " <> pendingAsk.prompt)) pendingAsks
-                TIO.putStrLn ("then: shikigami-agent-run --agent <the same declaration> --resume " <> (runJobWorkflowId job).unWorkflowId)
+                mapM_ (\pendingAsk -> TIO.putStrLn ("  shikigami local approvals resolve " <> pendingAsk.reviewId <> "    # " <> pendingAsk.prompt)) pendingAsks
+                TIO.putStrLn ("then: shikigami agent run --agent <the same declaration> --resume " <> (runJobWorkflowId job).unWorkflowId)
   (`finally` tierRuntime.release) . (`finally` runProvider.release) $ do
     initial <- runParent
     case initial of
@@ -535,7 +535,7 @@ reportLocalRun pool tierRuntime job = case tierRuntime.grant of
               <> Text.pack (show (length decided - refused))
               <> " approved, "
               <> Text.pack (show refused)
-              <> " refused — shikigami-local ledger --run "
+              <> " refused — shikigami local ledger --run "
               <> runId.unWorkflowId
           )
   where

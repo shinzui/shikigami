@@ -6,7 +6,7 @@ docId: "DOC-23"
 tags: ["outputs", "approval", "local-operator", "triggers"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-11-15T21:50:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Where a run's result goes
@@ -26,8 +26,8 @@ in  A.Agent::{
     }
 ```
 
-Its trigger defaults to `Manual`: it runs only when you ask, with `shikigami-agent-run` or
-`shikigami enqueue-run`, and the scheduler and consumers skip it.
+Its trigger defaults to `Manual`: it runs only when you ask, with `shikigami agent run` or
+`shikigami admin runs enqueue`, and the scheduler and consumers skip it.
 
 ## Outputs
 
@@ -42,13 +42,13 @@ in  A.Agent::{ …, outputs = [ Local.report Local.Format.Json ] }
 
 A declaration naming a kind this composition does not register is refused before the run,
 with the kinds that are registered. Every delivery is decided as `emit_output` by the run's
-authority and appears in `shikigami-local ledger`; the local operator's authority allows
+authority and appears in `shikigami local ledger`; the local operator's authority allows
 `local.*` outputs, which only write on your machine. Each delivered output also appends an
 `output.delivered` record entry naming the exact action that was allowed.
 
 | Running composition | Result when `outputs` is empty |
 | --- | --- |
-| `shikigami-local run` or `shikigami-agent-run` with `local-operator` | A private Markdown `local.report` |
+| `shikigami local run` or `shikigami agent run` with `local-operator` | A private Markdown `local.report` |
 | Configured stock worker | The journal retains the result. Its builtin pack registers no default output. |
 | Kikan distribution with `outputs.default=composition` | The binding prefers `kawa.digest`. A Kikan worker publishes the authorized outbox intent. |
 
@@ -62,7 +62,7 @@ configuration, including `subjectType` and `verb` for a Kawa digest.
 A declaration that names only kernel vocabulary runs unchanged under the stock local-operator
 composition and under a Kikan composition. `agents/proof/portable-note.dhall` is that check: it
 has a principal, a Skill and nothing else, so it reports to `local.report` in the first and to
-`kawa.digest` in the second. `shikigami record check --run <id>` reads each run's record and
+`kawa.digest` in the second. `shikigami admin record check --run <id>` reads each run's record and
 reports which kernel invariants it shows broken. A capability overlay is not kernel vocabulary:
 `workspace.read` exists only in the light commands, and a worker refuses a declaration that asks
 for it.
@@ -72,7 +72,7 @@ for it.
 `approval.require_outputs` lists output kinds whose delivery waits for you:
 
 ```bash
-shikigami-agent-run --set trust.tier=local-operator --set approval.require_outputs=local.report \
+shikigami agent run --set trust.tier=local-operator --set approval.require_outputs=local.report \
   --agent agents/proof/portable-note.dhall --payload '{"topic":"durable execution journals"}'
 ```
 
@@ -80,13 +80,13 @@ The run stops at the ask and prints what to do:
 
 ```text
 Run 41854ae1-… waits for approval:
-  shikigami-local approvals resolve review_9f4f…    # Deliver the local.report output of agent portable-note?
-then: shikigami-agent-run --agent <the same declaration> --resume 41854ae1-…
+  shikigami local approvals resolve review_9f4f…    # Deliver the local.report output of agent portable-note?
+then: shikigami agent run --agent <the same declaration> --resume 41854ae1-…
 ```
 
 Resume under the same trust tier as the original run. If you selected it on the command line, pass `--set trust.tier=local-operator` again.
 
 Under the local operator the ask is a file in `<state_dir>/approvals/` (mode 0600), the only
-place that holds its token. `shikigami-local approvals pending` lists open asks;
-`shikigami-local approvals resolve <REVIEW-ID>` approves (add `--reject REASON` to reject),
+place that holds its token. `shikigami local approvals pending` lists open asks;
+`shikigami local approvals resolve <REVIEW-ID>` approves (add `--reject REASON` to reject),
 then `--resume` delivers the output, or skips it when rejected.

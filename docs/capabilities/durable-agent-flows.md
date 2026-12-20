@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-workers", "shikigami-migrations", "flow-pack-examples", "kikan-shikigami"]
-interface: ["Shikigami.Agent.Workflow", "Shikigami.Flow", "Shikigami.Flow.Pack", "Shikigami.Flow.Builtin", "shikigami-worker", "shikigami render-lifecycle"]
+interface: ["Shikigami.Agent.Workflow", "Shikigami.Flow", "Shikigami.Flow.Pack", "Shikigami.Flow.Builtin", "shikigami-worker", "shikigami admin agents render-lifecycle"]
 tags: ["durable-agent-flows"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-1"]
 evidence:
   - kind: test

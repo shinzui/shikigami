@@ -1084,6 +1084,7 @@ test-suite shikigami-core-test
     Shikigami.AgentValueSpec
     Shikigami.App.Cli.CompletionsSpec
     Shikigami.App.Cli.FrontDoorSpec
+    Shikigami.App.CliDocumentationSpec
     Shikigami.App.CliSpec
     Shikigami.AppConfigSpec
     Shikigami.AttestationContractsSpec

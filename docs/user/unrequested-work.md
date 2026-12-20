@@ -6,7 +6,7 @@ docId: "DOC-18"
 tags: ["objectives", "proposals", "triggers"]
 generated:
   by: process:claude-code
-  at: 2026-12-03T12:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Unrequested work
@@ -30,8 +30,8 @@ subject, activity, time and a digest), so you can find the original message wher
 The message text itself is not repeated. The last lines are the commands to answer it:
 
 ```bash
-shikigami resolve-approval TOKEN --approve
-shikigami resolve-approval TOKEN --reject "reason"
+shikigami admin approvals resolve TOKEN --approve
+shikigami admin approvals resolve TOKEN --reject "reason"
 ```
 
 The outcome and criteria were written by a model reading someone else's message. Treat them

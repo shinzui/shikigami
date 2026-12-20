@@ -66,14 +66,14 @@ invalid values fail configuration resolution. Root resource and admitted profile
 limits still apply. `worker.run_timeout_seconds` bounds individual external
 attempts; the durable executor additionally caps one attempt at 3500 seconds.
 
-`shikigami-agent-run` opens the store, accepts durable work and locally drives
+`shikigami agent run` opens the store, accepts durable work and locally drives
 only its accepted execution child through the same fenced executor as workers.
 It does not drain other queue entries. A human decision or existing live claim
 leaves the run accepted for a later durable wake. Its local workspace provider
 must remain available to unfinished tools; this adds no cross-process workspace
 recovery provider.
 
-`shikigami-run-behavior` opens no database. It applies the same pure policy rules
+`shikigami agent behavior` opens no database. It applies the same pure policy rules
 and retains a protected in-memory recording during the invocation. Its
 `execution.mode` log explicitly reports `ephemeral` and `resumable: false`.
 Human permission requests refuse with guidance to use the durable command.
@@ -101,8 +101,8 @@ queue delivery or receipt publication never authorizes another physical effect.
 Inspect accepted work without acquiring replay-body access:
 
 ```bash
-shikigami executions inspect EXECUTION --json
-shikigami executions inspect EXECUTION --json --after 19 --limit 10
+shikigami admin executions inspect EXECUTION --json
+shikigami admin executions inspect EXECUTION --json --after 19 --limit 10
 ```
 
 The versioned JSON includes the observed phase/revision, logical cursor, model

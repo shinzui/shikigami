@@ -15,7 +15,7 @@ $ shikigami-worker --describe-config
 
 If this document and that output ever disagree, the output is right.
 
-`shikigami-openapi` has no configuration parser. `shikigami-client` has its own health, agent-catalog and run command parser,
+`shikigami-openapi` has no configuration parser. `shikigami api` has its own health, agent-catalog and run command parser,
 including `--server`, `--token` and `SHIKIGAMI_API_TOKEN`; it does not consume `AppConfig`. The migration executable
 `shikigami-migrate` reads `DATABASE_URL` itself. See
 [The two exceptions](#the-two-exceptions) below.
@@ -248,11 +248,11 @@ malformed page, a broken cursor chain or an unknown agent lifecycle fails the wh
 refresh, so a partial listing is never published. The snapshot's revision is
 `<datastore_id>@<newest source_position>` and advances whenever a listed principal changes.
 
-Use `shikigami directory check --principal agent_…` (or `kikan-shikigami directory check`
+Use `shikigami admin directory check --principal agent_…` (or `kikan-shikigami directory check`
 for `meibo` mode) to load the configured directory once and print its size, version,
 revision and the admission decision; `--watch` prints each change. Use
-`shikigami agents list` to inspect the joined manifest/principal view without PostgreSQL.
-Use `shikigami agents sync` with `database.connection_string` configured to persist the load
+`shikigami admin agents list` to inspect the joined manifest/principal view without PostgreSQL.
+Use `shikigami admin agents sync` with `database.connection_string` configured to persist the load
 report and fill or verify nullable principal ids on existing sink grants. Sync never invents a
 grant and refuses to overwrite a conflicting principal id.
 
@@ -304,11 +304,11 @@ credentials.providers.anthropic.api_key [required, conditional, secret] ...
 condition 1: behavior.provider -> behavior.model, credentials.providers.anthropic.api_key
 ```
 
-`shikigami-run-behavior` opens no database and joins no queue, so it is the cheapest way to
+`shikigami agent behavior` opens no database and joins no queue, so it is the cheapest way to
 check a provider end to end:
 
 ```bash
-$ shikigami-run-behavior --config /run/secrets/anthropic.yaml \
+$ shikigami agent behavior --config /run/secrets/anthropic.yaml \
     --agent agents/triage-note.dhall --payload '{"text":"the export button crashes"}'
 ```
 
@@ -325,9 +325,9 @@ the binary you ran it on.
 | `shikigami-scheduler` | `database.connection_string` |
 | `kikan-shikigami-consume-stream` | `database.connection_string` |
 | `kikan-shikigami-consume-events` | `database.connection_string` |
-| `shikigami-agent-run` | `database.connection_string` |
+| `shikigami agent run` | `database.connection_string` |
 | `shikigami-server` | `database.connection_string` |
-| `shikigami-run-behavior` | nothing |
+| `shikigami agent behavior` | nothing |
 | `shikigami-machine-gateway` | `database.connection_string` and `machines.gateway` |
 | `shikigami-machine` | `machines.daemon`, except for `containment` and `check-policy`. It refuses `database.connection_string`, every `kafka.*` key and every `credentials.providers.*` key ([ADR 0138](../adr/0138-the-machine-daemon-is-a-thin-executor-that-holds-no-central-credential.md)) |
 | `shikigami` | nothing at the top level |
@@ -337,10 +337,10 @@ server started without a connection string could never report ready, so it would
 socket and then fail every probe forever; failing at configuration time with the key named
 is the better outcome.
 
-`shikigami` is deliberately absent from the database list: `shikigami validate` and
-`shikigami render-lifecycle` read a manifest and never connect, so requiring a connection
-string for the whole command line would break an offline command. `shikigami enqueue-run`
-and `shikigami agents sync` ask for the value at the point they open the store, and fail with
+`shikigami` is deliberately absent from the database list: `shikigami admin agents validate` and
+`shikigami admin agents render-lifecycle` read a manifest and never connect, so requiring a connection
+string for the whole command line would break an offline command. `shikigami admin runs enqueue`
+and `shikigami admin agents sync` ask for the value at the point they open the store, and fail with
 exit code `4` and the same key name if it is missing.
 
 ```text
@@ -421,7 +421,7 @@ two consumers read different topics. That is why they are separate binaries.
 Flags that are *not* configuration stay ordinary arguments, because they name what a single
 invocation is about rather than how the deployment is set up: `kikan-shikigami stub-kawa`'s
 `--port`, `--republish-topic` and `--broker`,
-`shikigami-run-behavior --agent` and `--payload`, `shikigami-agent-run --agent` and
+`shikigami agent behavior --agent` and `--payload`, `shikigami agent run --agent` and
 `--from-activity`, and the file or agent arguments of `validate`, `render-lifecycle`,
 `enqueue-run`, `resolve-approval`, and `kikan-shikigami publish-fixture` (whose `--broker` and
 `--topic` are plain flags with the local defaults).
@@ -430,8 +430,8 @@ For `shikigami`, the configuration and diagnostic options are global and go *bef
 subcommand:
 
 ```bash
-$ shikigami --config /etc/shikigami/admin.yaml enqueue-run heartbeat
-$ shikigami --describe-config
+$ shikigami admin --config /etc/shikigami/admin.yaml runs enqueue heartbeat
+$ shikigami admin --describe-config
 ```
 
 

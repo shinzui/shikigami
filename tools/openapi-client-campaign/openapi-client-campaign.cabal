@@ -65,7 +65,7 @@ test-suite campaign-test
   main-is: Main.hs
   build-tool-depends:
     openapi-client-campaign:openapi-client-campaign,
-    shikigami-agent:shikigami-agent-run,
+    shikigami-agent:shikigami,
     shikigami-agent:shikigami-local,
     shikigami-migrations:shikigami-migrate,
 

@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-agent", "shikigami-core"]
-interface: ["Agent.tools", "schema/Tools.dhall", "shikigami-local tools", "shikigami-local mcp"]
+interface: ["Agent.tools", "schema/Tools.dhall", "shikigami local tools", "shikigami local mcp"]
 tags: ["tools", "authority"]
 generated:
   by: "process:claude-code"
-  at: "2026-12-03T18:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-33"]
 evidence:
   - kind: test
@@ -40,7 +40,7 @@ The declaration names executable and argument patterns or a subset of an operato
 
 ## Adopt
 
-Start with [declared tools](../user/declared-tools.md). Inspect CLI resolution with `shikigami-local tools` and check MCP schemas with `shikigami-local mcp`. A stdio binding reaches July 2026 servers and handshake-era servers alike; a remote binding chooses its profile. A server binding and its approved schemas belong in the operator’s tools file.
+Start with [declared tools](../user/declared-tools.md). Inspect CLI resolution with `shikigami local tools` and check MCP schemas with `shikigami local mcp`. A stdio binding reaches July 2026 servers and handshake-era servers alike; a remote binding chooses its profile. A server binding and its approved schemas belong in the operator’s tools file.
 
 Requires [CAP-33](local-operator-runs.md).
 

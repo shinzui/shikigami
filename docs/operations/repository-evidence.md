@@ -49,7 +49,7 @@ connection and the two distinct invocation names `resolve` and `read`. An initia
 denied action can show the exact target for provisioning.
 
 ```bash
-shikigami record list --run "$run_id" --refusals --json
+shikigami admin record list --run "$run_id" --refusals --json
 curl --fail --silent --show-error \
   -H "Authorization: Bearer $token" \
   "$base_url/agents/repository-review/runs/$run_id" | jq .repositoryEvidence

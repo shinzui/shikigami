@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-server", "shikigami-workers"]
-interface: ["Shikigami.Agent.Approval.Workflow", "Shikigami.Flow.Acknowledgement", "shikigami resolve-approval"]
+interface: ["Shikigami.Agent.Approval.Workflow", "Shikigami.Flow.Acknowledgement", "shikigami admin approvals resolve"]
 tags: ["durable-human-approval"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-4"]
 evidence:
   - kind: test
@@ -34,7 +34,7 @@ The parent requests a durable approval child that journals intake, notification,
 
 ## Adopt
 
-For a [local approval](../user/outputs.md#approving-before-delivery), list and resolve the request with `shikigami-local approvals pending` and `approvals resolve REVIEW-ID`, then resume the run. In the Kikan distribution, configure the Danwa or Kizashi channel and answer with `shikigami resolve-approval` using the recorded token. See [Flows](../user/flows.md) and [operator commands](../operations/operator-cli.md).
+For a [local approval](../user/outputs.md#approving-before-delivery), list and resolve the request with `shikigami local approvals pending` and `approvals resolve REVIEW-ID`, then resume the run. In the Kikan distribution, configure the Danwa or Kizashi channel and answer with `shikigami admin approvals resolve` using the recorded token. See [Flows](../user/flows.md) and [operator commands](../operations/operator-cli.md).
 
 Builds on [CAP-4: Durable agent runs and Flows](durable-agent-flows.md).
 

@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-api", "shikigami-server", "shikigami-client", "shikigami-workers"]
-interface: ["GET /health/live", "GET /health/ready", "Shikigami.Client", "shikigami-client health --server URL", "shikigami-openapi"]
+interface: ["GET /health/live", "GET /health/ready", "Shikigami.Client", "shikigami api health --server URL", "shikigami-openapi"]
 tags: ["http-health-contract"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:55:22Z"
+  at: "2026-12-19T12:00:00Z"
 evidence:
   - kind: module
     resource: "shikigami-client/src/Shikigami/Client/Command.hs"
@@ -42,7 +42,7 @@ The API package declares one shared route record from which server dispatch, typ
 
 ## Adopt
 
-Start `shikigami-server` with its resolved configuration, call the probe routes, or derive calls through the client package. `shikigami-client health --server URL` checks both probes and exits nonzero on a failed probe or call. Worker roles expose the same health paths through their optional configured listeners. Generate the API document with `shikigami-openapi`.
+Start `shikigami-server` with its resolved configuration, call the probe routes, or derive calls through the client package. `shikigami api health --server URL` checks both probes and exits nonzero on a failed probe or call. Worker roles expose the same health paths through their optional configured listeners. Generate the API document with `shikigami-openapi`.
 
 ## Evidence
 

@@ -8,7 +8,7 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-core","shikigami-api","shikigami-server","shikigami-client"]
-interface: ["GET /agents","GET /agents/{agentName}","shikigami-client agents list|show"]
+interface: ["GET /agents","GET /agents/{agentName}","shikigami api agents list|show"]
 tags: ["declared-agent-http-catalog"]
 generated:
   by: "process:shikigami-documentation-refresh"
@@ -31,7 +31,7 @@ Clients can list or inspect the server deployment's valid declarations, includin
 
 ## Adopt
 
-Start the server with its agent directory and caller configuration, then use `shikigami-client agents list` or `agents show NAME`. Follow the [HTTP API guide](../user/http-api.md) for credentials, pagination, and the generated [OpenAPI contract](../api/openapi.json).
+Start the server with its agent directory and caller configuration, then use `shikigami api agents list` or `agents show NAME`. Follow the [HTTP API guide](../user/http-api.md) for credentials, pagination, and the generated [OpenAPI contract](../api/openapi.json).
 
 Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md) and [CAP-23: HTTP caller authentication](http-caller-authentication.md).
 

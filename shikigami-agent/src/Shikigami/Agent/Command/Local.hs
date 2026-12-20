@@ -278,7 +278,7 @@ runLocal command config = case command of
       if resolved
         then do
           removePendingApproval inbox reviewId
-          TextIO.putStrLn ((if isJust rejection then "rejected " else "approved ") <> reviewId <> "; continue the run with shikigami-agent-run --resume")
+          TextIO.putStrLn ((if isJust rejection then "rejected " else "approved ") <> reviewId <> "; continue the run with shikigami agent run --resume")
         else die ("approval " <> reviewId <> " was already resolved or has expired")
   DiscoverMcp serverName workspace -> do
     catalogPath <- defaultToolCatalogPath

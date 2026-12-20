@@ -208,5 +208,5 @@ grantCheck approvals store path decl selector = do
       resolveGrant Grant.Unattended approvals store (\_ -> pure (Right ())) CentralSite decl repository >>= \case
         Right grant -> pure (Check (label <> ", " <> placementText grant.placement) Nothing)
         Left NoStoredGrant {} ->
-          pure (Check label (Just (Problem "no stored grant" ("in a terminal, run: shikigami-local grant " <> Text.pack path <> " --in " <> repositoryIdText repository.identity <> " [--placement in-place]"))))
+          pure (Check label (Just (Problem "no stored grant" ("in a terminal, run: shikigami local grants add " <> Text.pack path <> " --in " <> repositoryIdText repository.identity <> " [--placement in-place]"))))
         Left refusal -> pure (Check label (Just (Problem (renderGrantRefusal refusal) "correct the approvals file entry, or revoke and confirm again")))

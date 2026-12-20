@@ -30,9 +30,10 @@ modules are the one place technical names are allowed, and only from a fixed all
 ## Two ways to use Shikigami
 
 The **stock composition** includes the portable commands, a server, worker
-and scheduler. `shikigami-local run` selects local-operator authority, resolves a
+and scheduler. A person installs one command, `shikigami`, and reaches every portable
+command through it. `shikigami local run` selects local-operator authority, resolves a
 grant for this declaration and repository, and writes a report. Durable runs use
-PostgreSQL. `shikigami-run-behavior` can execute a synchronous behavior without
+PostgreSQL. `shikigami agent behavior` can execute a synchronous behavior without
 a database. The local host machinery used by the agent and worker lives in the
 [local-host component](../../shikigami-core/shikigami-core.cabal). That component also holds
 the per-run MCP bridge that lets a local-operator Skill use a Claude Code or Codex login as its
@@ -53,12 +54,13 @@ to the local-operator tier. The binding refuses coding-agent launches pending a
 ## One command, several executables
 
 A person types `shikigami`. It is a light executable of `shikigami-agent` that routes its
-first word, a *plane*, to the executable of the package that owns it: `local` runs in its own
-process; `agent run`, `agent behavior` and `agent launch` execute `shikigami-agent-run`,
-`shikigami-run-behavior` and `shikigami-agent-launch`; `admin` executes `shikigami-admin`
-from `shikigami-server`; `api` executes `shikigami-client`; and `db` executes
-`shikigami-migrate`. It replaces its process with that executable, so installing `shikigami`
-links nothing the routine-agent commands do not
+first word, a *plane*, to the executable of the package that owns it: `local`, `agent run`,
+`agent behavior` and `agent launch` run in its own process, from `shikigami-agent`'s library;
+`admin` executes `shikigami-admin` from `shikigami-server`; `api` executes `shikigami-client`;
+and `db` executes `shikigami-migrate`. It replaces its process with that executable, so
+`shikigami` links nothing the routine-agent commands do not. The Nix package a person
+installs puts `shikigami` alone on `PATH`, with one completion script per shell, and finds each
+plane's executable beside its own real executable inside the runtime
 ([ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)).
 The long-running roles (`shikigami-server`, `shikigami-worker`, `shikigami-scheduler`,
 `shikigami-workspace-supervisor`) stay their own executables.
@@ -381,20 +383,23 @@ their role and live in the package that owns that role.
 | Executable | Package | What it does |
 |---|---|---|
 | `shikigami-server` | `shikigami-server` | Serves the public HTTP API, including the declared-agent catalog, and refreshes its lifecycle directory. Starts no background workers. |
-| `shikigami` | `shikigami-server` | Administrative, validation, enqueue and approval-resolution commands including `validate`, `render-lifecycle`, `enqueue-run`, `resolve-approval`, `flows`, `grants`, `agents`, and `runs` (plus the mounted Keiro operator tree). |
+| `shikigami` | `shikigami-agent` | The front door: routes the planes `local`, `agent`, `admin`, `api` and `db`, prints `version` and the shell completion scripts, and answers every Tab. |
+| `shikigami-admin` | `shikigami-server` | `shikigami admin`: administrative, validation, enqueue and approval-resolution commands including `agents validate`, `agents render-lifecycle`, `runs enqueue`, `approvals resolve`, `flows`, `grants`, `agents`, and `runs` (plus the mounted Keiro operator tree). |
 | `shikigami-worker` | `shikigami-workers` | Drains `shikigami_run_jobs`, runs agents, dispatches sinks, publishes the outbox, resumes workflows, fires timers. Opens no application HTTP listener. |
 | `shikigami-scheduler` | `shikigami-workers` | Arms Schedule triggers and drives keiro timer firing. |
-| `shikigami-run-behavior` | `shikigami-agent` | Runs a registered program or Skill without a database; the provider defaults to a stub. Local-operator grants can authorize workspace tools. |
-| `shikigami-agent-run` | `shikigami-agent` | Runs or resumes a durable agent with memory, tier-specific authority and outputs. |
-| `shikigami-local` | `shikigami-agent` | Scaffolds, grants, runs and schedules local agents. Inspects the record, tools, playbooks and approval inbox. Its `mcp-bridge` verb is the MCP server a governed Claude Code or Codex session runs. |
-| `shikigami-agent-launch` | `shikigami-agent` | Runs a foreground vendor CLI or mounts the unattended Baikai launcher used by durable coding steps. |
+| `shikigami-run-behavior` | `shikigami-agent` | `shikigami agent behavior`: runs a registered program or Skill without a database; the provider defaults to a stub. Local-operator grants can authorize workspace tools. |
+| `shikigami-agent-run` | `shikigami-agent` | `shikigami agent run`: runs or resumes a durable agent with memory, tier-specific authority and outputs. |
+| `shikigami-local` | `shikigami-agent` | `shikigami local`: scaffolds, grants, runs and schedules local agents. Inspects the record, tools, playbooks and approval inbox. Its `mcp-bridge` verb is the MCP server a governed Claude Code or Codex session runs. |
+| `shikigami-agent-launch` | `shikigami-agent` | `shikigami agent launch`: runs a foreground vendor CLI or mounts the unattended Baikai launcher used by durable coding steps. |
 | `shikigami-workspace-supervisor`, `shikigami-workspace-collector` | `shikigami-workers` | Supervise contained workspace processes and collect bounded output. |
-| `shikigami-migrate` | `shikigami-migrations` | Applies database migrations. |
-| `shikigami-client` | `shikigami-client` | Calls a running server through the typed client. |
+| `shikigami-migrate` | `shikigami-migrations` | `shikigami db`: applies database migrations. |
+| `shikigami-client` | `shikigami-client` | `shikigami api`: calls a running server through the typed client. |
 | `shikigami-openapi` | `shikigami-api` | Regenerates `docs/api/openapi.json` from the served route proxy. |
 
-There is no umbrella dispatcher binary. A single process that dispatched into both server
-and worker implementations could not honestly satisfy the dependency graph, which is why
+There is no umbrella binary that links every package. The `shikigami` front door routes to
+other packages' executables by replacing its process; it links none of their libraries. A
+single process that dispatched into both server and worker implementations could not
+honestly satisfy the dependency graph, which is why
 `shikigami-cli` was retired in 2026-07-30.
 
 `shikigami-agent` is not a counterexample and not a utility package. The objection to

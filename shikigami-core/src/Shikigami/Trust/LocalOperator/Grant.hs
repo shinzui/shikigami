@@ -350,7 +350,7 @@ renderGrantRefusal = \case
     "no stored grant for this declaration on "
       <> repositoryIdText repository
       <> atSite site
-      <> "; confirm it once in a terminal with: shikigami-local grant <DECLARATION> --in "
+      <> "; confirm it once in a terminal with: shikigami local grants add <DECLARATION> --in "
       <> repositoryIdText repository
       <> siteOption site
   OperatorDeclined -> "the operator declined the grant"

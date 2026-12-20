@@ -224,7 +224,7 @@ grantTests =
         resolveGrant Unattended emptyApprovals store noRecord CentralSite (decl ["workspace.read"]) repository >>= \case
           Left refusal -> do
             let text = renderGrantRefusal refusal
-            assertBool (Text.unpack text) ("shikigami-local grant" `Text.isInfixOf` text && repositoryIdText repository.identity `Text.isInfixOf` text)
+            assertBool (Text.unpack text) ("shikigami local grants add" `Text.isInfixOf` text && repositoryIdText repository.identity `Text.isInfixOf` text)
           Right _ -> assertFailure "expected a refusal",
       testCase "a failing record refuses the confirmation and stores nothing" $ withCheckout \checkout state -> do
         repository <- either (fail . show) pure =<< selectRepository testResolver emptyApprovals (SelectByPath checkout)

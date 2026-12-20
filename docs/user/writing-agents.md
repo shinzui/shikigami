@@ -6,7 +6,7 @@ docId: "DOC-3"
 tags: ["agents", "dhall"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Writing Agents
@@ -44,7 +44,7 @@ let A =
         sha256:<hash>
 ```
 
-Do not write the commit and hash by hand. `shikigami-local schema pin` prints the commit your
+Do not write the commit and hash by hand. `shikigami local schema pin` prints the commit your
 binary embeds and this import for every schema file (`Agent.dhall`, `Routine.dhall`,
 `Playbook.dhall`, `Tools.dhall`, `LocalOperator.dhall` and `outputs/Local.dhall`);
 `--json` prints them for a script.
@@ -61,8 +61,8 @@ from a newer one. If the declaration was written for a newer schema, it may not 
 error carries the same note: upgrade Shikigami. Otherwise repin it:
 
 ```bash
-shikigami-local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall           # report
-shikigami-local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall --apply   # write
+shikigami local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall           # report
+shikigami local schema upgrade ~/.config/shikigami/agents/repo-digest.dhall --apply   # write
 ```
 
 `schema upgrade` rewrites each schema import, a published URL at another commit or a local
@@ -119,7 +119,7 @@ With `directory.mode=file`, this id is authoritative: it must resolve to an `age
 in the cached Meibo projection, and that record must be `active` before the agent can create
 new trigger, drain, or sink effects. A present but unknown id never falls back to the name.
 When `identity` is absent, the declaration's `name` joins by case-normalized Meibo handle for
-compatibility. `shikigami agents list` shows the join and lifecycle; `shikigami agents sync`
+compatibility. `shikigami admin agents list` shows the join and lifecycle; `shikigami admin agents sync`
 persists load state and fills or verifies the same principal id on existing sink grants.
 
 Explicit `directory.mode=disabled` admits work under a name-derived compatibility
@@ -127,7 +127,7 @@ identity, rather than treating a declared id as verified. The operator inventory
 lifecycle `DISABLED` rather than implying `active`. Admitted durable jobs record a
 verified principal or an explicit compatibility identity. Sessions, memory scopes,
 and workflow identity use that recorded identity, so verified agents retain
-continuity across renames. `shikigami agents sync --alias LEGACY_NAME=agent_...` associates
+continuity across renames. `shikigami admin agents sync --alias LEGACY_NAME=agent_...` associates
 legacy name-scoped memory with a verified principal without rewriting old rows;
 see the [operator CLI](../operations/operator-cli.md).
 
@@ -239,7 +239,7 @@ behavior  ×  trigger  ×  outputs
 - A **skill** on a public **event** trigger opening a **danwa conversation** → an addressed responder.
 - A **skill** on an external conversation activity using **ChannelEgress** → a guarded reply through Kanmon.
 
-A `Flow` needs durable execution; `shikigami-run-behavior` supports only
+A `Flow` needs durable execution; `shikigami agent behavior` supports only
 registered programs and Skills. See [Behaviors](./behaviors.md).
 
 ## A worked example

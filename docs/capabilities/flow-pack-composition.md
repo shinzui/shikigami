@@ -8,11 +8,11 @@ status: "shipped"
 stability: "stable"
 since: "unreleased"
 packages: ["shikigami-core", "kikan-shikigami"]
-interface: ["shikigami-core:flow-sdk", "shikigami-core:pack-sdk", "shikigami flows"]
+interface: ["shikigami-core:flow-sdk", "shikigami-core:pack-sdk", "shikigami admin flows"]
 tags: ["flow-pack", "distribution"]
 generated:
   by: "process:codex-cli"
-  at: "2026-11-21T13:31:35Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-4"]
 evidence:
   - kind: test

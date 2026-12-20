@@ -6,7 +6,7 @@ docId: "DOC-25"
 tags: ["playbook", "coding-agent", "approval", "local-operator"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-11-15T23:40:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Playbooks
@@ -140,14 +140,14 @@ tests without stopping, waits for the close approval and reflects. The second ru
 When a `Reflect` step suggests a change to the playbook, the run ends with one coding agent in
 the Git repository that holds the bundle, on that run's branch. The change is kept only when it
 touches nothing but the bundle file; the report names the commit and the
-`shikigami-local playbook validate` check to run on the branch. Nothing changes the current run
+`shikigami local playbook validate` check to run on the branch. Nothing changes the current run
 or your checkout: you review the branch and merge it with Git, and later runs pin whatever the
 file holds when they start.
 
 Check a bundle before running it:
 
 ```bash
-shikigami-local playbook validate agents/playbooks/two-repo-review.dhall
+shikigami local playbook validate agents/playbooks/two-repo-review.dhall
 ```
 
 It prints the step tree, or refuses an unknown sibling, a cycle, a duplicate step id or a
@@ -177,37 +177,37 @@ Declared tools for `Tool` steps go in the declaration's `tools`, as for any agen
 ## Running one
 
 ```bash
-shikigami-agent-run --set trust.tier=local-operator \
+shikigami agent run --set trust.tier=local-operator \
   --agent agents/playbooks/two-repo-review-agent.dhall --workspace mori://shinzui/fsrs-hs \
   --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"focus":"an exported function without a Haddock comment"}'
 ```
 
 You confirm the declaration for the run's repository; a step in another repository asks once
 for that repository too, and the grant is kept. To confirm before the run, and to choose where
-each repository is worked, run `shikigami-local grant <declaration> --in <repository>
+each repository is worked, run `shikigami local grants add <declaration> --in <repository>
 --placement in-place|separate-worktree` once per repository in a terminal. The run can then start
 with `--no-confirm`, or from a pane whose output is piped. The bundle is loaded, checked and pinned when
 the run starts, so editing the file affects only later runs.
 
 Before the first step the run checks this machine: the vendor CLI, `shikigami-agent-launch`,
 `shikigami-local` and the Baikai ceiling. It refuses to start when one is missing and names the
-fix; `shikigami-local doctor --agent <declaration> --workspace <repository>` runs the same checks
+fix; `shikigami local doctor --agent <declaration> --workspace <repository>` runs the same checks
 and also says whether the declaration is granted there.
 
 When the run reaches an approval it stops and prints what to do:
 
 ```text
 Run <WORKFLOW_ID> waits for approval:
-  shikigami-local approvals resolve <REVIEW-ID>    # Continue after reviewing the change in mori://shinzui/fsrs-hs?
-then: shikigami-agent-run --agent <the same declaration> --resume <WORKFLOW_ID>
+  shikigami local approvals resolve <REVIEW-ID>    # Continue after reviewing the change in mori://shinzui/fsrs-hs?
+then: shikigami agent run --agent <the same declaration> --resume <WORKFLOW_ID>
 ```
 
 Resume under the same trust tier as the original run. If you selected it on the command line, pass `--set trust.tier=local-operator` again.
 
 The ask waits a day for you (`trust.local_operator.approval_deadline_seconds`).
-`shikigami-local approvals pending` lists the waiting asks. After you answer, `--resume`
+`shikigami local approvals pending` lists the waiting asks. After you answer, `--resume`
 continues the run; steps that finished are read from its journal and not run again. The
-report lists every step with its outcome, and `shikigami-local ledger --run <WORKFLOW_ID>`
+report lists every step with its outcome, and `shikigami local ledger --run <WORKFLOW_ID>`
 shows each decision.
 
 ## A campaign that uses these steps

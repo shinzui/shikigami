@@ -40,8 +40,8 @@ future, within one year, and no later than the retained root cutoff.
 ```
 
 ```bash
-shikigami mandates create --operation-key release-evidence-create --file mandate.json --json
-shikigami mandates inspect release-evidence --json
+shikigami admin mandates create --operation-key release-evidence-create --file mandate.json --json
+shikigami admin mandates inspect release-evidence --json
 ```
 
 The supplied source is a whole current checkpoint from the real objective owner.
@@ -70,8 +70,8 @@ command and remains within the original root. Objective, root, source and scope
 are immutable; a different scope requires a separately admitted mandate.
 
 ```bash
-shikigami mandates update release-evidence --expected-revision 7 --operation-key release-evidence-update --file schedule.json --json
-shikigami mandates cancel release-evidence --expected-revision 8 --operation-key release-evidence-cancel --json
+shikigami admin mandates update release-evidence --expected-revision 7 --operation-key release-evidence-update --file schedule.json --json
+shikigami admin mandates cancel release-evidence --expected-revision 8 --operation-key release-evidence-cancel --json
 ```
 
 Use the revision returned by inspection; the controller may have advanced it.

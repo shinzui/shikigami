@@ -6,7 +6,7 @@ docId: "DOC-9"
 tags: ["sinks", "permissions"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Kikan service outputs and sink grants
@@ -150,7 +150,7 @@ action but before Shikigami recorded the acknowledgement.
 Grant the sink independently of declaring it:
 
 ```bash
-cabal run shikigami-admin -- grants grant channel-reply channel.egress --by operator
+shikigami admin grants grant channel-reply channel.egress --by operator
 ```
 
 Shikigami authenticates with `credentials.sinks.kanmon.token` and never receives the
@@ -167,7 +167,7 @@ sink is **denied**, it is **logged and skipped** — the run still completes, an
 records the denial. A denied sink never crashes the agent.
 
 The check consults `shikigami.sink_grants` through the database-backed grant store. Operators
-use `shikigami grants grant`, `grants revoke`, and `grants list`; production does not use the
+use `shikigami admin grants grant`, `grants revoke`, and `grants list`; production does not use the
 compiled static fixture. The runtime checks at enqueue and again at publication, so a
 revocation after enqueue still prevents the external effect. A denial is journaled as
 `DeniedOutcome` and creates no outbox row or delivery receipt.

@@ -8,11 +8,11 @@ status: shipped
 stability: experimental
 since: unreleased
 packages: ["shikigami-core", "shikigami-server", "shikigami-migrations"]
-interface: ["Shikigami.Execution.Admission.enrollRootRun", "shikigami resources inspect"]
+interface: ["Shikigami.Execution.Admission.enrollRootRun", "shikigami admin resources inspect"]
 tags: [root-resource-accounting]
 generated:
   by: process:shikigami-documentation-refresh
-  at: "2026-10-29T00:00:00Z"
+  at: "2026-12-19T12:00:00Z"
 requires: [CAP-1]
 evidence:
   - kind: module

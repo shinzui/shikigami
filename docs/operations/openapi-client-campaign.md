@@ -20,8 +20,8 @@ Build from the Shikigami checkout and add the binary directories to the
 launcher path. Keep this path available to Shikigami's detached tool process.
 
 ```bash
-cabal build exe:shikigami-agent-run exe:shikigami-local exe:openapi-client-campaign
-for binary in shikigami-agent-run shikigami-local openapi-client-campaign; do
+cabal build exe:shikigami exe:shikigami-local exe:openapi-client-campaign
+for binary in shikigami shikigami-local openapi-client-campaign; do
   export PATH="$(dirname "$(cabal list-bin "exe:$binary")"):$PATH"
 done
 
@@ -59,10 +59,10 @@ Grant the declaration once in a terminal. The workspace must resolve to the
 same checkout on every run.
 
 ```bash
-shikigami-local grant "$OPENAPI_CAMPAIGN_DECLARATION" \
+shikigami local grants add "$OPENAPI_CAMPAIGN_DECLARATION" \
   --in "$OPENAPI_CAMPAIGN_WORKSPACE" --placement separate-worktree
 
-shikigami-local doctor --agent-only --agent "$OPENAPI_CAMPAIGN_DECLARATION" \
+shikigami local doctor --agent-only --agent "$OPENAPI_CAMPAIGN_DECLARATION" \
   --workspace "$OPENAPI_CAMPAIGN_WORKSPACE"
 ```
 
@@ -88,7 +88,7 @@ runs. Use the workflow UUID from the sweep or the destination claim to read the
 action record.
 
 ```bash
-shikigami-local ledger --run "$workflow_id"
+shikigami local ledger --run "$workflow_id"
 openapi-client-campaign sweep --only "$job_id" --json </dev/null
 ```
 

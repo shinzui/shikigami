@@ -8,11 +8,11 @@ status: "shipped"
 stability: "experimental"
 since: "unreleased"
 packages: ["shikigami-agent", "shikigami-core"]
-interface: ["shikigami-local", "schema/Routine.dhall", "schema/LocalOperator.dhall"]
+interface: ["shikigami local", "schema/Routine.dhall", "schema/LocalOperator.dhall"]
 tags: ["local-operator", "routine"]
 generated:
   by: "process:codex-cli"
-  at: "2026-11-21T13:31:35Z"
+  at: "2026-12-19T12:00:00Z"
 requires: ["CAP-1", "CAP-7"]
 evidence:
   - kind: test
@@ -34,7 +34,7 @@ The local operator grants a declaration digest access to a particular repository
 
 ## Adopt
 
-Use `shikigami-local new NAME` and `shikigami-local run NAME` from a checkout. Use `grant` to approve a repository before an unattended run, `up` to run approved schedules and `runs` to find the report. See [routine agents](../user/routine-agents.md) and [local grants](../user/local-operator.md).
+Use `shikigami local new NAME` and `shikigami local run NAME` from a checkout. Use `grant` to approve a repository before an unattended run, `up` to run approved schedules and `runs` to find the report. See [routine agents](../user/routine-agents.md) and [local grants](../user/local-operator.md).
 
 Requires [CAP-1](typed-agent-declarations.md), [CAP-7](exact-action-authorization.md).
 

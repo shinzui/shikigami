@@ -8,11 +8,11 @@ status: "shipped"
 stability: "stable"
 since: "unreleased"
 packages: ["shikigami-core", "shikigami-server"]
-interface: ["schema/Agent.dhall", "Shikigami.Agent.Loader", "shikigami validate"]
+interface: ["schema/Agent.dhall", "Shikigami.Agent.Loader", "shikigami admin agents validate"]
 tags: ["typed-agent-declarations"]
 generated:
   by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-10-10T15:45:29Z"
+  at: "2026-12-19T12:00:00Z"
 evidence:
   - kind: test
     resource: "shikigami-core/test/Shikigami/AgentLoaderSpec.hs"
@@ -34,7 +34,7 @@ retains disabled declarations for inspection without admitting their execution.
 
 ## Adopt
 
-Start with [Writing Agents](../user/writing-agents.md), then run `shikigami validate agents/proof/portable-note.dhall`. Select a behavior the build actually registers.
+Start with [Writing Agents](../user/writing-agents.md), then run `shikigami admin agents validate agents/proof/portable-note.dhall`. Select a behavior the build actually registers.
 
 ## Evidence
 

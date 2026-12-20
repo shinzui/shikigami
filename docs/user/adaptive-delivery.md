@@ -6,7 +6,7 @@ docId: "DOC-19"
 tags: ["objectives", "flows", "adaptive-delivery"]
 generated:
   by: process:claude-code
-  at: 2026-12-03T12:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Finite adaptive delivery
@@ -46,7 +46,7 @@ work while accepted references remain available for governed recovery.
 Use the existing API or CLI to inspect the same objective:
 
 ```bash
-shikigami --config config.json objectives inspect OBJECTIVE --after 0 --limit 20 --json
+shikigami admin --config config.json objectives inspect OBJECTIVE --after 0 --limit 20 --json
 ```
 
 `adaptive` contains the current hierarchy/session references, accepted decision

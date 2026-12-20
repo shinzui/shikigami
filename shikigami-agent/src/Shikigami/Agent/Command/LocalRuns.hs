@@ -120,15 +120,15 @@ renderRunsText query count page =
             format cells = Text.stripEnd (Text.intercalate "  " (zipWith (\width -> Text.justifyLeft width ' ') widths cells))
          in format header : concatMap (\(cells, details) -> format cells : details) rendered
     continuation cursor =
-      "next page: shikigami-local runs --limit "
+      "next page: shikigami local runs list --limit "
         <> number (Index.runIndexLimitInt query.limit)
         <> maybe "" ((" --agent " <>) . shellQuote . agentNameText) query.agent
         <> " --after "
         <> Index.runCursorText cursor
     approvalFooter = case count of
       0 -> []
-      1 -> ["1 approval ask waiting: shikigami-local approvals pending"]
-      n -> [number n <> " approval asks waiting: shikigami-local approvals pending"]
+      1 -> ["1 approval ask waiting: shikigami local approvals pending"]
+      n -> [number n <> " approval asks waiting: shikigami local approvals pending"]
 
 renderRun :: Index.RunIndexRow -> ([Text], [Text])
 renderRun row =

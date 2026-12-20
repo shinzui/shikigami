@@ -140,7 +140,7 @@ These reads need the database, and reveal no excerpt because the ledger stores n
 Candidates carry a verdict (`skipped`, `evaluating`, `proposed`, `not-actionable`) and a
 reason. `owner-unknown` means the ledger could not answer who owns a subject, which is worth
 investigating. A candidate stuck at `evaluating` belongs to a run that failed or has not
-finished: a root refusing the model attempt fails its run, so check `shikigami runs`.
+finished: a root refusing the model attempt fails its run, so check `shikigami admin runs`.
 
 ## Stop it
 
@@ -151,7 +151,7 @@ finished: a root refusing the model attempt fails its run, so check `shikigami r
   workers. Runs then journal `no-observer-allowance`, and that agent's jobs return to an
   ordinary trigger path.
 - Admitted work: revocation does not touch it. Cancel the objective with `shikigami
-  objectives command`, and cancel its root with `shikigami resources`.
+  objectives command`, and cancel its root with `shikigami admin resources`.
 
 ## Prune
 

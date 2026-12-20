@@ -6,7 +6,7 @@ docId: "DOC-24"
 tags: ["routine", "local-operator", "schedule", "getting-started"]
 generated:
   by: claude-code/claude-opus-5-5
-  at: 2026-11-15T22:30:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Routine agents
@@ -18,13 +18,16 @@ is in the record.
 
 ## Install on one machine
 
-From the Shikigami checkout, install the local commands, launcher, migrator and Dhall
-schema together. The commands work from any Git checkout once the Nix profile's `bin`
-directory is on `PATH`. Use Git and a running PostgreSQL instance on the same machine.
+From the Shikigami checkout, install the `shikigami` command. It brings the local commands,
+the launcher, the migrator and the Dhall schema with it, and its shell completion; it works
+from any Git checkout once the Nix profile's `bin` directory is on `PATH`. Use Git and a
+running PostgreSQL instance on the same machine.
 
 ```bash
-nix profile add .#shikigami-local
+nix profile add .#shikigami
 ```
+
+`.#shikigami-local` is the same package, kept for existing profiles.
 
 Create a PostgreSQL database for Shikigami. Set both connection variables to that database,
 using your PostgreSQL role and authentication settings. The migrator reads `DATABASE_URL`
@@ -34,8 +37,8 @@ and the local commands read `PG_CONNECTION_STRING`.
 createdb shikigami
 export DATABASE_URL=postgresql://localhost/shikigami
 export PG_CONNECTION_STRING="$DATABASE_URL"
-shikigami-migrate up
-shikigami-migrate verify
+shikigami db up
+shikigami db verify
 ```
 
 For a model, follow the [local operator provider setup](local-operator.md#one-command-one-confirmation),
@@ -109,7 +112,7 @@ shikigami local up                         # keep it running; --for MINUTES to s
 
 ```text
 armed     repo-digest   */2 * * * *   mori://shinzui/keiro
-skipped   weekly-audit   0 9 * * 1   no stored approval; run once by hand: shikigami-local run weekly-audit --in DIR
+skipped   weekly-audit   0 9 * * 1   no stored approval; run once by hand: shikigami local run weekly-audit --in DIR
 ```
 
 An agent runs in the repository of its stored approval. A scheduled run never asks: a

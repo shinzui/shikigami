@@ -6,7 +6,7 @@ docId: "DOC-6"
 tags: ["flows", "workflows"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-12-03T12:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Flows
@@ -399,14 +399,14 @@ examples  at-risk-customer          default-model=required  slots=-
 {"event":"flow.selected","agent":"at-risk-customer","flow":"at-risk-customer","pack":"examples",...}
 ```
 
-The stock `shikigami-agent-run` refuses the same manifest before it opens a session, and
+The stock `shikigami agent run` refuses the same manifest before it opens a session, and
 names the flows it has:
 
 ```text
 agent-run: unknown flow at-risk-customer; registered flows: run-declared-tool, adaptive-delivery
 ```
 
-`shikigami validate` and the worker's boot check make the same refusal, so a manifest
+`shikigami admin agents validate` and the worker's boot check make the same refusal, so a manifest
 naming a flow of a pack the executable lacks never becomes a failed run per trigger.
 
 ### The label inventory
@@ -553,4 +553,4 @@ Validate the manifest with:
 cabal run shikigami-examples -- validate packs/flow-pack-examples/agents/at-risk-customer-flow.dhall
 ```
 
-The stock `shikigami validate` refuses it, because the stock command composes only the builtin pack.
+The stock `shikigami admin agents validate` refuses it, because the stock command composes only the builtin pack.

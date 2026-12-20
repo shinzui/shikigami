@@ -128,8 +128,10 @@ launch config job = do
         response <-
           command
             Nothing
-            "shikigami-agent-run"
-            [ "--set",
+            "shikigami"
+            [ "agent",
+              "run",
+              "--set",
               "trust.tier=local-operator",
               "--no-confirm",
               "--json",
@@ -156,12 +158,12 @@ launch config job = do
               Right run
                 | run.workflowId == claim.workflowId,
                   run.status == "refused" ->
-                    ("refused", explain "shikigami-agent-run" response, False)
+                    ("refused", explain "shikigami agent run" response, False)
               Right run
                 | run.workflowId == claim.workflowId,
                   run.status == "pending" ->
                     ("pending", "workflow is still pending", False)
-              _ -> ("failed", explain "shikigami-agent-run" response, False)
+              _ -> ("failed", explain "shikigami agent run" response, False)
         complete <- registered config identifier
         let verifiedDisposition = if disposition == "completed" && not complete then "failed" else disposition
             evidence = if disposition == "completed" && not complete then "tool exited 0 without a registration receipt" else note
