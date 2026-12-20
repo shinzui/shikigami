@@ -459,6 +459,7 @@
           "pre-commit-hooks"
         ],
         "redpanda-container": "redpanda-container",
+        "shikigami-schema-src": "shikigami-schema-src",
         "treefmt-nix": [
           "haskell-nix-dev",
           "treefmt-nix"
@@ -510,6 +511,23 @@
       "original": {
         "owner": "shinzui",
         "repo": "shibuya",
+        "type": "github"
+      }
+    },
+    "shikigami-schema-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797739705,
+        "narHash": "sha256-SiGgAUcp9UBtBGhvKWPIUfUHqnbOV9w0m/TGuScLcdM=",
+        "owner": "shinzui",
+        "repo": "shikigami-schema",
+        "rev": "f6651118e681ce088dadcbebccdf70b8ceb9cbac",
+        "type": "github"
+      },
+      "original": {
+        "owner": "shinzui",
+        "repo": "shikigami-schema",
+        "rev": "f6651118e681ce088dadcbebccdf70b8ceb9cbac",
         "type": "github"
       }
     },

@@ -1,8 +1,15 @@
 # Build one frozen Cabal graph, including all seven application packages. The
 # source lock is generated from the qualified solve, not an independent Nix solve.
-{ pkgs, lib, source, gitRev, workspaceFixture ? null, dependenciesOnly ? false, buildCache ? null, machineDaemon ? false, packExecutables ? [ ] }:
+{ pkgs, lib, source, schema, gitRev, workspaceFixture ? null, dependenciesOnly ? false, buildCache ? null, machineDaemon ? false, packExecutables ? [ ] }:
 let
   effectiveRev = if dependenciesOnly then "dependencies" else gitRev;
+  # The schema's Dhall files, without the published repository's own Mori
+  # registration (mori.dhall) and README.
+  installSchema = ''
+    (cd ${schema} && find . -name '*.dhall' ! -path ./mori.dhall) | while read -r file; do
+      install -D -m 0644 "${schema}/$file" "$out/share/shikigami/schema/$file"
+    done
+  '';
   lock = builtins.fromJSON (builtins.readFile ./qualification/cohort.json);
   deadlineGuard = import ./workspace-deadline.nix { inherit pkgs; };
   repositories = lib.mapAttrs (_: pin: builtins.fetchTree pin) lock.repositories;
@@ -153,6 +160,13 @@ pkgs.stdenv.mkDerivation {
     cp ${project} cabal.project
     cp ${./qualification/cohort.json} cohort.json
     python3 ${../tools/qualification/verify-cohort.py} --lock cohort.json --packages packages --restrict-components
+    ${lib.optionalString (!dependenciesOnly) ''
+      # The schema submodule, beside the staged packages: shikigami-core embeds
+      # it as ../schema. A restored build cache carries the previous tree.
+      rm -rf packages/schema
+      cp -R ${schema} packages/schema
+      chmod -R u+w packages/schema
+    ''}
     runHook postConfigure
   '';
   buildPhase = ''
@@ -169,7 +183,7 @@ pkgs.stdenv.mkDerivation {
       # deadline guard (copied into the image root with its closure).
       cp "$(cabal list-bin --offline exe:shikigami-workspace-collector)" "$out/bin/shikigami-workspace-collector"
       ln -s ${deadlineGuard}/bin/shikigami-workspace-deadline "$out/bin/shikigami-workspace-deadline"
-      cp ${source}/schema/LocalOperator.dhall "$out/share/shikigami/schema/LocalOperator.dhall"
+      cp ${schema}/LocalOperator.dhall "$out/share/shikigami/schema/LocalOperator.dhall"
       cp cohort.json "$out/share/shikigami/cohort.json"
       runHook postInstall
     '' else if packExecutables != [ ] then ''
@@ -182,7 +196,7 @@ pkgs.stdenv.mkDerivation {
         cp "$(cabal list-bin --offline exe:$executable)" "$out/bin/$executable"
         wrapProgram "$out/bin/$executable" --set-default shikigami_core_datadir "$out/share/shikigami"
       done
-      cp -R ${source}/schema "$out/share/shikigami/schema"
+      ${installSchema}
       cp cohort.json "$out/share/shikigami/cohort.json"
       runHook postInstall
     '' else if dependenciesOnly then ''
@@ -222,7 +236,7 @@ pkgs.stdenv.mkDerivation {
       ${lib.optionalString (workspaceFixture != null) ''
         cp "$(cabal list-bin --offline exe:shikigami-workspace-prototype)" "$out/bin/shikigami-workspace-prototype"
       ''}
-      cp -R ${source}/schema "$out/share/shikigami/schema"
+      ${installSchema}
       mkdir -p "$out/share/shikigami/fixtures"
       cp -R ${source}/fixtures/qualification "$out/share/shikigami/fixtures/qualification"
       chmod -R u+w "$out/share/shikigami/fixtures"

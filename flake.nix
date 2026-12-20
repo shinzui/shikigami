@@ -48,6 +48,20 @@
       url = "github:shinzui/redpanda-container/c2ccecf589b93e3430b758165de7d2a2bb92f328";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # --- project-added input (NOT module-owned) ---------------------------------
+    # Inputs cannot be declared from an imported flake-parts module, so this one
+    # lives in the seihou-managed flake.nix: a future `seihou update` reports a
+    # conflict here. Accept the generated file and re-add this block.
+    #
+    # The Dhall schema at the commit the `schema` submodule records
+    # (`git ls-tree HEAD schema`); bump both together (`just schema-pin-check`).
+    # A flake's own source carries no submodule content, so the builds read the
+    # schema from here.
+    shikigami-schema-src = {
+      url = "github:shinzui/shikigami-schema/f6651118e681ce088dadcbebccdf70b8ceb9cbac";
+      flake = false;
+    };
   };
 
   # The haskell-nix-dev base flake's binary cache, so the first `nix develop` downloads

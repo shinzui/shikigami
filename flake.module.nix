@@ -11,8 +11,10 @@
   perSystem = { pkgs, config, ... }:
     let
       # Documentation and qualification logs are not compilation inputs. Retain
-      # every package tree plus the installed schema/fixture assets, so evidence
-      # updates do not invalidate a cold runtime build.
+      # every package tree plus the installed fixture assets, so evidence
+      # updates do not invalidate a cold runtime build. The schema is the
+      # `schema` submodule, which a flake source does not carry: it comes from
+      # the shikigami-schema-src input instead.
       runtimeSource = builtins.path {
         name = "shikigami-runtime-source";
         path = inputs.self;
@@ -30,7 +32,6 @@
             "shikigami-migrations"
             "shikigami-server"
             "shikigami-workers"
-            "schema"
           ])
           # The packs the cohort stages: those the workspace fixture, the Kikan
           # distribution's supervisor and the machine daemon link.
@@ -46,11 +47,13 @@
       runtime = import ./nix/qualification-package.nix {
         inherit pkgs lib;
         source = runtimeSource;
+        schema = inputs.shikigami-schema-src;
         gitRev = builtins.substring 0 7 (inputs.self.rev or "dirty");
       };
       packExecutables = names: import ./nix/qualification-package.nix {
         inherit pkgs lib;
         source = runtimeSource;
+        schema = inputs.shikigami-schema-src;
         gitRev = builtins.substring 0 7 (inputs.self.rev or "dirty");
         buildCache = config.packages.shikigami-qualification-dependencies;
         packExecutables = names;
@@ -138,6 +141,7 @@
       packages.shikigami-qualification-dependencies = import ./nix/qualification-package.nix {
         inherit pkgs lib;
         source = runtimeSource;
+        schema = inputs.shikigami-schema-src;
         gitRev = "dependencies";
         workspaceFixture = ./tests/workspace/prototype;
         dependenciesOnly = true;
@@ -146,6 +150,7 @@
       packages.shikigami-workspace-prototype = import ./nix/qualification-package.nix {
         inherit pkgs lib;
         source = runtimeSource;
+        schema = inputs.shikigami-schema-src;
         gitRev = builtins.substring 0 7 (inputs.self.rev or "dirty");
         workspaceFixture = ./tests/workspace/prototype;
         buildCache = config.packages.shikigami-qualification-dependencies;
@@ -156,6 +161,7 @@
       packages.shikigami-machine = import ./nix/qualification-package.nix {
         inherit pkgs lib;
         source = runtimeSource;
+        schema = inputs.shikigami-schema-src;
         gitRev = builtins.substring 0 7 (inputs.self.rev or "dirty");
         buildCache = config.packages.shikigami-qualification-dependencies;
         machineDaemon = true;

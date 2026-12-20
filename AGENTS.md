@@ -6,6 +6,14 @@ at the owning layer instead of adding a second domain model or validation suite
 in Python. Keep scripting glue small; retain Python tests only where they verify
 remaining Python behavior or an integration boundary that requires it.
 
+## Schema Submodule
+
+`schema/` is a Git submodule of `shinzui/shikigami-schema`, the published Dhall schema.
+A fresh clone or `git worktree add` leaves it empty: run `git submodule update --init`
+before building or loading any declaration. A schema change is two commits, one in
+shikigami-schema and one here that bumps the submodule; see
+[docs/architecture/schema-publication.md](docs/architecture/schema-publication.md).
+
 ## Haskell Record Fields
 
 Follow [the record patterns guide](mori://shinzui/haskell-jitsurei/docs/core-record-patterns) for Haskell records. In particular, do not prefix record fields with the type, constructor, or module name; rely on `DuplicateRecordFields` and use direct field names such as `status`, `runId`, or `baseUrl`.

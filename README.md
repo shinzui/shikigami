@@ -76,7 +76,7 @@ shikigami-client/      Typed HTTP client derived from the served route type
 shikigami-migrations/  Database migrations for Shikigami and composed Kioku state
 domain/                The checked keiro-dsl service specification
 agents/                Example and proof agent declarations
-schema/                Dhall schema for declared agents
+schema/                Dhall schema for declared agents (submodule: shinzui/shikigami-schema)
 docs/architecture/     Package map, implementation order, domain inventory
 docs/adr/              Architecture decision records
 docs/user/             User guide and CLI reference
@@ -86,6 +86,15 @@ docs/initial-spec.md   Original architecture spec
 ```
 
 ## Quick Start
+
+`schema/` is a Git submodule of
+[shinzui/shikigami-schema](https://github.com/shinzui/shikigami-schema). A plain clone or
+a new worktree leaves it empty, which breaks every schema import and the build. Check it
+out first:
+
+```sh
+git submodule update --init
+```
 
 Enter the development shell:
 
