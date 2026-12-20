@@ -223,7 +223,11 @@ pkgs.stdenv.mkDerivation {
             ;;
         esac
         case "$executable" in
+          # The front door's script completes every plane, so the plane
+          # binaries and helpers get none: a script per binary would
+          # register completion for a name a person no longer types.
           shikigami-openapi|shikigami-workspace-collector|shikigami-workspace-supervisor|kikan-shikigami-workspace-supervisor) ;;
+          shikigami-admin|shikigami-client|shikigami-migrate|shikigami-local|shikigami-agent-launch) ;;
           *)
             mkdir -p "$out/share/bash-completion/completions" "$out/share/zsh/site-functions" "$out/share/fish/vendor_completions.d"
             "$out/bin/$executable" --bash-completion-script "$out/bin/$executable" +RTS -N2 -RTS > "$out/share/bash-completion/completions/$executable"

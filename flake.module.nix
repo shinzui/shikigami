@@ -62,16 +62,18 @@
         mkdir -p "$out/bin"
         ln -s ${runtime}/bin/${binary} "$out/bin/${binary}"
         ln -s ${runtime}/share "$out/share"
-        ${lib.optionalString (binary == "shikigami") ''
-          ln -s ${runtime}/bin/shikigami-agent-launch "$out/bin/shikigami-agent-launch"
-        ''}
       '';
-      localOperator = pkgs.runCommand "shikigami-local" { } ''
-        mkdir -p "$out/bin"
-        for executable in shikigami-local shikigami-agent-run shikigami-agent-launch shikigami-migrate; do
-          ln -s "${runtime}/bin/$executable" "$out/bin/$executable"
-        done
-        ln -s ${runtime}/share "$out/share"
+      # The command a person installs: `shikigami` alone on PATH, with its
+      # three completion scripts and the runtime's data. It finds each plane
+      # binary beside its real executable inside the runtime (docs/adr/0145),
+      # so no other executable, and no other completion script, is linked.
+      cli = pkgs.runCommand "shikigami" { } ''
+        mkdir -p "$out/bin" "$out/share/bash-completion/completions" "$out/share/zsh/site-functions" "$out/share/fish/vendor_completions.d"
+        ln -s ${runtime}/bin/shikigami "$out/bin/shikigami"
+        ln -s ${runtime}/share/bash-completion/completions/shikigami "$out/share/bash-completion/completions/shikigami"
+        ln -s ${runtime}/share/zsh/site-functions/_shikigami "$out/share/zsh/site-functions/_shikigami"
+        ln -s ${runtime}/share/fish/vendor_completions.d/shikigami.fish "$out/share/fish/vendor_completions.d/shikigami.fish"
+        ln -s ${runtime}/share/shikigami "$out/share/shikigami"
       '';
     in
     {
@@ -100,14 +102,15 @@
       # Git metadata is unavailable after the flake source is copied into the Nix
       # store. Inject the same seven-character build identity that local Cabal
       # builds obtain from githash's Template Haskell splice.
-      packages.default = lib.mkForce (role "shikigami");
-      packages.shikigami = role "shikigami";
+      packages.default = lib.mkForce cli;
+      packages.shikigami = cli;
       packages.shikigami-server = role "shikigami-server";
       packages.shikigami-worker = role "shikigami-worker";
       packages.shikigami-migrate = role "shikigami-migrate";
       packages.shikigami-scheduler = role "shikigami-scheduler";
       packages.shikigami-agent-launch = role "shikigami-agent-launch";
-      packages.shikigami-local = localOperator;
+      # Kept so existing flake references work; it is the same command now.
+      packages.shikigami-local = cli;
       packages.shikigami-workspace-collector = role "shikigami-workspace-collector";
       packages.shikigami-workspace-supervisor = role "shikigami-workspace-supervisor";
       packages.shikigami-workspace-deadline = import ./nix/workspace-deadline.nix { inherit pkgs; };
@@ -116,26 +119,43 @@
         inherit pkgs lib;
         source = runtimeSource;
       };
-      checks.shikigami-local-install = pkgs.runCommand "shikigami-local-install" { nativeBuildInputs = [ pkgs.git ]; } ''
+      checks.shikigami-local-install = pkgs.runCommand "shikigami-local-install" { nativeBuildInputs = [ pkgs.git pkgs.bashInteractive ]; } ''
         export XDG_CONFIG_HOME="$TMPDIR/config"
-        export PATH="${localOperator}/bin:$PATH"
+        export PATH="${cli}/bin:$PATH"
+        # Options written as +RTS ... -RTS are the front door's own and do not
+        # reach a plane binary it replaces itself with; GHCRTS does.
+        export GHCRTS=-N2
+        test "$(ls ${cli}/bin)" = shikigami
+        for completion in bash-completion/completions/shikigami zsh/site-functions/_shikigami fish/vendor_completions.d/shikigami.fish; do
+          test -s "${cli}/share/$completion"
+        done
+        test "$(ls ${cli}/share/bash-completion/completions)" = shikigami
+        test "$(ls ${cli}/share/zsh/site-functions)" = _shikigami
+        test "$(ls ${cli}/share/fish/vendor_completions.d)" = shikigami.fish
         git init -q "$TMPDIR/unrelated"
         cd "$TMPDIR/unrelated"
-        for executable in shikigami-local shikigami-agent-run shikigami-agent-launch shikigami-migrate; do
-          "$executable" --version +RTS -N2 -RTS
-        done
-        shikigami-migrate plan +RTS -N2 -RTS > migration-plan
+        shikigami --version
+        shikigami version
+        shikigami db plan > migration-plan
         grep -F 'shikigami depends=' migration-plan
         test -f "${runtime}/share/shikigami/schema/Routine.dhall"
         # `new` imports the prelude from shikigami-schema at the embedded
         # commit, with its hash; `schema pin` prints the same import offline.
-        shikigami-local new install-smoke +RTS -N2 -RTS
-        shikigami-local schema pin +RTS -N2 -RTS > schema-pin
+        shikigami local new install-smoke
+        shikigami local schema pin > schema-pin
         url="$(grep -F '/Routine.dhall' schema-pin | tr -d ' ')"
         case "$url" in https://raw.githubusercontent.com/shinzui/shikigami-schema/*/Routine.dhall) ;; *) echo "unexpected pin: $url"; exit 1 ;; esac
         grep -F "$url" "$XDG_CONFIG_HOME/shikigami/agents/install-smoke.dhall"
         grep -F "sha256:" "$XDG_CONFIG_HOME/shikigami/agents/install-smoke.dhall"
         test -f "$XDG_CONFIG_HOME/shikigami/agents/skills/install-smoke/SKILL.md"
+        # A new shell's Tab: the installed script asks the installed command.
+        bash -c 'source ${cli}/share/bash-completion/completions/shikigami
+          COMP_WORDS=(shikigami local run inst); COMP_CWORD=3; _shikigami_completions
+          test "''${COMPREPLY[0]}" = install-smoke
+          COMP_WORDS=(shikigami local r); COMP_CWORD=2; _shikigami_completions
+          offered=" ''${COMPREPLY[*]} "
+          case "$offered" in *" run "*) ;; *) exit 1 ;; esac
+          case "$offered" in *" runs "*) ;; *) exit 1 ;; esac'
         touch "$out"
       '';
       # Reuse only the frozen dependency build. Application and fixture sources
