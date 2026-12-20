@@ -13,6 +13,7 @@ module Shikigami.Capability.Declared.Catalog
     emptyToolCatalog,
     defaultToolCatalogPath,
     loadToolCatalog,
+    loadToolCatalogPinned,
     ToolResolutionError (..),
     renderToolResolutionError,
     checkDeclaredTools,
@@ -21,7 +22,6 @@ module Shikigami.Capability.Declared.Catalog
   )
 where
 
-import Control.Exception (SomeException, try)
 import Data.Foldable (traverse_)
 import Data.List (find, nub)
 import Data.Text (Text)
@@ -32,6 +32,7 @@ import GHC.Generics (Generic)
 import Shikigami.Capability.Declared
 import Shikigami.Capability.Mcp
 import Shikigami.Capability.Overlay (CapabilityOperationClass)
+import Shikigami.Schema.Load (Loaded (..), RemoteFetch, Resolved (..), decodeResolved, dhallFetch, renderSchemaLoadError, resolveDeclaration)
 import System.Directory (XdgDirectory (XdgConfig), doesFileExist, getXdgDirectory)
 import System.FilePath ((</>))
 
@@ -76,20 +77,29 @@ defaultToolCatalogPath = (</> "tools.dhall") <$> getXdgDirectory XdgConfig "shik
 -- @remoteMcp@ loads with no remote bindings. Every remote binding is
 -- validated and server names are unique across both transports.
 loadToolCatalog :: FilePath -> IO (Either Text ToolCatalog)
-loadToolCatalog path = do
+loadToolCatalog path = fmap (.value) <$> loadToolCatalogPinned dhallFetch path
+
+-- | 'loadToolCatalog' with the fetch for other remote imports, returning the
+-- shikigami-schema pins the file named. The file is resolved once and
+-- decoded against both shapes.
+loadToolCatalogPinned :: RemoteFetch -> FilePath -> IO (Either Text (Loaded ToolCatalog))
+loadToolCatalogPinned fetch path = do
   exists <- doesFileExist path
   if not exists
-    then pure (Right emptyToolCatalog)
+    then pure (Right Loaded {value = emptyToolCatalog, pins = []})
     else do
-      loaded <- try @SomeException (Dhall.inputFile Dhall.auto path)
-      case loaded of
-        Right catalog -> pure (checkedCatalog catalog)
-        Left problem -> do
-          legacy <- try @SomeException (Dhall.inputFile Dhall.auto path)
-          pure case legacy of
-            Right ToolCatalogV1 {cli, mcp} -> checkedCatalog ToolCatalog {cli, mcp, remoteMcp = []}
-            Left _ -> Left ("the tools file " <> Text.pack path <> " does not load: " <> Text.pack (show problem))
+      resolved <- resolveDeclaration fetch path
+      pure case resolved of
+        Left problem -> Left (doesNotLoad problem)
+        Right declaration -> do
+          catalog <- case decodeResolved Dhall.auto declaration of
+            Right catalog -> checkedCatalog catalog
+            Left problem -> case decodeResolved Dhall.auto declaration of
+              Right ToolCatalogV1 {cli, mcp} -> checkedCatalog ToolCatalog {cli, mcp, remoteMcp = []}
+              Left _ -> Left (doesNotLoad problem)
+          pure Loaded {value = catalog, pins = declaration.pins}
   where
+    doesNotLoad problem = "the tools file " <> Text.pack path <> " does not load: " <> renderSchemaLoadError problem
     checkedCatalog catalog = do
       traverse_ validateRemoteMcpBinding catalog.remoteMcp
       let servers = ((.server) <$> catalog.mcp) <> ((.server) <$> catalog.remoteMcp)

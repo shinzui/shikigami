@@ -4,6 +4,8 @@ module Shikigami.Agent.Loader
     AgentLoadReport (..),
     loadAgent,
     loadAgentFile,
+    loadAgentPinned,
+    loadAgentFilePinned,
     loadAgentsReport,
     loadAgentsLoud,
     loadedAgents,
@@ -11,19 +13,21 @@ module Shikigami.Agent.Loader
   )
 where
 
-import Control.Exception (IOException, SomeException, try)
+import Control.Exception (IOException, try)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Foldable (traverse_)
 import Data.List (isSuffixOf, sort)
 import Data.Text qualified as Text
-import Dhall (auto, inputFile)
+import Dhall (auto)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Repository.Evidence (validPolicyKey)
 import Shikigami.RuntimePolicy
+import Shikigami.Schema.Load (Loaded (..), RemoteFetch, SchemaPinWarning (..), dhallFetch, loadDeclaration, renderSchemaLoadError, schemaPinWarnings)
+import Shikigami.Schema.TrustRoot (schemaCommitText)
 import System.Directory (canonicalizePath, listDirectory)
 import System.Exit (exitFailure)
 import System.FilePath (isRelative, normalise, takeDirectory, (</>))
@@ -43,18 +47,25 @@ newtype AgentLoadReport = AgentLoadReport {entries :: [AgentLoadEntry]}
 
 -- | Parse and type-check a Dhall agent manifest into an AgentDecl. Returns Left
 -- with a typed error if the file does not exist, fails to parse, or does not
--- type-check against the AgentDecl shape.
+-- type-check against the AgentDecl shape. A shikigami-schema import is
+-- answered from the embedded schema ("Shikigami.Schema.Load").
 loadAgent :: FilePath -> IO (Either LoadError AgentDecl)
-loadAgent path = do
-  result <- try (inputFile auto path) :: IO (Either SomeException AgentDecl)
+loadAgent path = fmap (.value) <$> loadAgentPinned dhallFetch path
+
+-- | 'loadAgent' with the fetch for other remote imports, returning the
+-- shikigami-schema pins the declaration's files named.
+loadAgentPinned :: RemoteFetch -> FilePath -> IO (Either LoadError (Loaded AgentDecl))
+loadAgentPinned fetch path = do
+  result <- loadDeclaration fetch auto path
   pure $ case result of
-    Left err -> Left (LoadError (Text.pack (show err)))
-    Right decl | Just key <- decl.repositoryEvidence ->
-      case decl.behavior of
+    Left err -> Left (LoadError (renderSchemaLoadError err))
+    Right Loaded {value, pins} -> (\decl -> Loaded {value = decl, pins}) <$> checked value
+  where
+    checked decl = case decl.repositoryEvidence of
+      Just key -> case decl.behavior of
         Flow {} | validPolicyKey key -> Right decl
         _ -> Left (LoadError "repositoryEvidence requires a Flow and a valid policy key")
-    Right decl -> Right (anchorBundle decl)
-  where
+      Nothing -> Right (anchorBundle decl)
     -- A playbook bundle named relative to the declaration is found beside it,
     -- wherever the run is started (EP-4).
     anchorBundle decl@AgentDecl {behavior = Playbook {bundle, provider, access, model, effort}}
@@ -69,25 +80,36 @@ loadAgent path = do
 -- and worker loads through this; 'loadAgent' keeps the path as given, which
 -- the API baseline's repository-relative corpus relies on.
 loadAgentFile :: FilePath -> IO (Either LoadError AgentDecl)
-loadAgentFile path = do
+loadAgentFile path = fmap (.value) <$> loadAgentFilePinned dhallFetch path
+
+-- | 'loadAgentFile' with the fetch for other remote imports, returning the
+-- pins. @shikigami-local run@, @up@ and @doctor@ read their schema notices
+-- from it.
+loadAgentFilePinned :: RemoteFetch -> FilePath -> IO (Either LoadError (Loaded AgentDecl))
+loadAgentFilePinned fetch path = do
   canonical <- try @IOException (canonicalizePath path)
-  loadAgent (either (const path) id canonical)
+  loadAgentPinned fetch (either (const path) id canonical)
 
 -- | Load every manifest once, preserving both successes and failures in
 -- filename order so callers can inspect, report, or persist the complete view.
 loadAgentsReport :: FilePath -> IO AgentLoadReport
-loadAgentsReport dir = do
+loadAgentsReport dir = fst <$> loadAgentsReportPinned dir
+
+-- | 'loadAgentsReport', with the notice for every loaded file that names
+-- another shikigami-schema commit than the embedded one.
+loadAgentsReportPinned :: FilePath -> IO (AgentLoadReport, [SchemaPinWarning])
+loadAgentsReportPinned dir = do
   names <- listDirectory dir
   let paths = [dir </> name | name <- sort names, ".dhall" `isSuffixOf` name]
-  entries <-
+  loaded <-
     traverse
       ( \path ->
-          loadAgentFile path <&> \case
-            Left err -> AgentLoadFailed {path, error = err}
-            Right declaration -> AgentLoaded {path, declaration}
+          loadAgentFilePinned dhallFetch path <&> \case
+            Left err -> (AgentLoadFailed {path, error = err}, [])
+            Right Loaded {value, pins} -> (AgentLoaded {path, declaration = value}, schemaPinWarnings pins)
       )
       paths
-  pure (AgentLoadReport entries)
+  pure (AgentLoadReport (fst <$> loaded), concatMap snd loaded)
 
 -- | Report every failed manifest and a summary, then optionally refuse to start.
 --
@@ -102,8 +124,9 @@ loadAgentsReport dir = do
 -- those is a single JSON object an operator can filter with @jq@.
 loadAgentsLoud :: Log.Logger -> FilePath -> ManifestStrictness -> (AgentLoadReport -> IO ()) -> IO AgentLoadReport
 loadAgentsLoud logger dir strictMode afterReport = do
-  report@AgentLoadReport {entries} <- loadAgentsReport dir
+  (report@AgentLoadReport {entries}, warnings) <- loadAgentsReportPinned dir
   traverse_ reportFailure entries
+  traverse_ reportPin warnings
   let loadedCount = length [() | AgentLoaded {} <- entries]
       failedCount = length entries - loadedCount
       summary =
@@ -128,6 +151,11 @@ loadAgentsLoud logger dir strictMode afterReport = do
     exitFailure
   pure report
   where
+    reportPin SchemaPinWarning {file, pinned, embedded} =
+      Log.logWarn
+        logger
+        "agents.manifest.schema_pin"
+        ["path" .= file, "pinned" .= schemaCommitText pinned, "embedded" .= schemaCommitText embedded]
     reportFailure = \case
       AgentLoaded {} -> pure ()
       AgentLoadFailed {path, error = LoadError message} ->

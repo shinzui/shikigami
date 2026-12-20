@@ -52,6 +52,7 @@ module Shikigami.Trust.LocalOperator.Approvals
     renderApprovalsError,
     defaultApprovalsPath,
     loadLocalApprovals,
+    loadLocalApprovalsPinned,
     RepositorySelector (..),
     selectRepository,
     approvalFor,
@@ -59,7 +60,6 @@ module Shikigami.Trust.LocalOperator.Approvals
   )
 where
 
-import Control.Exception (SomeException, try)
 import Control.Monad (forM, when)
 import Data.Aeson (FromJSON, ToJSON)
 import Data.Aeson qualified as Aeson
@@ -69,7 +69,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Dhall (FromDhall (..), auto, inputFile)
+import Dhall (FromDhall (..), auto)
 import Dhall qualified
 import GHC.Generics (Generic)
 import GHC.Records (HasField (..))
@@ -77,6 +77,7 @@ import Numeric.Natural (Natural)
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
 import Shikigami.Capability.Overlay (CapabilityId, mkCapabilityId)
 import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
+import Shikigami.Schema.Load (Loaded (..), RemoteFetch, dhallFetch, loadDeclaration, renderSchemaLoadError)
 import Shikigami.Workspace.Process (digestText)
 import Shikigami.Workspace.ProcessPolicy (IdentityRange, IdentityRangeInput (..), mkIdentityRange)
 import Shikigami.Workspace.Value
@@ -399,15 +400,20 @@ defaultApprovalsPath = (</> "local-operator.dhall") <$> getXdgDirectory XdgConfi
 
 -- | Load and validate the approvals file. A missing file is empty.
 loadLocalApprovals :: CheckoutResolver -> FilePath -> IO (Either ApprovalsError LocalApprovals)
-loadLocalApprovals resolver path = do
+loadLocalApprovals resolver path = fmap (.value) <$> loadLocalApprovalsPinned dhallFetch resolver path
+
+-- | 'loadLocalApprovals' with the fetch for other remote imports, returning
+-- the shikigami-schema pins the file named.
+loadLocalApprovalsPinned :: RemoteFetch -> CheckoutResolver -> FilePath -> IO (Either ApprovalsError (Loaded LocalApprovals))
+loadLocalApprovalsPinned fetch resolver path = do
   exists <- doesFileExist path
   if not exists
-    then pure (Right emptyApprovals)
+    then pure (Right Loaded {value = emptyApprovals, pins = []})
     else do
-      decoded <- try (inputFile auto path)
+      decoded <- loadDeclaration fetch auto path
       case decoded of
-        Left (problem :: SomeException) -> pure (Left (ApprovalsDhallInvalid (Text.pack (show problem))))
-        Right input -> validate input
+        Left problem -> pure (Left (ApprovalsDhallInvalid (renderSchemaLoadError problem)))
+        Right Loaded {value, pins} -> fmap (\approvals -> Loaded {value = approvals, pins}) <$> validate value
   where
     validate LocalApprovalsInput {repositories, agents, machine} = do
       let identities = (\RepositoryInput {identity} -> identity) <$> repositories

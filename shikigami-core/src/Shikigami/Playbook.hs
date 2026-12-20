@@ -25,12 +25,12 @@ module Shikigami.Playbook
     templateReferences,
     renderStepTree,
     loadBundle,
+    loadBundlePinned,
     PinnedPlaybook (..),
     pinPlaybook,
   )
 where
 
-import Control.Exception (SomeException, try)
 import Data.Aeson (FromJSON, ToJSON)
 import Data.List (nub)
 import Data.List qualified as List
@@ -42,6 +42,7 @@ import Dhall (FromDhall)
 import Dhall qualified
 import GHC.Generics (Generic)
 import Numeric.Natural (Natural)
+import Shikigami.Schema.Load (Loaded (..), RemoteFetch, dhallFetch, loadDeclaration, renderSchemaLoadError)
 import System.Directory (doesPathExist, makeAbsolute)
 import System.FilePath (makeRelative, takeDirectory, (</>))
 
@@ -261,12 +262,17 @@ renderStepTree bundle@Bundle {main} = maybe [] (go 0 []) (lookupPlaybook bundle 
 
 -- | Load and check a bundle file: a Dhall error, or every validation error.
 loadBundle :: FilePath -> IO (Either [Text] Bundle)
-loadBundle path = do
-  loaded <- try @SomeException (Dhall.inputFile Dhall.auto path)
+loadBundle path = fmap (.value) <$> loadBundlePinned dhallFetch path
+
+-- | 'loadBundle' with the fetch for other remote imports, returning the
+-- shikigami-schema pins the bundle's files named.
+loadBundlePinned :: RemoteFetch -> FilePath -> IO (Either [Text] (Loaded Bundle))
+loadBundlePinned fetch path = do
+  loaded <- loadDeclaration fetch Dhall.auto path
   pure case loaded of
-    Left failure -> Left ["the playbook " <> Text.pack path <> " does not load: " <> Text.pack (show failure)]
-    Right bundle -> case validateBundle bundle of
-      [] -> Right bundle
+    Left failure -> Left ["the playbook " <> Text.pack path <> " does not load: " <> renderSchemaLoadError failure]
+    Right Loaded {value, pins} -> case validateBundle value of
+      [] -> Right Loaded {value, pins}
       problems -> Left (renderPlaybookError <$> problems)
 
 -- | A checked bundle as a run pins it: the bundle, its file, and the Git
