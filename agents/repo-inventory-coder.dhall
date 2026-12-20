@@ -5,7 +5,7 @@
 --
 --   policy { allow-provider-args #true }   // ~/.config/baikai/agents.kdl
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/repo-inventory-coder.dhall --workspace mori://shinzui/keiro
 let A = ../schema/Agent.dhall
 

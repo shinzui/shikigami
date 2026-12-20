@@ -4,7 +4,7 @@
 -- tools.dhall. Run it under the
 -- local-operator trust tier; the first run asks once and lists the tools:
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/repo-inventory.dhall --workspace mori://shinzui/keiro \
 --     --payload '{"repository":"shinzui/keiro"}'
 let A = ../schema/Agent.dhall

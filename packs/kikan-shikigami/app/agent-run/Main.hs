@@ -1,4 +1,4 @@
--- | @shikigami-agent-run@ composed with the distribution's flow packs.
+-- | @shikigami agent run@ composed with the distribution's flow packs.
 module Main (main) where
 
 import Packs (packs)

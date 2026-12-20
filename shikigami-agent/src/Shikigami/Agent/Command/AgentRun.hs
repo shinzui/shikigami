@@ -108,7 +108,7 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
   when (json && not noConfirm) $
     dieAgentRun "--json requires --no-confirm"
   logger <- Log.newStderrLogger Log.Info
-  flows <- FlowPack.composeFlowRegistryOrExit logger "shikigami-agent-run" (builtinPack : packs)
+  flows <- FlowPack.composeFlowRegistryOrExit logger "shikigami agent run" (builtinPack : packs)
   let path = resolvePath agentArg
   declE <- loadAgentFile path
   case declE of
@@ -116,7 +116,7 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
       hPutStrLn stderr ("agent-run: load error in " <> path <> ": " <> show err)
       exitFailure
     Right decl -> do
-      connStr <- Config.revealSecretText <$> requireDatabaseUrl "shikigami-agent-run" config
+      connStr <- Config.revealSecretText <$> requireDatabaseUrl "shikigami agent run" config
       verifyShikigamiMigrations connStr
       tr <- noopTracer
       let settings = runtimeConnectionSettings logger Nothing connStr

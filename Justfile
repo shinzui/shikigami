@@ -319,7 +319,7 @@ cli-bin:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p build/cli-bin
-    for name in shikigami shikigami-admin shikigami-client shikigami-migrate shikigami-local shikigami-agent-run shikigami-run-behavior shikigami-agent-launch shikigami-server shikigami-worker shikigami-scheduler shikigami-workspace-supervisor shikigami-workspace-collector; do
+    for name in shikigami shikigami-admin shikigami-client shikigami-migrate shikigami-local shikigami-agent-launch shikigami-server shikigami-worker shikigami-scheduler shikigami-workspace-supervisor shikigami-workspace-collector; do
       binary="$(cabal list-bin -v0 "exe:$name" 2>/dev/null || true)"
       if [ -n "$binary" ] && [ -x "$binary" ]; then
         ln -sfn "$binary" "build/cli-bin/$name"
@@ -332,7 +332,7 @@ cli-bin:
 # Check every registered public surface against its pinned baseline
 # (docs/architecture/api-baseline.md). Run `just schema-pin-check` beside it
 # before merging. Build the checked executables, then link them, first:
-# cabal build api-baseline shikigami shikigami-admin shikigami-agent-run shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding && just cli-bin
+# cabal build api-baseline shikigami shikigami-admin shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding && just cli-bin
 # The shikigami front door reaches shikigami-admin through build/cli-bin.
 api-baseline *args:
     PATH="{{justfile_directory()}}/build/cli-bin:$PATH" cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}

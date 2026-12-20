@@ -2,6 +2,9 @@
 
 ## 2026-12-19
 
+* **Update**: DOC-13's "Earlier names" says `shikigami-agent-run` and `shikigami-run-behavior` were removed; `shikigami agent run` and `shikigami agent behavior` print `shikigami` for `--version` ([ExecPlan 152](../plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md), Milestone 3).
+* **Validation scope**: Checked against the re-pinned `cli-shikigami-agent-run` golden and the agent front-door tests.
+
 * **Update**: DOC-13 is organized as the command tree: the `shikigami` command, completion and configuration, then one section per plane (`local`, `agent`, `admin`, `api`, `db`), "Daemons", "Distributions" and "Earlier names", a table of each earlier spelling and whether it still works. DOC-2 gains "Installing" (`nix profile add .#shikigami`, one command with its completion) and builds the front door for the tutorial. Every other concept names a command by its plane spelling, and the lines that quote program output show what the commands now print (`shikigami local grants add`, `then: shikigami agent run … --resume`, `shikigami local ledger --run`) ([ExecPlan 152](../plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md)).
 * **Validation scope**: Checked against the front door's help, the tutorial's `shikigami admin agents validate` and `shikigami agent behavior` run through `build/cli-bin`, and the agent command tests that assert the printed hints.
 

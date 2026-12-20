@@ -744,8 +744,8 @@ spellings and the plane spellings run the same command:
 | --- | --- | --- |
 | `shikigami-local VERB` | `shikigami local VERB` | yes; it also takes the hooks `gate`, `mcp-bridge` and `tool-attempt` |
 | `shikigami-local runs`, `runs <RUN-ID>`, `approvals`, `grant`, `revoke` | `shikigami local runs list`, `runs show`, `grants`, `grants add`, `grants revoke` | yes, under both spellings |
-| `shikigami-agent-run ...` | `shikigami agent run ...` | until it is retired |
-| `shikigami-run-behavior ...` | `shikigami agent behavior ...` | until it is retired |
+| `shikigami-agent-run ...` | `shikigami agent run ...` | no; the executable was removed |
+| `shikigami-run-behavior ...` | `shikigami agent behavior ...` | no; the executable was removed |
 | `shikigami-agent-launch ...` | `shikigami agent launch ...` | yes; durable coding steps start it by name |
 | `shikigami-client ...` | `shikigami api ...` | yes |
 | `shikigami-migrate ...` | `shikigami db ...` | yes |

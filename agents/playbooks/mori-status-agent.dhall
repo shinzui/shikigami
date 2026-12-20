@@ -1,7 +1,7 @@
 -- The declaration that runs agents/playbooks/mori-status.dhall: one declared
 -- tool, `mori status`, and nothing else.
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/playbooks/mori-status-agent.dhall --workspace mori://shinzui/kanmon
 let A = ../../schema/Agent.dhall
 

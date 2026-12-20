@@ -1,7 +1,7 @@
 -- A coding agent that improves one thing in a repository on the operator's
 -- own machine. Run it under the local-operator trust tier:
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/coding-agent-example.dhall --workspace mori://shinzui/mina
 let A = ../schema/Agent.dhall
 

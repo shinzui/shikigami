@@ -54,9 +54,13 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
       (3 cases) passes. The hints the commands print, which the documents quote, were moved
       to the plane spellings too, and the OpenAPI client campaign now starts
       `shikigami agent run`; its suite passes.
-- [ ] M3. `shikigami-agent-run` and `shikigami-run-behavior` are removed, every caller in
+- [x] M3. `shikigami-agent-run` and `shikigami-run-behavior` are removed, every caller in
       the repository uses the front door, and `just api-baseline` is clean after the
-      provisional surface is re-pointed.
+      provisional surface is re-pointed. (2026-12-19) The new
+      `shikigami.agent.run.txt` golden differs from the deleted one only in its usage line;
+      the cohort diff removes only the two `exe:` entries; `just api-baseline` is clean on
+      all 24 surfaces; the agent, campaign and core CLI suites pass. `tests/cli/contracts.py`
+      still stops at the earlier `watchdog inspect --help` check, a pack-only verb.
 
 
 ## Surprises & Discoveries
@@ -69,6 +73,21 @@ them. `shikigami-agent-run` and `shikigami-run-behavior` no longer exist as exec
   new test, so the hints changed in Milestone 2 rather than Milestone 3.
   Evidence: `shikigami-agent/test/Shikigami/Agent/CommandSpec.hs` and
   `shikigami-core/test/Shikigami/LocalOperatorSpec.hs` assert the new hints.
+
+- Linking the runtime's whole `share/` into the installed package, as the plan first said,
+  also installed completion scripts for `shikigami-server`, `shikigami-worker`,
+  `shikigami-scheduler` and the two retiring executables, none of which are on `PATH`
+  there. The package now links only `shikigami`'s three scripts and `share/shikigami`, and
+  the install check requires each completion directory to hold that one file.
+
+- The front-door parity test compared `shikigami agent run --check-config` with the
+  standalone binary's output. With the binary gone, it now checks each command's own role:
+  `behavior` needs nothing (exit 0), and `run` reports
+  `shikigami agent run: database.connection_string is required ...` with exit 4.
+
+- With a Nix build compiling beside it, 30 database-backed `shikigami-workers-test` cases
+  timed out; each passes alone (`-j1`). This is the same load sensitivity seen with
+  `TypeSafeDecisionSpec` under plan 149, not a regression.
 
 
 ## Decision Log

@@ -1,4 +1,4 @@
--- | @shikigami-agent-run@ composed with the examples pack.
+-- | @shikigami agent run@ composed with the examples pack.
 module Main (main) where
 
 import FlowPack.Examples (examplesPack)

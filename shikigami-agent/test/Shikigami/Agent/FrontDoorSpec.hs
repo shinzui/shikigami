@@ -69,17 +69,17 @@ tests =
               assertBool out (("Usage: shikigami agent " <> command <> " ") `isPrefixOf` out)
           )
           ["run", "behavior", "launch"],
-      testCase "each native agent command applies its own role's configuration" $ withFakes \_ ->
-        mapM_
-          ( \(command, standalone) -> do
-              frontDoor <- findExecutable "shikigami" >>= maybe (fail "Cabal must supply the built shikigami") pure
-              binary <- findExecutable standalone >>= maybe (fail ("Cabal must supply the built " <> standalone)) pure
-              let cleared = Just [("HOME", "/nonexistent"), ("XDG_CONFIG_HOME", "/nonexistent"), ("PATH", "/usr/bin:/bin")]
-              native <- readCreateProcessWithExitCode (proc frontDoor ["agent", command, "--agent", "x", "--check-config"]) {env = cleared} ""
-              own <- readCreateProcessWithExitCode (proc binary ["--agent", "x", "--check-config"]) {env = cleared} ""
-              native @?= own
-          )
-          [("behavior", "shikigami-run-behavior"), ("run", "shikigami-agent-run")],
+      testCase "each native agent command applies its own role's configuration" $ withFakes \_ -> do
+        frontDoor <- findExecutable "shikigami" >>= maybe (fail "Cabal must supply the built shikigami") pure
+        let cleared = Just [("HOME", "/nonexistent"), ("XDG_CONFIG_HOME", "/nonexistent"), ("PATH", "/usr/bin:/bin")]
+            checkConfig command = readCreateProcessWithExitCode (proc frontDoor ["agent", command, "--agent", "x", "--check-config"]) {env = cleared} ""
+        -- The one-off behavior runner needs nothing; the durable runner needs
+        -- a database and says so under the name the person typed.
+        (behaviorExit, _, _) <- checkConfig "behavior"
+        behaviorExit @?= ExitSuccess
+        (runExit, runOut, runErr) <- checkConfig "run"
+        runExit @?= ExitFailure 4
+        assertBool (runOut <> runErr) ("shikigami agent run: database.connection_string is required" `isInfixOf` (runOut <> runErr)),
       testCase "a completion request past an external plane reaches its binary, rewritten" $ withFakes \run -> do
         (exit, out, _) <- run [] (completion 3 ["shikigami", "admin", "runs", "sh"])
         exit @?= ExitSuccess

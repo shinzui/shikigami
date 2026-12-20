@@ -29,7 +29,7 @@ import Shikigami.Prelude hiding ((.=))
 
 -- | Which trigger class produced the job.
 -- 'TriggeredByOperator' is a run the operator asked for by hand
--- (@shikigami-agent-run@, @shikigami enqueue-run@).
+-- (@shikigami agent run@, @shikigami admin runs enqueue@).
 data TriggerKind = TriggeredBySchedule | TriggeredByStream | TriggeredByEvent | TriggeredByDelegation | TriggeredByOperator
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)

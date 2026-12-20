@@ -1,7 +1,7 @@
 -- A routine maintenance agent for a repository on the operator's own machine.
 -- Run it under the local-operator trust tier (docs/user/local-operator.md):
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/local-maintainer.dhall --workspace mori://shinzui/fsrs-hs \
 --     --payload '{"task":"Summarize what src/ implements."}'
 let A = ../schema/Agent.dhall

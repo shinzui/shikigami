@@ -1,7 +1,7 @@
 -- | What a local run needs from this machine before its first step, checked
 -- before the run starts rather than discovered by the step that needs it
 -- (FRIC-100, FRIC-101). @shikigami-local doctor@ prints these checks and
--- @shikigami-agent-run@ refuses to start a local run that fails one.
+-- @shikigami agent run@ refuses to start a local run that fails one.
 module Shikigami.Agent.Preflight
   ( -- * Checks
     Check (..),

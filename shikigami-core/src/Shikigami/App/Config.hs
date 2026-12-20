@@ -392,7 +392,7 @@ lookupAnthropicModel wanted = lookup wanted [(modelId model, model) | model <- a
 -- There is no 'Show' instance: 'databaseUrl' is a secret.
 data AppConfig = AppConfig
   { -- | PostgreSQL connection string. Optional in the declaration because
-    -- @shikigami-run-behavior@ and most administrative commands never open a
+    -- @shikigami agent behavior@ and most administrative commands never open a
     -- database; the roles that do require it are listed by 'roleRequiredKeys'.
     databaseUrl :: !(Maybe SecretText),
     -- | Directory holding the @.dhall@ agent manifests.
@@ -1625,7 +1625,7 @@ kernelEnvironmentBindings =
 --
 -- A role exists so that a single declaration can still express per-binary
 -- requirements: @shikigami-worker@ cannot start without a database, while
--- @shikigami-run-behavior@ never opens one, and @--check-config@ should say so
+-- @shikigami agent behavior@ never opens one, and @--check-config@ should say so
 -- for the binary it was invoked on rather than for Shikigami in general.
 -- 'MigrateRole' retains the database requirement in the shared schema vocabulary;
 -- the @shikigami-migrate@ executable itself uses the dedicated @DATABASE_URL@
@@ -1662,8 +1662,8 @@ roleBinary = \case
   EventConsumerRole -> "kikan-shikigami-consume-events"
   MachineGatewayRole -> "shikigami-machine-gateway"
   MachineDaemonRole -> "shikigami-machine"
-  RunBehaviorRole -> "shikigami-run-behavior"
-  AgentRunRole -> "shikigami-agent-run"
+  RunBehaviorRole -> "shikigami agent behavior"
+  AgentRunRole -> "shikigami agent run"
   LocalRole -> "shikigami-local"
   MigrateRole -> "shikigami-migrate"
 
@@ -1674,7 +1674,7 @@ roleBinary = \case
 -- configuring anything. @Nothing@ means the role serves no probe listener of its
 -- own: @shikigami-server@ answers the same two routes on its @http.port@
 -- listener rather than opening a second socket, and the one-off commands
--- (@shikigami-run-behavior@, @shikigami-agent-run@, @shikigami-migrate@,
+-- (@shikigami agent behavior@, @shikigami agent run@, @shikigami-migrate@,
 -- @shikigami@) run to completion instead of staying up to be probed.
 defaultHealthPort :: Role -> Maybe Port
 defaultHealthPort = \case

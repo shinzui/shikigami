@@ -181,8 +181,8 @@ in  [ { name = "agent-declaration"
           "An option or command that existed keeps its name and meaning; new ones may be added."
       , check =
           S.Check.CliHelp
-            { executable = "shikigami-agent-run"
-            , verbs = [ [] : List Text ]
+            { executable = "shikigami"
+            , verbs = [ [ "agent", "run" ] ]
             , goldens = "api-baseline/goldens/cli"
             }
       , freeze = S.Freeze.Declaration

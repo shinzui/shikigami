@@ -95,9 +95,9 @@ tests =
                 ("Usage:" `isInfixOf` rendered)
           )
           agentRoles,
-      testCase "the roles are the three binaries and the local plane, which is shikigami-local's" $
+      testCase "the agent commands are the front door's, and the local roles shikigami-local's" $
         fmap (.binaryName) agentRoles
-          @?= ["shikigami-run-behavior", "shikigami-agent-run", "shikigami-local", "shikigami-local"],
+          @?= ["shikigami", "shikigami", "shikigami-local", "shikigami-local"],
       testCase "each binary is wired to the role whose requirements it must meet" $
         fmap (.role) agentRoles @?= [RunBehaviorRole, AgentRunRole, LocalRole, LocalRole],
       testCase "every one-off executable offers the same configuration and diagnostic options" $

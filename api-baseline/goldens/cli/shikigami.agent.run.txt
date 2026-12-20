@@ -1,4 +1,4 @@
-Usage: shikigami-agent-run --agent NAME|FILE [--from-activity FILE] 
+Usage: shikigami agent run --agent NAME|FILE [--from-activity FILE] 
                            [--stdin | --payload JSON|-] 
                            [--workspace DIR|mori://…] [--site PROVIDER:TARGET] 
                            [--no-confirm] [--resume WORKFLOW_ID] [--run-id UUID]

@@ -33,8 +33,7 @@ with tempfile.TemporaryDirectory(prefix="shikigami-cli-contract-") as directory:
     # links them into build/cli-bin.
     clean["PATH"] = str(ROOT / "build/cli-bin") + os.pathsep + clean.get("PATH", "")
     for binary in ["shikigami", "shikigami-server", "shikigami-worker",
-                   "shikigami-scheduler", "shikigami-agent-run",
-                   "shikigami-run-behavior", "shikigami-agent-launch",
+                   "shikigami-scheduler", "shikigami-agent-launch",
                    "shikigami-client", "shikigami-migrate"]:
         assert b"0.1.0.0" in run(binary, ["--version"], env=clean)
         assert b"Usage:" in run(binary, ["--help"], env=clean)

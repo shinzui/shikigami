@@ -2,7 +2,7 @@
 -- Each repository is granted once, with the placement the operator's
 -- approvals file chooses (in-place for the campaign repositories).
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/campaigns/keiro-modernization/keiro-modernization.dhall \
 --     --workspace mori://shinzui/kanmon --payload '{"repos":["mori://shinzui/kanmon"]}'
 let A = ../../../schema/Agent.dhall

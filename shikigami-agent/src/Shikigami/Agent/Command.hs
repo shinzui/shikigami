@@ -7,7 +7,7 @@
 --
 -- That is why the package exists at all. Both commands below used to live in
 -- @shikigami-workers@, and every executable in that package depends on its whole
--- library, so @shikigami-run-behavior@ — documented as running with no database
+-- library, so @shikigami-run-behavior@ (now @shikigami agent behavior@) — documented as running with no database
 -- and no key — linked a Kafka client, a PGMQ adapter, and an OTLP exporter. The
 -- package boundary is the mechanism that keeps that from coming back:
 -- @shikigami-agent@ depends on @shikigami-core@ and nothing else, and
@@ -74,7 +74,7 @@ agentRoles =
     localPlaneRoleInfo
   ]
 
--- | @shikigami-run-behavior@: run one agent's behavior, with no database.
+-- | @shikigami agent behavior@: run one agent's behavior, with no database.
 --
 -- The manifest path and the payload are per-invocation arguments; the only
 -- configuration it reads is which model provider to run. That makes it both the
@@ -83,12 +83,12 @@ agentRoles =
 runBehaviorRoleInfo :: RoleInfo
 runBehaviorRoleInfo =
   RoleInfo
-    { binaryName = "shikigami-run-behavior",
+    { binaryName = "shikigami",
       role = RunBehaviorRole,
       packSettings = [],
       parserInfo =
         withConfigOptions
-          "shikigami-run-behavior"
+          "shikigami"
           "Run an agent's behavior once, with no database and no recalled memory"
           ( runRunBehavior
               <$> strOption (long "agent" <> metavar "FILE" <> help "Agent manifest (.dhall)" <> completer declarationFileCompleter)
@@ -99,7 +99,7 @@ runBehaviorRoleInfo =
           (pure [])
     }
 
--- | @shikigami-agent-run@: run one agent through the durable workflow lifecycle.
+-- | @shikigami agent run@: run one agent through the durable workflow lifecycle.
 --
 -- Unlike 'runBehaviorRoleInfo' this one does open a database, because a session
 -- and its memories are the point. It stays in this package anyway: \"light\"
@@ -114,12 +114,12 @@ agentRunRoleInfo = agentRunRoleInfoWith []
 agentRunRoleInfoWith :: [FlowPack] -> RoleInfo
 agentRunRoleInfoWith packs =
   RoleInfo
-    { binaryName = "shikigami-agent-run",
+    { binaryName = "shikigami",
       role = AgentRunRole,
       packSettings = concatMap (.settings) packs,
       parserInfo =
         withConfigOptions
-          "shikigami-agent-run"
+          "shikigami"
           "Run an agent with the durable workflow and kioku memory lifecycle"
           ( (\(agent, activity, payload) (workspace, site, noConfirm) (resume, runId) json -> runAgentRun packs agent activity workspace site payload noConfirm resume runId json)
               <$> parserOptionGroup

@@ -5,7 +5,7 @@
 -- the operator's agents directory (@$XDG_CONFIG_HOME/shikigami/agents@).
 -- @shikigami-local run AGENT [TASK…]@ runs it in the current repository under
 -- the local-operator tier, through the same function as
--- @shikigami-agent-run@: the first run asks once, and the result goes to the
+-- @shikigami agent run@: the first run asks once, and the result goes to the
 -- composition's default output, a local report.
 module Shikigami.Agent.Command.Routine
   ( NewRoutine (..),

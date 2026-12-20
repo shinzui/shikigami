@@ -103,36 +103,10 @@ executable shikigami
     base,
     shikigami-agent,
 
-executable shikigami-run-behavior
-  import: common
-  main-is: Main.hs
-  hs-source-dirs: app/run-behavior
-  ghc-options:
-    -threaded
-    -rtsopts
-    -with-rtsopts=-N
-
-  build-depends:
-    base,
-    shikigami-agent,
-
 executable shikigami-agent-launch
   import: common
   main-is: Main.hs
   hs-source-dirs: app/agent-launch
-  ghc-options:
-    -threaded
-    -rtsopts
-    -with-rtsopts=-N
-
-  build-depends:
-    base,
-    shikigami-agent,
-
-executable shikigami-agent-run
-  import: common
-  main-is: Main.hs
-  hs-source-dirs: app/agent-run
   ghc-options:
     -threaded
     -rtsopts
@@ -172,9 +146,7 @@ test-suite shikigami-agent-test
 
   build-tool-depends:
     shikigami-agent:shikigami,
-    shikigami-agent:shikigami-agent-run,
     shikigami-agent:shikigami-local,
-    shikigami-agent:shikigami-run-behavior,
 
   build-depends:
     aeson,

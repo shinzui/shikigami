@@ -71,7 +71,7 @@ renderOneOffCapabilityError = \case
   OneOffCapabilityRuntimeFailed err -> "capability provider failed: " <> Text.pack (show err)
 
 -- | Build the observation-only workspace runtime used by the durable
--- @shikigami-agent-run@ workflow. An empty declaration needs no catalog,
+-- @shikigami agent run@ workflow. An empty declaration needs no catalog,
 -- provider, or workspace and therefore returns the shared empty runtime without
 -- touching the filesystem.
 oneOffCapabilityRuntime :: Maybe FilePath -> AgentDecl -> IO (Either OneOffCapabilityError CapabilityRuntime)

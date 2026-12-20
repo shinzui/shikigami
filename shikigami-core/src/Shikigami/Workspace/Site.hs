@@ -2,7 +2,7 @@
 --
 -- A pack that can host workspaces somewhere other than the central host
 -- contributes a 'WorkspaceSiteRegistration' through @FlowPack.workspaceSites@.
--- Both composition roots — @shikigami-agent-run@ under the local-operator
+-- Both composition roots — @shikigami agent run@ under the local-operator
 -- tier, and the worker — call 'selectSite' for a grant whose site is not
 -- central, and install the returned 'SiteHost' in place of the central
 -- workspace host. Everything is refused before any workspace is reserved.
@@ -81,7 +81,7 @@ data SiteRoot
   = LocalOperatorRoot !LocalSiteRun
   | WorkerRoot !WorkerSiteRun
 
--- | One @shikigami-agent-run@ invocation under the local-operator tier.
+-- | One @shikigami agent run@ invocation under the local-operator tier.
 data LocalSiteRun = LocalSiteRun
   { runId :: !WorkflowId,
     agent :: !AgentName,

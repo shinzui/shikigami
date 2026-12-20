@@ -220,7 +220,7 @@ data Trigger
   = Schedule {cron :: !CronExpressionClaim}
   | Stream {match :: !StreamMatch}
   | Event {eventType :: !(DeclarationCoordinate "event-type")}
-  | -- | Run only when the operator asks (@shikigami-agent-run@,
+  | -- | Run only when the operator asks (@shikigami agent run@,
     -- @shikigami enqueue-run@); the default of a declaration (EP-8 M2).
     Manual
   deriving stock (Eq, Show, Generic)

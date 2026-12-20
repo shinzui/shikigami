@@ -3,7 +3,7 @@
 -- is broken and whose tests then fail, and run it twice: the second run's
 -- fix-build prompt must quote the first run's learnings.
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/playbooks/build-repair-agent.dhall --workspace PATH-TO-FIXTURE \
 --     --payload '{"instruction":"Fix the compile error with the smallest change. Do not edit the tests."}'
 --

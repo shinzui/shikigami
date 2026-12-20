@@ -4117,9 +4117,7 @@
       "components": [
         "exe:shikigami",
         "exe:shikigami-agent-launch",
-        "exe:shikigami-agent-run",
         "exe:shikigami-local",
-        "exe:shikigami-run-behavior",
         "lib"
       ],
       "flags": {},

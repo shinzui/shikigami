@@ -387,8 +387,6 @@ their role and live in the package that owns that role.
 | `shikigami-admin` | `shikigami-server` | `shikigami admin`: administrative, validation, enqueue and approval-resolution commands including `agents validate`, `agents render-lifecycle`, `runs enqueue`, `approvals resolve`, `flows`, `grants`, `agents`, and `runs` (plus the mounted Keiro operator tree). |
 | `shikigami-worker` | `shikigami-workers` | Drains `shikigami_run_jobs`, runs agents, dispatches sinks, publishes the outbox, resumes workflows, fires timers. Opens no application HTTP listener. |
 | `shikigami-scheduler` | `shikigami-workers` | Arms Schedule triggers and drives keiro timer firing. |
-| `shikigami-run-behavior` | `shikigami-agent` | `shikigami agent behavior`: runs a registered program or Skill without a database; the provider defaults to a stub. Local-operator grants can authorize workspace tools. |
-| `shikigami-agent-run` | `shikigami-agent` | `shikigami agent run`: runs or resumes a durable agent with memory, tier-specific authority and outputs. |
 | `shikigami-local` | `shikigami-agent` | `shikigami local`: scaffolds, grants, runs and schedules local agents. Inspects the record, tools, playbooks and approval inbox. Its `mcp-bridge` verb is the MCP server a governed Claude Code or Codex session runs. |
 | `shikigami-agent-launch` | `shikigami-agent` | `shikigami agent launch`: runs a foreground vendor CLI or mounts the unattended Baikai launcher used by durable coding steps. |
 | `shikigami-workspace-supervisor`, `shikigami-workspace-collector` | `shikigami-workers` | Supervise contained workspace processes and collect bounded output. |

@@ -102,3 +102,21 @@ not an external one; `GHCRTS` reaches both. A development tree needs the plane b
 which in a Cabal tree also flags an executable Cabal did not rebuild. A pack distribution
 builds its own front door from the same library, with the administration command linked as a
 native legacy target.
+
+## Amendment, 2026-12-19: two executables retired
+
+`shikigami-agent-run` and `shikigami-run-behavior` were removed
+([ExecPlan 152](../plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md)).
+Their commands run inside the front door as `shikigami agent run` and
+`shikigami agent behavior`, which print `shikigami` for `--version` and name themselves that
+way in their configuration diagnostics. The provisional surface `cli-shikigami-agent-run` now
+pins `shikigami agent run --help`. The Nix package a person installs exposes `shikigami`
+alone; the runtime keeps every other executable for the front door to find.
+
+`shikigami-local` and `shikigami-agent-launch` stay executables. A running coding agent holds
+the path of `shikigami-local` in its hook configuration (`gate`, `mcp-bridge`,
+`tool-attempt`) and is reattached, never relaunched, so removing that path would break a run
+in flight. Durable coding steps start `shikigami-agent-launch` by name. `shikigami-client`,
+`shikigami-migrate` and `shikigami-admin` stay because their planes run as separate
+processes. The distributions' own agent-run executables are separate programs, handled by
+[ExecPlan 153](../plans/153-give-each-distribution-the-same-front-door.md).

@@ -2,7 +2,7 @@
 -- MasterPlan 22). Its coding-agent steps use Claude Code with edit access;
 -- each repository named in the payload is granted once.
 --
---   shikigami-agent-run --set trust.tier=local-operator \
+--   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/playbooks/two-repo-review-agent.dhall --workspace mori://shinzui/fsrs-hs \
 --     --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"focus":"an exported function without a Haddock comment"}'
 let A = ../../schema/Agent.dhall
