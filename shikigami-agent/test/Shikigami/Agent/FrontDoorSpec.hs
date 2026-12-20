@@ -11,9 +11,12 @@ import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy.Char8 qualified as LazyChar8
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isPrefixOf, sort)
-import Shikigami.Agent.Command.FrontDoor (stockFrontDoor, stockLegacyVerbs)
-import Shikigami.App.Cli.FrontDoor (commandWordText, frontDoorRoutes)
+import Data.Set qualified as Set
+import Shikigami.Agent.Command.FrontDoor (Distribution (..), distributionFrontDoor, stockFrontDoor, stockLegacyVerbs)
+import Shikigami.App.Cli (executableNameString, mkProgramName, programNameString)
+import Shikigami.App.Cli.FrontDoor (FrontDoor, Resolution (..), commandWordText, frontDoorRoutes, mkCommandWord, resolve)
 import System.Directory (findExecutable, getTemporaryDirectory, removePathForcibly)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -28,7 +31,8 @@ tests :: TestTree
 tests =
   testGroup
     "FrontDoor"
-    [ testCase "the stock table builds, with five planes and the 27 pinned legacy verbs" do
+    [ distributionTests,
+      testCase "the stock table builds, with five planes and the 27 pinned legacy verbs" do
         map (commandWordText . fst) (foldr (:) [] (frontDoorRoutes stockFrontDoor)) @?= ["local", "agent", "admin", "api", "db"]
         length stockLegacyVerbs @?= 27,
       testCase "--help lists the five planes" $ withFakes \run -> do
@@ -183,3 +187,65 @@ withFakes action = do
             "exit " <> show status
           ]
       setFileMode path 0o755
+
+-- | A distribution's table, built with a stand-in administration command that
+-- records the name and arguments it ran under.
+distributionTests :: TestTree
+distributionTests =
+  testGroup
+    "distribution"
+    [ testCase "the admin plane runs the distribution's command under the plane name" do
+        (door, ran) <- distribution
+        recorded <- ran (resolve door ["admin", "x"])
+        recorded @?= Just ("dist admin", ["x"]),
+      testCase "a stock legacy verb and a pack verb run it under the root name with every argument" do
+        (door, ran) <- distribution
+        stock <- ran (resolve door ["validate", "x"])
+        stock @?= Just ("dist", ["validate", "x"])
+        pack <- ran (resolve door ["--json", "machines", "list"])
+        pack @?= Just ("dist", ["--json", "machines", "list"]),
+      testCase "agent run is the distribution's native command" do
+        (door, _) <- distribution
+        case resolve door ["agent", "run", "--help"] of
+          RunNative name _ arguments -> (programNameString name, arguments) @?= ("dist agent run", ["--help"])
+          other -> assertFailure ("agent run did not resolve natively: " <> describe other),
+      testCase "the inherited planes resolve as the stock ones, under the distribution's name" do
+        (door, _) <- distribution
+        mapM_
+          ( \arguments ->
+              describe (resolve door arguments) @?= renamed (describe (resolve stockFrontDoor arguments))
+          )
+          [["local", "runs", "list"], ["agent", "behavior", "--help"], ["api", "health"], ["db", "status"], ["lcoal"]],
+      testCase "a pack verb named like a plane is refused" do
+        verbs <- either (assertFailure . show) pure (traverse mkCommandWord ["local"])
+        name <- either (assertFailure . show) pure (mkProgramName "dist")
+        case distributionFrontDoor name "A distribution" Distribution {packs = [], admin = \_ _ -> pure (), packVerbs = Set.fromList verbs} of
+          Left refusal -> assertBool (show refusal) ("local" `isInfixOf` show refusal)
+          Right _ -> assertFailure "a pack verb named local was accepted"
+    ]
+  where
+    distribution :: IO (FrontDoor, Resolution -> IO (Maybe (String, [String])))
+    distribution = do
+      record <- newIORef Nothing
+      verbs <- either (assertFailure . show) pure (traverse mkCommandWord ["machines"])
+      name <- either (assertFailure . show) pure (mkProgramName "dist")
+      door <-
+        either (assertFailure . show) pure $
+          distributionFrontDoor name "A distribution" Distribution {packs = [], admin = \invoked arguments -> writeIORef record (Just (programNameString invoked, arguments)), packVerbs = Set.fromList verbs}
+      let ran = \case
+            RunNative invoked command arguments -> writeIORef record Nothing >> command invoked arguments >> readIORef record
+            other -> assertFailure ("not a native command: " <> describe other)
+      pure (door, ran)
+    renamed = unwords . map (\word -> if word == "shikigami" then "dist" else word) . words
+
+-- | A resolution without its command, for comparison.
+describe :: Resolution -> String
+describe = \case
+  RunNative name _ arguments -> unwords ("native" : words (programNameString name) <> arguments)
+  RunExternal name executable arguments -> unwords ("external" : executableNameString executable : words (programNameString name) <> arguments)
+  ShowHelp path -> unwords ("help" : map (show . commandWordText) path)
+  Refuse refusal -> "refuse " <> show refusal
+  ShowVersion -> "version"
+  ReportVersions _ -> "versions"
+  PrintCompletions _ -> "completions"
+  _ -> "other"

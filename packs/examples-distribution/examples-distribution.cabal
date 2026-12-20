@@ -3,9 +3,9 @@ name: examples-distribution
 version: 0.1.0.0
 synopsis: Shikigami executables composed with the examples flow pack
 description:
-  A distribution holds executables and no library. Each main passes flow
-  packs to a role's entry point; nothing else distinguishes it from the
-  stock executable of that role. See docs/user/flows.md.
+  A distribution holds executables and no library. Its command is the
+  stock front door with agent run and the administration plane composed
+  with the examples pack. See docs/user/flows.md.
 
 license: BSD-3-Clause
 build-type: Simple
@@ -19,20 +19,15 @@ common common
     -rtsopts
     -with-rtsopts=-N
 
-executable shikigami-examples-agent-run
-  import: common
-  hs-source-dirs: app/agent-run
-  main-is: Main.hs
-  build-depends:
-    base,
-    flow-pack-examples,
-    shikigami-agent,
-
 executable shikigami-examples
   import: common
-  hs-source-dirs: app/admin
+  hs-source-dirs: app/front-door
   main-is: Main.hs
   build-depends:
     base,
+    containers,
     flow-pack-examples,
+    shikigami-agent,
+    shikigami-core,
     shikigami-server,
+    text,

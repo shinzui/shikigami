@@ -36,7 +36,7 @@ import Shikigami.Execution.Counter (nextAttempt, noAttempts)
 import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowPack (..), noTriggerHooks, parseFlowPackName)
-import Shikigami.Server.Command (AdminGroup (..), AdminSubcommand (..), adminContext, adminGroupTitle, adminInfo, adminInfoWith, adminPrefs, adminSubcommands, adminSubcommandsWith, repeatedVerbs, reservedVerbs)
+import Shikigami.Server.Command (AdminGroup (..), AdminSubcommand (..), adminContext, adminGroupTitle, adminInfo, adminInfoWith, adminPrefs, adminSubcommands, adminSubcommandsWith, packVerbNames, repeatedVerbs, reservedVerbs)
 import Shikigami.Server.Command.Ops (redactDatabaseUrl)
 import Shikigami.Server.Command.ResolveApproval (resolutionResult, resolveApprovalOptionsParser)
 import Shikigami.Server.Command.Resources (resourceView)
@@ -113,6 +113,9 @@ tests =
         repeatedVerbs (map (.name) (adminSubcommandsWith [packWithVerb "approvals"])) @?= ["approvals"]
         reservedVerbs (map (.name) (adminSubcommandsWith [packWithVerb "local"])) @?= ["local"]
         reservedVerbs (map (.name) adminSubcommands) @?= [],
+      testCase "packVerbNames lists only the verbs the packs add" do
+        packVerbNames [] @?= []
+        packVerbNames [packWithVerb "machines"] @?= ["machines"],
       testCase "an empty agent name is refused the same way under both spellings, before any database" $
         forM_ [["runs", "enqueue", "", "--payload", "-"], ["enqueue-run", "", "--payload", "-"]] \arguments -> do
           binary <- findExecutable "shikigami-admin" >>= maybe (fail "Cabal must supply the built shikigami-admin") pure

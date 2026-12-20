@@ -35,6 +35,7 @@ module Shikigami.Server.Command
     adminPrefs,
     adminSubcommands,
     adminSubcommandsWith,
+    packVerbNames,
     AdminSubcommand (..),
     AdminGroup (..),
     adminGroupTitle,
@@ -263,6 +264,13 @@ data AdminSubcommand = AdminSubcommand
 -- them a second time.
 adminSubcommands :: [AdminSubcommand]
 adminSubcommands = adminSubcommandsWith []
+
+-- | The administration verbs the packs contribute: the names in
+-- 'adminSubcommandsWith' that the kernel's own list does not have. A
+-- distribution's front door accepts these at its top level, beside the stock
+-- frozen spellings.
+packVerbNames :: [FlowPack] -> [String]
+packVerbNames packs = [verb | verb <- map (.name) (adminSubcommandsWith packs), verb `notElem` map (.name) adminSubcommands]
 
 -- | The Shikigami verbs, then each composed pack's. The four verb-first
 -- spellings are kept as "Earlier spellings" beside their object-and-verb

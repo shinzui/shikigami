@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:54Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T07:46:26Z
+      mode: "implement"
+      note: "Implementing milestones"
 ---
 
 # Give each distribution the same front door
@@ -39,8 +45,12 @@ gone. Every administration command that worked as `kikan-shikigami <verb>` still
 
 ## Progress
 
-- [ ] M1. `distributionFrontDoor` exists and is proven by pure tests; `shikigami-examples`
-      is a front door and `shikigami-examples-agent-run` is removed.
+- [x] M1. `distributionFrontDoor` exists and is proven by pure tests; `shikigami-examples`
+      is a front door and `shikigami-examples-agent-run` is removed. (2026-12-19) Five pure
+      cases in the agent `FrontDoor` group and one `packVerbNames` case in the server's
+      administrative group pass; `shikigami-examples --help` lists the five planes,
+      `flows` and `admin flows` print the same composition, and
+      `shikigami-examples agent run --help` starts `Usage: shikigami-examples agent run`.
 - [ ] M2. `kikan-shikigami` is a front door, `kikan-shikigami-agent-run` is removed, and
       the distribution's tests pass.
 - [ ] M3. The documents name the new spellings, and the front-door ADR records how a
@@ -86,6 +96,14 @@ gone. Every administration command that worked as `kikan-shikigami <verb>` still
   are the unified spellings where Kikan is used. A front door for a kernel-and-machines
   deployment is one call to `distributionFrontDoor` when someone needs it.
   Date: 2026-12-16
+
+
+- Decision: `stockLegacyVerbs` keeps its type, `[Text]` in pinned order, and
+  `distributionFrontDoor` turns it into command words.
+  Rationale: the stock table's test counts and orders that list against the pinned golden;
+  a `Set CommandWord` would lose the order and change an exported name's type for no
+  caller's benefit.
+  Date: 2026-12-19
 
 
 ## Outcomes & Retrospective

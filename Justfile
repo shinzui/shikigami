@@ -319,7 +319,7 @@ cli-bin:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p build/cli-bin
-    for name in shikigami shikigami-admin shikigami-client shikigami-migrate shikigami-local shikigami-agent-launch shikigami-server shikigami-worker shikigami-scheduler shikigami-workspace-supervisor shikigami-workspace-collector; do
+    for name in shikigami shikigami-admin shikigami-client shikigami-migrate shikigami-local shikigami-agent-launch shikigami-server shikigami-worker shikigami-scheduler shikigami-workspace-supervisor shikigami-workspace-collector shikigami-examples kikan-shikigami; do
       binary="$(cabal list-bin -v0 "exe:$name" 2>/dev/null || true)"
       if [ -n "$binary" ] && [ -x "$binary" ]; then
         ln -sfn "$binary" "build/cli-bin/$name"
