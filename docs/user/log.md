@@ -2,6 +2,9 @@
 
 ## 2026-12-19
 
+* **Update**: DOC-13's "Distributions" explains that `kikan-shikigami` and `shikigami-examples` are the `shikigami` front door under their own names, with `agent run` and the administration plane composed with their packs and their packs' verbs still accepted at the top level. DOC-6 shows the distribution's front-door `main` and `shikigami-examples agent run`; DOC-11 and DOC-15 run the examples flows with `shikigami-examples agent run` ([ExecPlan 153](../plans/153-give-each-distribution-the-same-front-door.md)).
+* **Validation scope**: Checked against the distribution front-door tests in `shikigami-agent` and `kikan-shikigami-test`, and `shikigami-examples flows`, `admin flows` and `agent run --help` run through `build/cli-bin`.
+
 * **Update**: DOC-13's "Earlier names" says `shikigami-agent-run` and `shikigami-run-behavior` were removed; `shikigami agent run` and `shikigami agent behavior` print `shikigami` for `--version` ([ExecPlan 152](../plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md), Milestone 3).
 * **Validation scope**: Checked against the re-pinned `cli-shikigami-agent-run` golden and the agent front-door tests.
 

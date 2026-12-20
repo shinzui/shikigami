@@ -4,6 +4,7 @@
 -- Each use case's own tests live with it.
 module Main (main) where
 
+import Kikan.FrontDoorSpec qualified as FrontDoorSpec
 import Kikan.OutputDeliverySpec qualified as OutputDeliverySpec
 import Kikan.RepositoryEvidenceSpec qualified as RepositoryEvidenceSpec
 import Kikan.Stub.CommandSpec qualified as StubCommandSpec
@@ -27,6 +28,7 @@ main = withShikigamiMigratedSuite \databaseFixture ->
           RepositoryEvidenceSpec.tests databaseFixture,
           KawaStubSpec.tests,
           KanmonStubSpec.tests,
-          StubCommandSpec.tests
+          StubCommandSpec.tests,
+          FrontDoorSpec.tests
         ]
     )

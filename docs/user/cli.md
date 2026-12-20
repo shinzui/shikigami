@@ -597,8 +597,17 @@ it; the same loop fires due timers, including approval timeouts.
 
 ## Distributions
 
-A use case that ships as a flow pack adds its verbs to the admin command of a distribution
-composed with it. `kikan-shikigami` has every `shikigami admin` command and:
+A distribution's command is the `shikigami` front door under the distribution's name:
+`kikan-shikigami` and `shikigami-examples` have the same five planes, `version` and
+`completions` (`source <(kikan-shikigami completions bash)`). `agent run` and the
+administration plane are composed with the distribution's packs, so
+`kikan-shikigami agent run --site machines:NAME` and `kikan-shikigami admin machines list`
+work; the other planes are the stock ones. Its top-level administration spellings are the
+stock ones plus the verbs its packs add, so `kikan-shikigami machines list` and
+`kikan-shikigami stub-kawa` keep working.
+
+A use case that ships as a flow pack adds its verbs to the administration plane of a
+distribution composed with it. `kikan-shikigami` has every `shikigami admin` command and:
 
 ```text
 kikan-shikigami proposals inspect|list|candidates|admissions|prune ...

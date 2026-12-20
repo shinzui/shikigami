@@ -115,6 +115,7 @@ executable kikan-shikigami
     lens,
     mmzk-typeid,
     optparse-applicative,
+    shikigami-agent,
     shikigami-api,
     shikigami-core,
     shikigami-core:pack-sdk,
@@ -122,12 +123,6 @@ executable kikan-shikigami
     text,
     wai,
     warp,
-
-executable kikan-shikigami-agent-run
-  import: common
-  hs-source-dirs: app/agent-run
-  main-is: Main.hs
-  build-depends: shikigami-agent
 
 -- What needs two composed use cases together. It shares no module with the
 -- executables.
@@ -153,6 +148,7 @@ test-suite kikan-shikigami-test
     Kikan.Fixture.ExecutionIdentity
     Kikan.Fixture.Watchdog
     Kikan.Fixture.WatchdogExecution
+    Kikan.FrontDoorSpec
     Kikan.OutputDeliverySpec
     Kikan.RepositoryEvidenceSpec
     Kikan.Shikigami.Stub
@@ -167,6 +163,7 @@ test-suite kikan-shikigami-test
     Kikan.WatchdogSweepSpec
     Kikan.WatchdogTelemetrySpec
 
+  build-tool-depends: kikan-shikigami:kikan-shikigami
   ghc-options:
     -Wall
     -Wcompat

@@ -196,7 +196,7 @@ state. Nothing here writes a query against another library's tables.
 | 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Complete |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Complete |
 | 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | In Progress |
-| 6 | Give each distribution the same front door | docs/plans/153-give-each-distribution-the-same-front-door.md | EP-1 | EP-2, EP-3, EP-4 | In Progress |
+| 6 | Give each distribution the same front door | docs/plans/153-give-each-distribution-the-same-front-door.md | EP-1 | EP-2, EP-3, EP-4 | Complete |
 
 Status values: Not Started, In Progress, Complete, Cancelled.
 Hard Deps and Soft Deps reference other rows by their # prefix (e.g., EP-1, EP-3).

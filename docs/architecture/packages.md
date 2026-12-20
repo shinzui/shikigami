@@ -151,8 +151,8 @@ no library; each `main` passes its packs to `agentRunRoleInfoWith`, `workerRoleI
 
 `packs/kikan-shikigami` is the distribution for organizational use. It composes the Kikan
 binding and every pack into `kikan-shikigami-worker`, `kikan-shikigami-server`, `kikan-shikigami-scheduler`, `kikan-shikigami-consume-stream`, `kikan-shikigami-consume-events`,
-`kikan-shikigami-workspace-supervisor`, the `kikan-shikigami` admin command and
-`kikan-shikigami-agent-run`. The composed roles share the [distribution pack list](../../packs/kikan-shikigami/src-shared/Packs.hs). The two consumers are the only stream consumers there are: their Kafka
+`kikan-shikigami-workspace-supervisor` and the `kikan-shikigami` command: the stock front
+door with `agent run` and the administration plane composed with the distribution's packs. The composed roles share the [distribution pack list](../../packs/kikan-shikigami/src-shared/Packs.hs). The two consumers are the only stream consumers there are: their Kafka
 transport and roles are the binding's `intake` library (`Kikan.Shikigami.Binding.Intake`), kept
 apart from the binding so nothing else links a Kafka client, and the record processing they
 hand each delivery to is the kernel's `Shikigami.Trigger.Intake` in `shikigami-workers`

@@ -21,7 +21,7 @@ decidable from the record.
 disposable PostgreSQL with the stub behavior provider (plan 135, M6):
 
 * stock, `shikigami agent run` under `trust.tier=local-operator`, run `0d24eabf-213e-5af8-9b82-19585c8fc294`;
-* distribution, `kikan-shikigami-agent-run` under the contained tier with the loopback
+* distribution, the Kikan distribution's agent-run command (now `kikan-shikigami agent run`) under the contained tier with the loopback
   fixture Kikan-En and `kikan-shikigami-worker` publishing to `stub-kawa`, run
   `cfde3961-6722-5a02-b409-144fc9caa5be`.
 

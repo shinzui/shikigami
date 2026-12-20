@@ -120,3 +120,26 @@ in flight. Durable coding steps start `shikigami-agent-launch` by name. `shikiga
 `shikigami-migrate` and `shikigami-admin` stay because their planes run as separate
 processes. The distributions' own agent-run executables are separate programs, handled by
 [ExecPlan 153](../plans/153-give-each-distribution-the-same-front-door.md).
+
+## Distributions, 2026-12-19
+
+A distribution's command is the stock table with two entries composed with its packs: `agent
+run` (`agentRunRoleInfoWith packs`) and the administration plane, both native routes
+([ExecPlan 153](../plans/153-give-each-distribution-the-same-front-door.md)).
+`distributionFrontDoor` in `Shikigami.Agent.Command.FrontDoor` builds it from a
+`Distribution` value, which receives the administration command as a function, so
+`shikigami-agent` still links no server code (ADR 3). A distribution executable may link
+several role packages ([ADR 131](0131-one-kernel-is-composed-two-ways-and-kikan-services-are-bindings.md));
+the one-library rule governs the seven kernel packages, and `just kernel-fitness` passes with
+`kikan-shikigami` linking both. Its top-level administration spellings are the stock frozen
+list plus the verbs its packs add (`packVerbNames`), computed from the packs so they cannot
+drift from what its administration parser accepts. `kikan-shikigami` and `shikigami-examples`
+are such commands, and their separate agent-run executables are gone.
+
+The machine distribution is unchanged, for three reasons. Its operator command is named
+`shikigami-machine-admin`, so planes under it would read `shikigami-machine-admin admin ...`.
+Its help is a pinned provisional surface whose verbs are still being added by the child plans
+of `docs/masterplans/21-execute-governed-work-through-enrolled-machine-daemons.md`. The Kikan
+distribution composes the machine pack, so `kikan-shikigami admin machines ...` and
+`kikan-shikigami agent run --site machines:NAME` are the unified spellings where Kikan is used.
+A front door for a kernel-and-machines deployment is one call to `distributionFrontDoor`.

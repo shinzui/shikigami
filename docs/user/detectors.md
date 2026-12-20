@@ -6,7 +6,7 @@ docId: "DOC-11"
 tags: ["detectors", "agents"]
 generated:
   by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Detectors — the intelligence layer as declared agents
@@ -19,7 +19,7 @@ it as a detector.
 
 | Manifest | Current execution behavior |
 | --- | --- |
-| [at-risk-customer-flow.dhall](../../packs/flow-pack-examples/agents/at-risk-customer-flow.dhall) | Names the durable `at-risk-customer` Flow of the examples [flow pack](flows.md#flow-packs), with classification, alert, acknowledgement, and timeout branches. Run it with `shikigami-examples-agent-run`; the stock executables do not have the flow. |
+| [at-risk-customer-flow.dhall](../../packs/flow-pack-examples/agents/at-risk-customer-flow.dhall) | Names the durable `at-risk-customer` Flow of the examples [flow pack](flows.md#flow-packs), with classification, alert, acknowledgement, and timeout branches. Run it with `shikigami-examples agent run`; the stock executables do not have the flow. |
 
 The seed manifests that used to live under `agents/detectors/` are gone. One named
 a rule arm with no runner and the other a classifier task that was never registered,

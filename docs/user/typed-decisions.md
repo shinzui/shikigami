@@ -7,7 +7,7 @@ timestamp: "2026-11-05T13:11:17Z"
 tags: ["flows", "decisions", "models"]
 generated:
   by: process:shikigami-documentation-refresh
-  at: 2026-10-25T00:00:00Z
+  at: 2026-12-19T12:00:00Z
 ---
 
 # Typed decisions in Flows
@@ -58,7 +58,7 @@ behavior:
 Run the example with the executable composed with the examples pack.
 
 ```sh
-cabal run shikigami-examples-agent-run -- --config decision-models.yaml \
+cabal run shikigami-examples -- agent run --config decision-models.yaml \
   --agent packs/flow-pack-examples/agents/shikumi-decision-example.dhall \
   --payload '{"request":"Review the architecture practice"}'
 ```

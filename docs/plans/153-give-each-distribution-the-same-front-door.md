@@ -51,15 +51,29 @@ gone. Every administration command that worked as `kikan-shikigami <verb>` still
       administrative group pass; `shikigami-examples --help` lists the five planes,
       `flows` and `admin flows` print the same composition, and
       `shikigami-examples agent run --help` starts `Usage: shikigami-examples agent run`.
-- [ ] M2. `kikan-shikigami` is a front door, `kikan-shikigami-agent-run` is removed, and
-      the distribution's tests pass.
-- [ ] M3. The documents name the new spellings, and the front-door ADR records how a
+- [x] M2. `kikan-shikigami` is a front door, `kikan-shikigami-agent-run` is removed, and
+      the distribution's tests pass. (2026-12-19) `just kernel-fitness` and the core
+      `package architecture` group pass unchanged; `kikan-shikigami-test` passes all 49
+      cases with `-j1`, including four new front-door process cases. Every transcript in
+      Validation and Acceptance reproduces, including `admin mach<Tab>` offering `machines`.
+- [x] M3. The documents name the new spellings, and the front-door ADR records how a
       distribution composes its table and why the machine distribution is left as it is.
+      (2026-12-19) The documentation `grep` prints nothing; ADR 0145 gained "Distributions".
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- At default parallelism `kikan-shikigami-test` failed 20 of 49 database cases with
+  PostgreSQL's "sorry, too many clients already"; with `-j1` all 49 pass. This is the
+  recurring fixture-capacity friction already recorded as FRIC-145 and FRIC-148, not a
+  change of this plan.
+
+- Running `kikan-shikigami-test` rewrites `docs/evidence/plan-113/acceptance.json` with
+  fresh identifiers. It was restored rather than committed, since the evidence belongs to
+  plan 113.
+
+- `kikan-shikigami agent run --help` names `--site` twice, in the usage line and the
+  option list, so the acceptance `grep -c` prints 2 rather than 1.
 
 
 ## Decision Log
@@ -108,7 +122,16 @@ gone. Every administration command that worked as `kikan-shikigami <verb>` still
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Both distributions are front doors (2026-12-19). `kikan-shikigami` and `shikigami-examples`
+have the stock planes, `version` and completion under their own names; `agent run` and the
+administration plane take the distribution's packs; every earlier top-level spelling,
+stock or pack, still works. The two agent-run executables are gone, and no gate had to be
+weakened: the one-library rule governs the kernel packages and passed with
+`kikan-shikigami` linking both the agent and server packages. The table is shared: a
+distribution inherits whatever the stock planes gain. The machine distribution keeps its
+executables, for the reasons in the Decision Log, now recorded in ADR 0145. No friction
+specific to this plan was recorded; the database-suite parallelism it met is FRIC-145 and
+FRIC-148.
 
 
 ## Context and Orientation

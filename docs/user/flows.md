@@ -363,20 +363,37 @@ run unfunded.
 ### Composing a pack into an executable
 
 Stock executables compose the builtin pack and nothing else. A *distribution* is a package
-of executables whose `main` passes packs to a role's entry point.
-`packs/examples-distribution` is the whole of one:
+of executables whose `main` passes packs to a role's entry point. Its command is the stock
+`shikigami` front door with `agent run` and the administration plane composed with its
+packs; every other plane is inherited. `packs/examples-distribution` is the whole of one,
+the `shikigami-examples` command:
 
 ```haskell
 main :: IO ()
-main = runRole (agentRunRoleInfoWith [examplesPack])   -- shikigami-examples-agent-run
-
-main :: IO ()
-main = runAdminWith [examplesPack]                      -- shikigami-examples
+main = do
+  name <- orDie (mkProgramName "shikigami-examples")
+  verbs <- orDie (traverse (mkCommandWord . Text.pack) (packVerbNames examples))
+  door <-
+    orDie $
+      distributionFrontDoor name "Run and operate declared agents with the examples pack" $
+        Distribution
+          { packs = examples,
+            admin = \invoked arguments -> runAdminAs invoked examples arguments,
+            packVerbs = Set.fromList verbs
+          }
+  runFrontDoor door
+  where
+    examples = [examplesPack]
+    orDie = either (die . Text.unpack) pure
 ```
 
+Its top-level administration spellings are the stock ones plus its packs' verbs, so
+`shikigami-examples flows` and `shikigami-examples admin flows` are the same command.
+
 The [Kikan distribution](../../packs/kikan-shikigami/src-shared/Packs.hs) shares
-the Kikan binding and four use-case packs across its roles. Its admin command
-also installs the fixture verbs. The worker and one-off entry points accept
+the Kikan binding and four use-case packs across its roles. Its command,
+`kikan-shikigami`, is built the same way, and its administration plane also
+installs the fixture verbs. The worker and one-off entry points accept
 these packs, and the binding supplies the Kafka intake roles. Composition
 happens once at process start. Two packs with the
 same name, flow name, task name or setting key refuse the start and name both owners, and a successful
@@ -385,8 +402,8 @@ start logs `flow.registry.composed` with each pack and its flows.
 List what an executable was composed with, and run the flow:
 
 ```sh
-cabal run shikigami-examples -- flows
-cabal run shikigami-examples-agent-run -- \
+cabal run shikigami-examples -- flows            # or: cabal run shikigami-examples -- admin flows
+cabal run shikigami-examples -- agent run \
   --agent packs/flow-pack-examples/agents/at-risk-customer-flow.dhall \
   --payload '{"text":"we are going to cancel our plan"}'
 ```

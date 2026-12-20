@@ -189,7 +189,7 @@ service needs. Under `trust.tier=local-operator` the operator authorizes a decla
 Under a deployment tier, `shikigami agent behavior` uses a deny-all authorizer, and
 `shikigami agent run` decides actions with the authority `authorization.actions.mode` selects
 among its composed packs; the stock command composes none, so only `disabled` (deny-all) works
-there, and the Kikan distribution's `kikan-shikigami-agent-run` composes the Kikan-En
+there, and the Kikan distribution's `kikan-shikigami agent run` composes the Kikan-En
 authority and runs as the declaration's admitted principal. See the
 [CLI reference](docs/user/cli.md) for current one-off limitations.
 
