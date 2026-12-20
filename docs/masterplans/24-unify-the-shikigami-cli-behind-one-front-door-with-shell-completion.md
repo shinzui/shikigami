@@ -191,7 +191,7 @@ state. Nothing here writes a query against another library's tables.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | In Progress |
+| 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | Complete |
 | 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | Not Started |
 | 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Not Started |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Not Started |
@@ -248,7 +248,10 @@ EP-3 adds the terminal width. EP-4 calls `helpPrefs` for the administration comm
 picks up the width without depending on EP-3.
 
 **`Shikigami.App.Cli.FrontDoor` in `shikigami-core`.** EP-1 defines `Route`, `FrontDoor`,
-`Resolution`, the pure `resolve` and the effectful `runFrontDoor`. EP-2 adds completion
+`Resolution` and the pure `resolve`. The effectful `runFrontDoor` (and `runResolution`, which
+acts on one resolution) is in `Shikigami.App.Cli.FrontDoor.Run` in the public sublibrary
+`shikigami-core:local-host`, because `shikigami version` starts processes (ADR 0125); EP-2
+edits it for the completion dispatch and EP-6 imports it, as `shikigami-agent` does. EP-2 adds completion
 resolution to the same module. EP-3 changes the stock table in
 `shikigami-agent/src/Shikigami/Agent/Command/FrontDoor.hs` from external to native routes
 for the agent plane. EP-6 adds `distributionFrontDoor` to that module: the stock table
@@ -315,8 +318,9 @@ other documents.
 
 ## Progress
 
-EP-1 is in progress (started 2026-12-19). The MasterPlan and all six child plans were
-drafted on 2026-12-16.
+EP-1 is complete (2026-12-19): `shikigami` routes the five planes, keeps the pinned
+administration spellings and reports versions, from Cabal and from Nix. EP-2, EP-3, EP-4 and
+EP-6 are unblocked; the recommended next step is EP-2 M1 and M2.
 
 There is one cross-plan gate that no single child owns:
 
@@ -344,6 +348,21 @@ There is one cross-plan gate that no single child owns:
   executable from optparse's built-in flags (`nix/qualification-package.nix`). Completion is
   therefore not absent today; it is per binary, has no names in it and is not reachable
   outside a Nix install.
+
+- EP-1 found that `runFrontDoor` cannot live beside the pure router: the core's domain
+  library may not link the `process` library
+  ([ADR 0125](../adr/0125-host-process-adapters-live-in-a-public-local-host-sublibrary.md)),
+  and `shikigami version` probes sibling processes. It lives in
+  `Shikigami.App.Cli.FrontDoor.Run` in `shikigami-core:local-host`; Integration Points is
+  corrected. EP-2 and EP-6 edit or import that module.
+- After EP-1, a Cabal tree routes external planes only with the plane binaries on `PATH`:
+  `just cli-bin` links them into `build/cli-bin`, which `just api-baseline`,
+  `just api-baseline-pin` and `tests/cli/contracts.py` put on `PATH`. Until EP-2, the
+  completion options at the root (`shikigami --bash-completion-script x`, the protocol
+  options) reach `shikigami-admin` through the legacy rule, so `shikigami <Tab>` in a Nix
+  install still completes the administration tree.
+- `shikigami version` flags a revision mismatch in a Cabal tree whenever Cabal did not
+  rebuild an executable after a commit, because the revision is compiled in.
 
 - `terminal-size` is not in `nix/qualification/cohort.json`, so terminal-aware help width
   costs one cohort export. `unix`, which the front door needs to replace its process, is a

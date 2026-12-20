@@ -113,10 +113,17 @@ def descriptors(packages, index, output):
         raise ValueError(f"secure index lacks selected metadata hashes: {sorted(missing)}")
 
 
+def default_index():
+    """Cabal's Hackage index: the XDG cache when present, else ~/.cabal (FRIC-152)."""
+    relative = Path("packages/hackage.haskell.org/01-index.tar")
+    candidates = [Path.home() / ".cache/cabal" / relative, Path.home() / ".cabal" / relative]
+    return next((candidate for candidate in candidates if candidate.exists()), candidates[-1])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
-    parser.add_argument("--index", type=Path, default=Path.home() / ".cabal/packages/hackage.haskell.org/01-index.tar")
+    parser.add_argument("--index", type=Path, default=default_index())
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     plan = json.loads(args.plan.read_text())

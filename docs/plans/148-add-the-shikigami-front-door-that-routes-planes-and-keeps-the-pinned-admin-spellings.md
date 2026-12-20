@@ -82,9 +82,16 @@ This plan changes how commands are reached. It does not change what any command 
       every transcript in Validation and Acceptance behaves as written;
       `tests/cli/contracts.py`, which now puts `build/cli-bin` on its `PATH`, stops at the
       same `watchdog` check (line 50) as before the plan.
-- [ ] M5. `just api-baseline` is clean after a reviewed re-pin under a new ADR, the Nix
+- [x] M5. `just api-baseline` is clean after a reviewed re-pin under a new ADR, the Nix
       runtime builds with the renamed executable, and `docs/user/cli.md` describes the
-      front door.
+      front door. Done 2026-12-19: ADR 0145; the `cli-shikigami` re-pin changed exactly
+      `shikigami.txt` and added `shikigami.admin.txt`, and `core-exposed-modules` gained the
+      two new modules; all 24 surfaces are clean. `nix build .#shikigami` succeeded from a
+      cold dependency graph: through the installed link, `shikigami --help` lists the
+      planes, `shikigami admin runs --help` starts `Usage: shikigami admin runs`,
+      `shikigami validate --help` equals the pinned golden, and `shikigami version` finds
+      every part in the runtime with one revision and exits 0. The cohort export changed
+      only the two component arrays.
 
 
 ## Surprises & Discoveries
@@ -94,6 +101,15 @@ This plan changes how commands are reached. It does not change what any command 
   rebuild keeps the revision of its last build: on 2026-12-19 `shikigami-migrate` showed
   `bf38647` beside `0b609bc` for every other part, and the command exited 1. That is the
   behavior the plan asked for; a Nix build has one revision throughout.
+- The plan's step to give the Nix `shikigami` the `SHIKIGAMI_SCHEMA` default of
+  `shikigami-local` was stale: plan 147 removed that variable (every binary answers schema
+  imports from its embedded copy, [ADR 0144](../adr/0144-shikigami-schema-is-published-and-every-binary-answers-its-imports-from-the-embedded-copy.md)),
+  so the front door is copied without a wrapper.
+- `cabal run shikigami -- VERB` in the README, the user guides and
+  `docs/operations/operator-cli.md`, and `list-bin exe:shikigami` in `tests/hurl/run.sh` and
+  `tests/objective-trackers/run.sh`, would now run the front door, which a bare Cabal tree
+  cannot route without `build/cli-bin` on `PATH`. They name `shikigami-admin` now; plan 152
+  still owns the sweep to the canonical spellings.
 - `tests/cli/contracts.py` ran every binary from `dist-newstyle` with a cleaned
   environment, so the front door could not find `shikigami-admin` and the script stopped
   at its first `shikigami` check with exit 127. It now prepends `build/cli-bin` to the
@@ -168,7 +184,27 @@ This plan changes how commands are reached. It does not change what any command 
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-19 in six commits. `shikigami` is a light front door in `shikigami-agent`:
+`local` runs in process, every other plane replaces the process with its owning executable
+under `SHIKIGAMI_INVOKED_AS`, the 27 pinned administration spellings keep their bytes, and
+`shikigami version` reports the install. The design is recorded in
+[ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md).
+
+What differed from the plan: `runFrontDoor` lives in `shikigami-core:local-host` rather than
+beside the pure router (ADR 0125); the help-section rule counts only lower-case words so
+argument names are not commands; a stale `SHIKIGAMI_SCHEMA` step was dropped; scripts and
+documents that ran the administration command through Cabal were repointed at
+`shikigami-admin` now, because the front door cannot route them in a bare Cabal tree; and
+`core-exposed-modules` needed an additive re-pin the plan did not mention. A development tree
+needs `just cli-bin` to route external planes, which is the cost of keeping every link closure
+as it was.
+
+Friction: FRIC-152 (the cohort exporter's default Cabal index path) — resolved; the exporter
+now finds the XDG cache index.
+
+For later plans: plan 149 edits `Shikigami.App.Cli.FrontDoor.Run` for the completion
+dispatch and takes over the root completion options, which today reach `shikigami-admin`
+through the legacy rule; plan 153 imports `runFrontDoor` from that module.
 
 
 ## Context and Orientation

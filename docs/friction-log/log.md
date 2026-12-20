@@ -2,6 +2,12 @@
 
 ## 2026-12-20
 
+* **Update**: FRIC-152 resolved: Status set to resolved.
+
+
+* **Addition**: FRIC-152 records slowdown tooling friction with mori://shinzui/shikigami: export-cohort.py defaults to a Cabal index path this machine does not use
+
+
 * **Update**: FRIC-151 accepted: Accept: the hook does what it should and the retry is mechanical.
 
 
