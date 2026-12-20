@@ -1,9 +1,12 @@
 module Main (main) where
 
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import Options.Applicative
 import Shikigami.Client.Command (clientInfo, clientSubcommands)
 import Shikigami.Client.ConfigSpec qualified as ConfigSpec
+import Shikigami.Client.Invocation (invokedAsVariable, invokedProgramName, wellFormedProgramName)
+import System.Environment (getProgName, lookupEnv, setEnv)
+import System.Exit (ExitCode (..))
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -21,23 +24,41 @@ commandTests =
   testGroup
     "command line"
     [ testCase "global token is accepted and help never supplies its default" do
-        case execParserPure defaultPrefs clientInfo ["--token", "test-token-value", "agents", "show", "heartbeat"] of
+        case execParserPure defaultPrefs (clientInfo "shikigami-client") ["--token", "test-token-value", "agents", "show", "heartbeat"] of
           Success _ -> pure ()
           _ -> assertBool "token option rejected" False
         assertBool "token option missing" ("--token" `isInfixOf` helpTextOf ["--help"]),
       testCase "version and static diagnostics are available without a command" do
         assertBool "version prefix missing" ("shikigami-client v0.1.0.0" `isInfixOf` helpTextOf ["--version"])
-        case execParserPure defaultPrefs clientInfo ["--describe-config"] of
+        case execParserPure defaultPrefs (clientInfo "shikigami-client") ["--describe-config"] of
           Success _ -> pure ()
           _ -> assertBool "standalone diagnostic rejected" False,
       testCase "the client offers a health command" $
-        fmap fst clientSubcommands @?= ["health", "agents", "runs"],
+        fmap fst (clientSubcommands "shikigami-client") @?= ["health", "agents", "runs"],
       testCase "shikigami-client --help lists every command" do
         let rendered = helpTextOf ["--help"]
         assertBool ("no usage line:\n" <> rendered) ("Usage:" `isInfixOf` rendered)
         mapM_
           (\(name, _) -> assertBool (name <> " missing from help:\n" <> rendered) (name `isInfixOf` rendered))
-          clientSubcommands,
+          (clientSubcommands "shikigami-client"),
+      testCase "a failing parse rendered under shikigami api names shikigami api" do
+        case execParserPure defaultPrefs (clientInfo "shikigami api") ["runs", "show"] of
+          Failure failure -> do
+            let (message, code) = renderFailure failure "shikigami api"
+            assertBool message (any ("Usage: shikigami api runs show" `isPrefixOf`) (lines message))
+            code @?= ExitFailure 2
+          _ -> assertBool "runs show with no agent parsed" False,
+      testCase "the invoked name is taken when well formed, and the variable is removed" do
+        setEnv invokedAsVariable "shikigami api"
+        invokedProgramName "shikigami-client" >>= (@?= "shikigami api")
+        lookupEnv invokedAsVariable >>= (@?= Nothing)
+        setEnv invokedAsVariable "shikigami api\nrm -rf"
+        own <- getProgName
+        invokedProgramName "shikigami-client" >>= (@?= (if wellFormedProgramName own then own else "shikigami-client"))
+        lookupEnv invokedAsVariable >>= (@?= Nothing),
+      testCase "a program name is one to four lower-case words of at most 64 characters" do
+        map wellFormedProgramName ["shikigami", "shikigami api", "kikan-shikigami admin runs show", "a b c d e", "", "Shikigami", "shikigami  api", " shikigami", replicate 65 'a']
+          @?= [True, True, True, False, False, False, False, False, False],
       testCase "health takes a server URL" do
         let rendered = helpTextOf ["health", "--help"]
         assertBool ("health help does not mention --server:\n" <> rendered) ("--server" `isInfixOf` rendered)
@@ -45,7 +66,7 @@ commandTests =
 
 helpTextOf :: [String] -> String
 helpTextOf args =
-  case execParserPure defaultPrefs clientInfo args of
+  case execParserPure defaultPrefs (clientInfo "shikigami-client") args of
     Failure failure -> let (message, _) = renderFailure failure "shikigami-client" in message
     Success _ -> "unexpected success: the parser did not handle --help"
     CompletionInvoked _ -> "unexpected completion invocation"

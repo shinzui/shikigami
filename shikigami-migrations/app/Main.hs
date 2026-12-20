@@ -52,7 +52,7 @@ import Database.PostgreSQL.Migrate.CLI
 import Hasql.Connection.Settings qualified as Settings
 import Options.Applicative
   ( command,
-    execParser,
+    defaultPrefs,
     fullDesc,
     helper,
     info,
@@ -62,27 +62,35 @@ import Options.Applicative
     (<|>),
   )
 import Shikigami.Migrations (MigrationPlan, reconcileShikigamiReadModels, shikigamiMigrationPlan, verifyShikigamiSchema)
+import Shikigami.Migrations.Invocation (execParserNamed, invokedProgramName)
 import Shikigami.Migrations.Version (versionOption)
-import System.Environment (lookupEnv)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit qualified as Exit
+import System.IO (hPutStrLn, stderr)
 
 data Command = Migrate MigrationCommand | VerifySchema
 
 main :: IO ()
 main = do
   plan <- either (fail . show) pure shikigamiMigrationPlan
+  -- @shikigami db@ through the front door.
+  name <- invokedProgramName "shikigami-migrate"
+  arguments <- getArgs
   parsed <-
-    execParser
+    execParserNamed
+      name
+      defaultPrefs
       ( info
           ((subparser (command "verify-schema" (info (pure VerifySchema) (progDesc "Verify live framework and application schema objects (PostgreSQL 18)"))) <|> (Migrate <$> migrationCommandParser plan)) <**> helper <**> versionOption)
           (fullDesc <> progDesc "Manage the Shikigami database schema")
       )
+      arguments
   databaseUrl <- case parsed of
     Migrate Plan {} -> pure ""
     Migrate List {} -> pure ""
     Migrate Check {} -> pure ""
     Migrate New {} -> pure ""
-    _ -> lookupEnv "DATABASE_URL" >>= maybe (fail "DATABASE_URL is required") pure
+    _ -> lookupEnv "DATABASE_URL" >>= maybe (hPutStrLn stderr (name <> ": DATABASE_URL is required") >> Exit.exitWith (Exit.ExitFailure 1)) pure
   case parsed of
     VerifySchema -> do
       verifyShikigamiSchema (Text.pack databaseUrl)

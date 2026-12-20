@@ -38,42 +38,45 @@ import Shikigami.Health.Api (HealthApi (..))
 import System.Exit (ExitCode (ExitFailure), exitFailure, exitWith)
 import System.IO (hPutStrLn, stderr)
 
--- | The whole @shikigami-client@ command line.
-clientInfo :: ParserInfo (IO ())
-clientInfo =
+-- | The whole @shikigami-client@ command line, under the name its messages
+-- use (@shikigami-client@, or @shikigami api@ through the front door).
+clientInfo :: String -> ParserInfo (IO ())
+clientInfo program =
   info
-    (run <$> namedOption "--token" tokenKey (long "token" <> metavar "TOKEN") <*> optional (subparser (foldMap snd clientSubcommands)) <*> setteiOptions <**> helper <**> versionOption)
+    (run <$> namedOption "--token" tokenKey (long "token" <> metavar "TOKEN") <*> optional (subparser (foldMap snd (clientSubcommands program))) <*> setteiOptions <**> helper <**> versionOption)
     (fullDesc <> progDesc "Call a running shikigami server through the typed client" <> failureCode 2)
   where
     run token chosen options = do
-      let (action, named) = maybe (const (hPutStrLn stderr "shikigami-client: choose a command; see --help" >> exitWith (ExitFailure 2)), []) id chosen
+      let (action, named) = maybe (const (hPutStrLn stderr (program <> ": choose a command; see --help") >> exitWith (ExitFailure 2)), []) id chosen
       config <- runClientConfig options (catMaybes [token] <> named)
       action config
 
 type ClientAction = (ClientConfig -> IO (), [Source])
 
 -- | Every subcommand, paired with its name, so a test can cover them all.
-clientSubcommands :: [(String, Mod CommandFields ClientAction)]
-clientSubcommands =
-  [ ("health", command "health" healthInfo),
-    ("agents", command "agents" agentsInfo),
-    ("runs", command "runs" runsInfo)
+-- The argument is the program name its messages use.
+clientSubcommands :: String -> [(String, Mod CommandFields ClientAction)]
+clientSubcommands program =
+  [ ("health", command "health" (healthInfo program)),
+    ("agents", command "agents" (agentsInfo program)),
+    ("runs", command "runs" (runsInfo program))
   ]
 
-healthInfo :: ParserInfo ClientAction
-healthInfo =
+healthInfo :: String -> ParserInfo ClientAction
+healthInfo program =
   info
     (parser <**> helper)
     (progDesc "Report the server's liveness and readiness probes")
   where
-    parser = (\named -> (runHealthCommand . (.server), named)) <$> serverOption
+    parser = (\named -> (runHealthCommand program . (.server), named)) <$> serverOption
 
--- | Ask both probes and print what they said.
+-- | Ask both probes and print what they said; failures are prefixed with the
+-- program name.
 --
 -- Exits non-zero when either probe fails or the call itself fails, so the
 -- command is usable directly in a deployment check.
-runHealthCommand :: Text -> IO ()
-runHealthCommand serverUrl = do
+runHealthCommand :: String -> Text -> IO ()
+runHealthCommand program serverUrl = do
   liveResult <- callServer serverUrl (live healthClient)
   readyResult <- callServer serverUrl (ready healthClient)
   liveOk <- report "live" liveResult
@@ -82,7 +85,7 @@ runHealthCommand serverUrl = do
   where
     report label = \case
       Left err -> do
-        hPutStrLn stderr ("shikigami-client: " <> label <> ": " <> show err)
+        hPutStrLn stderr (program <> ": " <> label <> ": " <> show err)
         pure False
       Right (ProbePassed body) -> do
         putStrLn (label <> ": ok (" <> Text.unpack (check body) <> ")")
@@ -94,8 +97,8 @@ runHealthCommand serverUrl = do
 serverOption :: Parser [Source]
 serverOption = catMaybes . pure <$> namedOption "--server" serverKey (long "server" <> metavar "URL" <> help "Server base URL (default http://localhost:8080)")
 
-agentsInfo :: ParserInfo ClientAction
-agentsInfo =
+agentsInfo :: String -> ParserInfo ClientAction
+agentsInfo program =
   info
     ( subparser
         ( command "list" (info (listParser <**> helper) (progDesc "List declared agents"))
@@ -116,7 +119,7 @@ agentsInfo =
                   mapM_ (\edge -> let view = edge.node in putStrLn (Text.unpack (Text.unwords [view.name, boolText view.enabled, view.lifecycle, boolText view.runnable]))) page.edges
                   mapM_ (putStrLn . ("endCursor " <>) . Text.unpack . cursorToText) page.pageInfo.endCursor
                 Right result -> hPutStrLn stderr (show result) >> exitFailure
-                Left _ -> hPutStrLn stderr "shikigami-client: request failed" >> exitFailure,
+                Left _ -> hPutStrLn stderr (program <> ": request failed") >> exitFailure,
             named
           )
       )
@@ -132,7 +135,7 @@ agentsInfo =
                 Right (Agent.AgentFound view) ->
                   mapM_ (putStrLn . Text.unpack) ["name         " <> view.name, "enabled      " <> boolText view.enabled, "trigger      " <> view.trigger, "behavior     " <> view.behavior, "outputs      " <> (if null view.outputs then "(composition default)" else Text.intercalate "," view.outputs), "lifecycle    " <> view.lifecycle, "runnable     " <> boolText view.runnable]
                 Right result -> hPutStrLn stderr (show result) >> exitFailure
-                Left _ -> hPutStrLn stderr "shikigami-client: request failed" >> exitFailure,
+                Left _ -> hPutStrLn stderr (program <> ": request failed") >> exitFailure,
             named
           )
       )
@@ -143,8 +146,8 @@ boolText :: Bool -> Text
 boolText True = "true"
 boolText False = "false"
 
-runsInfo :: ParserInfo ClientAction
-runsInfo =
+runsInfo :: String -> ParserInfo ClientAction
+runsInfo program =
   info
     ( subparser
         ( command "request" (info (requestParser <**> helper) (progDesc "Request an addressed agent run"))
@@ -167,7 +170,7 @@ runsInfo =
                 Right (Run.RunAccepted (accepted, location)) -> reportRun "accepted" accepted location
                 Right (Run.RunReplayed (accepted, location)) -> reportRun "replayed" accepted location
                 Right result -> hPutStrLn stderr (show result) >> exitFailure
-                Left _ -> hPutStrLn stderr "shikigami-client: run request failed" >> exitFailure,
+                Left _ -> hPutStrLn stderr (program <> ": run request failed") >> exitFailure,
             named
           )
       )
@@ -184,7 +187,7 @@ runsInfo =
               callServer url ((.show) ((.runs) (agentsClient credential) name) runId) >>= \case
                 Right (Run.RunFound view) -> printStatus view
                 Right result -> hPutStrLn stderr (show result) >> exitFailure
-                Left _ -> hPutStrLn stderr "shikigami-client: run status request failed" >> exitFailure,
+                Left _ -> hPutStrLn stderr (program <> ": run status request failed") >> exitFailure,
             named
           )
       )
@@ -203,7 +206,7 @@ runsInfo =
                   mapM_ (\edge -> putStrLn (Text.unpack (Text.unwords [edge.node.runId, edge.node.idempotencyKey, edge.node.disposition]))) page.edges
                   mapM_ (putStrLn . ("endCursor " <>) . Text.unpack . cursorToText) page.pageInfo.endCursor
                 Right result -> hPutStrLn stderr (show result) >> exitFailure
-                Left _ -> hPutStrLn stderr "shikigami-client: run list request failed" >> exitFailure,
+                Left _ -> hPutStrLn stderr (program <> ": run list request failed") >> exitFailure,
             named
           )
       )
@@ -236,7 +239,7 @@ runsInfo =
                               else do
                                 threadDelay (fromInteger (min (toInteger interval * 1000000) ((deadline - toInteger now) `div` 1000)))
                                 poll (Just view.status)
-                      _ -> hPutStrLn stderr "shikigami-client: run status request failed" >> exitWith (ExitFailure 3)
+                      _ -> hPutStrLn stderr (program <> ": run status request failed") >> exitWith (ExitFailure 3)
               poll Nothing,
             named
           )

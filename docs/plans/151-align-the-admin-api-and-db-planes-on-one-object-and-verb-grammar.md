@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:54Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T07:06:45Z
+      mode: "implement"
+      note: "Implementing milestones"
 ---
 
 # Align the admin, api and db planes on one object and verb grammar
@@ -43,8 +49,16 @@ Every spelling that works today keeps working, including the top-level ones such
 
 ## Progress
 
-- [ ] M1. `shikigami api ...` and `shikigami db ...` render usage and errors under the
-      words typed, proven by process tests through the front door.
+- [x] M1. `shikigami api ...` and `shikigami db ...` render usage and errors under the
+      words typed, proven by process tests through the front door. Done 2026-12-19: 12
+      client tests (three new: usage under `shikigami api`, the variable read and removed,
+      the name rule) and 12 migration tests (three new process cases: `--help` with and
+      without the variable, and `shikigami db: DATABASE_URL is required`, exit 1) pass.
+      Through the front door `shikigami api runs --help` prints
+      `Usage: shikigami api runs COMMAND`, bare `shikigami api` prints
+      `shikigami api: choose a command; see --help` and exits 2, and `shikigami db --help`
+      prints `Usage: shikigami db (COMMAND | COMMAND | COMMAND | COMMAND) [--version]`.
+      `just api-baseline` is clean.
 - [ ] M2. The four object-and-verb spellings exist in the administration command and reach
       the same actions as the earlier spellings; `shikigami admin --help` is grouped.
 - [ ] M3. `just api-baseline` is clean after an additive, reviewed re-pin of
@@ -53,7 +67,13 @@ Every spelling that works today keeps working, including the top-level ones such
 
 ## Surprises & Discoveries
 
-(None yet.)
+- `shikigami-migrate` refused a missing `DATABASE_URL` with `fail`, which prints
+  `shikigami-migrate: user error (DATABASE_URL is required)`. It now prints
+  `<name>: DATABASE_URL is required` with the same exit status, 1, so the message follows
+  the invoked name like the others.
+- `shikigami db`'s usage line has four `COMMAND` alternatives, not the two the plan's
+  transcript shows: they come from the mounted `pg-migrate-cli` parser, which this plan
+  does not change (ADR 0032).
 
 
 ## Decision Log
@@ -86,6 +106,19 @@ Every spelling that works today keeps working, including the top-level ones such
   for the same reason. The helper is about fifteen lines.
   Date: 2026-12-16
 
+
+- Decision: The two copies of the invoked-name helper also export `invokedAsVariable` and
+  `wellFormedProgramName`, and `invokedProgramName` falls back to the process's own name
+  before the default, as `resolveProgramName` does.
+  Rationale: the plan asks for the core rule reproduced exactly; exporting the predicate
+  lets the client test pin it without a process.
+  Date: 2026-12-19
+
+- Decision: The client and migration commands render help with `defaultPrefs`, so they do
+  not follow the terminal's width the way `helpPrefs` does.
+  Rationale: `helpPrefs` needs `terminal-size`, and this plan adds no package to either.
+  Their piped help, which is what scripts and the baseline read, is the same either way.
+  Date: 2026-12-19
 
 ## Outcomes & Retrospective
 

@@ -33,6 +33,7 @@ library
     Shikigami.Client
     Shikigami.Client.Command
     Shikigami.Client.Config
+    Shikigami.Client.Invocation
     Shikigami.Client.Payload
     Shikigami.Client.Version
 

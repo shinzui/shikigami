@@ -12,14 +12,42 @@ import Shikigami.Migrations
     shikigamiMigrationPlan,
     shikigamiMigrations,
   )
-import System.Directory (copyFile)
+import System.Directory (copyFile, findExecutable)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 main :: IO ()
-main = defaultMain (testGroup "shikigami-migrations" [compositionTests])
+main = defaultMain (testGroup "shikigami-migrations" [compositionTests, invocationTests])
+
+-- | The executable renders usage under the name the front door gives it. Its
+-- @Main@ cannot be imported by a test, so this runs the built
+-- @shikigami-migrate@; neither case needs a database.
+invocationTests :: TestTree
+invocationTests =
+  testGroup
+    "shikigami db"
+    [ testCase "under SHIKIGAMI_INVOKED_AS, usage names shikigami db" do
+        (exit, out, _) <- migrate [("SHIKIGAMI_INVOKED_AS", "shikigami db")] ["--help"]
+        exit @?= ExitSuccess
+        assertBool out ("Usage: shikigami db " `isPrefixOf` out),
+      testCase "without it, usage names shikigami-migrate" do
+        (exit, out, _) <- migrate [] ["--help"]
+        exit @?= ExitSuccess
+        assertBool out ("Usage: shikigami-migrate " `isPrefixOf` out),
+      testCase "a missing DATABASE_URL is refused under the invoked name" do
+        (exit, _, err) <- migrate [("SHIKIGAMI_INVOKED_AS", "shikigami db")] ["status"]
+        (exit, err) @?= (ExitFailure 1, "shikigami db: DATABASE_URL is required\n")
+    ]
+  where
+    migrate extra arguments = do
+      binary <- findExecutable "shikigami-migrate" >>= maybe (fail "Cabal must supply the built shikigami-migrate") pure
+      inherited <- filter (\(key, _) -> key `notElem` ["SHIKIGAMI_INVOKED_AS", "DATABASE_URL"]) <$> getEnvironment
+      readCreateProcessWithExitCode (proc binary arguments) {env = Just (extra <> inherited)} ""
 
 -- | The migration plan composes correctly.
 --

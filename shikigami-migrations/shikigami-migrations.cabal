@@ -51,6 +51,7 @@ executable shikigami-migrate
   hs-source-dirs: app
   other-modules:
     Paths_shikigami_migrations
+    Shikigami.Migrations.Invocation
     Shikigami.Migrations.Version
 
   autogen-modules: Paths_shikigami_migrations
@@ -81,6 +82,7 @@ test-suite shikigami-migrations-test
     -rtsopts
     -with-rtsopts=-N
 
+  build-tool-depends: shikigami-migrations:shikigami-migrate
   build-depends:
     base,
     bytestring,
@@ -88,6 +90,7 @@ test-suite shikigami-migrations-test
     directory,
     filepath,
     pg-migrate-embed,
+    process,
     shikigami-migrations,
     tasty,
     tasty-hunit,
