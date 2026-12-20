@@ -123,7 +123,7 @@ again.
   with "network refused"; `just schema-pin-check` passes, and one flipped hex digit in
   `embeddedCommit` fails it naming both commits; `just user-docs-validate` OK (25 concepts);
   [ADR 0144](../adr/0144-shikigami-schema-is-published-and-every-binary-answers-its-imports-from-the-embedded-copy.md).
-- [ ] Milestone 5: existing declarations outside the repository are migrated:
+- [x] Milestone 5 (2026-12-19; Kikan commit `c63b668`): existing declarations outside the repository are migrated:
   `~/.config/shikigami/agents/repo-digest.dhall` and
   `~/.config/shikigami/local-operator.dhall` here, and the mori-keiro-ddd campaign in
   mori://shinzui/kikan through its owning session. Each reports an unchanged value, and each
@@ -133,9 +133,13 @@ again.
   --in mori://shinzui/kanmon --no-confirm` ran on its stored grant (exit 0, report written);
   `doctor` loads both; `grep -rln '/Keikaku/bokuno/shikigami/schema' ~/.config/shikigami`
   prints nothing; no tracked file outside `docs/plans` names the checkout's schema path.
-  Remaining: the three mori-keiro-ddd files in Kikan. A dry run reports `value unchanged`
-  for all three; the commands went to the plan 58 session on 2026-12-19, and the Kikan
-  commit is that session's.
+  Kikan: the plan 58 session repinned the three mori-keiro-ddd files with `schema upgrade
+  --apply`, each `value unchanged`, and committed them as `c63b668` in mori://shinzui/kikan.
+  Checked from here, read-only: all three report `already current`, `git grep` finds no
+  checkout path under `agents/campaigns`, and `playbook validate` loads the bundle. The
+  installed profile binaries predate `7d5d5f29`, so they fetch the hashed URL rather than
+  answer it from an embedded copy. `doctor` and `playbook validate` pass with them too, as
+  the design intends for a binary that does not know the trust root.
 
 
 ## Surprises & Discoveries
@@ -302,8 +306,8 @@ enforced in three places. The pinned baseline surfaces guard the URL grammar and
 clearing. `just schema-pin-check` guards the single commit named in three places. ADR 0144
 records the rule.
 
-What remains is the Kikan campaign repin. Its dry run is clean, and the plan 58 session owns
-the commit. The plan's estimate held: the resolver mirrored mori's, the span-preserving
+The Kikan campaign was repinned by its owning session (Kikan `c63b668`), with every value
+unchanged. The plan's estimate held: the resolver mirrored mori's, the span-preserving
 rewrite needed only megaparsec positions from the Dhall parser, and grant digests were
 unaffected by design.
 
