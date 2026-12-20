@@ -193,7 +193,7 @@ state. Nothing here writes a query against another library's tables.
 |---|-------|------|-----------|-----------|--------|
 | 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | Complete |
 | 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | In Progress |
-| 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Not Started |
+| 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | In Progress |
 | 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Not Started |
 | 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | Not Started |
 | 6 | Give each distribution the same front door | docs/plans/153-give-each-distribution-the-same-front-door.md | EP-1 | EP-2, EP-3, EP-4 | Not Started |

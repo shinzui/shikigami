@@ -1,8 +1,8 @@
 -- | The stock @shikigami@ command: one front door over every plane.
 --
--- @shikigami local@ runs in this process, because it is the daily command and
--- this package links it. Every other plane is an executable of the package
--- that owns it, reached by replacing this process with it, so installing
+-- @shikigami local@ and the three @shikigami agent@ commands run in this
+-- process, because this package links them. Every other plane is an
+-- executable of the package that owns it, reached by replacing this process with it, so installing
 -- @shikigami@ never links the server stack (docs/adr/0003, docs/adr/0145).
 --
 -- The legacy verbs are exactly the commands the administration command listed
@@ -20,7 +20,8 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Shikigami.Agent.Command (localRoleInfo)
+import Shikigami.Agent.Command (agentRunRoleInfo, localRoleInfo, runBehaviorRoleInfo)
+import Shikigami.Agent.Command.Launch (runLaunchAs)
 import Shikigami.App.Cli (ExecutableName, mkExecutableName, shikigamiProgramName)
 import Shikigami.App.Cli.FrontDoor
 import Shikigami.App.Cli.FrontDoor.Run (runFrontDoor)
@@ -36,9 +37,9 @@ stockFrontDoor =
         ( plane "local" (Native "Routine agents on this machine, under your own authority" \name arguments -> runRoleAs name arguments localRoleInfo)
             :| [ plane "agent" . Group "Run one declared agent once"
                    =<< sequence
-                     ( plane "run" (External "Run an agent with the durable workflow and memory lifecycle" (executable "shikigami-agent-run") "shikigami-agent")
-                         :| [ plane "behavior" (External "Run an agent's behavior once, with no database" (executable "shikigami-run-behavior") "shikigami-agent"),
-                              plane "launch" (External "Open a foreground coding-agent session" (executable "shikigami-agent-launch") "shikigami-agent")
+                     ( plane "run" (Native "Run an agent with the durable workflow and memory lifecycle" \name arguments -> runRoleAs name arguments agentRunRoleInfo)
+                         :| [ plane "behavior" (Native "Run an agent's behavior once, with no database" \name arguments -> runRoleAs name arguments runBehaviorRoleInfo),
+                              plane "launch" (Native "Open a foreground coding-agent session" runLaunchAs)
                             ]
                      ),
                  plane "admin" (External "Operate a deployed service through its database" (executable "shikigami-admin") "shikigami-server"),
@@ -52,6 +53,8 @@ stockFrontDoor =
       "Run and operate declared agents"
       routes
       (Just LegacyVerbs {target = LegacyExternal (executable "shikigami-admin"), verbs = Set.fromList verbs})
+      -- Other processes start these by name: the coding-agent runner, the
+      -- gate hook and the MCP bridge.
       [executable "shikigami-local", executable "shikigami-agent-launch"]
   where
     plane word route = (,route) <$> mkCommandWord word

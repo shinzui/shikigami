@@ -39,9 +39,6 @@ tests =
         (exit, out, _) <- run [] ["admin", "a", "b"]
         exit @?= ExitSuccess
         lines out @?= ["invoked=shikigami admin", "arg=a", "arg=b"],
-      testCase "a group's leaf is reached under every word typed" $ withFakes \run -> do
-        (_, out, _) <- run [] ["agent", "run", "--agent", "x"]
-        lines out @?= ["invoked=shikigami agent run", "arg=--agent", "arg=x"],
       testCase "a legacy verb reaches the administration binary under the root name" $ withFakes \run -> do
         (_, out, _) <- run [] ["validate", "x"]
         lines out @?= ["invoked=shikigami", "arg=validate", "arg=x"],
@@ -64,6 +61,25 @@ tests =
       testCase "the plane's exit status is the front door's" $ withFakes \run -> do
         (exit, _, _) <- run [] ["db", "status"]
         exit @?= ExitFailure 7,
+      testCase "the agent plane's commands answer help with no sibling executable" $ withFakes \run ->
+        mapM_
+          ( \command -> do
+              (exit, out, _) <- run [("SHIKIGAMI_LIBEXEC", ""), ("PATH", "")] ["agent", command, "--help"]
+              exit @?= ExitSuccess
+              assertBool out (("Usage: shikigami agent " <> command <> " ") `isPrefixOf` out)
+          )
+          ["run", "behavior", "launch"],
+      testCase "each native agent command applies its own role's configuration" $ withFakes \_ ->
+        mapM_
+          ( \(command, standalone) -> do
+              frontDoor <- findExecutable "shikigami" >>= maybe (fail "Cabal must supply the built shikigami") pure
+              binary <- findExecutable standalone >>= maybe (fail ("Cabal must supply the built " <> standalone)) pure
+              let cleared = Just [("HOME", "/nonexistent"), ("XDG_CONFIG_HOME", "/nonexistent"), ("PATH", "/usr/bin:/bin")]
+              native <- readCreateProcessWithExitCode (proc frontDoor ["agent", command, "--agent", "x", "--check-config"]) {env = cleared} ""
+              own <- readCreateProcessWithExitCode (proc binary ["--agent", "x", "--check-config"]) {env = cleared} ""
+              native @?= own
+          )
+          [("behavior", "shikigami-run-behavior"), ("run", "shikigami-agent-run")],
       testCase "a completion request past an external plane reaches its binary, rewritten" $ withFakes \run -> do
         (exit, out, _) <- run [] (completion 3 ["shikigami", "admin", "runs", "sh"])
         exit @?= ExitSuccess
@@ -149,7 +165,7 @@ withFakes action = do
   temporary <- getTemporaryDirectory
   -- Tasty runs cases concurrently, so each case has its own directory.
   bracket (mkdtemp (temporary </> "shikigami-front-door-spec-")) removePathForcibly \directory -> do
-    mapM_ (fake directory) [("shikigami-admin", 0), ("shikigami-client", 0), ("shikigami-migrate", 7), ("shikigami-agent-run", 0)]
+    mapM_ (fake directory) [("shikigami-admin", 0), ("shikigami-client", 0), ("shikigami-migrate", 7)]
     frontDoor <- findExecutable "shikigami" >>= maybe (fail "Cabal must supply the built shikigami") pure
     inherited <- filter (\(key, _) -> not ("SHIKIGAMI_" `isPrefixOf` key)) <$> getEnvironment
     action \overrides arguments -> do

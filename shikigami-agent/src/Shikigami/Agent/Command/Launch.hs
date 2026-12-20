@@ -7,6 +7,7 @@ module Shikigami.Agent.Command.Launch
     launchRequest,
     launchInteractive,
     runLaunch,
+    runLaunchAs,
   )
 where
 
@@ -30,10 +31,12 @@ import Options.Applicative qualified as Opt
 import Settei
 import Settei.Env
 import Settei.Optparse (cliSources, resolutionDiagnostic, schemaDiagnostic)
+import Shikigami.App.Cli (ProgramName, binaryProgramName, execParserAs, helpPrefs, resolveProgramName)
 import Shikigami.App.Config (jsonDecoder)
 import Shikigami.App.Config.Load (ConfigOptions (..), captureEnvironment, configOptions, readConfigSources)
 import Shikigami.App.Version (versionOption)
 import System.Directory (canonicalizePath, doesDirectoryExist)
+import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (isAbsolute, normalise)
 import System.IO (hIsTerminalDevice, stderr, stdin, stdout)
@@ -231,9 +234,19 @@ launchInteractive requireTerminal config prompt system = case launchRequest conf
             -- Do not print IOException text: it can carry argument or prompt values.
             pure (either (const (ExitFailure 69, "vendor executable or directory unavailable")) id outcome)
 
+-- | @shikigami-agent-launch@'s @main@: usage under the invoked name
+-- ("Shikigami.App.Cli").
 runLaunch :: IO ()
 runLaunch = do
-  command <- Opt.execParser launchParserInfo
+  name <- resolveProgramName (binaryProgramName "shikigami-agent-launch")
+  arguments <- getArgs
+  runLaunchAs name arguments
+
+-- | The launcher under a known name and arguments: @shikigami agent launch@.
+runLaunchAs :: ProgramName -> [String] -> IO ()
+runLaunchAs name arguments = do
+  preferences <- helpPrefs mempty
+  command <- execParserAs name preferences launchParserInfo arguments
   case command of
     UnattendedLaunch options -> do
       snapshot <- captureEnvironment

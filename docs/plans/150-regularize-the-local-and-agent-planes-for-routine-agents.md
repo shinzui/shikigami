@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:15:54Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-20T06:32:18Z
+      mode: "implement"
+      note: "Implementing milestones"
 ---
 
 # Regularize the local and agent planes for routine agents
@@ -41,8 +47,14 @@ Every spelling that works today keeps working.
 
 ## Progress
 
-- [ ] M1. The agent plane's three commands run natively in the front door, proven by
-      process tests that need no sibling executable.
+- [x] M1. The agent plane's three commands run natively in the front door, proven by
+      process tests that need no sibling executable. Done 2026-12-19: with an empty
+      `SHIKIGAMI_LIBEXEC` and `PATH`, `shikigami agent run|behavior|launch --help` exit 0
+      under `Usage: shikigami agent ...`; with a cleared environment,
+      `shikigami agent behavior --agent x --check-config` and
+      `shikigami agent run --agent x --check-config` give the same status and bytes as the
+      standalone executables (`configuration valid`, exit 0; the missing
+      `database.connection_string`, exit 4). All 71 agent tests pass.
 - [ ] M2. Every local and agent command answers `--help` (closing FRIC-117); the three hook
       commands are absent from `shikigami local` and hidden in `shikigami-local --help`.
 - [ ] M3. `grants` and `runs` have verbs, the earlier spellings parse to the same actions,
@@ -206,7 +218,8 @@ environment cleared of database and provider variables, `shikigami agent behavio
 --check-config` has the same exit status and output as `shikigami-run-behavior
 --check-config`, and `shikigami agent run --check-config` the same as `shikigami-agent-run
 --check-config`; this shows each native route applies its own role's configuration
-requirements.
+requirements. (Both need `--agent x`: without it the parse fails first, and the two usage
+texts differ only in the program name.)
 
 ### Milestone 2: help on every command, and the hooks apart
 

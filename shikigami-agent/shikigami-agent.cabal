@@ -169,7 +169,9 @@ test-suite shikigami-agent-test
 
   build-tool-depends:
     shikigami-agent:shikigami,
+    shikigami-agent:shikigami-agent-run,
     shikigami-agent:shikigami-local,
+    shikigami-agent:shikigami-run-behavior,
 
   build-depends:
     aeson,
