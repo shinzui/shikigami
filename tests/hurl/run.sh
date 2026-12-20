@@ -64,7 +64,7 @@ mkdir -p "$runtime_root/tests/hurl"
 cp -R "$repo_root/schema" "$runtime_root/schema"
 cp -R "$repo_root/tests/hurl/agents" "$runtime_root/tests/hurl/agents"
 cd "$runtime_root"
-project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} build exe:shikigami-migrate exe:shikigami-server exe:shikigami-client exe:shikigami-worker exe:shikigami
+project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} build exe:shikigami-migrate exe:shikigami-server exe:shikigami-client exe:shikigami-worker exe:shikigami-admin
 migrate_bin="$(project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} list-bin exe:shikigami-migrate)"
 server_bin="$(project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} list-bin exe:shikigami-server)"
 connection="host=$pg_socket port=$pg_port dbname=shikigami user=$(id -un)"
@@ -123,7 +123,7 @@ live_request="$("$client_bin" runs request heartbeat --key client-live --server 
 live_run_id="$(printf '%s\n' "$live_request" | awk 'NR == 1 { print $2 }')"
 "$client_bin" runs show heartbeat "$live_run_id" --server "$base_url"
 "$client_bin" runs list heartbeat --first 1 --server "$base_url"
-operator_bin="$(project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} list-bin exe:shikigami)"
+operator_bin="$(project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} list-bin exe:shikigami-admin)"
 PG_CONNECTION_STRING="$connection" "$operator_bin" objectives create --operation-key hurl-operator-create --file "$repo_root/tests/hurl/objective-create.json" --json >"$work_dir/objective-created.json"
 PG_CONNECTION_STRING="$connection" "$operator_bin" objectives create --operation-key hurl-operator-create --file "$repo_root/tests/hurl/objective-create.json" --json >"$work_dir/objective-replayed.json"
 cmp "$work_dir/objective-created.json" "$work_dir/objective-replayed.json"
@@ -168,7 +168,7 @@ PG_CONNECTION_STRING="$connection" "$worker_bin" --set agents.directory=tests/hu
 worker_pid=$!
 "$client_bin" runs wait heartbeat "$live_run_id" --timeout 60 --interval 1 --server "$base_url"
 "$client_bin" runs show heartbeat "$live_run_id" --server "$base_url"
-operator_bin="$(project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} list-bin exe:shikigami)"
+operator_bin="$(project_cabal ${SHIKIGAMI_CABAL_PROJECT:+--project-file=$SHIKIGAMI_CABAL_PROJECT} list-bin exe:shikigami-admin)"
 PG_CONNECTION_STRING="$connection" "$operator_bin" runs show shikigami.agent-run "$live_run_id" --json >"$work_dir/operator-run.json"
 python3 - "$work_dir/operator-run.json" <<'PY_CHECK'
 import json, sys

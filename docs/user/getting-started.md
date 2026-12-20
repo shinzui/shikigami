@@ -31,7 +31,7 @@ Cabal resolves the pinned dependencies from [cabal.project](../../cabal.project)
 Build the commands for this tutorial from the repository root.
 
 ```bash
-cabal build exe:shikigami exe:shikigami-run-behavior exe:shikigami-local
+cabal build exe:shikigami-admin exe:shikigami-run-behavior exe:shikigami-local
 ```
 
 ## Validate a stock declaration
@@ -41,7 +41,7 @@ principal. Omitting `trigger` gives it a manual trigger. Omitting `outputs` lets
 the running composition choose the destination.
 
 ```bash
-cabal run shikigami -- validate agents/proof/portable-note.dhall
+cabal run shikigami-admin -- validate agents/proof/portable-note.dhall
 ```
 
 The stock validator prints the decoded declaration, its output choice and

@@ -114,7 +114,7 @@ cabal build all
 Validate a sample declared agent:
 
 ```sh
-cabal run shikigami -- validate agents/heartbeat.dhall
+cabal run shikigami-admin -- validate agents/heartbeat.dhall
 ```
 
 Run only its behavior with deterministic stubs, without a database or model key:

@@ -141,7 +141,7 @@ must not read Danwa's database, private event store, read models, or outbox tabl
 Enqueue an addressed run by hand with `enqueue-run`:
 
 ```bash
-$ cabal run shikigami -- enqueue-run my-agent --payload '{"ticketId":"T-42"}'
+$ cabal run shikigami-admin -- enqueue-run my-agent --payload '{"ticketId":"T-42"}'
 ```
 
 The worker drains the queue and runs the named agent with that payload. Manual enqueueing is

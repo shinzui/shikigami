@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+* **Update**: DOC-13 opens with the `shikigami` command: its five planes, `version`, the top-level administration spellings it still accepts, where it finds each plane's executable, and `just cli-bin` for a development tree. The administration binary is named `shikigami-admin` ([ExecPlan 148](../plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md)).
+
 * **Addition**: DOC-3 explains importing the schema from outside this repository: the published `shinzui/shikigami-schema` URL at a commit with its hash, `shikigami-local schema pin`, `schema upgrade`, the notice for another commit and why a fragment's own import stays unhashed ([ExecPlan 147](../plans/147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md)).
 * **Update**: DOC-13 lists `shikigami-local schema pin` and `schema upgrade`. DOC-24 says `new` writes the pinned import and drops `SHIKIGAMI_SCHEMA`. DOC-21 and DOC-22 show the approvals and tools files importing the published schema.
 * **Validation scope**: Checked against the command parsers and the scaffold of plan 147; `schema pin` hashes were compared with `dhall hash` of the published files.

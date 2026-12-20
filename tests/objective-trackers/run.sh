@@ -3,9 +3,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 arguments=()
 if [ -n "${SHIKIGAMI_CABAL_PROJECT:-}" ]; then arguments+=("--project-file=$SHIKIGAMI_CABAL_PROJECT"); fi
-cabal "${arguments[@]}" build exe:shikigami-server exe:shikigami-worker exe:shikigami-migrate exe:shikigami -j2
+cabal "${arguments[@]}" build exe:shikigami-server exe:shikigami-worker exe:shikigami-migrate exe:shikigami-admin -j2
 binaries=()
-for executable in shikigami-server shikigami-worker shikigami-migrate shikigami; do
+for executable in shikigami-server shikigami-worker shikigami-migrate shikigami-admin; do
   binaries+=("$(cabal "${arguments[@]}" list-bin -v0 "exe:$executable")")
 done
 bash tests/objective-trackers/with-rei.sh -- python3 "$PWD/tests/objective-trackers/qualify.py" "$PWD" "${binaries[@]}"

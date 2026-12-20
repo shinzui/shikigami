@@ -4115,6 +4115,7 @@
     },
     "shikigami-agent": {
       "components": [
+        "exe:shikigami",
         "exe:shikigami-agent-launch",
         "exe:shikigami-agent-run",
         "exe:shikigami-local",
@@ -4183,7 +4184,7 @@
     },
     "shikigami-server": {
       "components": [
-        "exe:shikigami",
+        "exe:shikigami-admin",
         "exe:shikigami-server",
         "lib"
       ],

@@ -9,7 +9,7 @@ Run everything from the repository root inside the Nix dev shell:
 
 ```bash
 nix develop
-cabal run shikigami -- <command>
+cabal run shikigami-admin -- <command>
 ```
 
 An installed deployment runs `shikigami <command>` directly. Database-backed
@@ -44,7 +44,7 @@ tree and work across all of them.
 — `agents list`.
 
 ```bash
-cabal run shikigami -- agents list
+cabal run shikigami-admin -- agents list
 ```
 
 The table is the union of one completed manifest load report and one principal
@@ -66,7 +66,7 @@ often exactly when you are asking.
 — `directory check`.
 
 ```bash
-cabal run shikigami -- directory check --principal agent_01h000000000000000heartbeat
+cabal run shikigami-admin -- directory check --principal agent_01h000000000000000heartbeat
 cabal run kikan-shikigami -- directory check --principal agent_… --list --watch
 ```
 
@@ -93,8 +93,8 @@ reads only; it never writes to the directory.
 `agents sync`.
 
 ```bash
-cabal run shikigami -- agents sync
-cabal run shikigami -- agents sync --json
+cabal run shikigami-admin -- agents sync
+cabal run shikigami-admin -- agents sync --json
 ```
 
 Sync records the complete current manifest report in
@@ -115,7 +115,7 @@ identity deliberately and rerun; a clean rerun is idempotent and reports
 **"Keep a renamed agent's legacy memories available."** — `agents sync --alias`.
 
 ```bash
-cabal run shikigami -- agents sync --alias old-agent-name=agent_01h000000000000000heartbeat
+cabal run shikigami-admin -- agents sync --alias old-agent-name=agent_01h000000000000000heartbeat
 ```
 
 The option is repeatable. Each target is a principal id with an unambiguous current declaration/directory join.
@@ -140,7 +140,7 @@ only from the secret `credentials.sinks.kanmon.token` setting, whose environment
 **"What is running right now?"** — `wf list`.
 
 ```bash
-cabal run shikigami -- wf list --status running
+cabal run shikigami-admin -- wf list --status running
 ```
 
 `--status` may be repeated. `--name` filters to one workflow definition —
@@ -150,7 +150,7 @@ is by keyset: pass the last row's name and id to `--after NAME ID`.
 **"What happened to this run?"** — `runs show`.
 
 ```bash
-cabal run shikigami -- runs show shikigami.agent-run <workflow-id>
+cabal run shikigami-admin -- runs show shikigami.agent-run <workflow-id>
 ```
 
 This is the one verb that shows both halves of a run. Keiro holds the workflow
@@ -179,7 +179,7 @@ and `wf journal` and `wf steps` decode what the run actually recorded.
 **"What has this continuing worker accepted, and who owns it?"** — `workers inspect`.
 
 ```bash
-cabal run shikigami -- workers inspect <session-id> --json --after -1 --limit 10
+cabal run shikigami-admin -- workers inspect <session-id> --json --after -1 --limit 10
 ```
 
 The bounded page contains session phase, owner epoch, assignment/result references,
@@ -192,18 +192,18 @@ Control commands use the accepted parent identity, original root and fresh exact
 action authorization. Stable operation keys identify the intended command:
 
 ```bash
-cabal run shikigami -- workers send <session-id> --operation follow-up-2 \
+cabal run shikigami-admin -- workers send <session-id> --operation follow-up-2 \
   --expected-revision 7 --epoch 0 --instruction-file instruction.json
-cabal run shikigami -- workers interrupt <session-id> --operation interrupt-2 \
+cabal run shikigami-admin -- workers interrupt <session-id> --operation interrupt-2 \
   --expected-revision 7 --epoch 0 --assignment <assignment-id> \
   --instruction-file instruction.json
-cabal run shikigami -- workers cancel <session-id> --operation close-2 \
+cabal run shikigami-admin -- workers cancel <session-id> --operation close-2 \
   --expected-revision 7 --epoch 0
-cabal run shikigami -- workers transfer <session-id> --operation handoff-2 \
+cabal run shikigami-admin -- workers transfer <session-id> --operation handoff-2 \
   --expected-revision 7 --epoch 0 --workspace-provider <provider> \
   --workspace-resource <resource> --target <declared-agent>
-cabal run shikigami -- workers reconcile <session-id> --operation reconcile-2
-cabal run shikigami -- workers integrate <session-id> --operation checkpoint-2
+cabal run shikigami-admin -- workers reconcile <session-id> --operation reconcile-2
+cabal run shikigami-admin -- workers integrate <session-id> --operation checkpoint-2
 ```
 
 An instruction file is a closed JSON object, at most 1 MiB:
@@ -240,8 +240,8 @@ a process provider. Declaration text alone supplies no control authority.
 **"How do I answer a human approval request?"** — `resolve-approval`.
 
 ```bash
-cabal run shikigami -- resolve-approval <token> --approve
-cabal run shikigami -- resolve-approval <token> --reject "reason"
+cabal run shikigami-admin -- resolve-approval <token> --approve
+cabal run shikigami-admin -- resolve-approval <token> --reject "reason"
 ```
 
 Copy the opaque UUID token from the Danwa or Kizashi ask, not its stable `review_…` identifier.
@@ -253,7 +253,7 @@ parent after the signal, so inspect the run or outbox separately when you need i
 **"This run is stuck."** — first find out how.
 
 ```bash
-cabal run shikigami -- wf show shikigami.agent-run <workflow-id>
+cabal run shikigami-admin -- wf show shikigami.agent-run <workflow-id>
 ```
 
 If it is genuinely stuck and should stop, `wf cancel`. If a worker died holding
@@ -263,21 +263,21 @@ failed terminally and should be retried from its journal rather than abandoned,
 second loses the run.
 
 ```bash
-cabal run shikigami -- wf cancel shikigami.agent-run <workflow-id>          # preview
-cabal run shikigami -- wf cancel shikigami.agent-run <workflow-id> --force  # do it
+cabal run shikigami-admin -- wf cancel shikigami.agent-run <workflow-id>          # preview
+cabal run shikigami-admin -- wf cancel shikigami.agent-run <workflow-id> --force  # do it
 ```
 
 **"Jobs are disappearing."** — look in the dead-letter queue.
 
 ```bash
-cabal run shikigami -- pgmq dlq read --queue shikigami_run_jobs
+cabal run shikigami-admin -- pgmq dlq read --queue shikigami_run_jobs
 ```
 
 Each row carries the reason it was dead-lettered and the original payload. Once
 you have fixed whatever rejected them:
 
 ```bash
-cabal run shikigami -- pgmq dlq redrive --queue shikigami_run_jobs --force
+cabal run shikigami-admin -- pgmq dlq redrive --queue shikigami_run_jobs --force
 ```
 
 Read [the DLQ gotchas](#the-two-dlq-gotchas) before you do — both of them bite
@@ -286,8 +286,8 @@ here.
 **"Sinks are not being delivered."** — `outbox backlog`, then `outbox list`.
 
 ```bash
-cabal run shikigami -- outbox backlog
-cabal run shikigami -- outbox list --source shikigami --status pending
+cabal run shikigami-admin -- outbox backlog
+cabal run shikigami-admin -- outbox list --source shikigami --status pending
 ```
 
 `outbox backlog` counts claimable rows; a number that only grows means the
@@ -298,7 +298,7 @@ and `outbox maintenance-pass` runs the routine sweep.
 **"Timers are not firing."** — `timer stuck list`.
 
 ```bash
-cabal run shikigami -- timer stuck list --min-age 5m
+cabal run shikigami-admin -- timer stuck list --min-age 5m
 ```
 
 Timers left in `firing` by an interrupted worker show up here. `timer requeue`
@@ -468,14 +468,14 @@ Reads need the database. Installing or revoking a policy and pruning act as the 
 local operator.
 
 ```bash
-cabal run shikigami -- proposals inspect --json --fail-when-exhausted
-cabal run shikigami -- proposals list --status pending --limit 20 --json
-cabal run shikigami -- proposals candidates --principal agent_shikigami_proposer --json
-cabal run shikigami -- proposals admissions --json
-cabal run shikigami -- proposals policy install --file policy.json --json
-cabal run shikigami -- proposals policy list --json
-cabal run shikigami -- proposals policy revoke POLICY --expected-revision 0 --json
-cabal run shikigami -- proposals prune --before 2026-10-01T00:00:00Z --batch 1000 --json
+cabal run shikigami-admin -- proposals inspect --json --fail-when-exhausted
+cabal run shikigami-admin -- proposals list --status pending --limit 20 --json
+cabal run shikigami-admin -- proposals candidates --principal agent_shikigami_proposer --json
+cabal run shikigami-admin -- proposals admissions --json
+cabal run shikigami-admin -- proposals policy install --file policy.json --json
+cabal run shikigami-admin -- proposals policy list --json
+cabal run shikigami-admin -- proposals policy revoke POLICY --expected-revision 0 --json
+cabal run shikigami-admin -- proposals prune --before 2026-10-01T00:00:00Z --batch 1000 --json
 ```
 
 ## Objectives
@@ -484,10 +484,10 @@ Enable tracking explicitly and record a local operator identity:
 
 ```bash
 export SHIKIGAMI_OBJECTIVES='{"enabled":true,"operator":"local-operator","administration":"OwnObjectivesOnly"}'
-cabal run shikigami -- objectives create --operation-key delivery-create --file create.json --json
-cabal run shikigami -- objectives inspect OBJECTIVE --after 0 --limit 20 --json
-cabal run shikigami -- objectives history OBJECTIVE --limit 20 --json
-cabal run shikigami -- objectives command OBJECTIVE --operation-key delivery-next --expected-revision 0 --file command.json --json
+cabal run shikigami-admin -- objectives create --operation-key delivery-create --file create.json --json
+cabal run shikigami-admin -- objectives inspect OBJECTIVE --after 0 --limit 20 --json
+cabal run shikigami-admin -- objectives history OBJECTIVE --limit 20 --json
+cabal run shikigami-admin -- objectives command OBJECTIVE --operation-key delivery-next --expected-revision 0 --file command.json --json
 ```
 
 The create file contains `title`, `goal`, `instructions`, a nonempty `criteria`

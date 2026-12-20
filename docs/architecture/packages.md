@@ -50,14 +50,27 @@ invocations to exact Kikan-En actions. The declared-tool runtime restricts tools
 to the local-operator tier. The binding refuses coding-agent launches pending a
 [Kikan-En launch action](mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-5).
 
+## One command, several executables
+
+A person types `shikigami`. It is a light executable of `shikigami-agent` that routes its
+first word, a *plane*, to the executable of the package that owns it: `local` runs in its own
+process; `agent run`, `agent behavior` and `agent launch` execute `shikigami-agent-run`,
+`shikigami-run-behavior` and `shikigami-agent-launch`; `admin` executes `shikigami-admin`
+from `shikigami-server`; `api` executes `shikigami-client`; and `db` executes
+`shikigami-migrate`. It replaces its process with that executable, so installing `shikigami`
+links nothing the routine-agent commands do not
+([ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)).
+The long-running roles (`shikigami-server`, `shikigami-worker`, `shikigami-scheduler`,
+`shikigami-workspace-supervisor`) stay their own executables.
+
 ## The seven packages
 
 | Package | Role | Depends on (Shikigami siblings) |
 |---|---|---|
 | `shikigami-core` | Domain: declarations, agent runs, behaviors, flows, sinks, memory, durable workflow logic | none |
-| `shikigami-agent` | One-off agent runs for consumers not operating the platform | `shikigami-core`, `shikigami-migrations` |
+| `shikigami-agent` | One-off agent runs for consumers not operating the platform, and the `shikigami` front door | `shikigami-core`, `shikigami-migrations` |
 | `shikigami-api` | Public HTTP contract: Servant route records, DTOs, problem details, OpenAPI generation | `shikigami-core` |
-| `shikigami-server` | Servant/WAI execution, HTTP provider lifetimes, administrative commands | `shikigami-core`, `shikigami-api`, `shikigami-migrations` |
+| `shikigami-server` | Servant/WAI execution, HTTP provider lifetimes, administrative commands (`shikigami-admin`) | `shikigami-core`, `shikigami-api`, `shikigami-migrations` |
 | `shikigami-workers` | Supervised background loops: queue processing, scheduling, outbox, timers, resume | `shikigami-core`, `shikigami-migrations` |
 | `shikigami-migrations` | Database evolution and the public `test-support` sublibrary | none |
 | `shikigami-client` | Typed HTTP client derived from the served route type | `shikigami-api` |

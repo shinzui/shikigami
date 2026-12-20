@@ -87,9 +87,14 @@ command that existed keeps its name and meaning, and new ones may be added.
 Build what the checks read, then run them from the repository root:
 
 ```sh
-cabal build exe:api-baseline exe:shikigami exe:shikigami-agent-run exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding
+cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-agent-run exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding
+just cli-bin
 just api-baseline
 ```
+
+`cli-shikigami` runs the `shikigami` front door, which executes `shikigami-admin`;
+`just cli-bin` links the built executables into `build/cli-bin`, which the recipe puts on
+`PATH` ([ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)).
 
 At the kernel freeze the report was:
 

@@ -150,7 +150,7 @@ action but before Shikigami recorded the acknowledgement.
 Grant the sink independently of declaring it:
 
 ```bash
-cabal run shikigami -- grants grant channel-reply channel.egress --by operator
+cabal run shikigami-admin -- grants grant channel-reply channel.egress --by operator
 ```
 
 Shikigami authenticates with `credentials.sinks.kanmon.token` and never receives the

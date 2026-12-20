@@ -97,8 +97,10 @@ let
   localPackages = builtins.filter (name: lock.packages.${name}.source.type == "local") packageNames;
   applicationPackages = builtins.filter (name: lib.hasPrefix "shikigami-" name) packageNames;
   # The Kikan distribution's supervisor decides launches with the Kikan-En
-  # authority, which the stock supervisor no longer composes.
-  prototypeExecutables = [ "shikigami" "shikigami-migrate" "shikigami-workspace-collector" "shikigami-workspace-supervisor" "kikan-shikigami-workspace-supervisor" ];
+  # authority, which the stock supervisor no longer composes. The shikigami
+  # front door executes shikigami-admin beside it, so the administration
+  # command comes first (docs/adr/0145).
+  prototypeExecutables = [ "shikigami-admin" "shikigami" "shikigami-migrate" "shikigami-workspace-collector" "shikigami-workspace-supervisor" "kikan-shikigami-workspace-supervisor" ];
   buildTargets =
     # The machine daemon is a pack distribution, outside the seven
     # application packages and the fixture's executables (plan 121).
@@ -210,13 +212,13 @@ pkgs.stdenv.mkDerivation {
       mkdir -p "$out/bin" "$out/share/shikigami"
       cp ${source}/shikigami-core/data/shikigami.topology.json "$out/share/shikigami/"
       ln -s ${deadlineGuard}/bin/shikigami-workspace-deadline "$out/bin/shikigami-workspace-deadline"
-      for executable in ${if workspaceFixture != null then lib.concatStringsSep " " prototypeExecutables else ''shikigami shikigami-server shikigami-worker shikigami-migrate \
+      for executable in ${if workspaceFixture != null then lib.concatStringsSep " " prototypeExecutables else ''shikigami-admin shikigami shikigami-server shikigami-worker shikigami-migrate \
         shikigami-scheduler \
         shikigami-local shikigami-agent-run shikigami-run-behavior shikigami-agent-launch shikigami-openapi shikigami-client \
         shikigami-workspace-collector shikigami-workspace-supervisor''}; do
         cp "$(cabal list-bin --offline exe:$executable)" "$out/bin/$executable"
         case "$executable" in
-          shikigami|shikigami-server|shikigami-worker|shikigami-scheduler)
+          shikigami-admin|shikigami-server|shikigami-worker|shikigami-scheduler)
             wrapProgram "$out/bin/$executable" --set-default shikigami_core_datadir "$out/share/shikigami"
             ;;
         esac

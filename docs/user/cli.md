@@ -11,7 +11,56 @@ generated:
 
 # CLI Reference
 
-Shikigami is **several binaries, not one**. The `shikigami` administrative dispatcher does not start worker roles: each long-running role is its own executable so an operator can scale, restart, and
+## The `shikigami` command
+
+Type `shikigami`. Its first word is a *plane*, which says where an answer comes from and
+under whose authority; the words after it are the command:
+
+```text
+shikigami local   run | new | up | doctor | runs | ...    routine agents on this machine, under your own authority
+shikigami agent   run | behavior | launch                 one declared agent, once
+shikigami admin   validate | runs | grants | wf | ...     a deployed service, through its database
+shikigami api     health | agents | runs                  a deployed service, over HTTP
+shikigami db      plan | status | up | ...                the database schema
+shikigami version                                         every installed part and its build
+```
+
+`shikigami --help` lists the planes and `shikigami PLANE --help` shows a plane's commands.
+Each section below names an executable: the same command is reachable through its plane.
+`shikigami-local run x` is `shikigami local run x`; `shikigami-agent-run --agent x` is
+`shikigami agent run --agent x`; `shikigami-run-behavior` is `shikigami agent behavior`;
+`shikigami-agent-launch` is `shikigami agent launch`; `shikigami-client` is `shikigami api`;
+`shikigami-migrate` is `shikigami db`; and the administration command, the executable
+`shikigami-admin`, is `shikigami admin`. Usage lines and errors show the words you typed.
+
+The administration commands may still be typed without `admin`, as earlier releases spelled
+them: `shikigami validate FILE`, `shikigami runs show ...`, `shikigami --json wf list` and the
+rest of the commands listed in this reference keep working with the same output. Only the
+commands that existed when this surface was pinned are accepted that way; a newer
+administration command is reached as `shikigami admin VERB`.
+
+`shikigami` is a front door, not a merged binary
+([ADR 0145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)):
+`local` runs in its own process, and every other plane replaces it with that plane's
+executable, found in `SHIKIGAMI_LIBEXEC`, in `../libexec/shikigami/` or beside the real
+`shikigami`, or on `PATH`. A plane whose executable is missing exits 127 and names the
+package that installs it. `shikigami version` lists every part it can find with its build and
+path; it exits 1 when one reports a different Git revision, which in a development tree also
+shows an executable Cabal did not rebuild. GHC runtime options written as `+RTS ... -RTS` on
+the `shikigami` command line apply to the front door and to the `local` plane, not to an
+executable it hands over to; set `GHCRTS` to reach those.
+
+In the dev shell, build the executables and link them where the front door finds them:
+
+```bash
+$ cabal build exe:shikigami exe:shikigami-admin exe:shikigami-client exe:shikigami-migrate exe:shikigami-local exe:shikigami-agent-run exe:shikigami-run-behavior exe:shikigami-agent-launch
+$ just cli-bin
+$ export PATH="$PWD/build/cli-bin:$PATH"
+```
+
+## The executables
+
+Shikigami is **several binaries behind that one command**. The administrative command does not start worker roles: each long-running role is its own executable so an operator can scale, restart, and
 roll them out independently, and because one process could not honestly link both the HTTP
 server and the worker implementations. See
 [the package architecture](../architecture/packages.md).
@@ -22,7 +71,8 @@ In the dev shell, invoke any of them through cabal:
 $ cabal run <binary> -- [command] [options]
 ```
 
-**Administrative and offline commands** — the `shikigami` binary, from `shikigami-server`:
+**Administrative and offline commands** — `shikigami admin`, the `shikigami-admin` binary from
+`shikigami-server`, shown here in the top-level spelling it also accepts:
 
 ```text
 shikigami validate <FILE>

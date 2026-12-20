@@ -199,9 +199,9 @@ an equivalent review will link another review id to the same reservation, not cr
 signal.
 
 ```bash
-cabal run shikigami -- outbox show <outbox-message-id>
-cabal run shikigami -- outbox requeue-stuck
-cabal run shikigami -- outbox maintenance-pass
+cabal run shikigami-admin -- outbox show <outbox-message-id>
+cabal run shikigami-admin -- outbox requeue-stuck
+cabal run shikigami-admin -- outbox maintenance-pass
 ```
 
 The outbox is kernel, so the stock `shikigami` command serves these; `kikan-shikigami` does
