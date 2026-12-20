@@ -194,7 +194,7 @@ state. Nothing here writes a query against another library's tables.
 | 1 | Add the shikigami front door that routes planes and keeps the pinned admin spellings | docs/plans/148-add-the-shikigami-front-door-that-routes-planes-and-keeps-the-pinned-admin-spellings.md | None | None | Complete |
 | 2 | Complete commands, options and names from the shell through the front door | docs/plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md | EP-1 | EP-3 | Complete |
 | 3 | Regularize the local and agent planes for routine agents | docs/plans/150-regularize-the-local-and-agent-planes-for-routine-agents.md | EP-1 | None | Complete |
-| 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | In Progress |
+| 4 | Align the admin, api and db planes on one object and verb grammar | docs/plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md | EP-1 | None | Complete |
 | 5 | Package one command on the path and teach the canonical spellings | docs/plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md | EP-1, EP-2, EP-3, EP-4 | None | Not Started |
 | 6 | Give each distribution the same front door | docs/plans/153-give-each-distribution-the-same-front-door.md | EP-1 | EP-2, EP-3, EP-4 | Not Started |
 
@@ -322,7 +322,10 @@ EP-1, EP-2 and EP-3 are complete (2026-12-19): `shikigami` routes the five plane
 pinned administration spellings and reports versions, from Cabal and from Nix; Tab
 completes the whole command line in bash, zsh and fish, names included, under a budget
 (ADR 0146); the agent plane runs in process, the local plane is grouped, every command
-answers `--help`, and help follows the terminal width. EP-4, EP-5 and EP-6 remain.
+answers `--help`, and help follows the terminal width. EP-4 is complete too:
+`shikigami api` and `shikigami db` speak under their plane's name, and `shikigami admin` is
+grouped, with object-and-verb spellings beside the earlier ones. EP-5 and EP-6 remain; EP-5's
+hard dependencies are all met.
 
 There is one cross-plan gate that no single child owns:
 

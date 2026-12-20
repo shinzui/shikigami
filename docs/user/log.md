@@ -2,6 +2,9 @@
 
 ## 2026-12-19
 
+* **Update**: DOC-13 shows the administration commands as `shikigami admin …` with the object-and-verb spellings `agents validate`, `agents render-lifecycle`, `runs enqueue` and `approvals resolve`, adds "The administration plane" (its help groups and the earlier spellings that stay accepted), and shows the client as `shikigami api` ([ExecPlan 151](../plans/151-align-the-admin-api-and-db-planes-on-one-object-and-verb-grammar.md)).
+* **Validation scope**: Checked against `shikigami admin --help`, the admin command tests of plan 151 and the re-pinned `cli-shikigami` goldens.
+
 * **Addition**: DOC-13 gains "Shell completion": the line that enables it in bash, zsh and fish, what Tab completes and what it does not, the 150 ms bound, and `SHIKIGAMI_COMPLETION_TRACE`; it says `agent` now runs in the front door's process too ([ExecPlan 149](../plans/149-complete-commands-options-and-names-from-the-shell-through-the-front-door.md), ADR 0146).
 * **Validation scope**: Checked against the completion process tests of plan 149 and a bash simulated Tab; zsh and fish loading was checked for syntax only.
 

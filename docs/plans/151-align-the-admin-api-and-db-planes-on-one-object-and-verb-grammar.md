@@ -59,10 +59,20 @@ Every spelling that works today keeps working, including the top-level ones such
       `shikigami api: choose a command; see --help` and exits 2, and `shikigami db --help`
       prints `Usage: shikigami db (COMMAND | COMMAND | COMMAND | COMMAND) [--version]`.
       `just api-baseline` is clean.
-- [ ] M2. The four object-and-verb spellings exist in the administration command and reach
-      the same actions as the earlier spellings; `shikigami admin --help` is grouped.
-- [ ] M3. `just api-baseline` is clean after an additive, reviewed re-pin of
-      `cli-shikigami`, and `docs/operations/operator-cli.md` teaches the new spellings.
+- [x] M2. The four object-and-verb spellings exist in the administration command and reach
+      the same actions as the earlier spellings; `shikigami admin --help` is grouped. Done
+      2026-12-19: 55 admin tests pass, six new: the verbs and their groups, each new and
+      earlier spelling parsing, their helps offering the same options and arguments, the
+      groups in order with every earlier verb listed, a pack's verb under Packs, a pack verb
+      named `approvals` or `local` refused, and the empty agent name refused with exit 2
+      under both spellings by the built `shikigami-admin`.
+- [x] M3. `just api-baseline` is clean after an additive, reviewed re-pin of
+      `cli-shikigami`, and `docs/operations/operator-cli.md` teaches the new spellings. Done
+      2026-12-19: the tool reported `cli-shikigami` and `cli-shikigami-machine-admin` as
+      CHANGED only; both re-pinned (seven new goldens, four changed), and all 24 surfaces
+      are clean. The operator runbook and DOC-13 use `shikigami admin`, `shikigami api` and
+      `shikigami db`. `tests/cli/contracts.py` stops at the same pack-only `watchdog` check
+      as before this initiative.
 
 
 ## Surprises & Discoveries
@@ -71,6 +81,12 @@ Every spelling that works today keeps working, including the top-level ones such
   `shikigami-migrate: user error (DATABASE_URL is required)`. It now prints
   `<name>: DATABASE_URL is required` with the same exit status, 1, so the message follows
   the invoked name like the others.
+- Every group after the first is marked `hidden`, as in the local plane, so the usage line
+  reads `[COMMAND | <keiro-ops usage>]` rather than one `COMMAND` per group. The machine
+  distribution's `machines` verb appears under Packs with no code of its own.
+- ADR 0145 enumerates no administration commands, and already says a verb the administration
+  command gains later is reached only as `shikigami admin VERB`, which covers `approvals`;
+  it needed no edit.
 - `shikigami db`'s usage line has four `COMMAND` alternatives, not the two the plan's
   transcript shows: they come from the mounted `pg-migrate-cli` parser, which this plan
   does not change (ADR 0032).
@@ -120,9 +136,23 @@ Every spelling that works today keeps working, including the top-level ones such
   Their piped help, which is what scripts and the baseline read, is the same either way.
   Date: 2026-12-19
 
+- Decision: `adminSubcommandsWith` returns `[AdminSubcommand]`, a record of `name`, `group`
+  and `fields` (the `Mod CommandFields`), and the Shikigami verbs are listed in group order.
+  Rationale: the plan asked for a group tag beside the name and parser; a record states
+  the three parts by name instead of a triple's position, following the record guide.
+  Date: 2026-12-19
+
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Complete on 2026-12-19. `shikigami api` and `shikigami db` print usage and errors under
+those words; `shikigami admin` groups its commands and gives the four verb-first commands an
+object-and-verb spelling that shares their parsers, so the two cannot drift. Every earlier
+spelling still parses and is still listed, so the stable `cli-shikigami` surface changed
+additively. A distribution's admin command (`shikigami-machine-admin`) picked up the same
+grouping, and its pack verbs appear under Packs.
+
+No new friction. The baseline's group-aware reading from plan 148 meant the regrouping read
+as CHANGED rather than as removals, which is what kept this plan to a re-pin.
 
 
 ## Context and Orientation

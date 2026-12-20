@@ -1,0 +1,9 @@
+Usage: shikigami admin approvals COMMAND
+
+  Approve or reject pending human approval tokens
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  resolve                  Approve or reject one pending human approval token

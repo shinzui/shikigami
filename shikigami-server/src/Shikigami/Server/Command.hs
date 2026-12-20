@@ -35,6 +35,9 @@ module Shikigami.Server.Command
     adminPrefs,
     adminSubcommands,
     adminSubcommandsWith,
+    AdminSubcommand (..),
+    AdminGroup (..),
+    adminGroupTitle,
     adminContext,
     adminContextWith,
     AdminAction,
@@ -138,7 +141,7 @@ adminInfo = adminInfoWith []
 adminInfoWith :: [FlowPack] -> ParserInfo (Maybe AdminAction, ConfigOptions)
 adminInfoWith packs =
   info
-    ( ((,) <$> optional (subparser (foldMap snd (adminSubcommandsWith packs)) <|> opsAction) <*> configOptions)
+    ( ((,) <$> optional (groupedSubcommands (adminSubcommandsWith packs) <|> opsAction) <*> configOptions)
         <**> helper
         <**> versionOption "shikigami-admin"
     )
@@ -189,7 +192,7 @@ runAdminWith packs = do
 -- door that links it, and for 'runAdminWith'.
 runAdminAs :: ProgramName -> [FlowPack] -> [String] -> IO ()
 runAdminAs name packs arguments = do
-  let verbs = map fst (adminSubcommandsWith packs)
+  let verbs = map (.name) (adminSubcommandsWith packs)
   case repeatedVerbs verbs of
     [] -> pure ()
     repeated -> do
@@ -227,35 +230,80 @@ reservedVerbs names = nub [name | name <- names, Text.pack name `Set.member` res
 repeatedVerbs :: [String] -> [String]
 repeatedVerbs names = nub [name | name : later <- tails names, name `elem` later]
 
--- | Every subcommand, paired with its name.
+-- | Where a verb is listed in @shikigami admin --help@, in this order.
+data AdminGroup
+  = AgentsAndRuns
+  | Authority
+  | Work
+  | Record
+  | Packs
+  | EarlierSpellings
+  deriving stock (Eq, Ord, Show, Bounded, Enum)
+
+adminGroupTitle :: AdminGroup -> String
+adminGroupTitle = \case
+  AgentsAndRuns -> "Agents and runs"
+  Authority -> "Authority"
+  Work -> "Work"
+  Record -> "Record"
+  Packs -> "Packs"
+  EarlierSpellings -> "Earlier spellings"
+
+-- | One top-level administration verb: its name, the help group it is
+-- listed under, and its parser.
+data AdminSubcommand = AdminSubcommand
+  { name :: !String,
+    group :: !AdminGroup,
+    fields :: !(Mod CommandFields AdminAction)
+  }
+
+-- | Every subcommand, with its name and group.
 --
 -- Exists so a test can assert each one parses and renders help without listing
 -- them a second time.
-adminSubcommands :: [(String, Mod CommandFields AdminAction)]
+adminSubcommands :: [AdminSubcommand]
 adminSubcommands = adminSubcommandsWith []
 
-adminSubcommandsWith :: [FlowPack] -> [(String, Mod CommandFields AdminAction)]
+-- | The Shikigami verbs, then each composed pack's. The four verb-first
+-- spellings are kept as "Earlier spellings" beside their object-and-verb
+-- forms (@runs enqueue@, @approvals resolve@, @agents validate@ and
+-- @agents render-lifecycle@), which share their parsers, so the two
+-- spellings cannot drift.
+adminSubcommandsWith :: [FlowPack] -> [AdminSubcommand]
 adminSubcommandsWith packs =
-  [ ("validate", command "validate" (validateInfo packs)),
-    ("render-lifecycle", command "render-lifecycle" (renderLifecycleInfo packs)),
-    ("flows", command "flows" (flowsInfo packs)),
-    ("enqueue-run", command "enqueue-run" (enqueueRunInfo directorySources)),
-    ("resolve-approval", command "resolve-approval" resolveApprovalInfo),
-    ("grants", command "grants" (grantsInfo directorySources)),
-    ("agents", command "agents" (agentsInfo directorySources)),
-    ("runs", command "runs" runsInfo),
-    ("resources", command "resources" resourcesInfo),
-    ("executions", command "executions" executionsInfo),
-    ("workers", command "workers" (workersInfo (concatMap (.authorities) packs) directorySources)),
-    ("objectives", command "objectives" (objectivesInfo (concatMap (.trackerProviders) packs))),
-    ("mandates", command "mandates" mandatesInfo),
-    ("record", command "record" recordInfo),
-    ("directory", command "directory" (directoryInfo directorySources))
+  [ verb "agents" AgentsAndRuns (agentsInfo packs directorySources),
+    verb "runs" AgentsAndRuns (runsInfo directorySources),
+    verb "flows" AgentsAndRuns (flowsInfo packs),
+    verb "approvals" Authority approvalsInfo,
+    verb "grants" Authority (grantsInfo directorySources),
+    verb "mandates" Authority mandatesInfo,
+    verb "directory" Authority (directoryInfo directorySources),
+    verb "objectives" Work (objectivesInfo (concatMap (.trackerProviders) packs)),
+    verb "workers" Work (workersInfo (concatMap (.authorities) packs) directorySources),
+    verb "executions" Work executionsInfo,
+    verb "resources" Work resourcesInfo,
+    verb "record" Record recordInfo,
+    verb "validate" EarlierSpellings (validateInfo packs),
+    verb "render-lifecycle" EarlierSpellings (renderLifecycleInfo packs),
+    verb "enqueue-run" EarlierSpellings (enqueueRunInfo directorySources),
+    verb "resolve-approval" EarlierSpellings resolveApprovalInfo
   ]
-    <> [(Text.unpack verb.name, command (Text.unpack verb.name) (mounted verb)) | verb <- packVerbs packs]
+    <> [verb (Text.unpack contributed.name) Packs (mounted contributed) | contributed <- packVerbs packs]
   where
+    verb name group parser = AdminSubcommand {name, group, fields = command name parser}
     mounted AdminVerb {name, parser} = (\run -> (run . adminContextWith directorySources name, [])) <$> parser
     directorySources = concatMap (.directorySources) packs
+
+-- | One subparser per non-empty group, in 'AdminGroup' order, each under its
+-- title. Every group after the first is 'hidden', which keeps it in the
+-- listing but out of the usage line.
+groupedSubcommands :: [AdminSubcommand] -> Parser AdminAction
+groupedSubcommands subcommands =
+  foldr1 (<|>) (zipWith group [0 :: Int ..] present)
+  where
+    present = [(title, members) | title <- [minBound .. maxBound], let members = filter ((== title) . (.group)) subcommands, not (null members)]
+    group index (title, members) =
+      subparser (commandGroup (adminGroupTitle title) <> (if index == 0 then mempty else hidden) <> foldMap (.fields) members)
 
 -- | Inspect the configured principal directory as a runtime loads it.
 directoryInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
@@ -459,14 +507,25 @@ resourcesInfo = info (subparser (command "inspect" inspectInfo) <**> helper) (pr
 -- Everything about the keiro half alone is already served by the mounted
 -- @keiro-ops@ tree; this group exists only for what that tree structurally
 -- cannot know. See "Shikigami.Server.Command.Runs".
-runsInfo :: ParserInfo AdminAction
-runsInfo =
+runsInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
+runsInfo directorySources =
   info
-    (subparser (foldMap snd runsSubcommands) <**> helper)
-    (progDesc "Inspect an agent run across its keiro workflow and its kioku session")
+    (subparser (foldMap snd (runsSubcommands directorySources)) <**> helper)
+    (progDesc "Inspect an agent run across its keiro workflow and its kioku session, or enqueue one")
 
-runsSubcommands :: [(String, Mod CommandFields AdminAction)]
-runsSubcommands = [("show", command "show" runsShowInfo)]
+-- | @show@, and @enqueue@, which is @enqueue-run@'s parser under the object.
+runsSubcommands :: [DirectorySourceRegistration] -> [(String, Mod CommandFields AdminAction)]
+runsSubcommands directorySources =
+  [ ("show", command "show" runsShowInfo),
+    ("enqueue", command "enqueue" (enqueueRunInfo directorySources))
+  ]
+
+-- | @approvals resolve@: @resolve-approval@'s parser under the object.
+approvalsInfo :: ParserInfo AdminAction
+approvalsInfo =
+  info
+    (subparser (command "resolve" resolveApprovalInfo) <**> helper)
+    (progDesc "Approve or reject pending human approval tokens")
 
 -- | @runs show \<workflow-name\> \<workflow-id\> [--json]@.
 --
@@ -494,16 +553,20 @@ runsShowInfo =
 -- the listing shows. A flat @agents-list@ would have to be renamed to admit
 -- either, and renaming an operator verb costs more than declaring the group
 -- once.
-agentsInfo :: [DirectorySourceRegistration] -> ParserInfo AdminAction
-agentsInfo registrations =
+agentsInfo :: [FlowPack] -> [DirectorySourceRegistration] -> ParserInfo AdminAction
+agentsInfo packs registrations =
   info
-    (subparser (foldMap snd (agentsSubcommands registrations)) <**> helper)
-    (progDesc "Inspect the declared agents this deployment has loaded")
+    (subparser (foldMap snd (agentsSubcommands packs registrations)) <**> helper)
+    (progDesc "Inspect, sync and validate the declared agents this deployment has loaded")
 
-agentsSubcommands :: [DirectorySourceRegistration] -> [(String, Mod CommandFields AdminAction)]
-agentsSubcommands registrations =
+-- | @list@ and @sync@, and @validate@ and @render-lifecycle@, which are the
+-- top-level verbs' parsers under the object.
+agentsSubcommands :: [FlowPack] -> [DirectorySourceRegistration] -> [(String, Mod CommandFields AdminAction)]
+agentsSubcommands packs registrations =
   [ ("list", command "list" (agentsListInfo registrations)),
-    ("sync", command "sync" (agentsSyncInfo registrations))
+    ("sync", command "sync" (agentsSyncInfo registrations)),
+    ("validate", command "validate" (validateInfo packs)),
+    ("render-lifecycle", command "render-lifecycle" (renderLifecycleInfo packs))
   ]
 
 -- | @agents list [--json]@.

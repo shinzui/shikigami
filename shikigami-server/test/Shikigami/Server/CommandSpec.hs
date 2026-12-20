@@ -12,6 +12,7 @@ module Shikigami.Server.CommandSpec (tests) where
 
 import Control.Exception (bracket)
 import Control.Lens ((&), (.~))
+import Control.Monad (forM_)
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as Lazy
@@ -19,6 +20,7 @@ import Data.Generics.Labels ()
 import Data.List (isInfixOf)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
 import Keiro.Workflow.Awakeable (AwakeableId, awakeableIdText)
@@ -34,15 +36,16 @@ import Shikigami.Execution.Counter (nextAttempt, noAttempts)
 import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowPack (..), noTriggerHooks, parseFlowPackName)
-import Shikigami.Server.Command (adminContext, adminInfo, adminInfoWith, adminPrefs, adminSubcommands, adminSubcommandsWith, repeatedVerbs)
+import Shikigami.Server.Command (AdminGroup (..), AdminSubcommand (..), adminContext, adminGroupTitle, adminInfo, adminInfoWith, adminPrefs, adminSubcommands, adminSubcommandsWith, repeatedVerbs, reservedVerbs)
 import Shikigami.Server.Command.Ops (redactDatabaseUrl)
 import Shikigami.Server.Command.ResolveApproval (resolutionResult, resolveApprovalOptionsParser)
 import Shikigami.Server.Command.Resources (resourceView)
 import Shikigami.StateRevision (StateRevision, parseRevision)
-import System.Directory (removeFile)
+import System.Directory (findExecutable, removeFile)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.IO (hClose, hPutStr, openTempFile)
+import System.Process (proc, readCreateProcessWithExitCode)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
@@ -52,27 +55,74 @@ tests =
   testGroup
     "administrative command line"
     [ testCase "every administrative command is present" $
-        fmap fst adminSubcommands
-          @?= [ "validate",
-                "render-lifecycle",
-                "flows",
-                "enqueue-run",
-                "resolve-approval",
-                "grants",
-                "agents",
-                "runs",
-                "resources",
-                "executions",
-                "workers",
-                "objectives",
-                "mandates",
-                "record",
-                "directory"
+        fmap (\subcommand -> (subcommand.name, subcommand.group)) adminSubcommands
+          @?= [ ("agents", AgentsAndRuns),
+                ("runs", AgentsAndRuns),
+                ("flows", AgentsAndRuns),
+                ("approvals", Authority),
+                ("grants", Authority),
+                ("mandates", Authority),
+                ("directory", Authority),
+                ("objectives", Work),
+                ("workers", Work),
+                ("executions", Work),
+                ("resources", Work),
+                ("record", Record),
+                ("validate", EarlierSpellings),
+                ("render-lifecycle", EarlierSpellings),
+                ("enqueue-run", EarlierSpellings),
+                ("resolve-approval", EarlierSpellings)
               ],
+      testCase "each object-and-verb spelling parses where its earlier spelling does" $
+        mapM_
+          ( \(new, earlier) -> do
+              let parses arguments = case execParserPure adminPrefs adminInfo arguments of Success (Just _, _) -> True; _ -> False
+              assertBool (unwords new) (parses new)
+              assertBool (unwords earlier) (parses earlier)
+          )
+          [ (["runs", "enqueue", "heartbeat", "--payload", "{}"], ["enqueue-run", "heartbeat", "--payload", "{}"]),
+            (["approvals", "resolve", "123e4567-e89b-42d3-a456-426614174000", "--approve"], ["resolve-approval", "123e4567-e89b-42d3-a456-426614174000", "--approve"]),
+            (["agents", "validate", "agents/heartbeat.dhall"], ["validate", "agents/heartbeat.dhall"]),
+            (["agents", "render-lifecycle", "agents/heartbeat.dhall"], ["render-lifecycle", "agents/heartbeat.dhall"])
+          ],
+      testCase "each new spelling's help offers the same options and arguments as the earlier one" $
+        mapM_
+          ( \(new, earlier) ->
+              let offered path = [word | word <- words (helpTextOf (path <> ["--help"])), take 1 word == "-" || all (`elem` ['A' .. 'Z'] <> "_-") word]
+               in Set.fromList (offered new) @?= Set.fromList (offered earlier)
+          )
+          [ (["runs", "enqueue"], ["enqueue-run"]),
+            (["approvals", "resolve"], ["resolve-approval"]),
+            (["agents", "validate"], ["validate"]),
+            (["agents", "render-lifecycle"], ["render-lifecycle"])
+          ],
+      testCase "the root help lists its groups in order and every earlier verb" do
+        let rendered = helpTextOf ["--help"]
+            titles = filter (`elem` map adminGroupTitle [minBound .. maxBound]) (lines rendered)
+        titles @?= ["Agents and runs", "Authority", "Work", "Record", "Earlier spellings"]
+        mapM_
+          (\verb -> assertBool (verb <> " missing") (any ((== [verb]) . take 1 . words) (lines rendered)))
+          ["validate", "render-lifecycle", "flows", "enqueue-run", "resolve-approval", "grants", "agents", "runs", "resources", "executions", "workers", "objectives", "mandates", "record", "directory"],
+      testCase "a composed pack's verb is listed under Packs" do
+        let rendered = case execParserPure adminPrefs (adminInfoWith [probePack]) ["--help"] of
+              Failure failure -> fst (renderFailure failure "shikigami")
+              _ -> ""
+            afterPacks = drop 1 (dropWhile (/= "Packs") (lines rendered))
+        take 1 (concatMap (take 1 . words) afterPacks) @?= ["probe"],
+      testCase "a pack verb named after the new object or a plane is refused" do
+        repeatedVerbs (map (.name) (adminSubcommandsWith [packWithVerb "approvals"])) @?= ["approvals"]
+        reservedVerbs (map (.name) (adminSubcommandsWith [packWithVerb "local"])) @?= ["local"]
+        reservedVerbs (map (.name) adminSubcommands) @?= [],
+      testCase "an empty agent name is refused the same way under both spellings, before any database" $
+        forM_ [["runs", "enqueue", "", "--payload", "-"], ["enqueue-run", "", "--payload", "-"]] \arguments -> do
+          binary <- findExecutable "shikigami-admin" >>= maybe (fail "Cabal must supply the built shikigami-admin") pure
+          (exit, _, err) <- readCreateProcessWithExitCode (proc binary arguments) ""
+          exit @?= ExitFailure 2
+          assertBool err ("agent name must not be empty" `isInfixOf` err),
       -- A pack's verb is mounted after the kernel's verbs and may not shadow one
       -- (docs/adr/0129).
       testCase "a verb declared twice is named, and distinct verbs are not" do
-        repeatedVerbs (map fst adminSubcommands) @?= []
+        repeatedVerbs (map (.name) adminSubcommands) @?= []
         repeatedVerbs ["flows", "proposals", "record", "proposals", "flows"] @?= ["flows", "proposals"],
       -- A one-shot verb reads the directory once. It used to run the periodic
       -- refresh loop as cleanup, which never returns, so every verb that
@@ -93,7 +143,7 @@ tests =
         case execParserPure adminPrefs (adminInfoWith [probePack]) ["probe", "inspect", "--json"] of
           Success (chosen, _) -> assertBool "the pack's verb was selected" (not (isNothing chosen))
           _ -> assertBool "the pack's verb did not parse" False
-        fmap fst (adminSubcommandsWith [probePack]) @?= fmap fst adminSubcommands <> ["probe"]
+        fmap (.name) (adminSubcommandsWith [probePack]) @?= fmap (.name) adminSubcommands <> ["probe"]
         case execParserPure adminPrefs adminInfo ["probe", "inspect", "--json"] of
           Failure _ -> pure ()
           _ -> assertBool "the stock command admitted a pack's verb" False
@@ -158,8 +208,8 @@ tests =
         let rendered = helpTextOf ["--help"]
         assertBool ("no usage line:\n" <> rendered) ("Usage:" `isInfixOf` rendered)
         mapM_
-          ( \(name, _) ->
-              assertBool (name <> " missing from top-level help:\n" <> rendered) (name `isInfixOf` rendered)
+          ( \subcommand ->
+              assertBool (subcommand.name <> " missing from top-level help:\n" <> rendered) (subcommand.name `isInfixOf` rendered)
           )
           adminSubcommands,
       testCase "shikigami reports its version offline" $
@@ -171,10 +221,10 @@ tests =
           _ -> assertBool "--version did not exit through optparse-applicative" False,
       testCase "every command renders its own --help" $
         mapM_
-          ( \(name, _) -> do
-              let rendered = helpTextOf [name, "--help"]
+          ( \subcommand -> do
+              let rendered = helpTextOf [subcommand.name, "--help"]
               assertBool
-                (name <> ": --help produced no usage line:\n" <> rendered)
+                (subcommand.name <> ": --help produced no usage line:\n" <> rendered)
                 ("Usage:" `isInfixOf` rendered)
           )
           adminSubcommands,
@@ -345,6 +395,10 @@ fixtureAmount :: Integer -> ResourceAmount
 fixtureAmount amount = either (error . show) id (parseResourceAmount amount)
 
 -- | A pack that contributes one operator verb and nothing else.
+-- | 'probePack' contributing one verb of the given name.
+packWithVerb :: Text.Text -> FlowPack
+packWithVerb name = probePack {adminVerbs = [AdminVerb {name, parser = info (pure (\_ -> pure ())) mempty}]}
+
 probePack :: FlowPack
 probePack =
   FlowPack

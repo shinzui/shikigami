@@ -181,12 +181,12 @@ $ cabal run shikigami-server:exe:shikigami-server
 For the Kikan admin command use `cabal run kikan-shikigami:exe:kikan-shikigami -- …`.
 
 Binaries that record sessions, use the run queue, or use the Keiro inbox
-(`shikigami-agent-run`, `shikigami enqueue-run`, `shikigami resolve-approval`, `kikan-shikigami-consume-stream`,
+(`shikigami-agent-run`, `shikigami admin runs enqueue`, `shikigami admin approvals resolve`, `kikan-shikigami-consume-stream`,
 `kikan-shikigami-consume-events`, `shikigami-worker`, `shikigami-scheduler`) need the
 `database.connection_string` setting and a migrated database (`just create-database`). The
 dev shell exports `PG_CONNECTION_STRING`, the environment variable bound to that setting.
-`shikigami validate`, `shikigami render-lifecycle`, and `shikigami-run-behavior` need neither a
-database nor a model key.
+`shikigami admin agents validate`, `shikigami admin agents render-lifecycle`, and
+`shikigami-run-behavior` need neither a database nor a model key.
 
 Application-configured binaries also accept `--config PATH`, `--set KEY=VALUE`, and the five configuration
 diagnostics (`--describe-config`, `--describe-config-json`, `--explain-config`,
@@ -194,23 +194,27 @@ diagnostics (`--describe-config`, `--describe-config-json`, `--explain-config`,
 [Configuration](../operations/configuration.md) for the complete accepted surface, the
 precedence order, and which binary refuses to start without what. The migration
 CLI uses its own command parser and `DATABASE_URL`; `shikigami-openapi` takes no
-arguments or configuration options. `shikigami-client` has a separate parser:
-`shikigami-client health [--server URL]` queries both probes (default server
+arguments or configuration options. `shikigami api` (the `shikigami-client` executable) has a
+separate parser: `shikigami api health [--server URL]` queries both probes (default server
 `http://localhost:8080`) and does not accept the shared configuration flags.
 
-## `shikigami-client` — remote agents and runs
+## `shikigami api` — remote agents and runs
 
 The client also provides these HTTP commands. Each accepts `--server URL` with
 the same localhost default:
 
 ```text
-shikigami-client [--token TOKEN] agents list [--first N] [--after CURSOR]
-shikigami-client [--token TOKEN] agents show NAME
-shikigami-client [--token TOKEN] runs request AGENT --key KEY [--payload JSON]
-shikigami-client [--token TOKEN] runs show AGENT RUN_ID
-shikigami-client [--token TOKEN] runs list AGENT [--first N] [--after CURSOR]
-shikigami-client [--token TOKEN] runs wait AGENT RUN_ID [--timeout SECONDS] [--interval SECONDS]
+shikigami api [--token TOKEN] agents list [--first N] [--after CURSOR]
+shikigami api [--token TOKEN] agents show NAME
+shikigami api [--token TOKEN] runs request AGENT --key KEY [--payload JSON]
+shikigami api [--token TOKEN] runs show AGENT RUN_ID
+shikigami api [--token TOKEN] runs list AGENT [--first N] [--after CURSOR]
+shikigami api [--token TOKEN] runs wait AGENT RUN_ID [--timeout SECONDS] [--interval SECONDS]
 ```
+
+`runs request` asks the HTTP API to accept a run; `shikigami admin runs enqueue` writes a job to
+the queue directly, under the database's authority. The two keep different verbs because they are
+different operations.
 
 The global token falls back to `SHIKIGAMI_API_TOKEN`. List sizes default to 50;
 the API maximum is 200. Request payload defaults to `{}`. First acceptance prints
@@ -223,7 +227,7 @@ problem response. History lists HTTP acceptance receipts; use `runs show` for
 lifecycle. The [HTTP API guide](http-api.md) covers setup, authentication,
 idempotency, state meanings, and dead-letter retention.
 
-For local database inspection, `shikigami runs show shikigami.agent-run RUN_ID
+For local database inspection, `shikigami admin runs show shikigami.agent-run RUN_ID
 --json` includes the same derived lifecycle alongside workflow and session
 objects. It also works for HTTP acceptances before a workflow exists, with those
 objects null. See the [operator runbook](../operations/operator-cli.md).
@@ -232,13 +236,13 @@ objects null. See the [operator runbook](../operations/operator-cli.md).
 
 These local administrative commands use the migrated database and shared
 configuration flags. Objective and tracker mutations act as the configured local
-operator. The remote `shikigami-client` commands above cover agents and runs;
+operator. The remote `shikigami api` commands above cover agents and runs;
 use the documented local commands for these additional surfaces.
 
 ```bash
-shikigami --config config.json objectives inspect OBJECTIVE_ID --after 0 --limit 20 --json
-shikigami --config config.json objectives history OBJECTIVE_ID --limit 20 --json
-shikigami --config config.json objectives trackers inspect OBJECTIVE_ID --json
+shikigami admin --config config.json objectives inspect OBJECTIVE_ID --after 0 --limit 20 --json
+shikigami admin --config config.json objectives history OBJECTIVE_ID --limit 20 --json
+shikigami admin --config config.json objectives trackers inspect OBJECTIVE_ID --json
 ```
 
 Objective creation and conditional commands use JSON documents, stable operation
@@ -285,10 +289,21 @@ of the supervised workflows; HTTP readiness and liveness do not include them.
 
 ---
 
-## `shikigami validate`
+## The administration plane
+
+`shikigami admin` reads and changes a deployed service through its database. Its help groups
+the commands under Agents and runs, Authority, Work, Record, a distribution's Packs, and Earlier
+spellings, then the Keiro operator verbs (`wf`, `timer`, `outbox`, `pgmq` and the rest). The
+four verb-first commands have object-and-verb spellings: `agents validate`,
+`agents render-lifecycle`, `runs enqueue` and `approvals resolve`. The earlier spellings
+`validate`, `render-lifecycle`, `enqueue-run` and `resolve-approval` remain accepted, under
+`shikigami admin` and at the top level (`shikigami enqueue-run`), and so does every other
+top-level administration spelling.
+
+## `shikigami admin agents validate`
 
 ```bash
-$ shikigami validate <FILE>
+$ shikigami admin agents validate <FILE>
 ```
 
 Parse a `.dhall` manifest, decode it into the typed `AgentDecl`, and pretty-print it. For a
@@ -298,10 +313,10 @@ success, non-zero with a typed error on any load/skill failure. **No DB or key.*
 
 → See [Getting Started](./getting-started.md), [Writing Agents](./writing-agents.md).
 
-## `shikigami render-lifecycle`
+## `shikigami admin agents render-lifecycle`
 
 ```bash
-$ shikigami render-lifecycle <FILE>
+$ shikigami admin agents render-lifecycle <FILE>
 ```
 
 Render a Flow agent's declared lifecycle as a Mermaid state diagram on standard output. Reads
@@ -388,10 +403,10 @@ local-operator run's workspace on that enrolled machine. See
 
 → See [Memory & Sessions](./memory.md).
 
-## `shikigami enqueue-run`
+## `shikigami admin runs enqueue`
 
 ```bash
-$ shikigami enqueue-run <AGENT> [--payload <JSON>] [--conversation] [--key <TEXT>] [--workspace <DIR|mori://…>]
+$ shikigami admin runs enqueue <AGENT> [--payload <JSON>] [--conversation] [--key <TEXT>] [--workspace <DIR|mori://…>]
 ```
 
 Enqueue an **addressed run job** for a named agent onto the worker's `shikigami_run_jobs`
@@ -406,11 +421,11 @@ A `local-operator` worker opens a queued coding agent's worktree there
 
 → See [Triggers](./triggers.md), [The Living Loop](./living-loop.md).
 
-## `shikigami resolve-approval`
+## `shikigami admin approvals resolve`
 
 ```bash
-$ shikigami resolve-approval <TOKEN> --approve
-$ shikigami resolve-approval <TOKEN> --reject "reason"
+$ shikigami admin approvals resolve <TOKEN> --approve
+$ shikigami admin approvals resolve <TOKEN> --reject "reason"
 ```
 
 Resolve the opaque UUID token printed in a Danwa or Kizashi approval ask. Exactly one decision
@@ -532,12 +547,12 @@ it; the same loop fires due timers, including approval timeouts.
 
 ---
 
-## `shikigami grants`
+## `shikigami admin grants`
 
 ```bash
-$ shikigami grants list [--limit <N>] [--after <AGENT:KIND>]
-$ shikigami grants grant <AGENT> <KIND> [--by <WHO>]
-$ shikigami grants revoke <AGENT> <KIND> [--by <WHO>]
+$ shikigami admin grants list [--limit <N>] [--after <AGENT:KIND>]
+$ shikigami admin grants grant <AGENT> <KIND> [--by <WHO>]
+$ shikigami admin grants revoke <AGENT> <KIND> [--by <WHO>]
 ```
 
 Inspect and change the per-agent sink permission table that gates every dispatch. `KIND` is one
@@ -622,10 +637,10 @@ stored grant, changes ([Importing the schema from outside this repository](./wri
 → See [Running agents on your own machine](./local-operator.md)
 and [Giving an agent your command-line tools](./declared-tools.md).
 
-## `shikigami record`
+## `shikigami admin record`
 
 ```bash
-$ shikigami record list [--run <WORKFLOW-ID>] [--refusals | --kind <PREFIX>] [--limit <N>] [--json]
+$ shikigami admin record list [--run <WORKFLOW-ID>] [--refusals | --kind <PREFIX>] [--limit <N>] [--json]
 ```
 
 Print the action record: one event per authority decision and per external effect, the most
@@ -641,7 +656,7 @@ prefix; `--json` prints JSON Lines. A decision whose record append fails is refu
 action that ran has a row. **Needs the DB** (`database.connection_string`).
 
 ```bash
-$ shikigami record check --run <WORKFLOW-ID> [--json]
+$ shikigami admin record check --run <WORKFLOW-ID> [--json]
 ```
 
 Read one run's whole record and check it against the kernel invariants. Every admitted run

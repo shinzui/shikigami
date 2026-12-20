@@ -30,31 +30,42 @@ Diagnostics
   --describe-config        Print the static configuration schema
   --describe-config-json   Print the static configuration schema as JSON
 
-Available commands:
-  validate                 Parse and validate an agent manifest (.dhall)
-  render-lifecycle         Render a Flow agent lifecycle as Mermaid
+Agents and runs
+  agents                   Inspect, sync and validate the declared agents this
+                           deployment has loaded
+  runs                     Inspect an agent run across its keiro workflow and
+                           its kioku session, or enqueue one
   flows                    List every composed flow with its pack, default-model
                            requirement and decision slots
-  enqueue-run              Enqueue an addressed run job for a named agent
-  resolve-approval         Approve or reject one pending human approval token
+
+Authority
+  approvals                Approve or reject pending human approval tokens
   grants                   Inspect and change per-agent sink permission grants
                            (C11)
-  agents                   Inspect the declared agents this deployment has
-                           loaded
-  runs                     Inspect an agent run across its keiro workflow and
-                           its kioku session
-  resources                Inspect a durable execution resource root
-  executions               Inspect accepted execution progress without replay
-                           payloads
-  workers                  Inspect continuing workers and issue scoped,
-                           explicitly keyed commands
-  objectives               Create, inspect and update authoritative objectives
-                           as the configured operator
   mandates                 Explicitly admit, inspect, update or cancel finite
                            recurring authority
+  directory                Inspect the configured principal lifecycle directory
+
+Work
+  objectives               Create, inspect and update authoritative objectives
+                           as the configured operator
+  workers                  Inspect continuing workers and issue scoped,
+                           explicitly keyed commands
+  executions               Inspect accepted execution progress without replay
+                           payloads
+  resources                Inspect a durable execution resource root
+
+Record
   record                   Read the action record of authority decisions and
                            effects
-  directory                Inspect the configured principal lifecycle directory
+
+Earlier spellings
+  validate                 Parse and validate an agent manifest (.dhall)
+  render-lifecycle         Render a Flow agent lifecycle as Mermaid
+  enqueue-run              Enqueue an addressed run job for a named agent
+  resolve-approval         Approve or reject one pending human approval token
+
+Available commands:
   wf                       Inspect and operate durable workflows
   timer                    Inspect and operate durable timers
   outbox                   Inspect and operate the transactional outbox

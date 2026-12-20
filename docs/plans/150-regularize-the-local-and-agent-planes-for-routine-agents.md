@@ -77,7 +77,8 @@ Every spelling that works today keeps working.
       it stays within 80. `terminal-size` 0.3.4 is the only package the regenerated cohort
       adds. The later help groups are `hidden`, so the usage line reads `COMMAND` once;
       that re-pinned `cli-shikigami-local`'s root golden, and `just api-baseline` is clean
-      on all 24 surfaces.
+      on all 24 surfaces. `nix build` of that commit (`5d77fc5`) succeeded with the new
+      cohort entry.
 
 
 ## Surprises & Discoveries
