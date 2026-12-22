@@ -50,6 +50,7 @@ library
     Shikigami.Agent.Command.Launch
     Shikigami.Agent.Command.Local
     Shikigami.Agent.Command.LocalRuns
+    Shikigami.Agent.Command.Parking
     Shikigami.Agent.Command.Routine
     Shikigami.Agent.Command.RunBehavior
     Shikigami.Agent.Command.Schema
@@ -145,7 +146,13 @@ test-suite shikigami-agent-test
     Shikigami.Agent.FrontDoorSpec
     Shikigami.Agent.LaunchSpec
     Shikigami.Agent.LocalSiteSpec
+    Shikigami.Agent.ParkingSpec
     Shikigami.Agent.RoutineSpec
+    Shikigami.Agent.Scratch
+
+  ghc-options:
+    -threaded
+    -with-rtsopts=-N4
 
   build-tool-depends:
     shikigami-agent:shikigami,
@@ -178,5 +185,6 @@ test-suite shikigami-agent-test
     tasty,
     tasty-hunit,
     text,
+    time,
     unix,
     vector,

@@ -23,6 +23,7 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Data.Time (UTCTime (..), addUTCTime, getCurrentTime)
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
+import Shikigami.Agent.Command.Parking (ParkBehavior (ExitWhenParked))
 import Shikigami.Agent.Command.Routine (defaultAgentsDirectory)
 import Shikigami.Agent.Decl (AgentDecl (..), Trigger (..))
 import Shikigami.Agent.Loader (loadAgentFile)
@@ -83,7 +84,7 @@ runUp UpOptions {forMinutes} config = do
               when (isDue entry.cron minute && not already) do
                 modifyIORef' fired (Set.insert (entry.name, minute))
                 TextIO.putStrLn ("run       " <> entry.name <> "   " <> Text.pack (show minute))
-                outcome <- try @SomeException (runAgentRun [] entry.path Nothing (Just entry.checkout) CentralSite Nothing True Nothing Nothing False local)
+                outcome <- try @SomeException (runAgentRun [] entry.path Nothing (Just entry.checkout) CentralSite Nothing True Nothing Nothing ExitWhenParked False local)
                 either (\failure -> TextIO.putStrLn ("failed    " <> entry.name <> "   " <> Text.take 200 (Text.pack (show failure)))) (const (pure ())) outcome
             stop <- maybe (pure False) (\until' -> (> until') <$> getCurrentTime) deadline
             unless stop (threadDelay 15000000 >> loop)

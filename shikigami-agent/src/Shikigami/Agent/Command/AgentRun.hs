@@ -4,6 +4,7 @@ module Shikigami.Agent.Command.AgentRun
 where
 
 import Baikai.Options qualified as Options
+import Control.Concurrent (threadDelay)
 import Control.Exception (finally)
 import Control.Monad (unless, void, when)
 import Data.Aeson ((.=))
@@ -31,10 +32,12 @@ import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Shikigami.Activity (ActivityEnvelope)
 import Shikigami.Agent.Approval qualified as Approval
-import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), listPendingApprovals, localInboxDirectory, localInboxNotifier)
+import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), localInboxDirectory, localInboxNotifier)
 import Shikigami.Agent.Approval.Workflow (approvalWorkflow, approvalWorkflowName)
 import Shikigami.Agent.Approval.Workflow qualified as ApprovalWorkflow
 import Shikigami.Agent.CliSession (RunProvider (..), openRunProvider)
+import Shikigami.Agent.Command.Approvals (askSummary)
+import Shikigami.Agent.Command.Parking (ParkBehavior (..), WaitOutcome (..), Waiting (..), awaitAnswer, earliestOf, parkProblem, resumeCommand, runAsks)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (CoordinatingSkill, Skill), IdentityDecl (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Loader (AgentLoadEntry (..), AgentLoadReport (..), loadAgentFile)
@@ -90,8 +93,8 @@ import Shikigami.Trust.Tier (TrustTier (LocalOperator), trustTierText)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Site (WorkspaceSite (..), WorkspaceSiteRegistration, isCentralSite, workspaceSiteText)
 import System.Directory (makeAbsolute)
-import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
+import System.IO (hFlush, hPutStrLn, stderr, stdout)
 
 -- | @agent-run --agent <name|path> [--from-activity <file>]@: open the kioku store and
 -- either run the durable agent workflow (open session → recall → run behavior →
@@ -99,14 +102,15 @@ import System.IO (hPutStrLn, stderr)
 -- @--from-activity@ — map an @activity.v1@ envelope into a memory under the agent
 -- scope. The connection string comes from @database.connection_string@, which the
 -- development shell still supplies as @PG_CONNECTION_STRING@.
-runAgentRun :: [FlowPack.FlowPack] -> String -> Maybe FilePath -> Maybe String -> WorkspaceSite -> Maybe String -> Bool -> Maybe Text -> Maybe Text -> Bool -> AppConfig -> IO ()
-runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm resume requestedId json config = do
+runAgentRun :: [FlowPack.FlowPack] -> String -> Maybe FilePath -> Maybe String -> WorkspaceSite -> Maybe String -> Bool -> Maybe Text -> Maybe Text -> ParkBehavior -> Bool -> AppConfig -> IO ()
+runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm resume requestedId park json config = do
   when (isJust resume && isJust requestedId) $
     dieAgentRun "--run-id and --resume are mutually exclusive"
   when (isJust mActivity && (isJust requestedId || json)) $
     dieAgentRun "--run-id and --json require a workflow run"
   when (json && not noConfirm) $
     dieAgentRun "--json requires --no-confirm"
+  for_ (parkProblem park config.trustTier (isJust mActivity)) dieAgentRun
   logger <- Log.newStderrLogger Log.Info
   flows <- FlowPack.composeFlowRegistryOrExit logger "shikigami agent run" (builtinPack : packs)
   let path = resolvePath agentArg
@@ -157,7 +161,7 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
               withGrantHint
                 ("  (to choose where it works, answer N and run: shikigami local grants add " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")
                 <$> terminalInteraction noConfirm
-            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) (FlowPack.packDirectorySources packs config.packSettings) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId json
+            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) (FlowPack.packDirectorySources packs config.packSettings) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId park json
 
 -- | The declared principal, admitted by a snapshot of the configured
 -- directory, and that snapshot. A one-shot command never runs the
@@ -173,8 +177,8 @@ admitDeclaredIdentity sources config decl = do
       >>= either dieAgentRun pure
   pure (admitted, runtime.handle)
 
-runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> DirectorySources -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> Bool -> IO ()
-runDurableAgent flows outputRegistrations authorities sites directorySources logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId json = do
+runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> DirectorySources -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> ParkBehavior -> Bool -> IO ()
+runDurableAgent flows outputRegistrations authorities sites directorySources logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId park json = do
   occurredAt <- getCurrentTime
   freshKey <- case requestedId of
     Nothing -> newCliRunKey decl.name
@@ -358,28 +362,64 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
   -- every pending child waits on the operator. It has no round budget: a
   -- playbook's probes and coding agents each take a round, and a fixed budget
   -- left the run before its approval ask reached the inbox (FRIC-105).
-  let drivePending :: IO ()
-      drivePending = do
-        progressed <- foregroundChildren appEnv deps job
-        unless json $
-          mapM_ (\(_, outcome) -> either (const (pure ())) (mapM_ TIO.putStrLn) outcome) progressed
-        case [problem | (_, Left problem) <- progressed] of
-          problem : _ -> dieAgentRun problem
-          []
+  let runId = runJobWorkflowId job
+      inbox = localInboxDirectory stateDirectory
+      driveChildren =
+        foregroundChildren appEnv deps job >>= \case
+          Left problem -> pure (Left problem)
+          Right driven -> do
+            unless json $
+              mapM_ (\(_, outcome) -> either (const (pure ())) (mapM_ TIO.putStrLn) outcome) driven
+            pure (traverse snd driven)
+      openAsks = pendingChildren appEnv job >>= either (pure . Left) (runAsks store inbox runId)
+      drivePending :: IO ()
+      drivePending =
+        driveChildren >>= \case
+          Left problem -> dieAgentRun problem
+          Right outcomes
             -- Nothing to drive here: the parent waits on a timer or a
             -- worker, which a later --resume or a worker picks up.
-            | null progressed -> finish (Right Suspended)
-            | any (\(_, outcome) -> outcome /= Right Nothing) progressed ->
-                runParent >>= \case
-                  Right Suspended -> drivePending
-                  next -> finish next
-            | json -> machine "pending" Aeson.Null
-            | otherwise -> do
-                -- Every pending child waits on the operator.
-                pendingAsks <- listPendingApprovals (localInboxDirectory stateDirectory)
-                TIO.putStrLn ("Run " <> (runJobWorkflowId job).unWorkflowId <> " waits for approval:")
-                mapM_ (\pendingAsk -> TIO.putStrLn ("  shikigami local approvals resolve " <> pendingAsk.reviewId <> "    # " <> pendingAsk.prompt)) pendingAsks
-                TIO.putStrLn ("then: shikigami agent run --agent <the same declaration> --resume " <> (runJobWorkflowId job).unWorkflowId)
+            | null outcomes -> finish (Right Suspended)
+            | any isJust outcomes -> advance
+            -- Every pending child waits on the operator.
+            | otherwise -> parked
+      advance =
+        runParent >>= \case
+          Right Suspended -> drivePending
+          next -> finish next
+      parked = case park of
+        ExitWhenParked
+          | json -> machine "pending" Aeson.Null
+          | otherwise -> do
+              announce
+              TIO.putStrLn ("then: shikigami agent run --agent <the same declaration> --resume " <> runId.unWorkflowId)
+        WaitWhenParked -> do
+          unless json do
+            announce
+            TIO.putStrLn "waiting; answer from another terminal"
+            hFlush stdout
+          awaitAnswer
+            Waiting
+              { now = getCurrentTime,
+                pause = \seconds -> threadDelay (seconds * 1000000),
+                earliestAsk = fmap earliestOf <$> openAsks,
+                -- A child another process finished is progress too.
+                drive = fmap (\outcomes -> null outcomes || any isJust outcomes) <$> driveChildren
+              }
+            >>= \case
+              Progressed -> advance
+              AskExpired review -> do
+                when json (machine "pending" (Aeson.object ["expiredApproval" .= review]))
+                hPutStrLn stderr ("agent-run: approval " <> Text.unpack review <> " expired unanswered; the run stays parked")
+                exitWith (ExitFailure 3)
+              WaitFailed problem -> do
+                when json (machine "pending" (Aeson.object ["reason" .= problem]))
+                dieAgentRun ("stopped waiting: " <> problem <> "; the run stays parked. Continue it with: " <> resumeCommand runId.unWorkflowId)
+      announce = do
+        TIO.putStrLn ("Run " <> runId.unWorkflowId <> " waits for approval:")
+        openAsks >>= \case
+          Left problem -> TIO.hPutStrLn stderr ("agent-run: " <> problem)
+          Right asks -> mapM_ (\ask -> TIO.putStrLn ("  shikigami local approvals resolve " <> ask.reviewId <> "    # " <> askSummary ask)) asks
   (`finally` tierRuntime.release) . (`finally` runProvider.release) $ do
     initial <- runParent
     case initial of
@@ -401,50 +441,53 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
           Left err -> dieAgentRun ("accepted execution requires recovery: " <> Text.pack (show err))
       _ -> finish initial
 
--- | Drive the parent's pending children and resume it until it finishes or
--- waits on the operator.
-foregroundChildren ::
-  AppEnv ->
-  AgentWorkflow.AgentRunDeps ->
-  RunJob ->
-  IO [(Text, Either Text (Maybe Text))]
-foregroundChildren appEnv deps job = do
-  let parent = runJobWorkflowId job
-  steps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName parent 0)
-  let journal = either (const Map.empty) id steps
-      pending =
+-- | The children this run's journal spawned and holds no result for.
+pendingChildren :: AppEnv -> RunJob -> IO (Either Text [Text])
+pendingChildren appEnv job =
+  runAppIO appEnv (loadStepIndex agentRunWorkflowName (runJobWorkflowId job) 0) <&> \case
+    Left problem -> Left ("cannot read the run's journal: " <> Text.pack (show problem))
+    Right journal ->
+      Right
         [ child
         | key <- Map.keys journal,
           Just child <- [Text.stripPrefix "child:" key],
           not (":result" `Text.isSuffixOf` child),
           not (Map.member ("child:" <> child <> ":result") journal)
         ]
-      options = shikigamiWorkflowRunOptions appEnv
-  traverse
-    ( \child ->
-        if ":declared-tool:" `Text.isInfixOf` child
-          then
-            runAppIO appEnv (runChildWorkflow options declaredToolStepWorkflowName (WorkflowId child) (declaredToolStepWorkflow deps.declaredTools Nothing)) <&> \case
-              Right (Completed outcome) -> (child, Right (Just ("declared-tool: " <> renderToolStepOutcome outcome)))
-              Right Suspended -> (child, Right Nothing)
-              Right other -> (child, Left ("the declared-tool step did not finish: " <> Text.pack (show (void other))))
-              Left problem -> (child, Left (Text.pack (show problem)))
-          else
-            if ":coding-agent:" `Text.isInfixOf` child
-              then
-                runAppIO appEnv (runChildWorkflow options codingAgentStepWorkflowName (WorkflowId child) (codingAgentStepWorkflow deps.codingAgents Nothing)) <&> \case
-                  Right (Completed outcome) -> (child, Right (Just ("coding-agent: " <> renderOutcome outcome)))
-                  Right Suspended -> (child, Right Nothing)
-                  Right other -> (child, Left ("the coding-agent step did not finish: " <> Text.pack (show (void other))))
-                  Left problem -> (child, Left (Text.pack (show problem)))
-              else
-                runAppIO appEnv (runChildWorkflow options approvalWorkflowName (WorkflowId child) (approvalWorkflow deps.approvalWorkflow Nothing)) <&> \case
-                  Right (Completed _) -> (child, Right (Just ("approval " <> child <> " resolved")))
-                  Right Suspended -> (child, Right Nothing)
-                  Right other -> (child, Left ("the approval did not finish: " <> Text.pack (show (void other))))
-                  Left problem -> (child, Left (Text.pack (show problem)))
-    )
-    pending
+
+-- | Drive each pending child of the run once: its outcome to print, or
+-- 'Nothing' for one that still waits.
+foregroundChildren ::
+  AppEnv ->
+  AgentWorkflow.AgentRunDeps ->
+  RunJob ->
+  IO (Either Text [(Text, Either Text (Maybe Text))])
+foregroundChildren appEnv deps job =
+  pendingChildren appEnv job >>= traverse (traverse driveChild)
+  where
+    options = shikigamiWorkflowRunOptions appEnv
+    driveChild child =
+      if ":declared-tool:" `Text.isInfixOf` child
+        then
+          runAppIO appEnv (runChildWorkflow options declaredToolStepWorkflowName (WorkflowId child) (declaredToolStepWorkflow deps.declaredTools Nothing)) <&> \case
+            Right (Completed outcome) -> (child, Right (Just ("declared-tool: " <> renderToolStepOutcome outcome)))
+            Right Suspended -> (child, Right Nothing)
+            Right other -> (child, Left ("the declared-tool step did not finish: " <> Text.pack (show (void other))))
+            Left problem -> (child, Left (Text.pack (show problem)))
+        else
+          if ":coding-agent:" `Text.isInfixOf` child
+            then
+              runAppIO appEnv (runChildWorkflow options codingAgentStepWorkflowName (WorkflowId child) (codingAgentStepWorkflow deps.codingAgents Nothing)) <&> \case
+                Right (Completed outcome) -> (child, Right (Just ("coding-agent: " <> renderOutcome outcome)))
+                Right Suspended -> (child, Right Nothing)
+                Right other -> (child, Left ("the coding-agent step did not finish: " <> Text.pack (show (void other))))
+                Left problem -> (child, Left (Text.pack (show problem)))
+            else
+              runAppIO appEnv (runChildWorkflow options approvalWorkflowName (WorkflowId child) (approvalWorkflow deps.approvalWorkflow Nothing)) <&> \case
+                Right (Completed _) -> (child, Right (Just ("approval " <> child <> " resolved")))
+                Right Suspended -> (child, Right Nothing)
+                Right other -> (child, Left ("the approval did not finish: " <> Text.pack (show (void other))))
+                Left problem -> (child, Left (Text.pack (show problem)))
 
 absoluteWorkspace :: WorkspaceArgument -> IO WorkspaceArgument
 absoluteWorkspace = \case

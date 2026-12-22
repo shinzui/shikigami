@@ -2,7 +2,6 @@
 -- may lead a copy (plan 154, M2).
 module Shikigami.Agent.ArtifactsSpec (tests) where
 
-import Control.Exception (bracket)
 import Control.Monad (forM_)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
@@ -13,11 +12,11 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import GHC.Clock (getMonotonicTimeNSec)
 import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.Command.Artifacts
+import Shikigami.Agent.Scratch (withScratch)
 import Shikigami.CodingAgent.Local (safeName)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.FilePath ((</>))
 import System.Posix.Files (createNamedPipe, createSymbolicLink, fileMode, getFileStatus, intersectFileModes)
 import Test.Tasty (TestTree, testGroup)
@@ -150,13 +149,3 @@ attemptDirectory root child = do
   let directory = root </> "attempts" </> Text.unpack (safeName child)
   createDirectoryIfMissing True directory
   pure directory
-
-withScratch :: (FilePath -> IO a) -> IO a
-withScratch = bracket create removeDirectoryRecursive
-  where
-    create = do
-      temporary <- getTemporaryDirectory
-      unique <- getMonotonicTimeNSec
-      let directory = temporary </> ("shikigami-artifacts-spec-" <> show unique)
-      createDirectoryIfMissing True directory
-      pure directory

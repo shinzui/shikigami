@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-22
+
+* **Addition**: FRIC-155 records slowdown tooling friction with mori://shinzui/shikigami: The durable-wire baseline reports BREAKING for unstaged source edits
+
+* **Addition**: FRIC-154 records detour tooling friction with mori://shinzui/shikigami: The agent test suite hangs under load because it is not threaded
+
 ## 2026-12-20
 
 * **Update**: FRIC-153 accepted: Accepted at plan 150's completion: a narrower diff needs the scaffolder to report its outputs

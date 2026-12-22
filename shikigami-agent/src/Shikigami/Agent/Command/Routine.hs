@@ -29,6 +29,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
+import Shikigami.Agent.Command.Parking (ParkBehavior (ExitWhenParked))
 import Shikigami.Agent.Command.Schema (declarationSchemaFiles, pinnedImportLines, schemaNotices)
 import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
@@ -161,7 +162,7 @@ runRoutine RunRoutine {agent, task, repository = requested, noConfirm} config = 
         Left _ -> die (renderRoutineRefusal (NotInRepository here))
   printSchemaNotices config path
   let payload = if null task then Nothing else Just (LazyChar8.unpack (Aeson.encode (Aeson.object ["task" .= Text.unwords task])))
-  runAgentRun [] path Nothing repository CentralSite payload noConfirm Nothing Nothing False config {trustTier = LocalOperator}
+  runAgentRun [] path Nothing repository CentralSite payload noConfirm Nothing Nothing ExitWhenParked False config {trustTier = LocalOperator}
 
 -- | One stderr line for each file the run loads that names another
 -- shikigami-schema commit than this binary's: the declaration and its

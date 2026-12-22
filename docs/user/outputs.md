@@ -89,4 +89,4 @@ Resume under the same trust tier as the original run. If you selected it on the 
 Under the local operator the ask is a file in `<state_dir>/approvals/` (mode 0600), the only
 place that holds its token. `shikigami local approvals pending` lists open asks;
 `shikigami local approvals resolve <REVIEW-ID>` approves (add `--reject REASON` to reject),
-then `--resume` delivers the output, or skips it when rejected.
+then `--resume` delivers the output, or skips it when rejected. A run started with `--wait` continues without it.

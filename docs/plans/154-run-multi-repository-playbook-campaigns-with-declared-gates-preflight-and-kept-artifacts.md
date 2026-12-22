@@ -96,8 +96,10 @@ second approval authority.
   item's answers; a run's result lists every parsed suggestion; a proposal without a grant is
   `skipped`, tested through the real local composition. Core 956, agent 105 and PostgreSQL 574
   tests pass.
-- [ ] M3: `shikigami agent run --wait` keeps a parked run attached and continues it when its
-  ask is answered from another terminal.
+- [x] M3 (2026-12-22): `shikigami agent run --wait` continues a parked run when another terminal
+  answers. Beyond the fake-clock tests it was exercised with two processes and a scratch database
+  on an output approval: it continued after an answer, printed one JSON result, showed only its
+  own asks, and exited 3 at an expired deadline. Core 956, agent 113 and PostgreSQL 574 tests pass.
 - [ ] M4: Repository preflight and one confirmation for many repositories.
   `shikigami local doctor --agent <DECLARATION> --payload <JSON>` checks every repository
   the run will touch; `shikigami local grants add <DECLARATION> --payload <JSON>` (or repeated
@@ -124,6 +126,10 @@ second approval authority.
   standalone agent-run Cabal target is gone and the published schema is a submodule.
   M2 extends the tests and M5 follows the current publication process.
 
+
+- 2026-12-22. `shikigami-agent-test` was built without the threaded runtime, so under load a
+  `waitForProcess` in one case blocked the thread that closes a fake vendor's input and the suite
+  hung. It now links `-threaded`, as the other suites do.
 
 ## Decision Log
 

@@ -206,7 +206,21 @@ Before the first step the run checks this machine: the vendor CLI, `shikigami-ag
 fix; `shikigami local doctor --agent <declaration> --workspace <repository>` runs the same checks
 and also says whether the declaration is granted there.
 
-When the run reaches an approval it stops and prints what to do:
+Add `--wait` to keep the command running at an approval. It prints this run's asks once and
+polls for your answer, which you give in another terminal; the run then goes on by itself:
+
+```text
+Run <WORKFLOW_ID> waits for approval:
+  shikigami local approvals resolve <REVIEW-ID>    # Continue after reviewing the change in mori://shinzui/fsrs-hs?
+waiting; answer from another terminal
+```
+
+While it waits, the process keeps its database connections and the lock of each in-place
+checkout it opened. An ask nobody answers before its deadline ends the command with exit code 3
+and leaves the run parked. With `--json --no-confirm` nothing is printed until the one final
+result.
+
+Without `--wait`, the run stops at the approval and prints what to do:
 
 ```text
 Run <WORKFLOW_ID> waits for approval:
@@ -222,8 +236,8 @@ ask that has more to read. `shikigami local approvals show <REVIEW-ID>` prints o
 its prompt, its context, the run that asked and the kept answers of the repository it is about and the
 command that answers it. The inbox keeps up
 to 1 MiB of a prompt; a longer one ends with `[cut at 1 MiB; N bytes omitted]`. Both commands
-take `--json`, and neither prints the token that resolves the ask. After you answer, `--resume`
-continues the run; steps that finished are read from its journal and not run again. The
+take `--json`, and neither prints the token that resolves the ask. After you answer, a run started
+with `--wait` goes on; otherwise `--resume` continues it (add `--wait` to wait at the next ask); steps that finished are read from its journal and not run again. The
 report lists every step with its outcome, and `shikigami local ledger --run <WORKFLOW_ID>`
 shows each decision.
 

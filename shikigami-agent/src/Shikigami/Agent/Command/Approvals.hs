@@ -4,6 +4,7 @@
 module Shikigami.Agent.Command.Approvals
   ( -- * Many asks
     renderPendingLine,
+    askSummary,
     pendingValue,
 
     -- * One ask
@@ -50,7 +51,13 @@ renderPendingLine ask =
     <> "  until "
     <> Text.pack (iso8601Show ask.deadline)
     <> "  "
-    <> shown
+    <> askSummary ask
+
+-- | The first nonblank line of the prompt and, when there is more to read,
+-- its size and the command that shows it.
+askSummary :: PendingApproval -> Text
+askSummary ask =
+  shown
     <> (if shown == Text.strip ask.prompt then "" else " (" <> number ask.promptBytes <> " bytes; shikigami local approvals show " <> ask.reviewId <> ")")
   where
     shown = firstLine ask

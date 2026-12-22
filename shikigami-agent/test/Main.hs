@@ -8,8 +8,9 @@ import Shikigami.Agent.CompletersSpec qualified as CompletersSpec
 import Shikigami.Agent.FrontDoorSpec qualified as FrontDoorSpec
 import Shikigami.Agent.LaunchSpec qualified as LaunchSpec
 import Shikigami.Agent.LocalSiteSpec qualified as LocalSiteSpec
+import Shikigami.Agent.ParkingSpec qualified as ParkingSpec
 import Shikigami.Agent.RoutineSpec qualified as RoutineSpec
 import Test.Tasty (defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain (testGroup "shikigami-agent" [ArtifactsSpec.tests, FrontDoorSpec.tests, CompletersSpec.tests, LaunchSpec.tests, CommandSpec.tests, WorkspaceSpec.tests, OneOffSpec.tests, RoutineSpec.tests, LocalSiteSpec.tests])
+main = defaultMain (testGroup "shikigami-agent" [ArtifactsSpec.tests, ParkingSpec.tests, FrontDoorSpec.tests, CompletersSpec.tests, LaunchSpec.tests, CommandSpec.tests, WorkspaceSpec.tests, OneOffSpec.tests, RoutineSpec.tests, LocalSiteSpec.tests])

@@ -12,6 +12,7 @@ module Shikigami.Agent.Approval.LocalInbox
     localInboxNotifier,
     listPendingApprovals,
     readPendingApproval,
+    inspectPendingApproval,
     removePendingApproval,
     pendingToken,
     localInboxDirectory,
@@ -37,6 +38,7 @@ import Shikigami.Duration (durationTime)
 import Shikigami.Output.Local (boundedLocalText)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeFile, renameFile)
 import System.FilePath ((</>))
+import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (setFileMode)
 
 data PendingApproval = PendingApproval
@@ -103,7 +105,8 @@ listPendingApprovals inbox = do
   case listed of
     Left _ -> pure []
     Right names -> do
-      decoded <- traverse (\name -> Aeson.decodeFileStrict' (inbox </> name)) [name | name <- names, ".json" `isSuffixOf` name]
+      -- A file answered since the listing is no longer an open ask.
+      decoded <- traverse (\name -> either (const Nothing) id <$> try @IOException (Aeson.decodeFileStrict' (inbox </> name))) [name | name <- names, ".json" `isSuffixOf` name]
       pure (sortOn (.askedAt) (catMaybes decoded))
 
 readPendingApproval :: FilePath -> Text -> IO (Maybe PendingApproval)
@@ -111,6 +114,22 @@ readPendingApproval inbox reviewId = do
   let path = inbox </> (Text.unpack reviewId <> ".json")
   exists <- doesFileExist path
   if exists then Aeson.decodeFileStrict' path else pure Nothing
+
+-- | One ask by its review id, telling an absent file, which an answer
+-- removed, from an inbox or a file that cannot be read.
+inspectPendingApproval :: FilePath -> Text -> IO (Either Text (Maybe PendingApproval))
+inspectPendingApproval inbox reviewId =
+  try @IOException (listDirectory inbox) >>= \case
+    Left problem -> pure (Left ("the approval inbox " <> Text.pack inbox <> " cannot be read: " <> Text.pack (show problem)))
+    Right _ ->
+      try @IOException (Aeson.eitherDecodeFileStrict' path) >>= \case
+        Left problem
+          | isDoesNotExistError problem -> pure (Right Nothing)
+          | otherwise -> pure (Left (Text.pack path <> " cannot be read: " <> Text.pack (show problem)))
+        Right (Left problem) -> pure (Left (Text.pack path <> " is not a readable ask: " <> Text.pack problem))
+        Right (Right ask) -> pure (Right (Just ask))
+  where
+    path = inbox </> (Text.unpack reviewId <> ".json")
 
 removePendingApproval :: FilePath -> Text -> IO ()
 removePendingApproval inbox reviewId = do

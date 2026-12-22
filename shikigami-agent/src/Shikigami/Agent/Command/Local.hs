@@ -40,6 +40,7 @@ import Shikigami.Agent.Approval qualified as Approval
 import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), listPendingApprovals, localInboxDirectory, pendingToken, readPendingApproval, removePendingApproval)
 import Shikigami.Agent.Command.Approvals (AskingRun (AskedBy), askValue, askingRun, pendingValue, renderAsk, renderPendingLine)
 import Shikigami.Agent.Command.Artifacts (ArtifactSelection (MessagesOnly), askScope, runArtifacts)
+import Shikigami.Agent.Command.Parking (resumeCommand)
 import Shikigami.Agent.Command.Routine (resolveAgent)
 import Shikigami.Agent.Decl (AgentDecl (..), codingAgentAccessOf, requestedOverlays)
 import Shikigami.Agent.Loader (loadAgentFile)
@@ -303,7 +304,10 @@ runLocal command config = case command of
       if resolved
         then do
           removePendingApproval inbox reviewId
-          TextIO.putStrLn ((if isJust rejection then "rejected " else "approved ") <> reviewId <> "; continue the run with shikigami agent run --resume")
+          TextIO.putStrLn ((if isJust rejection then "rejected " else "approved ") <> reviewId)
+          (run, _) <- askingRun config reviewId
+          TextIO.putStrLn "A run started with --wait continues by itself. Otherwise:"
+          TextIO.putStrLn ("  " <> resumeCommand (case run of AskedBy _ identifier -> identifier.unWorkflowId; _ -> "<RUN-ID>"))
         else die ("approval " <> reviewId <> " was already resolved or has expired")
   DiscoverMcp serverName workspace -> do
     catalogPath <- defaultToolCatalogPath

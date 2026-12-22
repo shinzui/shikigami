@@ -50,6 +50,7 @@ import Shikigami.Agent.Command.Completers (declarationFileCompleter, pendingAppr
 import Shikigami.Agent.Command.Doctor (DoctorOptions (..), runDoctor)
 import Shikigami.Agent.Command.Local (ApprovalsFormat (..), LedgerOptions (..), LocalCommand (..), runLocal)
 import Shikigami.Agent.Command.LocalRuns (ArtifactsQuery (..), RunsFormat (..), RunsQuery (..), runLocalRuns)
+import Shikigami.Agent.Command.Parking (ParkBehavior (..))
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNewRoutine, runRoutine)
 import Shikigami.Agent.Command.RunBehavior (runRunBehavior)
 import Shikigami.Agent.Command.Schema (SchemaCommand (..), runSchema)
@@ -122,7 +123,7 @@ agentRunRoleInfoWith packs =
         withConfigOptions
           "shikigami"
           "Run an agent with the durable workflow and kioku memory lifecycle"
-          ( (\(agent, activity, payload) (workspace, site, noConfirm) (resume, runId) json -> runAgentRun packs agent activity workspace site payload noConfirm resume runId json)
+          ( (\(agent, activity, payload) (workspace, site, noConfirm) (resume, runId, park) json -> runAgentRun packs agent activity workspace site payload noConfirm resume runId park json)
               <$> parserOptionGroup
                 "Agent"
                 ( (,,)
@@ -139,9 +140,10 @@ agentRunRoleInfoWith packs =
                 )
               <*> parserOptionGroup
                 "Recovery"
-                ( (,)
+                ( (,,)
                     <$> optional (strOption (long "resume" <> metavar "WORKFLOW_ID" <> help "Continue an interrupted run of this agent from its journal; an in-flight coding agent is reattached, never relaunched"))
                     <*> optional (strOption (long "run-id" <> metavar "UUID" <> help "Start or recover a run using a caller-assigned workflow ID and the same payload and workspace"))
+                    <*> flag ExitWhenParked WaitWhenParked (long "wait" <> help "At an approval, wait for the answer given in another terminal instead of exiting; local operator only. While it waits, the process keeps its database connections and the lock of every in-place checkout it opened. Exits 3 when an ask expires")
                 )
               <*> parserOptionGroup "Output" (switch (long "json" <> help "Print a JSON workflow status and result"))
           )

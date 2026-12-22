@@ -183,7 +183,7 @@ and [Giving an agent your command-line tools](./declared-tools.md).
 ## `shikigami agent`
 
 ```bash
-$ shikigami agent run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--site <PROVIDER:TARGET>] [--resume <WORKFLOW_ID>]
+$ shikigami agent run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--site <PROVIDER:TARGET>] [--resume <WORKFLOW_ID>] [--wait]
 $ shikigami agent behavior --agent <FILE> [--payload <JSON>] [--workspace <DIR>]
 $ shikigami agent launch interactive|unattended ...
 ```
@@ -231,7 +231,7 @@ the `Flow` behavior arm.
 ### `shikigami agent run`
 
 ```bash
-$ shikigami agent run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--site <PROVIDER:TARGET>] [--resume <WORKFLOW_ID>]
+$ shikigami agent run --agent <NAME|FILE> [--from-activity <FILE>] [--workspace <DIR>] [--site <PROVIDER:TARGET>] [--resume <WORKFLOW_ID>] [--wait]
 ```
 
 Run an agent through the full **kioku** lifecycle — open session, recall prior learnings, run
@@ -256,6 +256,12 @@ explicitly. Find the workflow ID with `shikigami local runs list`. The runner re
 from the journal and reattaches to a `CodingAgent` launcher that is still running. If the
 launcher is gone without a result, the run ends `uncertain` and leaves the worktree for you
 to inspect. Resuming a finished run prints its recorded result.
+
+`--wait` keeps the command running when the run reaches an approval, until the answer is given
+in another terminal. It works under `local-operator` only and not with `--from-activity`. While
+it waits, the process keeps its database connections and the lock of each in-place checkout it
+opened. It exits 3 when an ask expires unanswered; the run stays parked and `--resume` continues
+it. With `--json`, one result is printed at the end.
 
 Under `local-operator`, `--set behavior.provider=claude-code` or `codex` runs a Skill's model
 turns through your logged-in vendor CLI, which sees only the run's tools; the run then prints a
