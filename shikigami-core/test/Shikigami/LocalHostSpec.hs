@@ -2,16 +2,25 @@ module Shikigami.LocalHostSpec (tests) where
 
 import Control.Exception (SomeException, try)
 import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
+import Data.Text.IO qualified as TextIO
 import Data.Unique (hashUnique, newUnique)
 import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), Trigger (..), defaultMemoryPolicy)
 import Shikigami.Agent.DeclarationValue (agentEnablement, declarationCoordinate)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
+import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Authority (allowAllForTests)
+import Shikigami.CodingAgent.Local (LocalCodingAgentConfig (..), localCodingAgentRunner)
+import Shikigami.CodingAgent.Types
+import Shikigami.CodingAgent.Workflow (CodingAgentAdmission (..), CodingAgentRunner (..), CodingAgentStepInput (..))
+import Shikigami.Process.Attempt (AttemptResult (..))
 import Shikigami.Record (memoryRecord, unspecifiedTier)
 import Shikigami.Repository (repositoryId)
 import Shikigami.Trust.LocalOperator.Approvals
@@ -25,7 +34,7 @@ import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.Posix.Files (createSymbolicLink)
+import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, intersectFileModes)
 import System.Posix.Signals (nullSignal, signalProcess)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -43,6 +52,26 @@ tests =
         child <- read <$> readFile (root </> "child")
         survived <- try @SomeException (signalProcess nullSignal child)
         assertBool "the detached descendant was killed with its group" (either (const True) (const False) survived),
+      testCase "a coding agent's whole answer is kept beside its envelope, and the journal keeps its start" $ withRepository \repo state -> do
+        (runner, admission) <- admitted repo state "long"
+        let answer = Text.replicate 4000 "0123456789"
+        settled <- runner.settle admission (Collected (claudeEnvelope answer))
+        case settled of
+          Completed CompletedRun {finalMessage} -> finalMessage @?= Text.take 16384 answer
+          other -> assertFailure (show other)
+        TextIO.readFile (admission.attemptDirectory </> "final-message.md") >>= (@?= answer)
+        mode <- fileMode <$> getFileStatus (admission.attemptDirectory </> "final-message.md")
+        intersectFileModes mode 0o077 @?= 0
+        _ <- runner.settle admission (Collected (claudeEnvelope (Text.replicate 1048577 "x")))
+        cut <- TextIO.readFile (admission.attemptDirectory </> "final-message.md")
+        last (Text.lines cut) @?= "[cut at 1 MiB; 1 bytes omitted]",
+      testCase "an answer that cannot be kept does not fail its step" $ withRepository \repo state -> do
+        (runner, admission) <- admitted repo state "unkept"
+        createDirectoryIfMissing True (admission.attemptDirectory </> "final-message.md" </> "in-the-way")
+        settled <- runner.settle admission (Collected (claudeEnvelope "Done."))
+        case settled of
+          Completed CompletedRun {finalMessage} -> finalMessage @?= "Done."
+          other -> assertFailure (show other),
       testCase "output beyond the bound is counted, not kept" $ withDirectory \root -> do
         sh <- maybe (assertFailure "no sh" >> undefined) pure =<< resolveProgram "sh"
         result <- hostProcessLauncher.launch (request sh root ["-c", "head -c 10485760 /dev/zero | tr '\\\\0' a"] 60 1024)
@@ -176,6 +205,36 @@ fixtureWorkspace repo state = do
         launcher = hostProcessLauncher,
         git
       }
+
+-- | A coding-agent step admitted in a fresh run worktree, and its runner.
+admitted :: FilePath -> FilePath -> Text -> IO (CodingAgentRunner, CodingAgentAdmission)
+admitted repo state key = do
+  workspace <- fixtureWorkspace repo state
+  let runner = localCodingAgentRunner LocalCodingAgentConfig {launcher = "/nonexistent", gate = "/nonexistent"} workspace
+      requested =
+        CodingAgentStep
+          { provider = ClaudeCode,
+            prompt = checked (mkCodingAgentPrompt "Fix it"),
+            access = EditWorkspace,
+            model = Nothing,
+            effort = Nothing,
+            deadlineMinutes = checked (mkDeadlineMinutes 5),
+            skills = []
+          }
+  admission <-
+    runner.admit CodingAgentStepInput {parent = "run-settle", generation = 0, key = declarationCoordinate key, agent, identity = compatibilityIdentity agent, step = requested, payload = Null, repository = Nothing, tools = []}
+      >>= either (assertFailure . show) pure
+  pure (runner, admission)
+  where
+    checked = either (error . Text.unpack) id
+
+claudeEnvelope :: Text -> Value
+claudeEnvelope answer =
+  object
+    [ "outcome" .= ("ran" :: Text),
+      "exitCode" .= (0 :: Int),
+      "stdout" .= Text.Encoding.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode [object ["type" .= ("result" :: Text), "result" .= answer]]))
+    ]
 
 fixtureDecl :: AgentDecl
 fixtureDecl =

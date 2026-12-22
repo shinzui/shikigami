@@ -137,12 +137,24 @@ small Cabal package whose build is broken: the first run repairs the build, repo
 tests without stopping, waits for the close approval and reflects. The second run's
 `fix-build` prompt then quotes the first run's learnings.
 
+Every parsed suggestion is kept in the run's result, whatever becomes of it, as
+`"suggestions": [{"step": …, "text": …}]`. An answer whose closing JSON did not survive is
+reported as unparsed; read it whole with `shikigami local runs show <RUN-ID> --artifacts`.
+
 When a `Reflect` step suggests a change to the playbook, the run ends with one coding agent in
 the Git repository that holds the bundle, on that run's branch. The change is kept only when it
 touches nothing but the bundle file; the report names the commit and the
 `shikigami local playbook validate` check to run on the branch. Nothing changes the current run
 or your checkout: you review the branch and merge it with Git, and later runs pin whatever the
 file holds when they start.
+
+That coding agent works in the bundle's repository, so the declaration needs a grant there. Give
+it one with its own worktree, for example
+`shikigami local grants add <AGENT.dhall> --in <the bundle's checkout> --placement separate-worktree`.
+Without a grant the proposal is `skipped` with the reason and the suggestions stay in the
+result. A bundle outside a Git repository is skipped too. Any other refusal, such as a grant you
+declined, is a `failed` proposal. An ordinary step stops its run on any refusal, a missing grant
+included.
 
 Check a bundle before running it:
 
@@ -207,12 +219,29 @@ Resume under the same trust tier as the original run. If you selected it on the 
 The ask waits a day for you (`trust.local_operator.approval_deadline_seconds`).
 `shikigami local approvals pending` lists the waiting asks, one line each, with the size of an
 ask that has more to read. `shikigami local approvals show <REVIEW-ID>` prints one ask in full:
-its prompt, its context, the run that asked and the command that answers it. The inbox keeps up
+its prompt, its context, the run that asked and the kept answers of the repository it is about and the
+command that answers it. The inbox keeps up
 to 1 MiB of a prompt; a longer one ends with `[cut at 1 MiB; N bytes omitted]`. Both commands
 take `--json`, and neither prints the token that resolves the ask. After you answer, `--resume`
 continues the run; steps that finished are read from its journal and not run again. The
 report lists every step with its outcome, and `shikigami local ledger --run <WORKFLOW_ID>`
 shows each decision.
+
+## Reading what the agents wrote
+
+Each coding agent's whole answer, up to 1 MiB, is kept beside its attempt. The run's journal
+holds the first 16,384 characters, which is what later steps read.
+
+```bash
+shikigami local runs show <RUN-ID> --artifacts                  # every answer: step, kind, size, path
+shikigami local runs show <RUN-ID> --artifacts --tools          # and each declared tool's output files
+shikigami local runs show <RUN-ID> --artifacts --out reports    # copy the answers to reports/<step>.md
+```
+
+The export is private to you, can be repeated, and refuses to replace a file whose content
+differs. A step key that is not a plain file name is copied under a digest that begins with `~`.
+A run settled before answers were kept lists its `envelope.json` instead, and `--out` extracts
+the answer from it.
 
 ## A campaign that uses these steps
 

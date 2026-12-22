@@ -3,6 +3,8 @@
 -- installs the site's host instead of opening a worktree here.
 module Shikigami.Agent.LocalSiteSpec (tests) where
 
+import Control.Monad (forM_)
+import Data.Aeson (Value (Null))
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Set (Set)
@@ -11,9 +13,11 @@ import Data.Text qualified as Text
 import Data.Unique (hashUnique, newUnique)
 import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings)
-import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..), Trigger (..), agentEnablement, defaultMemoryPolicy)
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..), Trigger (..), agentEnablement, codingAgentStepOf, defaultMemoryPolicy)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
+import Shikigami.Agent.Loader (loadAgent)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
+import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.Trust (LightSites (..), lightComposition)
 import Shikigami.App (AppEnv (..), noopTracer)
 import Shikigami.App.Config (AppConfig (..), defaultAppConfig)
@@ -21,6 +25,8 @@ import Shikigami.Authority (denyAll)
 import Shikigami.Capability.Declared (ArgumentPattern (..), CliToolDecl (..), ExecutableRef (..), ToolDecl (..), Trailing (..), WorkingDirectoryPolicy (..), mkArgumentWord, mkExecutableName, mkToolName)
 import Shikigami.Capability.Overlay (CapabilityId, CapabilityOperationClass (..), mkCapabilityId)
 import Shikigami.Capability.Provider (emptyCapabilityRuntime)
+import Shikigami.CodingAgent.Types (FailureReason (..))
+import Shikigami.CodingAgent.Workflow (CodingAgentStepInput (..))
 import Shikigami.Execution.Transcript (ExecutionError (..))
 import Shikigami.Output (emptyOutputRegistry)
 import Shikigami.Record (memoryRecord)
@@ -70,7 +76,23 @@ tests =
         _ <- confirmAtSite fixture (decl ["workspace.read"])
         let refusing = WorkspaceSiteRegistration {provider = machineProvider, hostFor = \_ _ -> pure (Left "machine mac-b is not enrolled")}
         resolved <- resolveAtWith fixture [refusing] (decl ["workspace.read"]) Unattended
-        either renderTierRefusal (const "resolved") resolved @?= renderSiteRefusal (SiteHostRefused machineProvider "machine mac-b is not enrolled")
+        either renderTierRefusal (const "resolved") resolved @?= renderSiteRefusal (SiteHostRefused machineProvider "machine mac-b is not enrolled"),
+      testCase "a step in a repository without a grant is a missing grant, and a declined one is refused" $ withSite \fixture -> do
+        coder <- loadAgent "../agents/coding-agent-example.dhall" >>= either (assertFailure . show) pure
+        step <- maybe (assertFailure "no coding-agent step") pure (codingAgentStepOf coder.behavior)
+        _ <- confirmIn CentralSite fixture coder
+        let elsewhere = CodingAgentStepInput {parent = "run-at-site", generation = 0, key = declarationCoordinate "elsewhere", agent = coder.name, identity = compatibilityIdentity coder.name, step, payload = Null, repository = Just "mori://test/other", tools = []}
+            failureUnder interaction = do
+              runtime <- resolveIn CentralSite fixture [] coder interaction >>= either (assertFailure . Text.unpack . renderTierRefusal) pure
+              runner <- runtime.codingAgents elsewhere
+              runtime.release
+              either pure (const (assertFailure "resolved a runner without a grant")) runner
+        failureUnder Unattended >>= \case
+          MissingGrant _ -> pure ()
+          other -> assertFailure ("expected MissingGrant, got " <> show other)
+        failureUnder (Interactive \_ -> pure False) >>= \case
+          TierRefused _ -> pure ()
+          other -> assertFailure ("expected TierRefused, got " <> show other)
     ]
   where
     renderLoad = \case
@@ -105,20 +127,26 @@ resolveAt :: Fixture -> WorkspaceSiteRegistration -> AgentDecl -> Interaction ->
 resolveAt fixture one = resolveAtWith fixture [one]
 
 resolveAtWith :: Fixture -> [WorkspaceSiteRegistration] -> AgentDecl -> Interaction -> IO (Either TierRefusal TierRuntime)
-resolveAtWith fixture registrations declaration interaction = do
+resolveAtWith = resolveIn machine
+
+resolveIn :: WorkspaceSite -> Fixture -> [WorkspaceSiteRegistration] -> AgentDecl -> Interaction -> IO (Either TierRefusal TierRuntime)
+resolveIn site fixture registrations declaration interaction = do
   (record, _) <- memoryRecord
   tracer <- noopTracer
   let config = defaultAppConfig {trustTier = LocalOperator, localOperatorApprovalsFile = Just fixture.approvals, localOperatorStateDirectory = Just fixture.state}
       env = AppEnv {connectionSettings = defaultConnectionSettings "postgresql://unused", tracer, metrics = Nothing, store = Nothing}
-      subject = RunSubject {agent = declaration, principal = declarationCoordinate "principal_local_maintainer", run = Just (WorkflowId "run-at-site"), repository = Just (SelectByPath fixture.checkout), site = machine}
+      subject = RunSubject {agent = declaration, principal = declarationCoordinate "principal_local_maintainer", run = Just (WorkflowId "run-at-site"), repository = Just (SelectByPath fixture.checkout), site}
   (lightComposition config LightSites {registrations, appEnv = Just env} emptyOutputRegistry denyAll interaction record).resolve subject
 
 confirmAtSite :: Fixture -> AgentDecl -> IO LocalGrant
-confirmAtSite fixture declaration = do
+confirmAtSite = confirmIn machine
+
+confirmIn :: WorkspaceSite -> Fixture -> AgentDecl -> IO LocalGrant
+confirmIn site fixture declaration = do
   approvals <- either (assertFailure . show) pure =<< loadLocalApprovals processCheckoutResolver fixture.approvals
   repository <- either (assertFailure . show) pure =<< selectRepository processCheckoutResolver approvals (SelectByPath fixture.checkout)
   store <- either (assertFailure . show) pure =<< openGrantStore fixture.state
-  either (assertFailure . show) pure =<< confirmGrant (\_ -> pure True) store (\_ -> pure (Right ())) machine declaration repository
+  either (assertFailure . show) pure =<< confirmGrant (\_ -> pure True) store (\_ -> pure (Right ())) site declaration repository
 
 withSite :: (Fixture -> IO a) -> IO a
 withSite use = do
@@ -130,10 +158,15 @@ withSite use = do
   removePathForcibly root
   createDirectoryIfMissing True checkout
   createDirectoryIfMissing True state
-  (code, _, err) <- readProcessWithExitCode "git" ["init", "-q", checkout] ""
-  case code of
-    ExitSuccess -> pure ()
-    ExitFailure _ -> assertFailure ("git init failed: " <> err)
+  let other = root </> "other"
+      git arguments = do
+        (code, _, err) <- readProcessWithExitCode "git" arguments ""
+        case code of
+          ExitSuccess -> pure ()
+          ExitFailure _ -> assertFailure ("git failed: " <> err)
+  forM_ [checkout, other] \repository -> do
+    git ["init", "-q", repository]
+    git ["-C", repository, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "initial"]
   schema <- canonicalizePath "../schema/LocalOperator.dhall"
   let approvals = state </> "approvals.dhall"
   -- The approvals file grants the agent here; the tests show that it never
@@ -142,7 +175,7 @@ withSite use = do
     unlines
       [ "let L = " <> schema,
         "in  L.Approvals::{",
-        "    , repositories = [ L.Repository::{ identity = \"mori://test/repo\", source = Some \"" <> checkout <> "\" } ]",
+        "    , repositories = [ L.Repository::{ identity = \"mori://test/repo\", source = Some \"" <> checkout <> "\" }, L.Repository::{ identity = \"mori://test/other\", source = Some \"" <> other <> "\" } ]",
         "    , agents = [ L.AgentApproval::{ agent = \"local-maintainer\", repository = \"mori://test/repo\", capabilities = [ \"workspace.read\", \"workspace.edit\" ] } ]",
         "    }"
       ]

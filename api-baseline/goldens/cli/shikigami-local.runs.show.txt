@@ -1,8 +1,15 @@
-Usage: shikigami-local runs show RUN-ID [--json]
+Usage: shikigami-local runs show RUN-ID [--json] 
+                                 [--artifacts [--tools] [--out DIR]]
 
   Show one run's record and outputs
 
 Available options:
   RUN-ID                   The run's id
   --json                   Print one page as JSON
+  --artifacts              List the coding agents' kept answers by step instead
+                           of the record
+  --tools                  With --artifacts, also list each declared tool's
+                           output files
+  --out DIR                With --artifacts, copy each answer to DIR/<step>.md;
+                           a file with other content is never replaced
   -h,--help                Show this help text

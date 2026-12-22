@@ -90,10 +90,12 @@ second approval authority.
   matching artifacts after M2; `approvals pending` prints one bounded line per ask; both accept
   `--json`, and tests assert that no form prints the token. The core (951), agent (97) and
   PostgreSQL (574) suites pass.
-- [ ] M2: Run artifacts are kept. Collected answers have a safe export and envelope fallback;
-  `shikigami local runs <RUN-ID> --artifacts [--out DIR]` lists or copies them by step key;
-  a playbook run's result lists every parsed reflection suggestion; a proposal the bundle's
-  repository has no grant for is `skipped`, not `failed`.
+- [x] M2 (2026-12-22): Run artifacts are kept. A collected answer is written whole to
+  `final-message.md`; `shikigami local runs show <RUN-ID> --artifacts [--tools] [--out DIR]`
+  lists or copies answers by step key and reads older envelopes; `approvals show` lists its
+  item's answers; a run's result lists every parsed suggestion; a proposal without a grant is
+  `skipped`, tested through the real local composition. Core 956, agent 105 and PostgreSQL 574
+  tests pass.
 - [ ] M3: `shikigami agent run --wait` keeps a parked run attached and continues it when its
   ask is answered from another terminal.
 - [ ] M4: Repository preflight and one confirmation for many repositories.

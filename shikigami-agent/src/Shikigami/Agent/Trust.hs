@@ -50,7 +50,7 @@ import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentia
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText)
 import Shikigami.Capability.Provider (CapabilityProvider (..), CapabilityRuntime (..), installDurableAdapters, mkCapabilityProviderRegistry)
 import Shikigami.CodingAgent.Local (LocalCodingAgentConfig (..), localCodingAgentRunner)
-import Shikigami.CodingAgent.Types (FailureReason (TierRefused, WorkspaceUnavailable))
+import Shikigami.CodingAgent.Types (FailureReason (MissingGrant, TierRefused, WorkspaceUnavailable))
 import Shikigami.CodingAgent.Workflow (CodingAgentStepInput (..), fixedCodingAgentRunner, refusingCodingAgentRunner)
 import Shikigami.DeclaredTool.Local (localDeclaredToolRunner)
 import Shikigami.DeclaredTool.Workflow (DeclaredToolStepInput (..), noDeclaredTools)
@@ -59,7 +59,7 @@ import Shikigami.Output.Local (defaultLocalReport, localReportAdapter)
 import Shikigami.Record (ActionRecord (..))
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant
-import Shikigami.Trust.LocalOperator.Host (codingAgentLauncher, compatibilityPrincipal, gateExecutable, localRunAuthority, nothingGranted, openLocalRun, recordGrantIn, repositorySelectorText)
+import Shikigami.Trust.LocalOperator.Host (codingAgentLauncher, compatibilityPrincipal, gateExecutable, grantFailure, localRunAuthority, nothingGranted, openLocalRun, recordGrantIn, repositorySelectorText)
 import Shikigami.Trust.Runtime
 import Shikigami.Trust.Tier
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
@@ -260,7 +260,7 @@ lightComposition config sites organization organizationAuthority interaction rec
                                         | other.identity == repo.identity -> pure (Right local)
                                         | otherwise ->
                                             resolveGrant interaction approvals grants (recordGrantIn record principal (Just (WorkflowId parent)) decl.name) CentralSite decl other >>= \case
-                                              Left refusal -> pure (Left (TierRefused (renderGrantRefusal refusal)))
+                                              Left refusal -> pure (Left (grantFailure refusal))
                                               Right otherGrant ->
                                                 openLocalRun stateDirectory record decl (localRunAuthority record decl (Just (WorkflowId parent)) otherGrant) otherGrant other (WorkflowId parent) >>= \case
                                                   Left problem -> pure (Left (WorkspaceUnavailable problem))
@@ -271,6 +271,7 @@ lightComposition config sites organization organizationAuthority interaction rec
                                 toolRunners (input :: DeclaredToolStepInput) = either (Left . failureText) (Right . localDeclaredToolRunner gatePath) <$> workspaceFor input.parent input.repository
                                 failureText = \case
                                   TierRefused detail -> detail
+                                  MissingGrant detail -> detail
                                   WorkspaceUnavailable detail -> detail
                                   other -> Text.pack (show other)
                             localCapabilityRuntime (worktreeRootPath worktree.root) local (toolsIn (worktreeRootPath worktree.root)) <&> \case

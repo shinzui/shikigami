@@ -25,16 +25,19 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Char (isControl)
 import Data.Foldable (toList)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time.Format.ISO8601 (iso8601Show)
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow (WorkflowId (..), WorkflowName (..), loadStepIndex)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Approval (parseReviewRequestId)
 import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..))
+import Shikigami.Agent.Command.Artifacts (RunArtifact, artifactValue, renderArtifact)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.App.Config (AppConfig (..), revealSecretText)
 import Shikigami.Approval.Observation (approvalParent)
@@ -77,17 +80,24 @@ data AskingRun
   deriving stock (Eq, Show)
 
 -- | Look the asking workflow up. An unconfigured or unreachable database is an
--- answer, not a failure: the ask itself is a file.
-askingRun :: AppConfig -> Text -> IO AskingRun
+-- answer, not a failure: the ask itself is a file. An asking agent run comes
+-- with its journaled step index, which names its artifacts.
+askingRun :: AppConfig -> Text -> IO (AskingRun, Map Text Value)
 askingRun config reviewId = case (parseReviewRequestId reviewId, revealSecretText <$> config.databaseUrl) of
-  (Left _, _) -> pure NoAssociation
-  (_, Nothing) -> pure DatabaseUnreachable
-  (_, Just "") -> pure DatabaseUnreachable
+  (Left _, _) -> pure (NoAssociation, Map.empty)
+  (_, Nothing) -> pure unreachable
+  (_, Just "") -> pure unreachable
   (Right review, Just connection) ->
-    try @SomeException (withStore (defaultConnectionSettings connection) \store -> runStoreIO store (runTransaction (approvalParent review))) >>= \case
-      Right (Right (Just (name, identifier))) -> pure (AskedBy name identifier)
-      Right (Right Nothing) -> pure NoAssociation
-      _ -> pure DatabaseUnreachable
+    either (const unreachable) id <$> try @SomeException (withStore (defaultConnectionSettings connection) (look review))
+  where
+    unreachable = (DatabaseUnreachable, Map.empty)
+    look review store =
+      runStoreIO store (runTransaction (approvalParent review)) >>= \case
+        Right (Just (name, identifier)) -> do
+          steps <- if name == agentRunWorkflowName then runStoreIO store (loadStepIndex name identifier 0) else pure (Right Map.empty)
+          pure (AskedBy name identifier, either (const Map.empty) id steps)
+        Right Nothing -> pure (NoAssociation, Map.empty)
+        Left _ -> pure unreachable
 
 renderAskingRun :: AskingRun -> Text
 renderAskingRun = \case
@@ -97,21 +107,23 @@ renderAskingRun = \case
   NoAssociation -> "run unknown: no workflow is recorded for this ask"
   DatabaseUnreachable -> "run unknown: database unreachable"
 
--- | One ask in full: its prompt, its context, the run that asked and the
--- command that answers it.
-renderAsk :: PendingApproval -> AskingRun -> Text
-renderAsk ask run =
-  Text.unlines
+-- | One ask in full: its prompt, its context, the run that asked, the kept
+-- answers of the item it is about and the command that answers it.
+renderAsk :: PendingApproval -> AskingRun -> Either Text [RunArtifact] -> Text
+renderAsk ask run artifacts =
+  Text.unlines $
     [ printable ask.prompt,
       "",
       "context " <> printable (indented 0 ask.context),
-      renderAskingRun run,
-      "asked " <> Text.pack (iso8601Show ask.askedAt) <> ", until " <> Text.pack (iso8601Show ask.deadline),
-      "resolve with: shikigami local approvals resolve " <> ask.reviewId
+      renderAskingRun run
     ]
+      <> either (\problem -> ["artifacts unavailable: " <> printable problem]) (fmap (("artifact " <>) . printable . renderArtifact)) artifacts
+      <> [ "asked " <> Text.pack (iso8601Show ask.askedAt) <> ", until " <> Text.pack (iso8601Show ask.deadline),
+           "resolve with: shikigami local approvals resolve " <> ask.reviewId
+         ]
 
-askValue :: PendingApproval -> AskingRun -> Value
-askValue ask run =
+askValue :: PendingApproval -> AskingRun -> Either Text [RunArtifact] -> Value
+askValue ask run artifacts =
   object
     [ "reviewId" .= ask.reviewId,
       "askedAt" .= ask.askedAt,
@@ -122,7 +134,9 @@ askValue ask run =
       "run" .= case run of
         AskedBy name identifier | name == agentRunWorkflowName -> Just identifier.unWorkflowId
         _ -> Nothing,
-      "runNote" .= renderAskingRun run
+      "runNote" .= renderAskingRun run,
+      "artifacts" .= either (const []) (fmap artifactValue) artifacts,
+      "artifactsNote" .= either Just (const Nothing) artifacts
     ]
 
 -- | Text an agent or a tool wrote, safe to print: control characters other

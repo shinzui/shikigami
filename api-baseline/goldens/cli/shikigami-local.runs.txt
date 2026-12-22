@@ -1,5 +1,6 @@
 Usage: shikigami-local runs [COMMAND | [RUN-ID] [--limit N] [--agent NAME] 
-                              [--after CURSOR] [--json]]
+                              [--after CURSOR] [--json] 
+                              [--artifacts [--tools] [--out DIR]]]
 
   List recent runs with outcome, decisions and report (list), or show one run
   (show)
@@ -10,6 +11,12 @@ Available options:
   --agent NAME             List only this agent's runs
   --after CURSOR           Continue from the previous page's cursor
   --json                   Print one page as JSON
+  --artifacts              List the coding agents' kept answers by step instead
+                           of the record
+  --tools                  With --artifacts, also list each declared tool's
+                           output files
+  --out DIR                With --artifacts, copy each answer to DIR/<step>.md;
+                           a file with other content is never replaced
   -h,--help                Show this help text
 
 Available commands:

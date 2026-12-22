@@ -91,7 +91,8 @@ stoppedByEnvironment = \case
 data Carried = Carried
   { recalled :: ![Text],
     learned :: ![Text],
-    suggestions :: ![Text],
+    -- | Each parsed suggestion with the key of the step that made it.
+    suggestions :: ![(Text, Text)],
     -- | Each finished step's JSON output, by step key.
     outputs :: !(Map Text Value),
     -- | Each finished step's summary and bounded text output, by step key.
@@ -161,7 +162,7 @@ runPlaybook agent pinned payload = do
       else do
         _ <- rememberWith (declarationCoordinate "playbook-learnings") defaultRememberOptions {extraTags = Set.fromList ["playbook", bundle.main]} (object ["summary" .= Text.unlines (learningsHeader bundle.main : carried.learned), "playbook" .= bundle.main])
         pure carried.learned
-  proposal <- propose agent pinned payload carried.suggestions
+  proposal <- propose agent pinned payload (snd <$> carried.suggestions)
   pure
     ( object
         [ "outcome" .= (maybe "completed" (const "stopped") stopped :: Text),
@@ -169,6 +170,7 @@ runPlaybook agent pinned payload = do
           "summary" .= maybe ("playbook " <> bundle.main <> " completed " <> Text.pack (show (length results)) <> " steps") id stopped,
           "steps" .= [object ["key" .= key, "outcome" .= outcome', "summary" .= summary] | StepResult {key, outcome = outcome', summary} <- results],
           "learnings" .= remembered,
+          "suggestions" .= [object ["step" .= key, "text" .= text] | (key, text) <- carried.suggestions],
           "proposal" .= proposal
         ]
     )
@@ -201,6 +203,9 @@ propose agent pinned payload = \case
           | Committed commit <- result ->
               object ["outcome" .= ("proposed" :: Text), "commit" .= commit, "file" .= pinned.relative, "check" .= ("shikigami-local playbook validate " <> Text.pack pinned.relative <> " on the run branch" :: Text)]
           | otherwise -> object ["outcome" .= ("unchanged" :: Text)]
+        -- The bundle's repository has no grant for this declaration, so
+        -- nothing was attempted. Every other refusal is a failure.
+        Failed (MissingGrant reason) -> object ["outcome" .= ("skipped" :: Text), "reason" .= reason]
         other -> object ["outcome" .= outcomeLabel other, "reason" .= renderOutcome other]
   where
     prompt suggestions =
@@ -274,11 +279,11 @@ runSteps agent base bundle payload parameters variables prefix = go []
             Reflect {prompt, workspace} ->
               coding carried key (reflectionInstruction <> "\n" <> render carried prompt) (render carried workspace) ReadOnly 15 [] \outcome -> case outcome of
                 Completed CompletedRun {finalMessage} -> case parseReflection finalMessage of
-                  Nothing -> ([attempted key "completed" "the reflection named no learnings (unparsed)"], Nothing, carried)
+                  Nothing -> ([attempted key "completed" "the reflection named no learnings (unparsed); shikigami local runs show <RUN-ID> --artifacts lists its answer"], Nothing, carried)
                   Just Reflection {learnings, suggestion} ->
                     ( [attempted key "completed" (Text.pack (show (length learnings)) <> " learnings" <> maybe "" (const ", a playbook suggestion") suggestion)],
                       Nothing,
-                      carried {learned = carried.learned <> learnings, suggestions = carried.suggestions <> toList suggestion}
+                      carried {learned = carried.learned <> learnings, suggestions = carried.suggestions <> ((key,) <$> toList suggestion)}
                     )
                 _ -> ([attempted key (outcomeLabel outcome) (renderOutcome outcome)], Nothing, carried)
             Probe {tool, args, deadlineMinutes} -> probe carried key "" tool args deadlineMinutes

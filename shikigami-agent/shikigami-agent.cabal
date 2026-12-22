@@ -43,6 +43,7 @@ library
     Shikigami.Agent.Command
     Shikigami.Agent.Command.AgentRun
     Shikigami.Agent.Command.Approvals
+    Shikigami.Agent.Command.Artifacts
     Shikigami.Agent.Command.Completers
     Shikigami.Agent.Command.Doctor
     Shikigami.Agent.Command.FrontDoor
@@ -136,6 +137,7 @@ test-suite shikigami-agent-test
   main-is: Main.hs
   hs-source-dirs: test
   other-modules:
+    Shikigami.Agent.ArtifactsSpec
     Shikigami.Agent.Capability.OneOffSpec
     Shikigami.Agent.Capability.WorkspaceSpec
     Shikigami.Agent.CommandSpec

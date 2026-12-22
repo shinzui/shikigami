@@ -1,7 +1,8 @@
 -- | The playbook format and its checked loader (EP-4 of MasterPlan 22).
 module Shikigami.PlaybookSpec (tests) where
 
-import Data.Aeson (Value (..))
+import Control.Monad (forM_)
+import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
@@ -9,7 +10,7 @@ import Effectful (runPureEff)
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.State.Static.Local (execState, modify, runState)
 import Shikigami.Agent.Approval (ApprovalRequest (..))
-import Shikigami.CodingAgent.Types (ChangeSummary (..), CodingAgentOutcome (..), CodingAgentProvider (ClaudeCode), CompletedRun (..), ResultCommit (..), WorkspaceAccess (EditWorkspace))
+import Shikigami.CodingAgent.Types (ChangeSummary (..), ChangedFile (..), CodingAgentOutcome (..), CodingAgentProvider (ClaudeCode), CompletedRun (..), FailureReason (..), FileChange (Modified), ResultCommit (..), WorkspaceAccess (EditWorkspace))
 import Shikigami.DeclaredTool.Workflow (ToolRun (..), ToolStepOutcome (..))
 import Shikigami.Flow.Acknowledgement (Ack (..), Acknowledgement (..))
 import Shikigami.Flow.Capability (Memory (..))
@@ -17,8 +18,9 @@ import Shikigami.Flow.CodingAgent (CodingAgent (..), unavailableCodingAgent)
 import Shikigami.Flow.DeclaredTool (DeclaredTool (..), unavailableDeclaredTool)
 import Shikigami.Playbook
 import Shikigami.Playbook.Run (PlaybookAgent (..), Reflection (..), parseReflection, runPlaybook, stoppedByEnvironment)
+import Shikigami.PlaybookHarness (Canned (..), Seen (..), canned, completed, outputField, pinned, runCanned, stepField)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 tests :: TestTree
 tests =
@@ -161,5 +163,35 @@ tests =
         asked @?= []
         field "stoppedBy" failed @?= Just (String "work")
         field "summary" failed @?= Just (String "select: the coding agent exited 1: Failed to authenticate: this login reached its time limit")
-        snd (run 0) @?= ["Run \nFailed to authenticate: this login reached its time limit\nthen: resume?"]
+        snd (run 0) @?= ["Run \nFailed to authenticate: this login reached its time limit\nthen: resume?"],
+      testCase "a parsed suggestion stays in the result whatever became of the proposal" do
+        let bundle = Bundle {main = "m", playbooks = [Playbook {name = "m", steps = [ForEach {id = "each", items = Literal ["a", "b"], item = "repo", playbook = "one"}]}, Playbook {name = "one", steps = [Reflect {id = "learn", prompt = "Reflect", workspace = ""}]}]}
+            reflection = "{\"learnings\": [\"l\"], \"playbookSuggestion\": \"probe first\"}"
+            held = (pinned bundle) {repository = Just "/repo"}
+            propose outcome = runCanned canned {coding = \key -> if key == "playbook-propose" then outcome else Completed (completed reflection)} held Null
+            verdict output = outputField "proposal" output >>= outputField "outcome"
+            changed = Completed (completed "") {changes = ChangeSummary {files = [ChangedFile "bundle.dhall" Modified], omitted = 0}, result = Committed "def"}
+            suggestions = Just (toJSON [object ["step" .= (key :: Text.Text), "text" .= ("probe first" :: Text.Text)] | key <- ["each.0.learn", "each.1.learn"]])
+        forM_
+          [ (Failed (MissingGrant "no stored grant"), "skipped"),
+            (Failed (TierRefused "no stored grant"), "failed"),
+            (Failed (WorkspaceUnavailable "locked"), "failed"),
+            (changed, "proposed")
+          ]
+          \(outcome, expected) -> do
+            let (output, seen) = propose outcome
+            verdict output @?= Just (String expected)
+            outputField "suggestions" output @?= suggestions
+            fst <$> seen.steps @?= ["each.0.learn", "each.1.learn", "playbook-propose"]
+        let (outside, _) = runCanned canned {coding = const (Completed (completed reflection))} (pinned bundle) Null
+        verdict outside @?= Just (String "skipped")
+        outputField "suggestions" outside @?= suggestions,
+      testCase "an unparsed reflection points at its kept answer, and a missing grant stops an ordinary step" do
+        let bundle step = pinned Bundle {main = "m", playbooks = [Playbook {name = "m", steps = [step]}]}
+            (unparsed, _) = runCanned canned (bundle Reflect {id = "learn", prompt = "Reflect", workspace = ""}) Null
+            (refused, _) = runCanned canned {coding = const (Failed (MissingGrant "no stored grant"))} (bundle CodingAgent {id = "fix", prompt = "Fix", workspace = "", deadlineMinutes = 5, skills = []}) Null
+        case stepField "learn" "summary" unparsed of
+          Just (String summary) -> assertBool (Text.unpack summary) ("--artifacts" `Text.isInfixOf` summary)
+          other -> assertFailure (show other)
+        outputField "outcome" refused @?= Just (String "stopped")
     ]

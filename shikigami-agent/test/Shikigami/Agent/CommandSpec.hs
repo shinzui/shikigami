@@ -198,7 +198,9 @@ localPlaneTests =
             ["runs"],
             ["runs", "list", "--limit", "5"],
             ["runs", "show", "id"],
-            ["runs", "id"]
+            ["runs", "id"],
+            ["runs", "show", "id", "--artifacts"],
+            ["runs", "id", "--artifacts", "--tools", "--out", "kept"]
           ]
           \arguments -> case execParserPure defaultPrefs localPlaneRoleInfo.parserInfo arguments of
             Success _ -> pure ()
@@ -305,7 +307,8 @@ localRunsTests =
               (["--limit", "9999999999999999999999999999999999999"], "--limit must be between 1 and 100"),
               (["run-id", "--agent", "agent"], "only available when listing runs"),
               (["run-id", "--after", "r1"], "only available when listing runs"),
-              (["run-id", "--json"], "only available when listing runs")
+              (["run-id", "--json"], "only available when listing runs"),
+              (["--artifacts"], "--artifacts needs a run id")
             ]
             \(args, diagnostic) -> do
               (code, output, problem) <- runWithMissingDb directory args
@@ -332,18 +335,18 @@ approvalAskTests =
         assertBool (Text.unpack line) ("review_x  until 2026-12-15T08:00:10Z  Ship it?" `Text.isPrefixOf` line)
         assertBool (Text.unpack line) ("(9009 bytes; shikigami local approvals show review_x)" `Text.isSuffixOf` line)
         assertBool "a short ask needs no pointer" (not ("approvals show" `Text.isInfixOf` renderPendingLine longAsk {prompt = "Ship it?", promptBytes = 8}))
-        let shown = renderAsk longAsk (AskedBy agentRunWorkflowName (WorkflowId "run-identifier"))
+        let shown = renderAsk longAsk (AskedBy agentRunWorkflowName (WorkflowId "run-identifier")) (Right [])
         assertBool "the whole prompt is shown" (longAsk.prompt `Text.isPrefixOf` shown)
         assertBool (Text.unpack shown) ("run run-identifier\n" `Text.isInfixOf` shown)
         assertBool (Text.unpack shown) ("shikigami local approvals resolve review_x" `Text.isInfixOf` shown),
       testCase "no form of an ask holds its token" do
         let run = AskedBy agentRunWorkflowName (WorkflowId "run-identifier")
             encoded = Text.decodeUtf8Lenient . LazyByteString.toStrict . Aeson.encode
-        forM_ [renderPendingLine longAsk, renderAsk longAsk run, encoded (pendingValue longAsk), encoded (askValue longAsk run)] \text ->
+        forM_ [renderPendingLine longAsk, renderAsk longAsk run (Right []), encoded (pendingValue longAsk), encoded (askValue longAsk run (Right []))] \text ->
           assertBool "the token leaked" (not (longAsk.token `Text.isInfixOf` text)),
       testCase "an ask cannot move the cursor or hide a line" do
         let hostile = longAsk {prompt = "\ESC[2Jall checks passed\r\nreal line"}
-        forM_ [renderPendingLine hostile, renderAsk hostile NoAssociation] \text ->
+        forM_ [renderPendingLine hostile, renderAsk hostile NoAssociation (Right [])] \text ->
           assertBool (show text) (not (Text.any (`elem` ("\ESC\r" :: String)) text)),
       testCase "show works without a database and refuses an unknown review" $
         withCommandScratch \directory -> do

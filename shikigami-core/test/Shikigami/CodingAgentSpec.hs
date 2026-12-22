@@ -1,5 +1,6 @@
 module Shikigami.CodingAgentSpec (tests) where
 
+import Control.Monad (forM_)
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Either (isLeft, isRight)
@@ -15,7 +16,11 @@ import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgent.Workflow (CodingAgentStepInput (..))
 import Shikigami.Process.Attempt
 import Shikigami.Record (memoryRecord)
-import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCodingAgents)
+import Shikigami.Repository (repositoryId)
+import Shikigami.Trust.LocalOperator.Approvals (LocalRepository (..), WorkspacePlacement (SeparateWorktree), testLocalRepository)
+import Shikigami.Trust.LocalOperator.Grant (GrantRefusal (..), grantDigest, renderGrantRefusal)
+import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), grantFailure, queuedCodingAgents)
+import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
@@ -97,6 +102,19 @@ tests =
         let outcome = Uncertain UncertainRun {reason = LauncherGoneWithoutResult, uncommitted = ChangeSummary [ChangedFile "src/A.hs" Modified] 0, launcherPid = Just 42}
         Aeson.decode (Aeson.encode outcome) @?= Just outcome
         outcomeLabel outcome @?= ("uncertain" :: Text)
+        let missing = Failed (MissingGrant "no stored grant for this declaration on mori://test/a")
+        Aeson.decode (Aeson.encode missing) @?= Just missing
+        -- A journal written before MissingGrant holds the same refusal as a
+        -- TierRefused, which stays a failure.
+        Aeson.decode "{\"tag\":\"Failed\",\"contents\":{\"tag\":\"TierRefused\",\"contents\":\"no stored grant for this declaration on mori://test/a\"}}"
+          @?= Just (Failed (TierRefused "no stored grant for this declaration on mori://test/a")),
+      testCase "only an absent grant is a missing grant" do
+        decl <- loadAgent "../agents/coding-agent-example.dhall" >>= either (assertFailure . show) pure
+        let repository = testLocalRepository (repositoryId "mori://test/a") "HEAD" "/repo" SeparateWorktree
+            refusal = NoStoredGrant (grantDigest decl repository) repository.identity CentralSite
+        grantFailure refusal @?= MissingGrant (renderGrantRefusal refusal)
+        forM_ [OperatorDeclined, RequestExceedsApproval mempty, GrantUnavailable "broken"] \other ->
+          grantFailure other @?= TierRefused (renderGrantRefusal other)
     ]
   where
     start = UTCTime (fromGregorian 2026 11 15) 0

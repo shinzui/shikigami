@@ -109,11 +109,12 @@ separate parser: `shikigami api health [--server URL]` queries both probes (defa
 $ shikigami local new <NAME> [--coder] [--every <CRON>]
 $ shikigami local run <AGENT> [TASK…] [--in <DIR|mori://…>] [--no-confirm]
 $ shikigami local runs list [--agent <NAME>] [--limit <N>] [--after <CURSOR>] [--json]
-$ shikigami local runs show <RUN-ID>
+$ shikigami local runs show <RUN-ID> [--artifacts [--tools] [--out <DIR>]]
 $ shikigami local doctor [--agent <AGENT.dhall>]… [--workspace <DIR|mori://…>]
 $ shikigami local up [--for <MINUTES>]
 $ shikigami local grants [list]
-$ shikigami local approvals pending
+$ shikigami local approvals pending [--json]
+$ shikigami local approvals show <REVIEW-ID> [--json]
 $ shikigami local approvals resolve <REVIEW-ID> [--reject <REASON>]
 $ shikigami local grants add <AGENT> [--in <DIR|mori://…>] [--placement in-place|separate-worktree] [--site <PROVIDER:TARGET>]
 $ shikigami local grants revoke <DIGEST>
@@ -139,7 +140,9 @@ and delegation. It shows lifecycle, start time, duration, decision counts and re
 follow the printed `--after` command for the next page. The page size defaults to 20 and
 accepts 1–100. Use `--json` for one document with `runs`, the next cursor (or null), and the
 inbox-wide `pendingApprovalAsks` count. The text footer directs you to `approvals pending`
-when asks are waiting. `runs show` with a run ID shows its action record and reports.
+when asks are waiting. `runs show` with a run ID shows its action record and reports;
+`--artifacts` lists the coding agents' kept answers instead, `--tools` adds the declared tools'
+output, and `--out` copies the answers to a directory.
 The earlier spellings `runs`, `runs <RUN-ID>`, bare `approvals`, `grant` and `revoke` still
 work and do the same thing as `runs list`, `runs show`, `grants`, `grants add` and
 `grants revoke`.

@@ -2,6 +2,7 @@
 module Shikigami.Agent.Command.LocalRuns
   ( RunsQuery (..),
     RunsFormat (..),
+    ArtifactsQuery (..),
     renderRunsText,
     renderRunsJson,
     runLocalRuns,
@@ -23,17 +24,19 @@ import Data.Time (diffUTCTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Keiro.Workflow (WorkflowId (..), loadStepIndex)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
+import Shikigami.Agent.Command.Artifacts (ArtifactScope (WholeRun), ArtifactSelection, ExportedMessage (..), exportMessages, renderArtifact, runArtifacts)
 import Shikigami.Agent.Command.Local (readLocalPendingApprovals)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Index qualified as Index
 import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
-import Shikigami.App.Config (AppConfig, revealSecretText)
+import Shikigami.App.Config (AppConfig (..), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Record
+import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory)
 import System.Environment (getProgName)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (stderr)
@@ -44,7 +47,16 @@ data RunsQuery = RunsQuery
     limit :: !Text,
     agent :: !(Maybe Text),
     after :: !(Maybe Text),
-    json :: !RunsFormat
+    json :: !RunsFormat,
+    -- | List one run's kept files instead of its record.
+    artifacts :: !(Maybe ArtifactsQuery)
+  }
+  deriving stock (Eq, Show)
+
+-- | Which kept files to list, and where to copy the coding agents' answers.
+data ArtifactsQuery = ArtifactsQuery
+  { selection :: !ArtifactSelection,
+    out :: !(Maybe FilePath)
   }
   deriving stock (Eq, Show)
 
@@ -52,7 +64,7 @@ data RunsFormat = RunsText | RunsJson
   deriving stock (Eq, Show)
 
 runLocalRuns :: RunsQuery -> AppConfig -> IO ()
-runLocalRuns RunsQuery {run, limit, agent, after, json} config = case run of
+runLocalRuns RunsQuery {run, limit, agent, after, json, artifacts} config = case run of
   Just runId -> do
     when (isJust agent || isJust after || json == RunsJson) $
       die 2 "--agent, --after and --json are only available when listing runs"
@@ -65,8 +77,9 @@ runLocalRuns RunsQuery {run, limit, agent, after, json} config = case run of
     tracer <- noopTracer
     withStore settings \store -> do
       let appEnv = AppEnv {connectionSettings = settings, tracer, metrics = Nothing, store = Just store}
-      runDetail appEnv store (WorkflowId runId)
+      maybe (runDetail appEnv store (WorkflowId runId)) (runKeptFiles config appEnv (WorkflowId runId)) artifacts
   Nothing -> do
+    when (isJust artifacts) (die 2 "--artifacts needs a run id")
     query <- either (die 2) pure do
       agentName <- traverse mkAgentName agent
       cursor <- traverse Index.parseRunCursor after
@@ -107,6 +120,21 @@ runDetail appEnv store runId = do
         Just value | Aeson.Success (receipts :: [Either Text OutputReceipt]) <- Aeson.fromJSON value -> mapMaybe (either (const Nothing) (Just . (.location))) receipts
         _ -> []
   mapM_ (TextIO.putStrLn . ("report  " <>)) locations
+
+-- | List a run's kept files, and copy its coding agents' answers when a
+-- destination is given.
+runKeptFiles :: AppConfig -> AppEnv -> WorkflowId -> ArtifactsQuery -> IO ()
+runKeptFiles config appEnv runId ArtifactsQuery {selection, out} = do
+  steps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName runId 0) >>= either (die 1 . Text.pack . show) pure
+  when (Map.null steps) (die 1 ("no agent run " <> runId.unWorkflowId <> " has been journaled"))
+  stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
+  found <- runArtifacts stateDirectory steps runId WholeRun selection >>= either (die 1) pure
+  if null found then TextIO.putStrLn "no kept artifacts" else mapM_ (TextIO.putStrLn . renderArtifact) found
+  case out of
+    Nothing -> pure ()
+    Just destination ->
+      exportMessages destination found
+        >>= either (die 1) (mapM_ (\exported -> TextIO.putStrLn ((if exported.written then "copied  " else "already there  ") <> Text.pack exported.path)))
 
 renderRunsText :: Index.RunIndexQuery -> Int -> Index.RunIndexPage -> Text
 renderRunsText query count page =

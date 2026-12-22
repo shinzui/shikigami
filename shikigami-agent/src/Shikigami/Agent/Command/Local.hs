@@ -38,7 +38,8 @@ import Numeric.Natural (Natural)
 import Shikigami.Agent.Approval (ApprovalDecision (Rejected), parseReviewRequestId, resolveApproval)
 import Shikigami.Agent.Approval qualified as Approval
 import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), listPendingApprovals, localInboxDirectory, pendingToken, readPendingApproval, removePendingApproval)
-import Shikigami.Agent.Command.Approvals (askValue, askingRun, pendingValue, renderAsk, renderPendingLine)
+import Shikigami.Agent.Command.Approvals (AskingRun (AskedBy), askValue, askingRun, pendingValue, renderAsk, renderPendingLine)
+import Shikigami.Agent.Command.Artifacts (ArtifactSelection (MessagesOnly), askScope, runArtifacts)
 import Shikigami.Agent.Command.Routine (resolveAgent)
 import Shikigami.Agent.Decl (AgentDecl (..), codingAgentAccessOf, requestedOverlays)
 import Shikigami.Agent.Loader (loadAgentFile)
@@ -279,10 +280,14 @@ runLocal command config = case command of
     pendingAsk <-
       either (const (pure Nothing)) (const (readPendingApproval inbox reviewId)) (parseReviewRequestId reviewId)
         >>= maybe (die ("no pending approval " <> reviewId)) pure
-    run <- askingRun config reviewId
+    (run, steps) <- askingRun config reviewId
+    stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
+    kept <- case run of
+      AskedBy _ identifier -> runArtifacts stateDirectory steps identifier (askScope pendingAsk.context) MessagesOnly
+      _ -> pure (Right [])
     case format of
-      ApprovalsJson -> LazyChar8.putStrLn (Aeson.encode (askValue pendingAsk run))
-      ApprovalsText -> TextIO.putStr (renderAsk pendingAsk run)
+      ApprovalsJson -> LazyChar8.putStrLn (Aeson.encode (askValue pendingAsk run kept))
+      ApprovalsText -> TextIO.putStr (renderAsk pendingAsk run kept)
   ResolveApproval reviewId rejection -> do
     inbox <- approvalInboxDirectory config
     pendingAsk <- readPendingApproval inbox reviewId >>= maybe (die ("no pending approval " <> reviewId <> " in " <> Text.pack inbox)) pure

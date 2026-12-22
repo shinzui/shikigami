@@ -15,6 +15,7 @@ module Shikigami.Trust.LocalOperator.Host
     repositorySelectorText,
     codingAgentLauncher,
     gateExecutable,
+    grantFailure,
     nothingGranted,
     compatibilityPrincipal,
   )
@@ -102,6 +103,14 @@ openLocalRun stateDirectory record decl runAuthority grant granted runId =
   where
     repo = withPlacement grant.placement granted
 
+-- | A step's failure when its repository's grant was refused. Only an absent
+-- grant is 'MissingGrant'; a refusal, a capability mismatch and a broken
+-- store stay 'TierRefused'.
+grantFailure :: GrantRefusal -> FailureReason
+grantFailure refusal = case refusal of
+  NoStoredGrant {} -> MissingGrant (renderGrantRefusal refusal)
+  _ -> TierRefused (renderGrantRefusal refusal)
+
 -- | The coding-agent runners of a worker: each step's grant, repository and
 -- worktree are resolved from its input, and nothing is asked.
 queuedCodingAgents :: LocalOperatorPaths -> ActionRecord -> [AgentDecl] -> CodingAgentRunners
@@ -126,7 +135,7 @@ queuedCodingAgents paths record agents CodingAgentStepInput {agent, parent, repo
                   (_, Left problem) -> pure (Left (WorkspaceUnavailable (Text.pack (show problem))))
                   (Right repo, Right grants) ->
                     resolveGrant Unattended approvals grants (recordGrantIn record principal (Just runId) decl.name) CentralSite decl repo >>= \case
-                      Left refusal -> pure (Left (TierRefused (renderGrantRefusal refusal)))
+                      Left refusal -> pure (Left (grantFailure refusal))
                       Right grant ->
                         openLocalRun paths.stateDirectory record decl (localRunAuthority record decl (Just runId) grant) grant repo runId >>= \case
                           Left problem -> pure (Left (WorkspaceUnavailable problem))

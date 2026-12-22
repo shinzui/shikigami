@@ -12,6 +12,9 @@ module Shikigami.CodingAgent.Local
     localCodingAgentRunner,
     settleEnvelope,
     finalMessageOf,
+    fullFinalMessage,
+    finalMessageFile,
+    safeName,
     commitSubject,
   )
 where
@@ -42,6 +45,7 @@ import Shikigami.Capability.Mcp (McpToolRequest (..), mcpServerIdText, mcpToolNa
 import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgent.Workflow (CodingAgentAdmission (..), CodingAgentRunner (..), CodingAgentStepInput (..), codingAgentStepWorkflowId)
 import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Output.Local (boundedLocalText)
 import Shikigami.Process.Attempt
 import Shikigami.Process.Local
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind)
@@ -49,10 +53,11 @@ import Shikigami.Repository (repositoryIdText)
 import Shikigami.Workspace.Launch (worktreeRootPath)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
 import Shikigami.Workspace.Local.Worktree (RunWorktree (..), gitIn, openRunWorktree, renderWorktreeError)
-import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute)
+import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute, renameFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeFileName, (</>))
+import System.Posix.Files (setFileMode)
 import System.Process
 
 data LocalCodingAgentConfig = LocalCodingAgentConfig
@@ -266,6 +271,7 @@ settleStep local admission result = do
       pure (Uncertain UncertainRun {reason, uncommitted, launcherPid = (\LaunchRecord {pid} -> pid) <$> launch})
     NotLaunched detail -> pure (Failed (Unstartable detail))
     Collected envelope -> do
+      keepFinalMessage local admission envelope
       evidence <- evidenceSummary admission.attemptDirectory
       settleEnvelope local admission envelope evidence
   importGateDecisions local admission
@@ -381,9 +387,34 @@ summaryOf lines' =
       "R" -> Renamed
       _ -> Modified
 
--- | The agent's last message: Claude's JSON @result@, else the captured text.
+-- | The agent's answer in an attempt directory, up to 1 MiB, for the operator
+-- to read. No step reads it: a workflow's input is the journaled message.
+finalMessageFile :: FilePath
+finalMessageFile = "final-message.md"
+
+-- | Keep the whole answer beside the envelope. A failure to write it is
+-- recorded and never fails the step: the envelope still holds the answer.
+keepFinalMessage :: LocalWorkspace -> CodingAgentAdmission -> Value -> IO ()
+keepFinalMessage local admission envelope = do
+  let path = admission.attemptDirectory </> finalMessageFile
+      staging = path <> ".tmp"
+  written <- try do
+    ByteString.writeFile staging (Text.Encoding.encodeUtf8 (boundedLocalText (fullFinalMessage envelope)))
+    setFileMode staging 0o600
+    renameFile staging path
+  case written of
+    Right () -> pure ()
+    Left (problem :: IOException) ->
+      appendEntry local admission "coding-agent.message-not-kept" (object ["child" .= admission.child, "reason" .= Text.take 256 (Text.pack (show problem))])
+
+-- | What the journal keeps of the last message: its first 16,384 characters.
 finalMessageOf :: Value -> Text
-finalMessageOf envelope = Text.take 16384 case envelope of
+finalMessageOf = Text.take 16384 . fullFinalMessage
+
+-- | The agent's last message, whole: Claude's JSON @result@, else the
+-- captured text.
+fullFinalMessage :: Value -> Text
+fullFinalMessage envelope = case envelope of
   Object fields -> case KeyMap.lookup "stdout" fields of
     Just (String out) -> case Aeson.decodeStrict (Text.Encoding.encodeUtf8 out) of
       Just (Object vendor) | Just (String result) <- KeyMap.lookup "result" vendor -> result
@@ -458,5 +489,7 @@ readJson path = do
   exists <- doesFileExist path
   if exists then Aeson.decodeStrict <$> ByteString.readFile path else pure Nothing
 
+-- | An attempt directory's name for a child workflow id. Distinct ids can
+-- share a name, so a reader must refuse an ambiguous one.
 safeName :: Text -> Text
 safeName = Text.map (\c -> if isAlphaNum c || c == '-' then c else '_')

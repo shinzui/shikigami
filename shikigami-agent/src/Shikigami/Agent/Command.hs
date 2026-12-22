@@ -45,10 +45,11 @@ import Data.Bifunctor (first)
 import Data.Text qualified as Text
 import Options.Applicative
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
+import Shikigami.Agent.Command.Artifacts (ArtifactSelection (..))
 import Shikigami.Agent.Command.Completers (declarationFileCompleter, pendingApprovalCompleter, routineAgentCompleter)
 import Shikigami.Agent.Command.Doctor (DoctorOptions (..), runDoctor)
 import Shikigami.Agent.Command.Local (ApprovalsFormat (..), LedgerOptions (..), LocalCommand (..), runLocal)
-import Shikigami.Agent.Command.LocalRuns (RunsFormat (..), RunsQuery (..), runLocalRuns)
+import Shikigami.Agent.Command.LocalRuns (ArtifactsQuery (..), RunsFormat (..), RunsQuery (..), runLocalRuns)
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNewRoutine, runRoutine)
 import Shikigami.Agent.Command.RunBehavior (runRunBehavior)
 import Shikigami.Agent.Command.Schema (SchemaCommand (..), runSchema)
@@ -367,15 +368,23 @@ runsParser =
     ( command "list" (info listing (progDesc "List recent runs with outcome, decisions and report, newest first"))
         <> command "show" (info showing (progDesc "Show one run's record and outputs"))
     )
-    <|> (RunsQuery <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs")) <*> limitOption <*> agentOption <*> afterOption <*> format)
+    <|> (RunsQuery <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs")) <*> limitOption <*> agentOption <*> afterOption <*> format <*> artifactsOption)
   where
-    listing = RunsQuery Nothing <$> limitOption <*> agentOption <*> afterOption <*> format
-    showing = (\run json -> RunsQuery {run = Just run, limit = defaultLimitText, agent = Nothing, after = Nothing, json}) <$> strArgument (metavar "RUN-ID" <> help "The run's id") <*> format
+    listing = RunsQuery Nothing <$> limitOption <*> agentOption <*> afterOption <*> format <*> pure Nothing
+    showing = (\run json artifacts -> RunsQuery {run = Just run, limit = defaultLimitText, agent = Nothing, after = Nothing, json, artifacts}) <$> strArgument (metavar "RUN-ID" <> help "The run's id") <*> format <*> artifactsOption
     defaultLimit = runIndexLimitInt defaultRunIndexLimit
     defaultLimitText = Text.pack (show defaultLimit)
     limitOption = strOption (long "limit" <> metavar "N" <> value defaultLimitText <> help ("Page size (1–" <> show maxRunIndexLimit <> ", default " <> show defaultLimit <> ")"))
     agentOption = optional (strOption (long "agent" <> metavar "NAME" <> help "List only this agent's runs"))
     afterOption = optional (strOption (long "after" <> metavar "CURSOR" <> help "Continue from the previous page's cursor"))
+    artifactsOption =
+      optional
+        ( flag' () (long "artifacts" <> help "List the coding agents' kept answers by step instead of the record")
+            *> ( ArtifactsQuery
+                   <$> flag MessagesOnly IncludeToolLogs (long "tools" <> help "With --artifacts, also list each declared tool's output files")
+                   <*> optional (strOption (long "out" <> metavar "DIR" <> action "directory" <> help "With --artifacts, copy each answer to DIR/<step>.md; a file with other content is never replaced"))
+               )
+        )
     format = flag RunsText RunsJson (long "json" <> help "Print one page as JSON")
 
 -- | @--site PROVIDER:TARGET@: where the run's workspace lives, such as an

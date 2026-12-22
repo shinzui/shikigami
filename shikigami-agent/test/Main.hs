@@ -1,5 +1,6 @@
 module Main (main) where
 
+import Shikigami.Agent.ArtifactsSpec qualified as ArtifactsSpec
 import Shikigami.Agent.Capability.OneOffSpec qualified as OneOffSpec
 import Shikigami.Agent.Capability.WorkspaceSpec qualified as WorkspaceSpec
 import Shikigami.Agent.CommandSpec qualified as CommandSpec
@@ -11,4 +12,4 @@ import Shikigami.Agent.RoutineSpec qualified as RoutineSpec
 import Test.Tasty (defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain (testGroup "shikigami-agent" [FrontDoorSpec.tests, CompletersSpec.tests, LaunchSpec.tests, CommandSpec.tests, WorkspaceSpec.tests, OneOffSpec.tests, RoutineSpec.tests, LocalSiteSpec.tests])
+main = defaultMain (testGroup "shikigami-agent" [ArtifactsSpec.tests, FrontDoorSpec.tests, CompletersSpec.tests, LaunchSpec.tests, CommandSpec.tests, WorkspaceSpec.tests, OneOffSpec.tests, RoutineSpec.tests, LocalSiteSpec.tests])

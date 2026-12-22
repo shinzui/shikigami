@@ -272,6 +272,10 @@ data FailureReason
   | DeadlineBeforeLaunch
   | -- | The tier does not admit coding agents (ADR-40's qualification gate).
     TierRefused !Text
+  | -- | Nothing granted the declaration on the step's repository: the one
+    -- refusal an optional proposal may skip on. An older journal holds this
+    -- case as 'TierRefused', which stays a failure.
+    MissingGrant !Text
   | WorkspaceUnavailable !Text
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
@@ -308,4 +312,5 @@ renderOutcome = \case
       Misconfigured detail -> "misconfigured: " <> detail
       DeadlineBeforeLaunch -> "the deadline passed before launch"
       TierRefused detail -> detail
+      MissingGrant detail -> detail
       WorkspaceUnavailable detail -> "workspace unavailable: " <> detail
