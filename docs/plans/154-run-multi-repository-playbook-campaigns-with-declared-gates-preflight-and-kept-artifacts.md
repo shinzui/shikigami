@@ -10,6 +10,18 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T00:36:46Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-22T01:29:23Z
+      verdict: "changes-requested"
+      note: "Require complete gate evidence, preflight of the admitted bundle, safe artifact export, accurate proposal outcomes and current CLI and schema acceptance steps."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-22T01:50:49Z
+      mode: "update"
+      note: "Apply the review to gate evidence, pinned preflight, safe export, proposal outcomes, CLI and schema qualification, and reproducible acceptance."
 ---
 
 # Run multi-repository playbook campaigns with declared gates, preflight and kept artifacts
@@ -30,56 +42,56 @@ converted eleven repositories in four runs with the `mori-keiro-ddd` campaign. T
 The operator, a Claude session acting for the user, did the same manual work for every
 repository:
 
-1. Read the ask with `shikigami-local approvals pending`, then pull the coding agent's full
+1. Read the ask with `shikigami local approvals pending`, then pull the coding agent's full
    report out of an attempt directory with `jq`, because the inbox keeps only the first 4,096
    characters of an ask.
 2. Run about eight checks by hand, each with a fixed right answer.
 3. Approve, under the user's standing rule "approve when every check passes, ask when
    anything is off".
-4. Run `shikigami-agent-run --resume <run>` again.
+4. Resume the run by hand after each decision.
 5. Copy the agent's report and the reflection's answer into the campaign's repository.
 
 Between waves the operator also checked that every target tree was clean and granted, asked
 the user to confirm thirteen grants one at a time in a terminal, and folded the reflections'
 suggestions into the playbook by hand, because every automatic proposal failed.
 
-After this plan a campaign stops for a person only when a declared check fails. The bundle
-declares the checks as a `Gate` step. A gate whose checks all pass lets the run continue and
-records each verdict; a gate with a failed check parks the run and shows the person exactly
-which check failed and why. A run started with `--wait` continues by itself once its ask is
-answered. Before its first step a run refuses to start unless every repository it will touch
-is selectable, granted and, where it works in place, clean; one terminal confirmation grants
-a declaration on every repository of a payload. Every coding agent's full answer is kept as
-a file that one command lists or copies, an ask is never cut silently, and a reflection's
-suggestion for the playbook is kept in the run's report even when no proposal can be made.
+With this plan a campaign can declare a `Gate` that continues when its checks pass
+and asks a person when a check fails or evidence is incomplete. A gate can also ask
+every time during a pilot. Existing unconditional approvals and step failures retain
+their behavior. A foreground run started with `--wait` continues after each answer.
+Before any campaign work, the local runner checks the repositories named by the
+admitted bundle and payload. One terminal confirmation can grant the declaration
+on all of them. The operator can inspect full asks and export coding-agent answers
+up to 1 MiB each, with a visible marker for longer text. Parsed reflection suggestions
+remain in the run result even when no proposal can be made.
 
-To see it working after the last milestone, start the example campaign
-`agents/playbooks/gated-review-agent.dhall` over two repositories with `--wait --no-confirm`.
-It runs to the end without asking, and its report records each gate with the outcome
-`passed` and the summary `3 of 3 checks passed`. Start it again with a payload that makes one check fail: the
-run parks, `shikigami-local approvals show <REVIEW-ID>` prints the failed check first, and
-after `shikigami-local approvals resolve <REVIEW-ID>` from another terminal the waiting run
-finishes without being resumed by hand.
+Run `agents/playbooks/gated-review-agent.dhall` over two repositories with
+`--wait --no-confirm` as described in Concrete Steps. With `HEAD` both gates report
+`passed` and `3 of 3 checks passed` without asking. With a branch missing in both
+repositories, each gate parks in turn. In another terminal inspect each failure with
+`shikigami local approvals show <REVIEW-ID>` and answer it with
+`shikigami local approvals resolve <REVIEW-ID>`. The waiting command finishes after
+the second answer without a manual resume.
 
 This plan does not add a "campaign operator" agent. The Decision Log says why: once the
-checks are declared, the only thing such an agent would do is approve when they pass, and a
-gate does that without a model or a second authority.
+checks are declared, a passing `OnFailure` gate already continues without a model or a
+second approval authority.
 
 
 ## Progress
 
-- [ ] M1: An approval ask is kept whole and names its run. `shikigami-local approvals show
-  <REVIEW-ID>` prints the full prompt, the context, the run and that run's kept artifacts;
+- [ ] M1: An approval ask names its run and visibly marks any truncation. `shikigami local approvals show
+  <REVIEW-ID>` prints the stored prompt, context and run, plus matching artifacts after M2;
   `approvals pending` prints one bounded line per ask; both accept `--json`.
-- [ ] M2: Run artifacts are kept. Each coding-agent attempt holds `final-message.md`;
-  `shikigami-local runs <RUN-ID> --artifacts [--out DIR]` lists or copies them by step key;
-  a playbook run's result lists every reflection suggestion; a proposal the bundle's
+- [ ] M2: Run artifacts are kept. Collected answers have a safe export and envelope fallback;
+  `shikigami local runs <RUN-ID> --artifacts [--out DIR]` lists or copies them by step key;
+  a playbook run's result lists every parsed reflection suggestion; a proposal the bundle's
   repository has no grant for is `skipped`, not `failed`.
-- [ ] M3: `shikigami-agent-run --wait` keeps a parked run attached and continues it when its
+- [ ] M3: `shikigami agent run --wait` keeps a parked run attached and continues it when its
   ask is answered from another terminal.
 - [ ] M4: Repository preflight and one confirmation for many repositories.
-  `shikigami-local doctor --agent <DECLARATION> --payload <JSON>` checks every repository
-  the run will touch; `shikigami-local grant <DECLARATION> --payload <JSON>` (or repeated
+  `shikigami local doctor --agent <DECLARATION> --payload <JSON>` checks every repository
+  the run will touch; `shikigami local grants add <DECLARATION> --payload <JSON>` (or repeated
   `--in`) confirms them all with one answer; a fresh local playbook run settles every grant
   and clean-tree check before its first step.
 - [ ] M5: The `Gate` step. A bundle declares checks over earlier steps; the run asks only
@@ -87,13 +99,21 @@ gate does that without a model or a second authority.
   tree, interpreter, API baseline corpus and pin, the playbook guide and a new ADR are
   updated together.
 - [ ] M6: Real use. The example campaign runs over two of the operator's repositories with
-  no ask when its checks pass and one ask when a check fails, and the guide shows how the
+  no asks for `HEAD` and two successive asks for the missing branch, and the guide shows how the
   `mori-keiro-ddd` review would be written as gates.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- 2026-12-21. The current validator accepted a step named `../report` and a nested
+  `FromStep` that reused an outer payload variable in a workspace. M2 must treat keys
+  as data when exporting. M4 must check the same variable bindings as execution.
+- 2026-12-21. The local tool runner retains 262,144 bytes per stream and journals a
+  combined count of dropped bytes. A Git diff error currently looks like no changes,
+  and a rename records only its destination. M5 needs evidence from the producers.
+- 2026-12-21. The existing playbook tests already exercise the interpreter. The
+  standalone agent-run Cabal target is gone and the published schema is a submodule.
+  M2 extends the tests and M5 follows the current publication process.
 
 
 ## Decision Log
@@ -101,8 +121,8 @@ gate does that without a model or a second authority.
 - Decision: No "campaign operator" agent is built, in this plan or as a follow-up it
   prepares for.
   Rationale: The proposal was a thin declaration with read-only tools that resolves an
-  approval only when the gate passed and escalates everything else. After M5 a gate that
-  passed does not ask, so that agent has nothing to resolve. What remains is exactly what it
+  approval only when the gate passed and escalates everything else. After M5 a passing
+  `OnFailure` gate does not ask, so that agent has nothing to resolve. What remains is exactly what it
   was told never to do: grant, change the playbook, coordinate with other sessions, judge an
   anomaly. It would add a model call per repository and a second holder of approval
   authority. The local inbox is built so that only the inbox file holds an approval token
@@ -130,14 +150,11 @@ gate does that without a model or a second authority.
   Date: 2026-12-17
 
 - Decision: A gate's verdict is computed from journaled step results each time the run
-  replays, and is not journaled itself. The meaning of an expectation never changes once
+  replays, with no separate verdict step. The meaning of an expectation never changes once
   shipped; a different meaning is a new alternative.
-  Rationale: Every input of a check is already durable: a tool's exit code and output and a
-  coding agent's changed paths are journaled child results. A pure function of them gives
-  the same verdict on every replay, so a passed gate needs no journal entry and the durable
-  workflow specification under `domain/` does not change. The cost is the rule above: if a
-  predicate's implementation changed meaning, a parked run could replay to another verdict.
-  That rule is the stable surface's own rule, so it adds no new obligation.
+  Rationale: Checks consume only durable child results. M5 makes evidence completeness
+  explicit before allowing automatic continuation. A different predicate on replay
+  could skip a previously requested approval. The existing workflow labels suffice.
   Date: 2026-12-17
 
 - Decision: A gate fails closed. A check passes only when it can be shown to hold. A step
@@ -164,7 +181,7 @@ gate does that without a model or a second authority.
   cost the batch confirmation already removes.
   Date: 2026-12-17
 
-- Decision: A parked run continues by waiting (`shikigami-agent-run --wait`), not by having
+- Decision: A parked run continues by waiting (`shikigami agent run --wait`), not by having
   `approvals resolve` restart it.
   Rationale: Continuing a run needs the declaration file, the trust tier, the configuration
   overrides and the composed packs of the process that started it. The waiting process has
@@ -173,9 +190,9 @@ gate does that without a model or a second authority.
   command to exit at an ask keeps working.
   Date: 2026-12-17
 
-- Decision: Reflect proposals keep their mechanism. Suggestions are always kept in the
-  run's result and artifacts; a proposal with no grant on the bundle's repository is
-  reported as `skipped`; preflight says before the run what will happen to proposals. No
+- Decision: Reflect proposals keep their mechanism. Parsed suggestions remain in the
+  run result. Only an absent grant makes a grant refusal `skipped`. Other refusals
+  remain failures. Preflight says before the run what will happen to proposals. No
   narrower "proposal-only" authority is added.
   Rationale: The existing design already proposes on a run branch of the bundle's
   repository, which is the review branch the request asked for. It needs a grant there, and
@@ -189,13 +206,9 @@ gate does that without a model or a second authority.
 
 - Decision: Milestones that do not touch the Dhall schema come first, and the `Gate` step
   comes after them.
-  Rationale: The inbox, artifacts, `--wait` and preflight are local-host and command
-  changes that remove operator work on their own. The gate changes
-  `schema/Playbook.dhall`, which
-  [plan 147](147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md) is
-  turning into a Git submodule of a published `shikigami-schema` repository. Landing the
-  gate last lets it follow whichever form `schema/` has by then, and a failed gate's ask is
-  only readable once M1 keeps the whole ask.
+  Rationale: These changes deliver operator benefits independently. The gate depends
+  on M1 for readable asks and requires a coordinated schema release under
+  [plan 147](147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md).
   Date: 2026-12-17
 
 - Decision: A coding agent's attached skill still cannot read its own `references/` files
@@ -205,6 +218,18 @@ gate does that without a model or a second authority.
   runner hands a skill directory to the vendor tool and under which Baikai ceiling. That is
   a separate question from the operator's loop and deserves its own change.
   Date: 2026-12-17
+
+- Decision: Check a single immutable bundle for a new local run and pass it into
+  the existing `playbook-admission` step. Use journaled admission on recovery.
+  Rationale: Reopening a mutable file after confirming grants could run different
+  steps against repositories that were never checked.
+  Date: 2026-12-21
+
+- Decision: Keep the local tool capture limit of 256 KiB per stream. Require successful
+  probes for text checks, exact matches for files, and a trailing slash for directories.
+  Rationale: A larger interpreter limit cannot recover discarded bytes. A failed probe
+  or a similarly named file cannot establish the promised check.
+  Date: 2026-12-21
 
 
 ## Outcomes & Retrospective
@@ -257,9 +282,9 @@ for the bundle. Text fields are templates: `{{run.NAME}}` reads the payload,
 
 `shikigami-core/src/Shikigami/Playbook.hs` holds the Haskell types (`Bundle`, `Playbook`,
 `PlaybookStep`, `Items`), `validateBundle`, `renderStepTree`, `loadBundle` and
-`pinPlaybook`. Validation already refuses a `workspace` that names a value from step
-output (`ObservedWorkspace`), so the repositories a run can touch are fixed by the bundle
-and the payload before the run starts. M4 relies on that.
+`pinPlaybook`. Validation rejects direct workspace references to observed
+step output (`ObservedWorkspace`). Its outer-first lookup misses nested shadowing, and
+`{{learnings}}` is also dynamic. M4 closes both gaps for campaign preflight.
 
 `shikigami-core/src/Shikigami/Playbook/Run.hs` is the interpreter, `runPlaybook`. It holds
 four capabilities and nothing else: `CodingAgent`, `DeclaredTool`, `Acknowledgement` (park
@@ -272,7 +297,9 @@ reflections' suggestions into a change of that file, and the run's result is a J
 with `outcome`, `steps`, `learnings` and `proposal`. The suggestions themselves are not in
 that object.
 
-A tool step's journaled result is `ToolRun { exit, stdout, stderr }`. A coding-agent
+A tool step journals `ToolRun { exit, stdout, stderr, droppedBytes, elapsedMs }` in
+`shikigami-core/src/Shikigami/DeclaredTool/Workflow.hs`. The local producer is
+`shikigami-core/local-host/Shikigami/DeclaredTool/Local.hs`. A coding-agent
 step's is `CompletedRun { exit, changes, result, finalMessage, evidence }`
 (`shikigami-core/src/Shikigami/CodingAgent/Types.hs`), where `changes` lists up to 200
 changed paths with an `omitted` count and `finalMessage` is cut at 16,384 characters.
@@ -302,11 +329,11 @@ stores `Text.take 4096 request.prompt`, with no sign that the prompt was cut. Th
 `shikigami-agent/src/Shikigami/Agent/Command/Local.hs` implements `shikigami-local`.
 `PendingApprovals` prints each ask as its review id, its deadline and the stored prompt.
 `ResolveApproval` reads the token, resolves the ask in the database, deletes the file and
-prints `continue the run with shikigami-agent-run --resume`. `GrantDeclaration` confirms
+prints `continue the run with shikigami agent run --resume`. `GrantDeclaration` confirms
 one declaration on one repository and refuses unless standard input and output are both
 terminals. The parser for these commands is in `shikigami-agent/src/Shikigami/Agent/Command.hs`.
 
-`shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs` implements `shikigami-agent-run`.
+`shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs` implements `shikigami agent run`.
 Under the local-operator tier there is no worker process: the command itself drives the
 run's child workflows in a loop (`drivePending`). When every pending child waits for the
 operator it prints the asks and the `--resume` line and exits. `--resume <run>` starts the
@@ -330,7 +357,7 @@ missing grant on the fourth repository ends the run after three.
 before it starts (`localRunChecks`: the vendor tool, the helper executables, the Baikai
 ceiling, the vendor login) and `grantCheck` for one repository.
 `shikigami-agent/src/Shikigami/Agent/Command/Doctor.hs` prints them:
-`shikigami-local doctor --agent <DECLARATION> --workspace <REPOSITORY>` checks one
+`shikigami local doctor --agent <DECLARATION> --workspace <REPOSITORY>` checks one
 repository's grant.
 
 `shikigami-core/local-host/Shikigami/Workspace/Local/Worktree.hs` opens a run's workspace.
@@ -349,7 +376,8 @@ playbook has no step that can test output text, so the gate is the approval."
 The checks the operator made at each approval, and what decides each:
 
 - The three coding steps committed only `mori.dhall` and files under `mori/`. Each step's
-  journaled `changes` already lists its paths.
+  journaled `changes` is a bounded summary. M5 must establish that it covers both
+  sides of renames and that collection succeeded.
 - The tree is clean: `git status --porcelain` prints nothing.
 - `mori validate` and `mori keiro validate --strict` exit 0.
 - Five `mori ddd` listings load the model. They exit 0 on a broken model and print
@@ -385,45 +413,48 @@ durable child workflow.
 [ADR-133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
 names every public surface in `api-baseline/surfaces.dhall`. The playbook bundle is
 *stable*: nothing is removed or renamed, and an additive change is a reviewed re-pin with
-`just api-baseline-pin playbook-bundle`. The `shikigami-local` and `shikigami-agent-run`
+`just api-baseline-pin playbook-bundle`. The `shikigami-local` and `shikigami agent run`
 commands are *provisional*: an option keeps its name and meaning and new ones may be added.
 [ADR-12](../adr/0012-a-declared-workflow-body-only-grows-behind-a-patch.md) and
 [docs/workflow-versioning.md](../workflow-versioning.md) govern durable workflow bodies.
 
-How this plan stays inside workflow versioning: it changes no file under
-`shikigami-core/src/Shikigami/Agent/` or `shikigami-core/src/Shikigami/Flow/` and nothing
-under `domain/`. The interpreter in `shikigami-core/src/Shikigami/Playbook/Run.hs` runs as
-a flow body, so the same reasoning is applied to it. A run journals its bundle in the step
-`playbook-admission`, so a run that started before this change replays a bundle with no
-`Gate` and takes exactly the steps it took. A `Gate` that asks parks under the label
-`playbook-<key>`, the label an `Approval` in the same position uses. A `Gate` that passes
-journals nothing. The JSON form of a journaled bundle gains one constructor, and old values
-keep decoding. No patch id is needed. One consequence: a binary older than M5 cannot
-replay a run that pinned a `Gate`, so do not roll a deployment back past such a run.
+[ADR-144](../adr/0144-shikigami-schema-is-published-and-every-binary-answers-its-imports-from-the-embedded-copy.md)
+requires the published schema commit, flake input and embedded copy to agree.
+[ADR-145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md)
+and [ADR-146](../adr/0146-shell-completion-is-offline-bounded-and-routed-through-the-front-door.md)
+route `shikigami agent run` and `shikigami local …` through the current parsers.
+Use the existing local command groups and offline completers. Check both canonical
+verbs and retained aliases. The provisional surface name `cli-shikigami-agent-run`
+still exists even though the executable is now `shikigami`.
 
-[MasterPlan 24](../masterplans/24-unify-the-shikigami-cli-behind-one-front-door-with-shell-completion.md)
-is putting every command behind one `shikigami` front door (`shikigami local approvals …`).
-It routes to the same parsers, so the options and verbs added here appear there with no
-further work. If its child plans have landed when a milestone here starts, add the new
-verbs to the front door's route table and completion as those plans describe.
+M1 changes the inbox adapter under `Agent/`. M4 changes the producer of the existing
+`playbook-admission` step in `shikigami-core/src/Shikigami/Agent/Workflow.hs`.
+Keep its label, position and result type. M2 and M5 extend child data additively.
+Read old journal values with their original meanings. An older bundle cannot
+contain `Gate`, so its approval sequence stays unchanged. A new gate either emits
+nothing or uses the existing `playbook-<key>` acknowledgement path. No change to
+the declared body in `domain/` is planned. Prove this with pre-change decoding,
+replay tests and the durable workflow gate. If any retained result needs a different
+interpretation or a declared step changes, apply the patch rules in
+[workflow versioning](../workflow-versioning.md) before proceeding. Roll forward
+once new journal data exists.
 
 
 ## Plan of Work
 
-The work is six milestones. Each can be merged and used on its own. Commit at the end of
-each, with the trailers shown in Concrete Steps.
+Work through the six milestones in order. Verify and commit each outcome with the
+trailers in Concrete Steps. M5 also requires the separate schema publication commit.
 
-### M1: Keep the whole ask and name its run
+### M1: Show the stored ask, its size and its run
 
-This milestone removes the `jq` step. At its end an ask is stored whole, and one command
-shows everything a person needs to decide.
+This milestone lets a person inspect the stored ask without opening its token-bearing file.
 
 In `shikigami-core/src/Shikigami/Agent/Approval/LocalInbox.hs`, store the prompt up to
-1 MiB instead of 4,096 characters. When a prompt is longer, keep the first 1 MiB and append
-a last line `[cut at 1 MiB; N bytes omitted]`, so a cut is always visible. Add a field
-`promptBytes` with the original size. `PendingApproval` is decoded from files an older
-binary may have written, so give its `FromJSON` instance a default for the new field (the
-length of the stored prompt).
+1 MiB (1,048,576 UTF-8 bytes). Keep the longest prefix ending at a character boundary
+within that budget. Append a separate line `[cut at 1 MiB; N bytes omitted]` when
+bytes were lost, counting the marker outside the content budget. Reuse this function
+in M2. Store the original byte count as `promptBytes`. Decode older files with a
+default for this field (the UTF-8 byte length of the stored prompt).
 
 In `shikigami-core/src/Shikigami/Approval/Observation.hs`, add and export the reverse
 lookup:
@@ -441,11 +472,11 @@ In `shikigami-agent/src/Shikigami/Agent/Command/Local.hs` and the parser in
 
 - `approvals pending` prints, for each ask, the review id, the deadline and the first
   nonblank line of the prompt cut at 160 characters, followed by
-  `(N bytes; shikigami-local approvals show <REVIEW-ID>)` when there is more. With `--json`
+  `(N bytes; shikigami local approvals show <REVIEW-ID>)` when there is more. With `--json`
   it prints one JSON object per line with `reviewId`, `askedAt`, `deadline`, `promptBytes`,
   `firstLine` and `context`.
-- A new verb `approvals show <REVIEW-ID> [--json]` prints the whole prompt, the context as
-  indented JSON, the run id (through `approvalParent`), the line that resolves it and, once
+- A new verb `approvals show <REVIEW-ID> [--json]` prints the stored prompt with any
+  cut marker, the context as indented JSON, the run id (through `approvalParent`), the line that resolves it and, once
   M2 has landed, the kept artifacts of the same item (see M2). An unknown review id exits 1
   with `no pending approval <REVIEW-ID>`. The run id needs the database; when it cannot be
   reached, `show` still prints the ask and says `run unknown: database unreachable`.
@@ -460,9 +491,11 @@ Add `[ "approvals", "show" ]` to `localVerbs` in `api-baseline/surfaces.dhall`, 
 Acceptance: a test writes an ask whose prompt is 9,000 characters through
 `localInboxNotifier` and reads it back whole; an ask of 2 MiB reads back with the cut
 marker as its last line; `approvals pending` prints one line for it; `approvals show`
-prints all 9,000 characters and the run id.
+prints all 9,000 characters and the run id. Cover a multibyte boundary, an older file,
+an unavailable database, and an unknown review. Use the existing pending review id
+completer on `show`. Never serialize `PendingApproval` directly to the terminal.
 
-### M2: Keep every coding agent's answer and every suggestion
+### M2: Keep coding-agent answers and parsed suggestions
 
 This milestone removes the copying of reports and stops suggestions from being lost.
 
@@ -481,7 +514,7 @@ finalMessageOf = Text.take 16384 . fullFinalMessage
 When `settleStep` collects an envelope, write `fullFinalMessage envelope` to
 `<attempt>/final-message.md`, atomically (write `final-message.md.tmp`, then rename), mode
 0600, cut at 1 MiB with the same visible marker as M1. A failed write must not fail the
-step: log it and continue. The journaled outcome does not change, so no codec changes.
+step. Log the write failure and continue. This file never supplies workflow inputs.
 
 Add `shikigami-agent/src/Shikigami/Agent/Command/Artifacts.hs` with the listing:
 
@@ -497,67 +530,86 @@ data RunArtifact = RunArtifact
 
 data ArtifactKind = FinalMessage | ToolOutput
 
--- | The artifacts of one run, in step order, at most 2,000.
-runArtifacts :: FilePath -> Map Text Value -> WorkflowId -> IO [RunArtifact]
+-- | The artifacts of one run, sorted by key and kind, at most 2,000.
+data ArtifactScope = WholeRun | ItemPrefix !Text
+data ArtifactSelection = MessagesOnly | IncludeToolLogs
+
+runArtifacts ::
+  FilePath -> Map Text Value -> WorkflowId -> ArtifactScope -> ArtifactSelection ->
+  IO (Either Text [RunArtifact])
 ```
 
-Its arguments are the state directory and the run's step index (`loadStepIndex
-agentRunWorkflowName runId 0`, as `foregroundChildren` in `AgentRun.hs` already loads it).
-Each journal key `child:<run>:coding-agent:<generation>:<key>` gives the exact step key,
-and the attempt directory is found by applying the runner's own `safeName` to the child
-id. Export `safeName` from `Shikigami.CodingAgent.Local` for that, so the mapping has one
-definition. An attempt that settled before this milestone has no `final-message.md`: derive
-the text from its `envelope.json` with `fullFinalMessage` and report the envelope's path.
-`ToolOutput` entries are a tool attempt's `stdout.log` and `stderr-tool.log`, listed only
-with `--tools`.
+Pass the state directory, generation-zero step index, run id, scope and selection. Reuse `runDetail` in
+`shikigami-agent/src/Shikigami/Agent/Command/LocalRuns.hs` to load the index.
+Identify spawn entries for the exact run and generation, excluding result entries.
+Use the same child-id grammar as `codingAgentChildId` and `declaredToolChildId`.
+Export `safeName` from `Shikigami.CodingAgent.Local` only for locating existing
+attempt directories. It collapses punctuation, so refuse ambiguous attempts when two
+child ids map to the same directory. If a legacy attempt lacks `final-message.md`,
+list its `envelope.json` as the source and extract the bounded answer on copy.
+Never copy the envelope itself. Include `stdout.log` and `stderr-tool.log` only with
+`--tools`. Filter by the requested item and kind before applying the 2,000-entry
+limit. Make overflow explicit and refuse a partial export.
 
-`shikigami-local runs <RUN-ID> --artifacts` prints one line per artifact: the step key, the
-kind, the size and the path. With `--out DIR` it also copies each final message to
-`DIR/<step key>.md`, creating `DIR` and refusing to overwrite a file that differs. Add both
-options to the `runs` command and re-pin its help golden. `approvals show` (M1) calls
-`runArtifacts` and prints the artifacts whose step key shares the asking step's item
-prefix: for an ask at `repos.2.register-review`, those under `repos.2.`.
+Wire `--artifacts [--tools] [--out DIR]` into both `shikigami local runs show <RUN-ID>`
+and `shikigami local runs <RUN-ID>` in `shikigami-agent/src/Shikigami/Agent/Command.hs`.
+List step key, kind, byte count and source path. With `--out` copy only final messages
+and show the destination. Re-pin both help forms. For `approvals show` use the
+associated run and the step in its context. An ask at `repos.2.register-review`
+selects only `repos.2.`, never `repos.20.`. A top-level ask selects the run.
 
-In `shikigami-core/src/Shikigami/Playbook/Run.hs`:
+Treat every journal key as untrusted filename input. Preserve ordinary dotted keys
+made of nonempty ASCII letter, digit, underscore or hyphen components up to 180 bytes
+in total. For every other key use `~` followed by a fixed-length hex digest of the
+exact UTF-8 key, then append `.md` in either case. Reject collisions including
+case-insensitive aliases before writing. Anchor all writes to the opened destination
+directory. Refuse symlinks and non-regular targets, create private files exclusively
+and publish without replacing an existing entry. An existing regular file with
+identical bytes is a successful retry. A difference is an error. Test traversal,
+absolute names, long keys, aliases, symlinks, identical retries and different content.
+Assert no file outside the destination was created or changed.
 
-- Carry each suggestion with the step that made it, and add
-  `"suggestions": [{"step": KEY, "text": TEXT}]` to the run's result object, whatever
-  happens to the proposal.
-- In `propose`, map `Failed (TierRefused reason)` to
-  `{"outcome": "skipped", "reason": reason}`. Other failures keep `outcomeLabel`.
+In `shikigami-core/src/Shikigami/Playbook/Run.hs` keep the originating step with each
+parsed suggestion. Emit `"suggestions": [{"step": KEY, "text": TEXT}]` in the result
+regardless of the proposal outcome. Preserve the existing order and text passed to
+`propose`. Reflection parsing still uses the journaled message. If a long answer loses
+its closing JSON, report it as unparsed and point the operator to its artifact.
 
-Both change only the result of a run that has not finished, and that result is journaled
-as opaque JSON, so no existing journal is affected.
+In `shikigami-core/src/Shikigami/CodingAgent/Types.hs` add a distinct `MissingGrant Text`
+alternative to `FailureReason` and update renderers and exhaustive matches. In
+`shikigami-agent/src/Shikigami/Agent/Trust.hs` preserve that distinction at
+`workspaceFor` only for `NoStoredGrant`. In `propose` only `Failed (MissingGrant reason)`
+among grant failures becomes `{"outcome":"skipped","reason":reason}`. Preserve the
+existing skip outside a Git repository. Operator refusal, capability mismatch, a broken
+store and historical `TierRefused` values remain failures. Never parse diagnostic text.
+Normal coding steps still stop on any refusal. Round-trip the new result and decode
+a pre-change child failure unchanged. Update “Learnings and suggestions” in
+`docs/user/playbooks.md` with these distinctions and the separate-worktree grant.
 
-Update the "Learnings and suggestions" section of `docs/user/playbooks.md`: where
-suggestions are kept, what `skipped` means, and that granting the bundle's repository with
-`--placement separate-worktree` is what turns a suggestion into a commit on a run branch.
+Extend the existing `runPureEff` interpreter tests in
+`shikigami-core/test/Shikigami/PlaybookSpec.hs`. Factor their canned coding-agent,
+tool, memory and acknowledgement handlers into a shared helper for M5. Capture the
+requests and returned result. Register new test modules in the owning Cabal test
+stanza and test entry point only if split out.
 
-This milestone also creates the interpreter test harness that M5 extends:
-`shikigami-core/test/Shikigami/PlaybookRunSpec.hs`, registered in
-`shikigami-core/test/Main.hs` and in the `shikigami-core-test` stanza of
-`shikigami-core/shikigami-core.cabal`. No test runs `runPlaybook` today
-(`shikigami-core/test/Shikigami/PlaybookSpec.hs` covers the loader and validation only).
-The harness interprets the interpreter's four capabilities with canned results and records
-every effect sent. Their constructors are exported for interpreters outside a run:
-`RunCodingAgentStep` from `Shikigami.Flow.CodingAgent`, `AwaitAcknowledgement` from
-`Shikigami.Flow.Acknowledgement`, and the declared-tool and memory constructors from
-`Shikigami.Flow.DeclaredTool` and `Shikigami.Flow.Capability`.
+Acceptance uses temporary directories in the native test suites. Settle a Claude
+envelope containing 40,000 characters and verify the file contains all 40,000 while
+the journal contains 16,384. Exercise the 1 MiB cut and a failed write with envelope
+fallback. Feed `runArtifacts` a synthetic index with five item prefixes and four
+coding children per item, corresponding legacy envelopes, result keys, a tool and a
+different run. Assert exactly twenty correct messages, four for one item, two extra
+streams with `--tools`, and safe repeatable export. No historical run or personal
+state directory is required. Run a reflection through the interpreter for missing
+grant, other refusal and successful proposal. Check suggestion retention and distinct
+outcomes, including a legacy failure. Test the actual refusal mapping in the agent
+suite as well as the interpreter.
 
-Acceptance: a unit test settles a Claude-shaped envelope whose final message is 40,000
-characters and finds all of it in `final-message.md` while the outcome's `finalMessage` is
-16,384 characters; a harness test runs a bundle with one `Reflect` whose answer carries a
-suggestion and a coding-agent capability that answers the proposal step with
-`Failed (TierRefused …)`, and finds the suggestion under `suggestions` and
-`proposal.outcome == "skipped"`. Against the real state directory,
-`shikigami-local runs a173fe7e-c2e3-5bc7-a207-d28a38dce45a --artifacts` lists twenty final
-messages (four coding steps in each of five repositories) derived from their envelopes.
 
 ### M3: A parked run continues when its ask is answered
 
 This milestone removes the `--resume` after every approval.
 
-Add `--wait` to `shikigami-agent-run` (parser in
+Add `--wait` to `shikigami agent run` (parser in
 `shikigami-agent/src/Shikigami/Agent/Command.hs`, behavior in
 `shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs`). Represent it as a closed type,
 not a `Bool`:
@@ -583,11 +635,20 @@ while waiting and the final status at the end.
 
 A waiting process keeps the locks of the in-place checkouts it opened, which is correct:
 the run is not finished. It holds one database connection pool. State both in the option's
-help text.
+help text. Use `observeApprovalAssociations` and the current pending children to
+filter inbox entries by this parent and review id before displaying or timing them.
+Do not print the entire inbox. Distinguish a resolved file removed by the other
+terminal from an unavailable inbox or failed journal lookup. Re-drive once on a
+missing file and report an actionable error if still parked with no identifiable
+ask. Bound sleeps by the remaining deadline and check expiry before the next drive.
+Handle `--wait` before the existing JSON early return. Preserve `--json`'s
+`--no-confirm` requirement and emit one final machine result. Reject `--wait`
+with `--from-activity` or outside the local tier. A journal lookup error must
+propagate through `foregroundChildren` instead of becoming `Map.empty`.
 
-Change `ResolveApproval`'s closing line to
-`…; a run started with --wait continues by itself, otherwise: shikigami-agent-run --agent <DECLARATION> --resume <RUN-ID>`,
-naming the run through `approvalParent`.
+After `ResolveApproval` succeeds, explain that `--wait` continues automatically.
+For manual recovery print the command from Idempotence and Recovery, substituting
+the run id from `approvalParent` when known.
 
 Keep the waiting loop testable without a database by giving it its effects as a value:
 
@@ -598,9 +659,9 @@ data Waiting = Waiting
     -- | Sleep for this many seconds.
     pause :: !(Int -> IO ()),
     -- | This run's open ask with the earliest deadline, if any.
-    earliestAsk :: !(IO (Maybe (Text, UTCTime))),
+    earliestAsk :: !(IO (Either Text (Maybe (Text, UTCTime)))),
     -- | Drive the pending children once; whether any of them finished.
-    drive :: !(IO Bool)
+    drive :: !(IO (Either Text Bool))
   }
 
 data WaitOutcome
@@ -608,6 +669,7 @@ data WaitOutcome
     Progressed
   | -- | The named ask passed its deadline unanswered.
     AskExpired !Text
+  | WaitFailed !Text
 
 awaitAnswer :: Waiting -> IO WaitOutcome
 ```
@@ -616,8 +678,11 @@ Acceptance: unit tests in `shikigami-agent/test/Shikigami/Agent/CommandSpec.hs` 
 `awaitAnswer` with a fake clock. A `drive` that answers true on its fourth call gives
 `Progressed` after pauses of 2, 2 and 2 seconds; a `drive` that never answers gives
 `AskExpired` with the review id once the fake clock passes the deadline, with pauses of 10
-seconds after the first minute. The behavior against a real database and inbox is observed
-in M6, where a waiting run is answered from another terminal.
+seconds after the first minute. Cover unrelated earlier deadlines, the removed-file
+race, lookup failure and JSON output. Exercise the two-terminal path before M5 with
+the existing `two-repo-review-agent.dhall` example on approved test repositories,
+or a PostgreSQL fixture driving an `Approval` with a second resolver. Verify one ask
+per item and no repeated completed steps. M6 repeats this with gates.
 
 ### M4: Check every repository before the first step, and grant them with one answer
 
@@ -632,16 +697,25 @@ In `shikigami-core/src/Shikigami/Playbook.hs`, add the static enumeration:
 -- repository (an empty workspace) is not included. A step under a 'ForEach'
 -- over step output is visited once: validation guarantees that its
 -- workspace cannot name the observed item.
-bundleRepositories :: Bundle -> Value -> [Text]
+bundleRepositories :: Bundle -> Value -> Either [PlaybookError] [Text]
 
 -- | Whether any step of the bundle, reachable from its main playbook, is a 'Reflect'.
 bundleReflects :: Bundle -> Bool
 ```
 
-It walks from the main playbook as `validateBundle` does, binds `Literal` and
-`FromPayload` items exactly as `itemsFor` in `Run.hs` does, and renders each workspace with
-`renderTemplate`. Test it against the corpus bundle
-`api-baseline/corpus/playbooks/keiro-modernization.dhall` and a payload of two repositories.
+Walk from the main playbook. Share the binding and rendering rules with
+`itemsFor` and `runSteps` in `shikigami-core/src/Shikigami/Playbook/Run.hs`.
+In `validateBundle` put the innermost binding first, as execution does with
+`Map.union bound variables`. Reject workspaces naming an observed item, its fields,
+`steps.*` or `learnings`. Track full reference names, including dotted bindings
+and possible object fields. Reject ambiguous dynamic bindings that can override
+a static name. A `FromStep` loop can then be visited once, retaining its static
+outer bindings, even if the loop may be empty at execution. Refuse unresolvable
+workspace placeholders before prompting. Keep the empty workspace for the run's
+own repository. Preserve the established rendering of literal and payload items.
+Test against `api-baseline/corpus/playbooks/keiro-modernization.dhall` using its
+`repos` field. Compare the selected repositories with the targets captured by the
+M2 interpreter helper for nested loops, sibling calls and duplicate selectors.
 
 In `shikigami-agent/src/Shikigami/Agent/Preflight.hs`, add:
 
@@ -651,30 +725,48 @@ data ProposalDisposition
   = ProposedOnRunBranch !RepositoryId
   | CommittedInPlace !RepositoryId
   | KeptInReportOnly !Text
+  | ProposalUnavailable !Text
+
+data PlaybookReadiness = PlaybookReadiness
+  { checks :: ![Check],
+    missing :: ![LocalRepository],
+    blockers :: ![Check],
+    proposal :: !(Maybe ProposalDisposition)
+  }
 
 -- | The checks of every repository a playbook run will touch: selectable,
 -- granted, and for an in-place grant a clean tree that no other run holds.
 playbookRunChecks ::
   LocalApprovals -> GrantStore -> FilePath -> AgentDecl -> PinnedPlaybook -> Value ->
-  Maybe RepositorySelector -> IO ([Check], Maybe ProposalDisposition)
+  Maybe RepositorySelector -> Maybe WorkflowId -> IO PlaybookReadiness
 ```
 
-For each repository of `bundleRepositories` and the run's own: `selectRepository`; then
-`resolveGrant Unattended` (the existing `grantCheck` does this for one repository; reuse
-it); then, when the grant's placement is `InPlace`, `git status --porcelain` must print
-nothing and `<state>/locks/<repository>.lock` must not name another run. Use the functions
-`Shikigami.Workspace.Local.Worktree` already has for the lock and for `gitIn`, exporting
-what is needed instead of repeating the path arithmetic. Each failed check names its fix,
-as every existing check does. The disposition is computed only when `bundleReflects` is
-true and `pinned.repository` is set: no grant on the bundle's repository gives
-`KeptInReportOnly` with the command that would grant it; a separate-worktree grant gives
-`ProposedOnRunBranch`; an in-place grant gives `CommittedInPlace`. The disposition is
-information, never a failure.
+Select the run's own repository (explicit workspace or current checkout) and every
+enumerated selector with `selectRepository`. Deduplicate by resolved repository
+identity in first-use order. Keep enough typed detail from each check to distinguish
+missing confirmations from hard failures. Populate `missing` only on `NoStoredGrant`
+and `blockers` with all other failed checks. Factor the typed lookup out of
+`grantCheck` and use `resolveGrant Unattended`. For in-place placement check the
+clean tree, attached branch, resolvable HEAD and lock using the same functions as
+`Shikigami.Workspace.Local.Worktree`. Export a nonmutating inspection function
+there. Pass the run id for same-owner recovery and `Nothing` for doctor. Never
+acquire a lock in doctor. Each failed check names its fix.
+
+Compute the proposal disposition only when `bundleReflects` is true. If `pinned.repository` is absent, explain the existing no-repository skip.
+When it is present, resolve the optional proposal target unattended. A missing grant
+gives `KeptInReportOnly` with the grant command. A separate worktree gives
+`ProposedOnRunBranch` and an in-place grant gives `CommittedInPlace`. Report other
+resolution errors explicitly as `ProposalUnavailable Text`. This note predicts what
+can happen if a suggestion is made. Never prompt for a proposal-only repository or
+allow its absence to block the campaign. If it is also a required step target, the
+ordinary checks still apply. Preserve execution-time checks for grants, cleanliness
+and locks. Preflight cannot reserve a repository against concurrent changes.
 
 In `shikigami-agent/src/Shikigami/Agent/Command/Doctor.hs`, add `--payload JSON|-` to
 `DoctorOptions`. With it, and for each `--agent` whose behavior is a `Playbook`, print the
-`playbookRunChecks` and one `note  proposals: …` line. `--workspace` keeps its meaning (the
-run's own repository).
+`playbookRunChecks` and, if applicable, one `note  proposals: …` line. Use the
+same run workspace default as execution. Read the payload once with the existing
+bounded payload reader. Without `--payload` keep the current doctor behavior.
 
 In `shikigami-core/src/Shikigami/Trust/LocalOperator/Grant.hs`, add the batch
 confirmation:
@@ -683,12 +775,15 @@ confirmation:
 -- | One request for one declaration on several repositories.
 renderGrantRequests :: NonEmpty GrantRequest -> Text
 
+data BatchGrantFailure = BatchGrantFailure
+  { stored :: ![LocalGrant], failedTarget :: !(Maybe RepositoryId), reason :: !GrantRefusal }
+
 -- | Show one request, and on a yes record and store one grant per
 -- repository. A no grants nothing. A grant already stored for a repository
 -- under the same placement is left as it is and is not asked for again.
 confirmGrants ::
   (Text -> IO Bool) -> GrantStore -> (LocalGrant -> IO (Either Text ())) ->
-  AgentDecl -> NonEmpty LocalRepository -> IO (Either GrantRefusal (NonEmpty LocalGrant))
+  AgentDecl -> NonEmpty LocalRepository -> IO (Either BatchGrantFailure (NonEmpty LocalGrant))
 ```
 
 `renderGrantRequests` prints what is common once (the coding agent, the tools, the
@@ -698,44 +793,93 @@ grant is recorded as its own `authority.granted` event before it is stored, exac
 recording or storing fails partway, report which repositories were granted; running the
 command again asks only for the rest.
 
-In `shikigami-agent/src/Shikigami/Agent/Command/Local.hs`, `grant` accepts `--in` more
-than once and a new `--payload JSON|-`. With `--payload` and a `Playbook` declaration the
-repositories are `bundleRepositories` of the bundle and that payload, added to any `--in`.
-One repository behaves exactly as today. Several use `confirmGrants`. A pack site
-(`--site`) accepts one repository only. The terminal requirement is unchanged.
+Update `grantParser` in `shikigami-agent/src/Shikigami/Agent/Command.hs` and the
+handler in `shikigami-agent/src/Shikigami/Agent/Command/Local.hs`. Both `grants add`
+and `grant` accept repeated `--in` and `--payload JSON|-`. Add explicit selectors to the
+playbook's enumerated targets, deduplicate by identity and preserve the existing
+single-target default without a payload. Require an explicit `--in` for an additional
+run repository outside the payload. Reject a payload for a non-playbook or an empty
+target set. Keep stdin and stdout on a terminal for confirmation. For `--payload -` on a terminal,
+read one bounded line of JSON and require a separate answer after displaying the
+request. Piped input cannot confirm a grant. Test refusal with piped input and a
+successful separate answer from a terminal.
+Keep existing site restrictions. Apply the current placement choice per repository
+and honor file policy first. Never override a file refusal with a stored grant.
+Prompt only for missing grants or explicitly requested placement changes. Return
+partial-success details on a write failure, including the failed target.
 
-In `shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs`, a fresh run (not `--resume`)
-of a `Playbook` declaration under the local-operator tier settles its repositories before
-the first step, right after the existing `localRunChecks`. Pin the bundle with
-`pinPlaybook` for this check only, giving it the declaration's `bundle` path exactly as
-the `playbook-admission` step in `shikigami-core/src/Shikigami/Agent/Workflow.hs` does; the
-run still pins its own there.
-Unattended (`--no-confirm`, or no terminal), any failed `playbookRunChecks` check refuses
-the run and prints the checks and the one `shikigami-local grant … --payload …` command
-that would settle the grants. With a terminal, missing grants are asked for once through
-`confirmGrants`; a refusal or a remaining failed check stops the run before it starts.
-Print the proposals line in both cases.
+In `shikigami-agent/src/Shikigami/Agent/Command/AgentRun.hs` use `runDurableAgent`
+after resolving the journaled job and before composing the tier or opening any
+worktree. Both `--resume` and an existing `--run-id` can recover a job. Inspect
+the generation-zero step index for `playbook-admission` and propagate lookup errors.
+For a local playbook without a recorded admission, use the job's effective payload
+and workspace, even on an interrupted start. If `lookup-agent` has already resolved
+the declaration, use that journaled value and refuse a conflicting declaration
+before granting anything. Otherwise use the loaded declaration. Pin once from the
+anchored bundle path supplied by `shikigami-core/src/Shikigami/Agent/Loader.hs`.
+Run the checks above on that value. A hard failure stops before confirmation.
+Unattended runs refuse missing grants and print a single repair command with
+`--payload` and the necessary `--in`. With a terminal, confirm the missing set once,
+then recheck all targets using the same pin. Refusal or any remaining failure
+stops the run before campaign work. Send diagnostics to stderr in JSON mode.
+
+Add a process-local bundle loader to `AgentRunHooks` in
+`shikigami-core/src/Shikigami/Agent/Workflow.hs` taking the workflow id and then
+the same argument and result as `pinPlaybook`.
+Have `defaultAgentRunHooks` ignore the id and call the existing loader and update any explicit constructors.
+Inside the existing `playbook-admission` step invoke that loader. For this local
+run supply the checked value only for the matching root job and bundle path.
+Fail closed on a mismatched root path. Scope this override to the root, keeping
+unrelated workflows on their normal loaders. A recorded admission always replays
+from the journal without reading today's bundle or rechecking fresh-tree conditions.
+Keep the tier's per-use authorization, using unattended lookup after preflight so a
+revocation fails at use instead of triggering another confirmation. Do the same for
+optional proposals. Preserve current behavior for other tiers and non-playbooks.
 
 Update `docs/user/playbooks.md` ("Running one") and `docs/user/local-operator.md` where
 they describe granting. Say there that a campaign-specific readiness condition, such as a
 vendored kit being current, is a `Tool` step at the top of the main playbook: it must exit
 0, so the run ends before the first repository when the condition does not hold.
 
-Acceptance: `bundleRepositories` tests pass. A test with a temporary state directory and
-three temporary Git repositories shows `confirmGrants` storing three grants after one
-answer, storing none after a no, and asking only for the missing one when two already
-exist. `shikigami-local doctor --agent agents/playbooks/two-repo-review-agent.dhall
---payload '{"repositories":["<A>","<B>"],"focus":"x"}'` prints a granted or `FAIL` line for
-each of A and B and exits 1 while one is ungranted. `shikigami-agent-run --no-confirm` with
-that payload and one ungranted repository exits before any step and names the repository.
+Acceptance covers an outer `FromPayload "repos"` binding named `repo` shadowed
+by an inner `FromStep` also named `repo`. A child workspace `{{repo}}` must be
+refused before confirmation. Cover dotted fields and `{{learnings}}` too. In the
+PostgreSQL tests at `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs`
+change the source bundle from target A to target B after checking A. Assert the
+journal contains A, only A executes, and replay after deleting the source still
+uses A. Check recovery with both invocation forms and an interrupted start before
+admission. Verify that a pre-change journal replays without new effects.
+
+Use a temporary state directory and three temporary Git repositories. One yes
+stores three grants, a no stores none, and a retry after failure on the third asks
+only for that target. Test duplicate selectors, a conflicting file policy, a dirty
+or locked in-place checkout, and a run repository outside the payload. In the
+following commands set `A` and `B` to the absolute paths of two fixture repositories.
+Use a ready local host and a new state directory outside both repositories.
+Confirm the grant on A only. The doctor and run commands
+must each exit 1, identify B and leave no campaign step or worktree for this invocation.
+
+```bash
+fixture_state=$(mktemp -d)
+shikigami local grants add agents/playbooks/two-repo-review-agent.dhall \
+  --in "$A" --placement separate-worktree --set "trust.local_operator.state_dir=$fixture_state"
+payload=$(jq -cn --arg a "$A" --arg b "$B" '{repositories:[$a,$b],focus:"x"}')
+shikigami local doctor --agent-only --agent agents/playbooks/two-repo-review-agent.dhall \
+  --workspace "$A" --payload "$payload" --set "trust.local_operator.state_dir=$fixture_state"
+shikigami agent run --set trust.tier=local-operator --no-confirm \
+  --agent agents/playbooks/two-repo-review-agent.dhall --workspace "$A" \
+  --payload "$payload" --set "trust.local_operator.state_dir=$fixture_state"
+```
+
 
 ### M5: The Gate step
 
-This milestone removes the hand checks and the approval that follows them. If
-`git submodule status schema` shows that `schema/` is a submodule (plan 147's first
-milestone has landed), make the schema edit in the `shikigami-schema` repository first and
-bump the submodule here in the same change as the Haskell, as that plan describes.
-Otherwise edit `schema/Playbook.dhall` in place.
+This milestone replaces hand checks with a gate. First prove the real local producers
+and the pure interpreter agree about missing and incomplete evidence. Then publish
+the stable schema as described in Concrete Steps. `schema/` is already a submodule of
+`mori://shinzui/shikigami-schema`. Its `Playbook.dhall` is the source of the union
+(artifact-level URI pending). Coordinate the schema commit and the parent update
+under [the publication guide](../architecture/schema-publication.md).
 
 Add to `schema/Playbook.dhall`, and export from its final record:
 
@@ -776,17 +920,25 @@ The meanings, which are part of the stable surface and are stated in the schema'
 and the guide:
 
 - `ExitZero`: the step's command exited 0.
-- `StdoutEmpty`: the step's standard output is blank.
-- `OutputLacks needles`: none of the needles occurs in the step's standard output or
-  standard error.
-- `NoNewLines { baseline, marker }`: every line of the step's standard output and standard
-  error that contains `marker` also occurs, after trimming surrounding white space, in the
-  output of the earlier step `baseline`. An empty marker compares every nonblank line.
-- `ChangesWithin prefixes`: every path the coding-agent step changed begins with one of
-  the prefixes. A step that changed nothing passes.
+- `StdoutEmpty` requires exit zero and blank standard output.
+- `OutputLacks needles` requires exit zero and no literal needle in either stream.
+- `NoNewLines { baseline, marker }` requires exit zero from both probes. Compare the
+  two streams as separate sequences of lines, trim surrounding whitespace and
+  ignore blank lines. Every current line containing the literal marker must occur
+  in the baseline set. An empty marker selects all nonblank lines. A campaign
+  whose scanner uses nonzero exits for known findings must wrap it in a declared
+  command that distinguishes a complete report from a failed scan. Only the
+  former may be normalized to exit zero. Never discard all failures with `|| true`.
+- `ChangesWithin allowed` requires a complete list of changed repository-relative
+  paths. An entry without a trailing slash matches exactly, so `README.md.bak`
+  fails `README.md`. An entry such as `mori/` matches descendants only, so
+  `mori-old/x` fails. Compare case-sensitively without filesystem lookups.
+  A verified empty diff passes. Validate a nonempty allowlist of relative paths
+  without empty, `.` or `..` components, apart from the final directory slash.
 
-Needles, markers and prefixes are literal text, not templates. The gate's `prompt` is a
-template, as an approval's is.
+Needles, markers and allowed paths are literal text. Reject empty needle lists
+and empty needles. The gate prompt is a template. Use `Probe` or `ProbeIn` to
+take a nonzero exit to a gate. A failed `Tool` or `ToolIn` still stops immediately.
 
 In `shikigami-core/src/Shikigami/Playbook.hs`, mirror the types (`Expectation`, `Check`,
 `Ask`, and the `Gate` constructor of `PlaybookStep`), deriving `FromDhall`, `ToJSON` and
@@ -802,9 +954,17 @@ In `shikigami-core/src/Shikigami/Playbook.hs`, mirror the types (`Expectation`, 
     UnknownCheckStep !Text !Text !Text
   | -- | The expectation cannot read that kind of step.
     CheckKindMismatch !Text !Text !Text
+  | InvalidExpectation !Text !Text !Text
 ```
 
-`validateBundle` reports them, naming the playbook, the gate and the offending step.
+`validateBundle` reports them, naming the playbook, gate and offending step or
+argument. Validate the baseline as well as the primary source. An empty
+`OnFailure` gate is invalid. `Always` may have no checks. Reject ambiguous expanded
+step keys for gated bundles before evaluating facts. Dotted paths and the runner's
+lossy `safeName` can otherwise make two steps appear to share evidence. For gated
+bundles reserve dots for generated separators, reject reserved child delimiters and
+check collisions between synthesized paths and attempt names before reuse. Keep
+legacy ungated bundles loadable.
 
 Add the pure module `shikigami-core/src/Shikigami/Playbook/Gate.hs`:
 
@@ -819,6 +979,7 @@ data StepFacts
         cut :: !OutputCut
       }
   | ChangeFacts {paths :: ![Text], omitted :: !Natural}
+  | UnavailableFacts !Text
 
 data OutputCut = Complete | Cut
 
@@ -845,16 +1006,46 @@ renderGateVerdict :: Text -> [CheckResult] -> Text
 gateContext :: Ask -> [CheckResult] -> Value
 ```
 
-`evaluateCheck` fails closed: no facts for the step, facts of the wrong kind, `cut = Cut`,
-or `omitted > 0` each give `CheckFailed` with a reason that says so. Each stream is read up
-to 1 MiB; a longer one counts as cut. A failure reason quotes at most the first five
-offending lines or paths. The work per check is linear in the output read, and
-`NoNewLines` builds one set of the baseline's lines.
+`evaluateCheck` fails with a bounded reason for absent, unavailable or wrong-kind
+facts, a cut stream or omitted paths, including on the baseline. Even `ExitZero`
+requires complete capture. Quote at most five offending lines or paths within 512
+characters. Build one baseline set per comparison. Never reopen logs, Git or the
+worktree from a gate or during replay.
+
+In `shikigami-core/local-host/Shikigami/DeclaredTool/Local.hs` retain the existing
+262,144-byte limit per stream. In the interpreter construct `Cut` whenever `ToolRun.droppedBytes > 0`
+or either encoded stream exceeds that limit. The count covers both streams. Do
+not infer completeness from the retained text length alone. A missing or unreadable
+capture must fail settlement as `ToolFailed` instead of synthesizing an empty
+stream. Detect oversized logs before slicing. Conservatively reject lossy decoding
+as incomplete, including replacement characters from the existing lenient decoder.
+Retain normal failure handling for timeouts or a command that never ran.
+
+In `shikigami-core/local-host/Shikigami/CodingAgent/Local.hs` require a verified
+starting HEAD at admission and check staging, commit and final HEAD results.
+Measure the committed delta from that step's base with Git's NUL-delimited
+`diff --no-renames --name-status -z <base>..HEAD --`. Read raw bytes without
+`gitIn`'s trimming, decode paths strictly and reject malformed records. A rename
+becomes a deletion and an addition, so both paths count toward the existing
+200-file limit. Verify the final worktree is clean before claiming a complete
+delta. A failure before launch remains a step failure. After launch, preserve
+uncertainty about the change set for the gate.
+
+Add `changeEvidence :: Maybe ChangeEvidence` to `CompletedRun` in
+`shikigami-core/src/Shikigami/CodingAgent/Types.hs`, with `VerifiedDelta` and
+`UnverifiedDelta Text` for a bounded diagnostic. A missing field decodes as
+`Nothing` for old results. Preserve their displayed summaries. Only verified
+deltas can supply `ChangeFacts`. An unavailable diff, parse error or unsettled
+worktree yields `UnavailableFacts` even when the summary lists zero files.
+Update constructors, tests and consumers. Do not claim a commit succeeded on a
+failed write. Keep the existing stop behavior for failed coding steps and avoid
+reporting an unverified proposal as successful. Prove compatibility with a
+pre-change completed child and a journaled admission without a gate.
 
 In `shikigami-core/src/Shikigami/Playbook/Run.hs`, add `facts :: Map Text StepFacts` to
 `Carried`. The `probe` and `declaredTool` branches insert `ToolFacts` from the `ToolRun`
 they already hold, and the coding-agent branch inserts `ChangeFacts` from
-`CompletedRun.changes`. The `Gate` case looks facts up by `prefix <> step`, the rule
+`CompletedRun.changes` and its evidence flag. The `Gate` case looks facts up by `prefix <> step`, the rule
 `steps.ID.output` already follows, and then:
 
 - `GateContinues results` returns
@@ -875,17 +1066,28 @@ passed  pin-schema changed only mori files (pin-schema)
 passed  tree is clean (tree-now)
 ```
 
-Extend the interpreter harness M2 created,
-`shikigami-core/test/Shikigami/PlaybookRunSpec.hs`. Cases: all checks pass, so no
-`AwaitAcknowledgement` is sent and the step's outcome is `passed`; one check fails, so
-exactly one is sent, its prompt begins with the `FAILED` line and its context holds the
-verdicts; `ask = Always` with passing checks sends one; declining ends the run at the
-gate. Add unit tests for each expectation in
-`Shikigami.Playbook.Gate`, including the danwa case from Context: a baseline with two `✗`
-lines and a different header line, a later output with the same two `✗` lines, and
-`NoNewLines { baseline, marker = "✗" }` passing; then a third `✗` line failing and being
-named in the reason. Add validation tests for the three new errors to
-`shikigami-core/test/Shikigami/PlaybookSpec.hs`.
+Extend the shared M2 tests in `shikigami-core/test/Shikigami/PlaybookSpec.hs`.
+Exercise all five expectations and each validation error. A pass sends no
+acknowledgement. A failed check sends exactly one, with the gate header followed
+by failed checks first and all verdicts in context. `Always` sends one even on
+success. Decline and timeout stop the run. Include the danwa example with two
+existing `✗` lines on stderr, a changed header, then a third failure named in
+the reason. Test a nonzero primary or baseline exit, missing facts, incorrect
+kinds, omitted paths and an ambiguous key. Retain structured per-check verdicts
+in the step result for passing, approved, declined and timed-out gates. Keep
+the summary concise and ensure the local report's existing 1 MiB truncation
+marker is visible if the full result exceeds that limit.
+
+In `shikigami-core/test/Shikigami/CodingAgentSpec.hs` and
+`shikigami-core/test/Shikigami/LocalHostSpec.hs` exercise settlement with temporary Git
+repositories and real captured streams. Verify the exact byte boundary, one
+dropped byte with a forbidden suffix, missing logs, an invalid diff base,
+a rename from an unapproved path into `mori/`, a similarly named file, a
+filename containing a tab, an empty verified delta and 201 paths. Feed the
+serialized and decoded child outcomes to the gate. Only complete matching
+evidence may continue. Repeat after changing the files and confirm identical
+verdicts. Register new modules in `shikigami-core/shikigami-core.cabal`
+and `shikigami-core/test/Main.hs` as appropriate.
 
 Add the example campaign: `agents/playbooks/gated-review.dhall` and
 `agents/playbooks/gated-review-agent.dhall`, modeled on `two-repo-review`. For each
@@ -895,13 +1097,15 @@ unclear sentence of `README.md` clearer and to change no other file), probes
 `git rev-parse --verify --quiet {{run.branch}}` (`branch`), then gates on
 `ChangesWithin [ "README.md" ]` for `improve`, `StdoutEmpty` for `tree-after` and
 `ExitZero` for `branch`. The task names one file that every repository has, because a
-check's prefixes are literal text and the example must hold for repositories with
+check's allowed paths are literal text and the example must hold for repositories with
 different layouts. The `branch` probe exists so that a payload can make a check fail
 without depending on what a model does. Its agent declares `git` as a declared tool with
-those two argument patterns. Copy the bundle to `api-baseline/corpus/playbooks/` as
-the other examples are, run `just api-baseline`, read the reported change (one added
-alternative and three added types on `playbook-bundle`), and re-pin with
-`just api-baseline-pin playbook-bundle`.
+those two argument patterns. Follow `agents/playbooks/build-repair-agent.dhall`
+for the required principal identity and CLI tool declaration. Use `ProbeIn` for
+both probes with the same workspace as `improve`. Copy the bundle to
+`api-baseline/corpus/playbooks/gated-review.dhall` and adjust the relative schema
+import to `../../../schema/Playbook.dhall`. Check both the local and pinned
+playbook corpora as described below.
 
 Write `docs/adr/` a new record, "A gate decides by declared checks and asks only when one
 fails", following ADR.md beside the exec-plan skill for the handle and format this
@@ -913,11 +1117,12 @@ a person's confirmation, and that no operator agent holds approval authority. Up
 [ADR-128](../adr/0128-playbooks-are-the-default-extension-mechanism.md)'s step list by a
 dated note that points to the new record.
 
-Acceptance: the tests above pass; `shikigami-local playbook validate
+Acceptance: the tests above pass; `shikigami local playbook validate
 agents/playbooks/gated-review.dhall` prints a tree whose gate line reads
-`gate, asks on failure: 3 checks`; a bundle with an empty gate is refused with a message
-naming the gate; `just api-baseline` is clean after the re-pin; `just keiro-gate
-api-baseline-v1` passes unchanged.
+`gate, asks on failure: 3 checks`; a bundle with an empty `OnFailure` gate is refused with a message
+naming the gate; both playbook surfaces pass after the reviewed re-pin,
+`just schema-pin-check`
+passes on the committed parent, and `just keiro-gate api-baseline-v1` passes.
 
 ### M6: Real use
 
@@ -937,7 +1142,9 @@ shows the `register-review` approval of the Kikan campaign rewritten: one gate b
 `mori register` with `ChangesWithin [ "mori.dhall", "mori/" ]` on each coding step,
 `StdoutEmpty` on a tree probe, `ExitZero` on `mori validate`, and `OutputLacks` with the
 two loader messages on each `mori ddd` probe; and one gate after registering with
-`NoNewLines { baseline = "refs-before", marker = "✗" }` on `refs-after`. It says which
+`NoNewLines { baseline = "refs-before", marker = "✗" }` on `refs-after`. Use the
+same validated scanner wrapper for both if existing broken references yield a
+nonzero exit. Keep the strict Keiro validation step before registration. Explain which
 checks stay with a campaign-owned command (the stable-id comparison and the deleted-line
 count), and that a pilot run can use `ask = P.Ask.Always` to review every verdict before
 the waves switch to `OnFailure`; that switch is a bundle edit and needs no new grant. This
@@ -949,46 +1156,79 @@ Acceptance is the two real runs, as described under Validation and Acceptance.
 
 ## Concrete Steps
 
-Work from the repository root, `/Users/shinzui/Keikaku/bokuno/shikigami` on this machine,
-inside the project's development shell, which provides `PG_CONNECTION_STRING` and a running
-PostgreSQL.
-
-Build and test what a milestone touches:
+Work from the repository root in the project's development shell. Initialize a fresh
+checkout with `git submodule update --init`. For live commands use a migrated local
+PostgreSQL database with `PG_CONNECTION_STRING` configured. Run the focused tests
+during development, then the affected suites, including PostgreSQL for M1, M3,
+M4 and M5. Require actual passing cases in the output, not a zero-match filter.
 
 ```bash
 cabal build shikigami-core shikigami-agent
-cabal test shikigami-core-test --test-options='-p "playbook"'
-cabal test shikigami-agent-test
+cabal test shikigami-core-test --test-options='-p playbook'
+cabal test shikigami-core-test shikigami-agent-test
+cabal test shikigami-core-postgres-test
 ```
 
-After a change to a command's options or to the schema, check the public surfaces. Build
-the checked executables first, as the comment above the recipe in `justfile` says:
+After CLI or schema edits build the current executables and refresh the development
+links. Run this before using the example commands in each terminal.
 
 ```bash
-cabal build api-baseline shikigami shikigami-agent-run shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding
+cabal build api-baseline shikigami shikigami-admin shikigami-local shikigami-agent-launch \
+  shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding
+just cli-bin
+export PATH="$PWD/build/cli-bin:$PATH"
+shikigami agent run --help
+shikigami local runs show --help
 just api-baseline
 ```
 
-An additive change is reported for the surface it touched. Read the report, then re-pin
-that surface and review the diff of the pin like code:
+Inspect the help and completion for changed verbs and options. Review the reported
+differences before re-pinning only the affected surfaces. The two CLI pins below
+apply to the local verbs and agent run respectively. Re-run the check after each
+milestone and require no unexplained changes.
 
 ```bash
 just api-baseline-pin cli-shikigami-local
 just api-baseline-pin cli-shikigami-agent-run
-just api-baseline-pin playbook-bundle
+git diff -- api-baseline
+just api-baseline
 ```
 
-The surface names are the `name` fields in `api-baseline/surfaces.dhall`; confirm them
-there before pinning. M5 also runs the durable-wire gate, which must report no change:
+For M5 first test the schema edit with the local Haskell changes and corpus. The
+baseline reports semantic hash changes for `playbook-bundle` and
+`playbook-bundle-pinned`. Review the schema diff for additive changes and require
+both corpora to load. No schema pin is appropriate for a broken corpus. Publish the
+reviewed schema commit on its main branch first, following the two-commit process
+in [schema publication](../architecture/schema-publication.md). Use the plan and
+intention trailers below, qualifying the parent plan with its canonical
+`mori://shinzui/shikigami/plans/154-run-multi-repository-playbook-campaigns-with-declared-gates-preflight-and-kept-artifacts`
+URI in the schema repository. Read the published commit with `git -C schema rev-parse HEAD`.
+Set `shikigami-schema-src` in `flake.nix` and `embeddedCommit` in
+`shikigami-core/src/Shikigami/Schema/Embedded.hs` to that commit. Refresh `flake.lock` and rebuild the binaries with those
+changes before checking the embedded schema.
 
 ```bash
+nix flake lock
+git add schema flake.nix flake.lock shikigami-core/src/Shikigami/Schema/Embedded.hs
+cabal build api-baseline shikigami shikigami-local
+just cli-bin
+just api-baseline-pin playbook-bundle
+git diff -- api-baseline/surfaces.dhall
+just api-baseline
 just keiro-gate api-baseline-v1
 ```
+
+The pin command currently replaces every occurrence of the old hash. Verify both
+playbook entries changed together and no unrelated pin changed. If the pinned
+surface still differs, review it and run `just api-baseline-pin playbook-bundle-pinned`,
+then repeat `just api-baseline`. Commit the gitlink, both other references, tests, implementation, reviewed pins and docs
+together here. Run `just schema-pin-check` after committing because it reads the
+gitlink from `HEAD`. Require agreement with published main before marking M5 done.
 
 Check the example bundle (M5):
 
 ```bash
-cabal run -v0 shikigami-local -- playbook validate agents/playbooks/gated-review.dhall
+shikigami local playbook validate agents/playbooks/gated-review.dhall
 ```
 
 ```text
@@ -1004,7 +1244,7 @@ playbook gated-review
 The real runs (M6). The operator runs the grant once, in a terminal:
 
 ```bash
-shikigami-local grant agents/playbooks/gated-review-agent.dhall \
+shikigami local grants add agents/playbooks/gated-review-agent.dhall \
   --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"branch":"HEAD"}' \
   --placement separate-worktree
 ```
@@ -1023,15 +1263,26 @@ granted 3f1c… gated-review on mori://shinzui/fsrs-hs, separate worktree on a r
 granted 9a07… gated-review on mori://shinzui/mina, separate worktree on a run branch
 ```
 
-Then, from any shell:
+In the same environment, check the same workspace the run will use and start it:
 
 ```bash
-shikigami-local doctor --agent-only --agent agents/playbooks/gated-review-agent.dhall \
+shikigami local doctor --agent-only --agent agents/playbooks/gated-review-agent.dhall \
+  --workspace mori://shinzui/fsrs-hs \
   --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"branch":"HEAD"}'
 
-shikigami-agent-run --set trust.tier=local-operator --no-confirm --wait \
+shikigami agent run --set trust.tier=local-operator --no-confirm --wait \
   --agent agents/playbooks/gated-review-agent.dhall --workspace mori://shinzui/fsrs-hs \
   --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"branch":"HEAD"}'
+```
+
+After checking the passing result, verify that `refs/heads/no-such-branch` is absent
+in both repositories and run the asking case. Substitute the chosen repositories
+consistently in all three commands and this one.
+
+```bash
+shikigami agent run --set trust.tier=local-operator --no-confirm --wait \
+  --agent agents/playbooks/gated-review-agent.dhall --workspace mori://shinzui/fsrs-hs \
+  --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"branch":"refs/heads/no-such-branch"}'
 ```
 
 Commit each milestone with a Conventional Commits subject and both trailers:
@@ -1050,10 +1301,11 @@ Each milestone's own acceptance is stated with it. The plan as a whole is accept
 two real runs of M6 and the observations below. They are the difference between the
 operator's loop of 2026-12-16 and the loop after this plan.
 
-The passing run. With both repositories granted, the `shikigami-agent-run … --wait` command
+The passing run. With both repositories granted, the `shikigami agent run … --wait` command
 of Concrete Steps, with `"branch":"HEAD"`, runs to the end without printing an ask and
 without being resumed. Its report, whose path the command prints as `report  …`, holds in
-its result's `steps` array one object like this for each repository:
+its result's `steps` array a record per gate with all three check verdicts.
+The following excerpt shows the required summary fields for the first one.
 
 ```json
 {
@@ -1063,17 +1315,26 @@ its result's `steps` array one object like this for each repository:
 }
 ```
 
-`shikigami-local runs <RUN-ID> --artifacts --out /tmp/gated-review` lists two final
-messages, `each-repository.0.improve` and `each-repository.1.improve`, and writes two files.
-Each file holds the agent's whole answer.
+Set `run_id` to the passing run id. Export into a fresh directory, then repeat
+the command with the same directory.
+
+```bash
+out=$(mktemp -d)
+shikigami local runs show "$run_id" --artifacts --out "$out"
+shikigami local runs show "$run_id" --artifacts --out "$out"
+```
+
+Both listings identify `each-repository.0.improve` and `each-repository.1.improve`.
+Exactly two Markdown files hold the bounded answers and the retry changes neither.
 
 The asking run. The same command with `"branch":"refs/heads/no-such-branch"` parks at the
 first repository's gate and prints the ask with `waiting; answer from another terminal`.
-From another terminal:
+In another terminal run `pending`, set `review_id` to this run’s displayed id
+and inspect the request. Repeat with the new id at the second gate.
 
 ```bash
-shikigami-local approvals pending
-shikigami-local approvals show <REVIEW-ID>
+shikigami local approvals pending
+shikigami local approvals show "$review_id"
 ```
 
 `pending` prints one line that begins with the review id and contains
@@ -1088,22 +1349,24 @@ passed  tree is clean (tree-after)
 
 then the gate's own prompt, the run id and the path of
 `each-repository.0.improve`'s final message. After
-`shikigami-local approvals resolve <REVIEW-ID>`, the waiting run continues by itself, parks
+`shikigami local approvals resolve "$review_id"`, the waiting run continues by itself, parks
 again at the second repository's gate, and after that ask is resolved finishes with both
 gates reported with the outcome `approved` and the summary
 `approved with 1 of 3 checks failed: branch exists`.
 
-The refusal. Revoke one of the two grants with `shikigami-local revoke <DIGEST>` and start
-the passing run again with `--no-confirm`. It exits before any step with a `FAIL` line
-naming the ungranted repository and the `shikigami-local grant … --payload …` command.
-Grant it again afterwards.
+The refusal. Repeat the M4 isolated-store check with the gated declaration,
+the two M6 selectors and the passing payload. Use a new `fixture_state` for all
+three commands, grant only the first target there and keep `--no-confirm` on the
+run. Verify a `FAIL` naming the other repository, a usable repair command and no
+campaign steps. Leave existing operator grants alone.
 
-Observability and bounds are part of acceptance, not afterthoughts. Every gate verdict
-appears in the run's report and, when it asks, in the ask's context. No command prints an
-approval token. An ask, a kept final message and a stream read by a check are each bounded
-at 1 MiB, and each bound is visible when it is reached: a cut marker, or a failed check
-that says the output was cut. `runs --artifacts` lists at most 2,000 entries, and
-`bundleRepositories` cannot exceed the bundle's literal and payload items.
+Each gate records every verdict in the result and, when it asks, in its context.
+No command prints a token. The M6 reports must contain all verdicts. Test the
+separate report truncation marker in `shikigami-core/src/Shikigami/Output/Local.hs`
+for oversized results. The prompt and final-message content budgets are 1 MiB each
+plus any marker. Tool streams retain 256 KiB each and a dropped byte fails a check.
+Artifacts are limited to 2,000 entries per listing. Preflight traverses observed
+loops once and deduplicates resolved repositories.
 
 Proposed additional scope, not required for acceptance: running the next Kikan campaign
 with gates. It belongs to that campaign's owners and plan.
@@ -1111,31 +1374,37 @@ with gates. It belongs to that campaign's owners and plan.
 
 ## Idempotence and Recovery
 
-Every milestone is additive. An inbox file written by an older binary still reads (its
+An inbox file written by an older binary still reads (its
 prompt is simply the cut one it stored), and one written by the new binary is read by an
 older binary, which ignores the unknown field. `final-message.md` is written with a
 rename, so a crash leaves either no file or a whole one; `runs --artifacts` falls back to
 the envelope when the file is absent. `runs --artifacts --out DIR` can be repeated: it
 skips a file that already holds the same bytes and refuses to overwrite one that differs.
 
-`shikigami-local grant` with several repositories can be repeated: a repository already
+`shikigami local grants add` with several repositories can be repeated: a repository already
 granted under the same placement is reported and not asked for again. A no stores nothing.
-To undo a grant, `shikigami-local revoke <DIGEST>`.
+To undo a grant, `shikigami local grants revoke <DIGEST>`.
 
-A run started with `--wait` that is interrupted (Ctrl-C, a closed pane, a reboot) is left
-exactly as an unanswered run is left today, and `shikigami-agent-run … --resume <RUN-ID>`
-continues it, with or without `--wait`. An ask answered while no process waits is picked
-up by the next `--resume`.
+If the waiting process exits while parked, use the same declaration, tier and
+configuration to resume. Set `agent` and `run_id` to the original declaration path
+and run id. Omit `--wait` to exit at the next ask. The next invocation picks up an
+answer given while no process was waiting.
 
-The schema change of M5 is additive, and existing bundles load unchanged. If
-`just api-baseline` reports anything other than additions on `playbook-bundle`, stop and
-fix the schema; do not pin. Do not deploy a binary older than M5 against a database that
-holds a run which pinned a `Gate`: that binary cannot decode the journaled bundle. Roll
-forward instead, as [docs/workflow-versioning.md](../workflow-versioning.md) rule 9 says of
-patches.
+```bash
+shikigami agent run --set trust.tier=local-operator --agent "$agent" --resume "$run_id" --wait
+```
 
-The M6 runs work in separate worktrees on run branches. To discard their effect, delete
-the run branches the report names in each repository; nothing else was touched.
+If the edited schema fails to load an existing corpus example, fix it before
+publishing. If publication succeeds but the parent change fails, leave the
+published commit available and resume the coordinated update. Never rewrite
+published history. Roll forward once a run journals `MissingGrant`, a new gate
+or other data that the previous binary cannot decode. Verify old journals with
+the new reader before deploying.
+
+M6 leaves separate worktrees. Record each path and run branch from the action
+record. If discarding a test run, first verify its worktree is clean, review any
+commits to retain and remove only that run's worktree with `git worktree remove`
+before deleting its branch. Leave unrelated grants and checkouts intact.
 
 
 ## Interfaces and Dependencies
@@ -1146,23 +1415,26 @@ as the touched modules already do.
 Public surfaces this plan changes, each additively, with the owner recorded in
 `api-baseline/surfaces.dhall`:
 
-- `playbook-bundle` (stable): `schema/Playbook.dhall` gains `Expectation`, `Check`, `Ask`,
+- `playbook-bundle` and `playbook-bundle-pinned` (stable):
+  `schema/Playbook.dhall` gains `Expectation`, `Check`, `Ask`,
   the `Gate` alternative of `Step` and the `gate` helper. Nothing is removed or renamed.
 - `cli-shikigami-local` (provisional): new verb `approvals show`; new options
   `approvals pending --json`, `runs --artifacts`, `runs --out`, `runs --tools`,
-  `doctor --payload`, `grant --payload`; `grant --in` may repeat.
+  `doctor --payload`, `grants add --payload` and repeated `--in`. Keep the
+  `grant` and `runs <RUN-ID>` aliases aligned with `grants add` and `runs show`.
 - `cli-shikigami-agent-run` (provisional): new option `--wait`.
 
-The durable wire (`domain/`), the agent declaration (`schema/Agent.dhall`), the
-local-operator approvals file (`schema/LocalOperator.dhall`) and the grant store's file
-format do not change.
+The declared workflow shape in `domain/`, the agent declaration, the local
+approvals schema and the grant store format stay unchanged. Old coding-agent
+child JSON must decode after adding the missing-grant reason and optional change
+evidence. Keep local-host IO outside the pure interpreter.
 
 Modules and the names that must exist at the end:
 
 - `Shikigami.Playbook` (`shikigami-core/src/Shikigami/Playbook.hs`): `Expectation (..)`,
   `Check (..)`, `Ask (..)`, the `Gate` constructor, `bundleRepositories`, `bundleReflects`,
-  and the `PlaybookError` constructors `EmptyGate`, `UnknownCheckStep` and
-  `CheckKindMismatch`.
+  and the `PlaybookError` constructors `EmptyGate`, `UnknownCheckStep`,
+  `CheckKindMismatch` and `InvalidExpectation`.
 - `Shikigami.Playbook.Gate` (new, pure): `StepFacts (..)`, `OutputCut (..)`,
   `CheckVerdict (..)`, `CheckResult (..)`, `GateVerdict (..)`, `evaluateCheck`,
   `evaluateGate`, `renderGateVerdict`, `gateContext`. If `just kernel-fitness` or the
@@ -1172,30 +1444,28 @@ Modules and the names that must exist at the end:
   `skipped` proposals.
 - `Shikigami.Approval.Observation`: `approvalParent`.
 - `Shikigami.Agent.Approval.LocalInbox`: `PendingApproval.promptBytes` and the 1 MiB bound.
+- `Shikigami.Agent.Workflow`: a process-local loader on `AgentRunHooks` for the
+  existing admission step.
+- `Shikigami.CodingAgent.Types`: `MissingGrant`, `ChangeEvidence` and
+  `CompletedRun.changeEvidence`.
 - `Shikigami.CodingAgent.Local`: `fullFinalMessage`, `safeName` exported, and
   `final-message.md` written at settle.
-- `Shikigami.Trust.LocalOperator.Grant`: `renderGrantRequests`, `confirmGrants`.
-- `Shikigami.Agent.Preflight`: `ProposalDisposition (..)`, `playbookRunChecks`.
+- `Shikigami.Trust.LocalOperator.Grant`: `renderGrantRequests`, `BatchGrantFailure (..)`, `confirmGrants`.
+- `Shikigami.Agent.Preflight`: `ProposalDisposition (..)`, `PlaybookReadiness (..)`, `playbookRunChecks`.
 - `Shikigami.Agent.Command.Artifacts` (new): `RunArtifact (..)`, `ArtifactKind (..)`,
   `runArtifacts`.
 - `Shikigami.Agent.Command.AgentRun`: `ParkBehavior (..)`.
 
-How the three standing aims of Shikigami planning are held. A routine agent is untouched:
-no declaration gains a required field, and a person who never writes a `Gate` or passes
-`--wait` sees the same commands, apart from an ask that is no longer cut. For Kikan's
-organizational use, the gate lives in the kernel's interpreter and asks through the same
-`Acknowledgement` capability an `Approval` uses, so under another trust tier it reaches
-whatever approval channel that composition configures; the inbox, the grant confirmation,
-preflight and artifacts are local-operator adapters and commands and stay outside the
-kernel. For the APIs, the only stable surface changed is the playbook bundle, by five
-closed expectations chosen so that none needs to be withdrawn, and every other change is
-an option on a provisional command.
+Keep the gate in the shared interpreter. It asks through the existing
+`Acknowledgement` capability, so other trust tiers retain their configured channel.
+The inbox, terminal confirmation, preflight and artifact files belong to the
+local operator. Preserve the command routing established by
+[MasterPlan 24](../masterplans/24-unify-the-shikigami-cli-behind-one-front-door-with-shell-completion.md).
 
-Dependencies on other plans. M5 follows the form of `schema/` that
-[plan 147](147-publish-the-dhall-schemas-as-a-pinned-shikigami-schema-repository.md)
-leaves; under that plan a declaration that pins an older schema commit is answered from
-the binary's embedded schema, so a bundle written before the gate keeps loading. The
-front door of
-[MasterPlan 24](../masterplans/24-unify-the-shikigami-cli-behind-one-front-door-with-shell-completion.md)
-routes `shikigami local …` to the parsers changed here; if its completion tables exist
-when a verb or option is added, add the new names there in the same change.
+
+## Revision note
+
+2026-12-21. Applied the review to prevent automatic approval on incomplete evidence,
+check the exact admitted bundle, contain artifact exports and distinguish missing
+grants from failures. Updated CLI and schema publication steps, reused the existing
+test harness and aligned acceptance with two sequential asks.
