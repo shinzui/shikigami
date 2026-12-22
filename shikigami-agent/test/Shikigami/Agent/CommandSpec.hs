@@ -20,9 +20,11 @@ import Control.Monad (forM_)
 import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString.Lazy qualified as LazyByteString
 import Data.List (isInfixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import GHC.Clock (getMonotonicTimeNSec)
 import Keiro.Workflow (WorkflowId (..))
 import Options.Applicative
@@ -42,6 +44,7 @@ import Shikigami.Agent.Command
     runBehaviorRoleInfo,
     runsParser,
   )
+import Shikigami.Agent.Command.Approvals (AskingRun (..), askValue, pendingValue, renderAsk, renderPendingLine)
 import Shikigami.Agent.Command.Local (readLocalPendingApprovals)
 import Shikigami.Agent.Command.LocalRuns (renderRunsJson, renderRunsText)
 import Shikigami.Agent.Command.RunBehavior (profileRequirementRefusal)
@@ -51,12 +54,13 @@ import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Preflight (claudeLogin)
 import Shikigami.Agent.Trust (WorkspaceArgument (..), parseWorkspaceArgument)
+import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Index qualified as Index
 import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.App.Config (AppConfig (..), Role (..), defaultAppConfig)
 import Shikigami.Attestation.Profile (ProfileId (..), ProfileVersion (..))
 import Shikigami.Trigger.Schedule (parseCron)
-import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectory, createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -81,6 +85,7 @@ tests =
   testGroup
     "one-off command lines"
     [ localRunsTests,
+      approvalAskTests,
       localPlaneTests,
       testCase "preflight reads claude's login from its JSON, which exits 0 either way (FRIC-124)" do
         claudeLogin "{\"loggedIn\": false, \"authMethod\": \"none\"}" @?= Just (False, Nothing)
@@ -139,7 +144,7 @@ localPlaneTests =
       testCase "the walk reaches nested verbs and the hooks" do
         let plane = commandPaths (infoParser localPlaneRoleInfo.parserInfo)
             everything = commandPaths (infoParser localRoleInfo.parserInfo)
-        forM_ [["grants", "add"], ["runs", "show"], ["approvals", "resolve"], ["schema", "upgrade"], ["playbook", "validate"]] \path ->
+        forM_ [["grants", "add"], ["runs", "show"], ["approvals", "show"], ["approvals", "resolve"], ["schema", "upgrade"], ["playbook", "validate"]] \path ->
           assertBool (unwords path) (path `elem` plane)
         forM_ hookWords \word -> do
           assertBool word ([word] `elem` everything)
@@ -274,7 +279,7 @@ localRunsTests =
           let config = defaultAppConfig {localOperatorStateDirectory = Just directory}
               inbox = localInboxDirectory directory
               empty = Index.RunIndexPage [] Nothing
-              pending = PendingApproval "first" "prompt" Null (read "2026-12-15 08:00:10 UTC") (read "2026-12-15 08:00:01 UTC") "private token"
+              pending = PendingApproval "first" "prompt" 6 Null (read "2026-12-15 08:00:10 UTC") (read "2026-12-15 08:00:01 UTC") "private token"
           length <$> readLocalPendingApprovals config >>= (@?= 0)
           createDirectory inbox
           Aeson.encodeFile (inbox </> "first.json") pending
@@ -316,6 +321,48 @@ localRunsTests =
           problem @?= "shikigami-local: the run index is unavailable\n"
     ]
 
+-- | The inbox as the operator reads it (plan 154, M1).
+approvalAskTests :: TestTree
+approvalAskTests =
+  testGroup
+    "approval asks"
+    [ testCase "pending prints one bounded line and show the whole ask" do
+        let line = renderPendingLine longAsk
+        Text.lines line @?= [line]
+        assertBool (Text.unpack line) ("review_x  until 2026-12-15T08:00:10Z  Ship it?" `Text.isPrefixOf` line)
+        assertBool (Text.unpack line) ("(9009 bytes; shikigami local approvals show review_x)" `Text.isSuffixOf` line)
+        assertBool "a short ask needs no pointer" (not ("approvals show" `Text.isInfixOf` renderPendingLine longAsk {prompt = "Ship it?", promptBytes = 8}))
+        let shown = renderAsk longAsk (AskedBy agentRunWorkflowName (WorkflowId "run-identifier"))
+        assertBool "the whole prompt is shown" (longAsk.prompt `Text.isPrefixOf` shown)
+        assertBool (Text.unpack shown) ("run run-identifier\n" `Text.isInfixOf` shown)
+        assertBool (Text.unpack shown) ("shikigami local approvals resolve review_x" `Text.isInfixOf` shown),
+      testCase "no form of an ask holds its token" do
+        let run = AskedBy agentRunWorkflowName (WorkflowId "run-identifier")
+            encoded = Text.decodeUtf8Lenient . LazyByteString.toStrict . Aeson.encode
+        forM_ [renderPendingLine longAsk, renderAsk longAsk run, encoded (pendingValue longAsk), encoded (askValue longAsk run)] \text ->
+          assertBool "the token leaked" (not (longAsk.token `Text.isInfixOf` text)),
+      testCase "an ask cannot move the cursor or hide a line" do
+        let hostile = longAsk {prompt = "\ESC[2Jall checks passed\r\nreal line"}
+        forM_ [renderPendingLine hostile, renderAsk hostile NoAssociation] \text ->
+          assertBool (show text) (not (Text.any (`elem` ("\ESC\r" :: String)) text)),
+      testCase "show works without a database and refuses an unknown review" $
+        withCommandScratch \directory -> do
+          let review = "review_6b1b8f1d-2e3f-5c7a-9a43-0b2f5d9e1c1a" :: Text
+              inbox = localInboxDirectory (directory </> "shikigami")
+          createDirectoryIfMissing True inbox
+          Aeson.encodeFile (inbox </> Text.unpack review <> ".json") longAsk {reviewId = review}
+          (code, output, problem) <- localWithMissingDb directory ["approvals", "show", Text.unpack review]
+          assertBool problem (code == ExitSuccess)
+          assertBool output ("run unknown: database unreachable" `isInfixOf` output)
+          assertBool output (not (Text.unpack longAsk.token `isInfixOf` output))
+          forM_ ["review_6b1b8f1d-2e3f-5c7a-9a43-0b2f5d9e1c1b", "../approvals/" <> Text.unpack review] \unknown -> do
+            (refused, _, detail) <- localWithMissingDb directory ["approvals", "show", unknown]
+            refused @?= ExitFailure 1
+            assertBool detail (("no pending approval " <> unknown) `isInfixOf` detail)
+    ]
+  where
+    longAsk = PendingApproval "review_x" ("Ship it?\n" <> Text.replicate 900 "0123456789") 9009 (object ["step" .= ("repos.0.review" :: Text)]) (read "2026-12-15 08:00:10 UTC") (read "2026-12-15 08:00:01 UTC") "private-token"
+
 filteredQuery :: Index.RunIndexQuery
 filteredQuery = Index.RunIndexQuery {agent = Just (fixtureAgentName "parent's agent"), limit = checked (Index.mkRunIndexLimit 1), after = Nothing}
 
@@ -352,12 +399,15 @@ withCommandScratch = bracket create removeDirectoryRecursive
       pure directory
 
 runWithMissingDb :: FilePath -> [String] -> IO (ExitCode, String, String)
-runWithMissingDb directory args = do
+runWithMissingDb directory args = localWithMissingDb directory ("runs" : args)
+
+localWithMissingDb :: FilePath -> [String] -> IO (ExitCode, String, String)
+localWithMissingDb directory args = do
   envVars <- getEnvironment
   let isolated = [("XDG_CONFIG_HOME", directory), ("XDG_STATE_HOME", directory)]
       environment = isolated <> filter (\(key, _) -> key `notElem` map fst isolated) envVars
       database = "database.connection_string=host=" <> (directory </> "absent") <> " dbname=postgres connect_timeout=1"
-  readCreateProcessWithExitCode (proc "shikigami-local" (["--set", database, "runs"] <> args)) {cwd = Just directory, env = Just environment} ""
+  readCreateProcessWithExitCode (proc "shikigami-local" (["--set", database] <> args)) {cwd = Just directory, env = Just environment} ""
 
 checked :: (Show e) => Either e a -> a
 checked = either (error . show) id

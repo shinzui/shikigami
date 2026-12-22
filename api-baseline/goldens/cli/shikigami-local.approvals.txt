@@ -1,12 +1,15 @@
 Usage: shikigami-local approvals [COMMAND]
 
-  Asks waiting in the local approval inbox (pending, resolve); alone, it lists
-  grants as grants does
+  Asks waiting in the local approval inbox (pending, show, resolve); alone, it
+  lists grants as grants does
 
 Available options:
   -h,--help                Show this help text
 
 Available commands:
-  pending                  List the asks waiting in the local approval inbox
+  pending                  List the asks waiting in the local approval inbox,
+                           one line each
+  show                     Show one ask in full: its prompt, its context, the
+                           run that asked and how to answer
   resolve                  Approve (or reject) one ask; then continue the run
                            with --resume

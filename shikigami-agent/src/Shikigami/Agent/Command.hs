@@ -47,7 +47,7 @@ import Options.Applicative
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
 import Shikigami.Agent.Command.Completers (declarationFileCompleter, pendingApprovalCompleter, routineAgentCompleter)
 import Shikigami.Agent.Command.Doctor (DoctorOptions (..), runDoctor)
-import Shikigami.Agent.Command.Local (LedgerOptions (..), LocalCommand (..), runLocal)
+import Shikigami.Agent.Command.Local (ApprovalsFormat (..), LedgerOptions (..), LocalCommand (..), runLocal)
 import Shikigami.Agent.Command.LocalRuns (RunsFormat (..), RunsQuery (..), runLocalRuns)
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNewRoutine, runRoutine)
 import Shikigami.Agent.Command.RunBehavior (runRunBehavior)
@@ -180,7 +180,7 @@ localOperatorCommands =
       ( commandGroup "Authority"
           <> hidden
           <> local "grants" "List, add and revoke a declaration's confirmations on repositories" grantsParser
-          <> local "approvals" "Asks waiting in the local approval inbox (pending, resolve); alone, it lists grants as grants does" approvalsParser
+          <> local "approvals" "Asks waiting in the local approval inbox (pending, show, resolve); alone, it lists grants as grants does" approvalsParser
       )
     <|> hsubparser
       ( commandGroup "Declarations"
@@ -325,10 +325,13 @@ revokeParser = RevokeGrant . Text.pack <$> strArgument (metavar "DIGEST" <> help
 approvalsParser :: Parser LocalCommand
 approvalsParser =
   hsubparser
-    ( command "pending" (info (pure PendingApprovals) (progDesc "List the asks waiting in the local approval inbox"))
+    ( command "pending" (info (PendingApprovals <$> format) (progDesc "List the asks waiting in the local approval inbox, one line each"))
+        <> command "show" (info (ShowPendingApproval . Text.pack <$> strArgument (metavar "REVIEW-ID" <> completer pendingApprovalCompleter) <*> format) (progDesc "Show one ask in full: its prompt, its context, the run that asked and how to answer"))
         <> command "resolve" (info (ResolveApproval . Text.pack <$> strArgument (metavar "REVIEW-ID" <> completer pendingApprovalCompleter) <*> optional (Text.pack <$> strOption (long "reject" <> metavar "REASON" <> help "Reject instead of approving"))) (progDesc "Approve (or reject) one ask; then continue the run with --resume"))
     )
     <|> pure ShowApprovals
+  where
+    format = flag ApprovalsText ApprovalsJson (long "json" <> help "Print JSON, without the approval token")
 
 ledgerParser :: Parser LocalCommand
 ledgerParser =

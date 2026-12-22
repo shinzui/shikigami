@@ -11,7 +11,7 @@ import Data.UUID qualified as UUID
 import Data.Unique (hashUnique, newUnique)
 import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
 import Keiro.Workflow.Awakeable (AwakeableId (..))
-import Shikigami.Agent.Approval (ApprovalRequest (..), localInboxChannel, reviewRequestIdFor)
+import Shikigami.Agent.Approval (ApprovalRequest (..), localInboxChannel, reviewRequestIdFor, reviewRequestIdText)
 import Shikigami.Agent.Approval.LocalInbox
 import Shikigami.Agent.Approval.Workflow (ApprovalNotifier (..))
 import Shikigami.Agent.Decl (AgentDecl (..))
@@ -20,7 +20,7 @@ import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Duration (parseDuration)
 import Shikigami.Output
 import Shikigami.Output.Local
-import System.Directory (getTemporaryDirectory, removePathForcibly)
+import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.FilePath ((</>))
 import System.Posix.Files (fileMode, getFileStatus, intersectFileModes)
 import Test.Tasty (TestTree, testGroup)
@@ -74,7 +74,34 @@ tests =
         mode <- fileMode <$> getFileStatus (inbox </> Text.unpack pendingAsk.reviewId <> ".json")
         intersectFileModes mode 0o077 @?= 0
         removePendingApproval inbox pendingAsk.reviewId
-        listPendingApprovals inbox >>= (@?= [])
+        listPendingApprovals inbox >>= (@?= []),
+      testCase "a long ask is stored whole, and one over 1 MiB ends with a marker that counts what is missing" $ withDirectory \root -> do
+        let inbox = localInboxDirectory root
+            Right deadline = parseDuration 900
+            token = AwakeableId (maybe (error "uuid") id (UUID.fromText "11111111-2222-3333-4444-555555555555"))
+            ask key prompt = do
+              let reviewId = reviewRequestIdFor (WorkflowName "shikigami.agent-run") (WorkflowId "run-1") 0 key
+              Right () <- (localInboxNotifier inbox).postAsk reviewId token deadline ApprovalRequest {prompt, context = Null, channel = localInboxChannel}
+              readPendingApproval inbox (reviewRequestIdText reviewId) >>= maybe (assertFailure "the ask is unreadable") pure
+            long = Text.replicate 900 "0123456789"
+        whole <- ask "long" long
+        whole.prompt @?= long
+        whole.promptBytes @?= 9000
+        cut <- ask "huge" (Text.replicate 2097152 "x")
+        cut.promptBytes @?= 2097152
+        last (Text.lines cut.prompt) @?= "[cut at 1 MiB; 1048576 bytes omitted]",
+      testCase "the 1 MiB bound keeps whole characters" do
+        let limit = 1048576
+        boundedLocalText (Text.replicate limit "x") @?= Text.replicate limit "x"
+        -- A three-byte character one byte before the bound is left out whole.
+        boundedLocalText (Text.replicate (limit - 1) "x" <> "\x20AC")
+          @?= Text.replicate (limit - 1) "x" <> "\n[cut at 1 MiB; 3 bytes omitted]",
+      testCase "an ask written before its size was recorded still reads" $ withDirectory \root -> do
+        let inbox = localInboxDirectory root
+        createDirectoryIfMissing True inbox
+        TextIO.writeFile (inbox </> "old.json") "{\"reviewId\":\"old\",\"prompt\":\"\x20AC\",\"context\":null,\"deadline\":\"2026-12-15T08:00:10Z\",\"askedAt\":\"2026-12-15T08:00:01Z\",\"token\":\"t\"}"
+        [old] <- listPendingApprovals inbox
+        old.promptBytes @?= 3
     ]
 
 withDirectory :: (FilePath -> IO a) -> IO a

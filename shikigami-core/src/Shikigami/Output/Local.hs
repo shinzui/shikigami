@@ -9,12 +9,16 @@ module Shikigami.Output.Local
   ( localReportAdapter,
     localReportKind,
     defaultLocalReport,
+
+    -- * Bounded text files
+    boundedLocalText,
   )
 where
 
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Bits ((.&.))
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Text (Text)
@@ -47,6 +51,23 @@ formatOf = \case
 
 reportLimit :: Int
 reportLimit = 1048576
+
+-- | Text as a local file keeps it: whole when it is at most 1 MiB of UTF-8,
+-- else its longest prefix within 1 MiB that ends at a character boundary,
+-- followed by a line that says how many bytes were left out. The marker is
+-- not counted in the bound.
+boundedLocalText :: Text -> Text
+boundedLocalText content
+  | total <= reportLimit = content
+  | otherwise = Text.Encoding.decodeUtf8Lenient (ByteString.take kept encoded) <> "\n[cut at 1 MiB; " <> Text.pack (show (total - kept)) <> " bytes omitted]"
+  where
+    encoded = Text.Encoding.encodeUtf8 content
+    total = ByteString.length encoded
+    kept = boundary reportLimit
+    -- Step back over the continuation bytes of a character the bound splits.
+    boundary at
+      | at > 0, ByteString.index encoded at .&. 0xC0 == 0x80 = boundary (at - 1)
+      | otherwise = at
 
 localReportAdapter :: FilePath -> OutputAdapter
 localReportAdapter root =

@@ -2,7 +2,8 @@
 --
 -- An ask is one file, @<inbox>/<review-id>.json@, written atomically with
 -- mode 0600 in a directory of mode 0700. It holds the review id, the prompt,
--- the absolute deadline and the approval token. Nothing else holds the token:
+-- the absolute deadline and the approval token. A prompt over 1 MiB is cut
+-- with a visible marker, and @promptBytes@ keeps its original size. Nothing else holds the token:
 -- not the log, not the action record, not @runs show@. The operator resolves
 -- an ask with @shikigami-local approvals resolve@, which reads the token,
 -- resolves the approval and deletes the file.
@@ -18,12 +19,14 @@ module Shikigami.Agent.Approval.LocalInbox
 where
 
 import Control.Exception (IOException, try)
-import Data.Aeson (FromJSON, ToJSON, Value)
+import Data.Aeson (FromJSON (..), ToJSON, Value, withObject, (.!=), (.:), (.:?))
 import Data.Aeson qualified as Aeson
+import Data.ByteString qualified as ByteString
 import Data.List (isSuffixOf, sortOn)
 import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (UTCTime, addUTCTime, getCurrentTime)
 import Data.UUID qualified as UUID
 import GHC.Generics (Generic)
@@ -31,20 +34,40 @@ import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdText)
 import Shikigami.Agent.Approval (ApprovalRequest (..), reviewRequestIdText)
 import Shikigami.Agent.Approval.Workflow (ApprovalNotificationError (..), ApprovalNotifier (..))
 import Shikigami.Duration (durationTime)
+import Shikigami.Output.Local (boundedLocalText)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeFile, renameFile)
 import System.FilePath ((</>))
 import System.Posix.Files (setFileMode)
 
 data PendingApproval = PendingApproval
   { reviewId :: !Text,
+    -- | The ask, cut at 1 MiB with a marker line.
     prompt :: !Text,
+    -- | The UTF-8 size of the whole ask, before any cut.
+    promptBytes :: !Int,
     context :: !Value,
     deadline :: !UTCTime,
     askedAt :: !UTCTime,
     token :: !Text
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
+  deriving anyclass (ToJSON)
+
+-- | A file written before @promptBytes@ existed takes its stored prompt's size.
+instance FromJSON PendingApproval where
+  parseJSON = withObject "PendingApproval" \fields -> do
+    prompt <- fields .: "prompt"
+    PendingApproval
+      <$> fields .: "reviewId"
+      <*> pure prompt
+      <*> fields .:? "promptBytes" .!= utf8Bytes prompt
+      <*> fields .: "context"
+      <*> fields .: "deadline"
+      <*> fields .: "askedAt"
+      <*> fields .: "token"
+
+utf8Bytes :: Text -> Int
+utf8Bytes = ByteString.length . Text.Encoding.encodeUtf8
 
 localInboxNotifier :: FilePath -> ApprovalNotifier
 localInboxNotifier inbox =
@@ -57,7 +80,8 @@ localInboxNotifier inbox =
         let pending =
               PendingApproval
                 { reviewId = reviewRequestIdText reviewId,
-                  prompt = Text.take 4096 request.prompt,
+                  prompt = boundedLocalText request.prompt,
+                  promptBytes = utf8Bytes request.prompt,
                   context = request.context,
                   deadline = addUTCTime (durationTime deadline) now,
                   askedAt = now,

@@ -1,6 +1,7 @@
-Usage: shikigami-local approvals pending 
+Usage: shikigami-local approvals pending [--json]
 
-  List the asks waiting in the local approval inbox
+  List the asks waiting in the local approval inbox, one line each
 
 Available options:
+  --json                   Print JSON, without the approval token
   -h,--help                Show this help text

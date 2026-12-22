@@ -56,6 +56,7 @@ let localVerbs =
       , [ "up" ]
       , [ "approvals" ]
       , [ "approvals", "pending" ]
+      , [ "approvals", "show" ]
       , [ "approvals", "resolve" ]
       , [ "grant" ]
       , [ "revoke" ]

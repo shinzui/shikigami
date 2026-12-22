@@ -40,7 +40,7 @@ Authority
   grants                   List, add and revoke a declaration's confirmations on
                            repositories
   approvals                Asks waiting in the local approval inbox (pending,
-                           resolve); alone, it lists grants as grants does
+                           show, resolve); alone, it lists grants as grants does
 
 Declarations
   tools                    Check a declaration's CLI tools: located, within any

@@ -42,6 +42,7 @@ library
     Shikigami.Agent.CliSession
     Shikigami.Agent.Command
     Shikigami.Agent.Command.AgentRun
+    Shikigami.Agent.Command.Approvals
     Shikigami.Agent.Command.Completers
     Shikigami.Agent.Command.Doctor
     Shikigami.Agent.Command.FrontDoor

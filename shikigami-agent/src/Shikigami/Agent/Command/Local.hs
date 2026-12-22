@@ -11,6 +11,7 @@
 module Shikigami.Agent.Command.Local
   ( LocalCommand (..),
     LedgerOptions (..),
+    ApprovalsFormat (..),
     runLocal,
     readLocalPendingApprovals,
   )
@@ -34,9 +35,10 @@ import Data.Time.Format.ISO8601 (iso8601Show)
 import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Numeric.Natural (Natural)
-import Shikigami.Agent.Approval (ApprovalDecision (Rejected), resolveApproval)
+import Shikigami.Agent.Approval (ApprovalDecision (Rejected), parseReviewRequestId, resolveApproval)
 import Shikigami.Agent.Approval qualified as Approval
 import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), listPendingApprovals, localInboxDirectory, pendingToken, readPendingApproval, removePendingApproval)
+import Shikigami.Agent.Command.Approvals (askValue, askingRun, pendingValue, renderAsk, renderPendingLine)
 import Shikigami.Agent.Command.Routine (resolveAgent)
 import Shikigami.Agent.Decl (AgentDecl (..), codingAgentAccessOf, requestedOverlays)
 import Shikigami.Agent.Loader (loadAgentFile)
@@ -86,7 +88,9 @@ data LocalCommand
   | -- | Connect to a bound MCP server and list its tools against the binding.
     DiscoverMcp !Text !(Maybe FilePath)
   | -- | Open asks in the local approval inbox (EP-8 M2).
-    PendingApprovals
+    PendingApprovals !ApprovalsFormat
+  | -- | One ask in full, with the run that asked.
+    ShowPendingApproval !Text !ApprovalsFormat
   | -- | Resolve one ask: approve, or reject with a reason.
     ResolveApproval !Text !(Maybe Text)
   | -- | Run one declared command for a durable step (EP-3 M4): deadline
@@ -101,6 +105,9 @@ data LocalCommand
   | -- | The stdio MCP server a vendor CLI runs in a governed session (plan
     -- 144): copies its standard streams to and from the session's socket.
     McpBridge !FilePath
+  deriving stock (Eq, Show)
+
+data ApprovalsFormat = ApprovalsText | ApprovalsJson
   deriving stock (Eq, Show)
 
 data LedgerOptions = LedgerOptions
@@ -259,10 +266,23 @@ runLocal command config = case command of
                   elapsedMs
                 }
           )
-  PendingApprovals -> do
+  PendingApprovals format -> do
     asks <- readLocalPendingApprovals config
-    if null asks then putStrLn "no pending approvals" else pure ()
-    mapM_ (\pendingAsk -> TextIO.putStrLn (pendingAsk.reviewId <> "  until " <> Text.pack (iso8601Show pendingAsk.deadline) <> "  " <> pendingAsk.prompt)) asks
+    case format of
+      ApprovalsJson -> mapM_ (LazyChar8.putStrLn . Aeson.encode . pendingValue) asks
+      ApprovalsText
+        | null asks -> putStrLn "no pending approvals"
+        | otherwise -> mapM_ (TextIO.putStrLn . renderPendingLine) asks
+  ShowPendingApproval reviewId format -> do
+    inbox <- approvalInboxDirectory config
+    -- The id becomes a file name, so only a review id reaches the inbox.
+    pendingAsk <-
+      either (const (pure Nothing)) (const (readPendingApproval inbox reviewId)) (parseReviewRequestId reviewId)
+        >>= maybe (die ("no pending approval " <> reviewId)) pure
+    run <- askingRun config reviewId
+    case format of
+      ApprovalsJson -> LazyChar8.putStrLn (Aeson.encode (askValue pendingAsk run))
+      ApprovalsText -> TextIO.putStr (renderAsk pendingAsk run)
   ResolveApproval reviewId rejection -> do
     inbox <- approvalInboxDirectory config
     pendingAsk <- readPendingApproval inbox reviewId >>= maybe (die ("no pending approval " <> reviewId <> " in " <> Text.pack inbox)) pure

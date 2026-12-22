@@ -1238,6 +1238,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.AgentRun.LedgerSpec
     Shikigami.AgentWorkflowSpec
     Shikigami.AppSpec
+    Shikigami.ApprovalObservationSpec
     Shikigami.CodingAgentFlowSpec
     Shikigami.DecisionEvidenceSpec
     Shikigami.DecisionExecutionSpec

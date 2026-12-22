@@ -205,7 +205,11 @@ then: shikigami agent run --agent <the same declaration> --resume <WORKFLOW_ID>
 Resume under the same trust tier as the original run. If you selected it on the command line, pass `--set trust.tier=local-operator` again.
 
 The ask waits a day for you (`trust.local_operator.approval_deadline_seconds`).
-`shikigami local approvals pending` lists the waiting asks. After you answer, `--resume`
+`shikigami local approvals pending` lists the waiting asks, one line each, with the size of an
+ask that has more to read. `shikigami local approvals show <REVIEW-ID>` prints one ask in full:
+its prompt, its context, the run that asked and the command that answers it. The inbox keeps up
+to 1 MiB of a prompt; a longer one ends with `[cut at 1 MiB; N bytes omitted]`. Both commands
+take `--json`, and neither prints the token that resolves the ask. After you answer, `--resume`
 continues the run; steps that finished are read from its journal and not run again. The
 report lists every step with its outcome, and `shikigami local ledger --run <WORKFLOW_ID>`
 shows each decision.

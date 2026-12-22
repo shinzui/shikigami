@@ -1,0 +1,8 @@
+Usage: shikigami-local approvals show REVIEW-ID [--json]
+
+  Show one ask in full: its prompt, its context, the run that asked and how to
+  answer
+
+Available options:
+  --json                   Print JSON, without the approval token
+  -h,--help                Show this help text

@@ -7,6 +7,7 @@ import Shikigami.AgentRun.IndexSpec qualified as IndexSpec
 import Shikigami.AgentRun.LedgerSpec qualified as LedgerSpec
 import Shikigami.AgentWorkflowSpec qualified as AgentWorkflowSpec
 import Shikigami.AppSpec qualified as AppSpec
+import Shikigami.ApprovalObservationSpec qualified as ApprovalObservationSpec
 import Shikigami.CodingAgentFlowSpec qualified as CodingAgentFlowSpec
 import Shikigami.DecisionEvidenceSpec qualified as DecisionEvidenceSpec
 import Shikigami.DecisionExecutionSpec qualified as DecisionExecutionSpec
@@ -61,6 +62,7 @@ suite = withShikigamiMigratedSuite \databaseFixture ->
     ( testGroup
         "shikigami postgres"
         [ AppSpec.tests databaseFixture,
+          ApprovalObservationSpec.tests databaseFixture,
           AdaptiveDeliverySpec.tests databaseFixture,
           AdaptiveWorkflowSpec.tests databaseFixture,
           WorkflowInputSpec.tests databaseFixture,

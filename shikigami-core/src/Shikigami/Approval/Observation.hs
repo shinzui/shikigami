@@ -6,6 +6,7 @@ module Shikigami.Approval.Observation
     ApprovalObservationError (..),
     recordApprovalAssociationTx,
     observeApprovalAssociations,
+    approvalParent,
   )
 where
 
@@ -57,13 +58,21 @@ recordApprovalAssociationTx review (WorkflowName name) (WorkflowId identifier)
       Tx.statement
         (reviewRequestIdText review, name, identifier)
         (preparable "INSERT INTO shikigami.approval_observation_associations(review_id,parent_name,parent_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING" (contrazip3 text text text) D.noResult)
-      saved <-
-        Tx.statement
-          (reviewRequestIdText review)
-          (preparable "SELECT parent_name,parent_id FROM shikigami.approval_observation_associations WHERE review_id=$1" text (D.rowMaybe ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text))))
-      if saved == Just (name, identifier) then pure (Right ()) else Tx.condemn >> pure (Left ApprovalAssociationConflict)
+      saved <- approvalParent review
+      if saved == Just (WorkflowName name, WorkflowId identifier) then pure (Right ()) else Tx.condemn >> pure (Left ApprovalAssociationConflict)
   where
     text = E.param (E.nonNullable E.text)
+
+-- | The workflow that asked for one review, when the association was recorded.
+approvalParent :: ReviewRequestId -> Transaction (Maybe (WorkflowName, WorkflowId))
+approvalParent review =
+  Tx.statement
+    (reviewRequestIdText review)
+    ( preparable
+        "SELECT parent_name,parent_id FROM shikigami.approval_observation_associations WHERE review_id=$1"
+        (E.param (E.nonNullable E.text))
+        (D.rowMaybe ((\name identifier -> (WorkflowName name, WorkflowId identifier)) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text)))
+    )
 
 -- | Bounded exact-parent join. Missing links remain unknown; a timer with no
 -- link is not evidence that a parent is awaiting approval.

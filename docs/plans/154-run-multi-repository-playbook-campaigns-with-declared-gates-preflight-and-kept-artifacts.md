@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-22T01:50:49Z
       mode: "update"
       note: "Apply the review to gate evidence, pinned preflight, safe export, proposal outcomes, CLI and schema qualification, and reproducible acceptance."
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-22T23:28:29Z
+      mode: "implement"
+      note: "Implement the campaign milestones, starting with M1's readable asks"
 ---
 
 # Run multi-repository playbook campaigns with declared gates, preflight and kept artifacts
@@ -80,9 +85,11 @@ second approval authority.
 
 ## Progress
 
-- [ ] M1: An approval ask names its run and visibly marks any truncation. `shikigami local approvals show
-  <REVIEW-ID>` prints the stored prompt, context and run, plus matching artifacts after M2;
-  `approvals pending` prints one bounded line per ask; both accept `--json`.
+- [x] M1 (2026-12-22): An approval ask names its run and visibly marks any truncation.
+  `shikigami local approvals show <REVIEW-ID>` prints the stored prompt, context and run, plus
+  matching artifacts after M2; `approvals pending` prints one bounded line per ask; both accept
+  `--json`, and tests assert that no form prints the token. The core (951), agent (97) and
+  PostgreSQL (574) suites pass.
 - [ ] M2: Run artifacts are kept. Collected answers have a safe export and envelope fallback;
   `shikigami local runs <RUN-ID> --artifacts [--out DIR]` lists or copies them by step key;
   a playbook run's result lists every parsed reflection suggestion; a proposal the bundle's
