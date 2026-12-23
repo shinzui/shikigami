@@ -12,6 +12,8 @@ module Shikigami.Workspace.Local.Worktree
     WorktreeError (..),
     renderWorktreeError,
     openRunWorktree,
+    InPlaceState (..),
+    inspectInPlace,
     releaseRunWorktree,
     worktreeOpenedEntry,
     gitIn,
@@ -152,35 +154,50 @@ openRunWorktree stateDirectory agent runId repository = case repository.placemen
   InPlace -> openInPlace
   where
     suffix = Text.take 12 (Text.filter isHexDigit (Text.drop 7 (versionedDigest "shikigami.local-worktree/1" (runId.unWorkflowId, repositoryIdText repository.identity))))
-    directoryName = repositoryDirectory repository.identity
 
-    -- The run that holds the lock reopens without the clean-tree check: its
-    -- own edits are what made the tree dirty. The lock records the base.
     openInPlace =
-      heldBy (lockPath stateDirectory directoryName) >>= \case
-        Just (holder, heldBase)
-          | holder == runId.unWorkflowId ->
-              gitIn repository.source ["symbolic-ref", "--short", "HEAD"] <&&> \branchName ->
-                pure (Right (inPlace branchName heldBase))
-        Just (holder, _) -> pure (Left (CheckoutLocked holder))
-        Nothing -> do
-          status <- gitIn repository.source ["status", "--porcelain"]
-          current <- gitIn repository.source ["symbolic-ref", "--short", "HEAD"]
-          commit <- gitIn repository.source ["rev-parse", "--verify", "HEAD^{commit}"]
-          case (status, current, commit) of
-            (Left detail, _, _) -> pure (Left (GitFailed detail))
-            (Right porcelain, _, _) | not (Text.null porcelain) -> pure (Left CheckoutDirty)
-            (_, Left _, _) -> pure (Left DetachedHead)
-            (_, _, Left detail) -> pure (Left (BaseUnresolvable detail))
-            (Right _, Right branchName, Right headCommit) ->
-              acquireLock (lockPath stateDirectory directoryName) runId headCommit <&> \case
-                Left holder -> Left (CheckoutLocked holder)
-                Right () -> Right (inPlace branchName headCommit)
+      inspectInPlace stateDirectory (Just runId) repository >>= \case
+        Left problem -> pure (Left problem)
+        Right HeldByRun {branch, base} -> pure (Right (inPlace branch base))
+        Right ReadyToOpen {branch, base} ->
+          acquireLock (lockPath stateDirectory (repositoryDirectory repository.identity)) runId base <&> \case
+            Left holder -> Left (CheckoutLocked holder)
+            Right () -> Right (inPlace branch base)
 
     inPlace branchName headCommit =
       RunWorktree {repository = repository.identity, source = repository.source, root = worktreeRoot repository.source, branch = branchName, base = headCommit, placement = InPlace, suffix}
 
-    action <&&> continue = action >>= either (pure . Left . GitFailed) continue
+-- | What an in-place run would find in a checkout, with the branch and the
+-- commit it would start from.
+data InPlaceState
+  = -- | Clean, on a branch, and free.
+    ReadyToOpen {branch :: !Text, base :: !Text}
+  | -- | Already held by the asking run, which reopens it as it left it.
+    HeldByRun {branch :: !Text, base :: !Text}
+  deriving stock (Eq, Show)
+
+-- | Whether an in-place run could open the repository's checkout now. It
+-- changes nothing and takes no lock, so another run may still get there
+-- first. Without a run id, every held checkout is another run's.
+inspectInPlace :: FilePath -> Maybe WorkflowId -> LocalRepository -> IO (Either WorktreeError InPlaceState)
+inspectInPlace stateDirectory asking repository =
+  heldBy (lockPath stateDirectory (repositoryDirectory repository.identity)) >>= \case
+    -- The run that holds the lock reopens without the clean-tree check: its
+    -- own edits are what made the tree dirty. The lock records the base.
+    Just (holder, base)
+      | Just holder == ((.unWorkflowId) <$> asking) ->
+          either (Left . GitFailed) (\branch -> Right HeldByRun {branch, base}) <$> gitIn repository.source ["symbolic-ref", "--short", "HEAD"]
+      | otherwise -> pure (Left (CheckoutLocked holder))
+    Nothing -> do
+      status <- gitIn repository.source ["status", "--porcelain"]
+      current <- gitIn repository.source ["symbolic-ref", "--short", "HEAD"]
+      commit <- gitIn repository.source ["rev-parse", "--verify", "HEAD^{commit}"]
+      pure case (status, current, commit) of
+        (Left detail, _, _) -> Left (GitFailed detail)
+        (Right porcelain, _, _) | not (Text.null porcelain) -> Left CheckoutDirty
+        (_, Left _, _) -> Left DetachedHead
+        (_, _, Left detail) -> Left (BaseUnresolvable detail)
+        (_, Right branch, Right base) -> Right ReadyToOpen {branch, base}
 
 -- | Release an in-place run's lock. A separate worktree holds no lock.
 releaseRunWorktree :: FilePath -> WorkflowId -> RunWorktree -> IO ()

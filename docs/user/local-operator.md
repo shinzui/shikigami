@@ -63,6 +63,19 @@ shikigami local grants add agents/campaigns/keiro-modernization/keiro-modernizat
   --in mori://shinzui/keiei --placement in-place
 ```
 
+Repeat `--in` to grant several repositories with one answer. For a playbook, `--payload` adds every
+repository its steps work in with that payload, so one command prepares a whole campaign:
+
+```bash
+shikigami local grants add agents/playbooks/two-repo-review-agent.dhall --placement separate-worktree \
+  --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"focus":"Haddock gaps"}'
+```
+
+The request lists each repository with its checkout and placement. Repositories already granted
+are named and left out of the question. If a grant cannot be stored, the command says
+which ones were, and repeating it asks only for the rest. `--payload -` reads the payload from
+standard input: one line when that is the terminal, and your answer is read separately.
+
 It must run in a terminal. A pipe such as `| tee` makes its output not a terminal, and it then
 refuses rather than ask. It prints `already granted` when the stored grant already has that
 placement, and leaves an approvals-file grant to the file. `shikigami local doctor --agent <file>
@@ -208,7 +221,7 @@ it has been rehearsed on one Mac, including with Claude Code as the model.
 
 ```bash
 shikigami local grants                    # the approvals file and every stored grant, with its placement
-shikigami local grants add <AGENT> --in <REPO> # confirm without a run (--placement in-place|separate-worktree, --site machines:<NAME>)
+shikigami local grants add <AGENT> --in <REPO> # confirm without a run (repeat --in; --payload JSON for a playbook; --placement in-place|separate-worktree, --site machines:<NAME>)
 shikigami local grants revoke 7a43f1bf4d53 # delete a stored confirmation (8+ digest characters)
 shikigami local ledger --run <workflow-id> [--refusals] [--limit N] [--json]
 ```

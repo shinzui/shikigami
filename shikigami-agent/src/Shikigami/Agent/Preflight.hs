@@ -13,6 +13,14 @@ module Shikigami.Agent.Preflight
     localRunChecks,
     grantCheck,
     claudeLogin,
+
+    -- * Playbook runs
+    PreflightHost (..),
+    PlaybookReadiness (..),
+    ProposalDisposition (..),
+    renderProposal,
+    playbookRunChecks,
+    shellWord,
   )
 where
 
@@ -21,19 +29,26 @@ import Baikai.Agent.Config (AgentConfigPaths (..), AgentJob (..), agentJob, agen
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString.Lazy qualified as LazyByteString
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.Functor ((<&>))
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
+import Keiro.Workflow (WorkflowId)
 import Shikigami.Agent.Decl (AgentDecl (..), codingAgentAccessOf)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Capability.Declared (cliTools)
 import Shikigami.CodingAgent.Types (CodingAgentProvider (..), WorkspaceAccess, accessText, providerText)
-import Shikigami.Repository (repositoryIdText)
-import Shikigami.Trust.LocalOperator.Approvals (LocalApprovals, RepositorySelector, placementText, renderApprovalsError, selectRepository)
+import Shikigami.Playbook (PinnedPlaybook (..), bundleReflects, bundleRepositories, renderPlaybookError)
+import Shikigami.Repository (RepositoryId, repositoryIdText)
+import Shikigami.Trust.LocalOperator.Approvals (LocalApprovals, LocalRepository, RepositorySelector (..), WorkspacePlacement (InPlace), placementText, renderApprovalsError, selectRepository, withPlacement)
 import Shikigami.Trust.LocalOperator.Grant (GrantRefusal (..), GrantStore, renderGrantRefusal, resolveGrant)
 import Shikigami.Trust.LocalOperator.Grant qualified as Grant
-import Shikigami.Trust.LocalOperator.Host (codingAgentLauncher, gateExecutable)
+import Shikigami.Trust.LocalOperator.Host (codingAgentLauncher, gateExecutable, repositorySelectorText)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
+import Shikigami.Workspace.Local.Worktree (WorktreeError (..), inspectInPlace, renderWorktreeError)
 import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (doesFileExist, findExecutable, getPermissions)
 import System.Directory qualified as Directory
@@ -195,18 +210,169 @@ ceilingCheck name provider access needsArguments = do
       TimeoutExceeded {} -> True
       _ -> False
 
+-- | What the operator's approvals and stored grants say about one repository
+-- a run names. Nothing is asked or recorded.
+data Standing
+  = Unselectable !Problem
+  | -- | Selectable, but nothing grants the declaration there.
+    Ungranted !LocalRepository
+  | -- | Refused for a reason a confirmation does not fix.
+    Refused !LocalRepository !Problem
+  | -- | Granted, with the grant's placement.
+    Granted !LocalRepository
+
+standingOf :: LocalApprovals -> GrantStore -> AgentDecl -> RepositorySelector -> IO Standing
+standingOf approvals store decl selector =
+  selectRepository processCheckoutResolver approvals selector >>= \case
+    Left problem -> pure (Unselectable (Problem (renderApprovalsError problem) "add the repository to ~/.config/shikigami/local-operator.dhall"))
+    Right repository ->
+      resolveGrant Grant.Unattended approvals store (\_ -> pure (Right ())) CentralSite decl repository <&> \case
+        Right grant -> Granted (withPlacement grant.placement repository)
+        Left NoStoredGrant {} -> Ungranted repository
+        Left refusal -> Refused repository (Problem (renderGrantRefusal refusal) "correct the approvals file entry, or revoke and confirm again")
+
 -- | Whether the operator already granted this declaration on a repository,
 -- through the approvals file or a stored terminal confirmation. Nothing is
 -- asked or recorded.
 grantCheck :: LocalApprovals -> GrantStore -> FilePath -> AgentDecl -> RepositorySelector -> IO Check
-grantCheck approvals store path decl selector = do
-  let name = agentNameText decl.name
-  selectRepository processCheckoutResolver approvals selector >>= \case
-    Left problem -> pure (Check (name <> ": repository selectable") (Just (Problem (renderApprovalsError problem) "add the repository to ~/.config/shikigami/local-operator.dhall")))
-    Right repository -> do
-      let label = name <> ": granted on " <> repositoryIdText repository.identity
-      resolveGrant Grant.Unattended approvals store (\_ -> pure (Right ())) CentralSite decl repository >>= \case
-        Right grant -> pure (Check (label <> ", " <> placementText grant.placement) Nothing)
-        Left NoStoredGrant {} ->
-          pure (Check label (Just (Problem "no stored grant" ("in a terminal, run: shikigami local grants add " <> Text.pack path <> " --in " <> repositoryIdText repository.identity <> " [--placement in-place]"))))
-        Left refusal -> pure (Check label (Just (Problem (renderGrantRefusal refusal) "correct the approvals file entry, or revoke and confirm again")))
+grantCheck approvals store path decl selector = standingCheck path decl selector <$> standingOf approvals store decl selector
+
+standingCheck :: FilePath -> AgentDecl -> RepositorySelector -> Standing -> Check
+standingCheck path decl selector = \case
+  Unselectable problem -> Check (name <> ": repository selectable: " <> selectorText selector) (Just problem)
+  Ungranted repository -> Check (granted repository) (Just (Problem "no stored grant" ("in a terminal, run: shikigami local grants add " <> Text.pack path <> " --in " <> repositoryIdText repository.identity <> " [--placement in-place]")))
+  Refused repository problem -> Check (granted repository) (Just problem)
+  Granted repository -> Check (granted repository <> ", " <> placementText repository.placement) Nothing
+  where
+    name = agentNameText decl.name
+    granted repository = name <> ": granted on " <> repositoryIdText repository.identity
+
+selectorText :: RepositorySelector -> Text
+selectorText = \case
+  SelectByIdentity identity -> repositoryIdText identity
+  SelectByPath path -> Text.pack path
+
+-- | The operator's files a playbook preflight reads.
+data PreflightHost = PreflightHost
+  { approvals :: !LocalApprovals,
+    store :: !GrantStore,
+    -- | Where the locks of in-place checkouts live.
+    stateDirectory :: !FilePath,
+    -- | The declaration as the operator named it, for the commands a failed
+    -- check prints.
+    declaration :: !FilePath
+  }
+
+-- | What will happen to a Reflect suggestion at the end of a run.
+data ProposalDisposition
+  = ProposedOnRunBranch !RepositoryId
+  | CommittedInPlace !RepositoryId
+  | KeptInReportOnly !Text
+  | ProposalUnavailable !Text
+  deriving stock (Eq, Show)
+
+-- | The one line that tells the operator what becomes of a suggestion.
+renderProposal :: ProposalDisposition -> Text
+renderProposal disposition =
+  "proposals: " <> case disposition of
+    ProposedOnRunBranch repository -> "a suggested playbook change is committed on this run's branch in " <> repositoryIdText repository
+    CommittedInPlace repository -> "a suggested playbook change is committed on the current branch of " <> repositoryIdText repository
+    KeptInReportOnly reason -> "suggestions are kept in the report only: " <> reason
+    ProposalUnavailable problem -> "a suggested playbook change cannot be made: " <> problem
+
+data PlaybookReadiness = PlaybookReadiness
+  { -- | Every check, in first-use order, the run's own repository first.
+    checks :: ![Check],
+    -- | The repositories only a confirmation is missing for.
+    missing :: ![LocalRepository],
+    -- | Failed checks a confirmation does not fix.
+    blockers :: ![Check],
+    -- | The command that confirms everything missing with one answer.
+    repair :: !(Maybe Text),
+    -- | What becomes of a suggestion, when the bundle can make one.
+    proposal :: !(Maybe ProposalDisposition)
+  }
+
+-- | The checks of every repository a playbook run will touch: selectable,
+-- granted, and for an in-place grant a clean tree that no other run holds.
+--
+-- It asks, records and locks nothing, so a step still checks its own grant and
+-- checkout. The run's repository is the named one or the current checkout; a
+-- run id lets that run find the in-place checkouts it already holds.
+playbookRunChecks :: PreflightHost -> AgentDecl -> PinnedPlaybook -> Value -> Maybe RepositorySelector -> Maybe WorkflowId -> IO PlaybookReadiness
+playbookRunChecks host decl pinned payload own run = case bundleRepositories pinned.bundle payload of
+  Left problems ->
+    let unresolved = [Check (name <> ": the playbook's repositories resolve") (Just (Problem (renderPlaybookError problem) "correct the payload or the bundle")) | problem <- problems]
+     in pure PlaybookReadiness {checks = unresolved, missing = [], blockers = unresolved, repair = Nothing, proposal = Nothing}
+  Right named -> do
+    let selectors = maybe (SelectByPath ".") id own : (repositorySelectorText <$> named)
+    resolved <- traverse (\selector -> (selector,) <$> standingOf host.approvals host.store decl selector) selectors
+    let standings = distinct resolved
+        -- The payload names its own repositories; the run's needs --in beside it.
+        byPayload = [repository.identity | (_, standing) <- drop 1 resolved, Just repository <- [repositoryOf standing]]
+    inspected <- concat <$> traverse (\(selector, standing) -> (standingCheck host.declaration decl selector standing, isUngranted standing) `followedBy` checkoutChecks standing) standings
+    let missing = [repository | (_, Ungranted repository) <- standings]
+    proposal <- if bundleReflects pinned.bundle then Just <$> proposalOf else pure Nothing
+    pure
+      PlaybookReadiness
+        { checks = fst <$> inspected,
+          missing,
+          blockers = [check | (check, False) <- inspected, not (passed check)],
+          repair = if null missing then Nothing else Just (repairCommand [repository | repository <- missing, repository.identity `notElem` byPayload] (null named)),
+          proposal
+        }
+  where
+    name = agentNameText decl.name
+    followedBy check more = (check :) . fmap (,False) <$> more
+    isUngranted = \case Ungranted {} -> True; _ -> False
+    repositoryOf = \case
+      Unselectable _ -> Nothing
+      Ungranted repository -> Just repository
+      Refused repository _ -> Just repository
+      Granted repository -> Just repository
+    -- One entry per repository, whatever names reached it.
+    distinct = go []
+      where
+        go _ [] = []
+        go seen (entry@(_, standing) : rest) = case repositoryOf standing of
+          Just repository
+            | repository.identity `elem` seen -> go seen rest
+            | otherwise -> entry : go (repository.identity : seen) rest
+          Nothing -> entry : go seen rest
+    checkoutChecks = \case
+      Granted repository | repository.placement == InPlace -> do
+        state <- inspectInPlace host.stateDirectory run repository
+        pure [Check (name <> ": " <> repositoryIdText repository.identity <> " is free and clean") (either (Just . inPlaceProblem repository) (const Nothing) state)]
+      _ -> pure []
+    inPlaceProblem repository problem =
+      Problem (renderWorktreeError problem) case problem of
+        CheckoutDirty -> "commit or stash the changes in " <> Text.pack repository.source
+        DetachedHead -> "check out a branch in " <> Text.pack repository.source
+        CheckoutLocked holder -> "finish or resume run " <> holder <> " first"
+        _ -> "make git -C " <> Text.pack repository.source <> " rev-parse HEAD succeed"
+    proposalOf = case pinned.repository of
+      Nothing -> pure (KeptInReportOnly "the bundle is not in a Git repository")
+      Just source ->
+        standingOf host.approvals host.store decl (SelectByPath source) <&> \case
+          Unselectable problem -> ProposalUnavailable problem.detail
+          Refused _ problem -> ProposalUnavailable problem.detail
+          Ungranted repository -> KeptInReportOnly ("the declaration has no grant on " <> repositoryIdText repository.identity <> "; to have them proposed there, run in a terminal: shikigami local grants add " <> shellWord (Text.pack host.declaration) <> " --in " <> shellWord (repositoryIdText repository.identity) <> " --placement separate-worktree")
+          Granted repository
+            | repository.placement == InPlace -> CommittedInPlace repository.identity
+            | otherwise -> ProposedOnRunBranch repository.identity
+    repairCommand extra withoutPayload =
+      Text.unwords
+        ( ["shikigami local grants add", shellWord (Text.pack host.declaration)]
+            <> (if withoutPayload then [] else ["--payload", shellWord (Text.Encoding.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode payload)))])
+            <> concat [["--in", shellWord (selectable repository)] | repository <- extra]
+        )
+    -- A checkout without a Mori identity is named by its path.
+    selectable repository = if "mori://" `Text.isPrefixOf` repositoryIdText repository.identity then repositoryIdText repository.identity else Text.pack repository.source
+
+-- | One word of a POSIX shell command.
+shellWord :: Text -> Text
+shellWord word
+  | not (Text.null word) && Text.all safe word = word
+  | otherwise = "'" <> Text.replace "'" "'\\''" word <> "'"
+  where
+    safe c = isAsciiLower c || isAsciiUpper c || isDigit c || c `elem` ("/._-:@%+," :: String)

@@ -11,6 +11,7 @@
 module Shikigami.Agent.Command.Local
   ( LocalCommand (..),
     LedgerOptions (..),
+    GrantOptions (..),
     ApprovalsFormat (..),
     runLocal,
     readLocalPendingApprovals,
@@ -18,13 +19,16 @@ module Shikigami.Agent.Command.Local
 where
 
 import Control.Exception (IOException, try)
-import Control.Monad (when)
+import Control.Monad (forM, forM_, when)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy.Char8 qualified as LazyChar8
+import Data.Foldable (for_)
 import Data.List (find)
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -41,10 +45,12 @@ import Shikigami.Agent.Approval.LocalInbox (PendingApproval (..), listPendingApp
 import Shikigami.Agent.Command.Approvals (AskingRun (AskedBy), askValue, askingRun, pendingValue, renderAsk, renderPendingLine)
 import Shikigami.Agent.Command.Artifacts (ArtifactSelection (MessagesOnly), askScope, runArtifacts)
 import Shikigami.Agent.Command.Parking (resumeCommand)
+import Shikigami.Agent.Command.PlaybookAdmission (renderBatchFailure)
 import Shikigami.Agent.Command.Routine (resolveAgent)
-import Shikigami.Agent.Decl (AgentDecl (..), codingAgentAccessOf, requestedOverlays)
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (Playbook, bundle), codingAgentAccessOf, requestedOverlays)
 import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Name (agentNameText)
+import Shikigami.Agent.Payload (readPayloadBeforeQuestion)
 import Shikigami.Agent.Trust (terminalInteraction)
 import Shikigami.App (AppEnv (..), noopTracer)
 import Shikigami.App.Config (AppConfig (..), revealSecretText)
@@ -60,13 +66,13 @@ import Shikigami.Capability.Mcp.Remote (RemoteDiscovery (..), discoverRemoteMcp,
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), capabilityIdText, capabilityRevisionText)
 import Shikigami.DeclaredTool.Local (ToolAttemptResult (..))
 import Shikigami.Migrations (verifyShikigamiMigrations)
-import Shikigami.Playbook (loadBundlePinned, renderStepTree)
+import Shikigami.Playbook (PinnedPlaybook (..), bundleRepositories, loadBundlePinned, pinPlaybook, renderPlaybookError, renderStepTree)
 import Shikigami.Record
 import Shikigami.Repository (repositoryId, repositoryIdText)
 import Shikigami.Schema.Load (Loaded (..), dhallFetch, renderSchemaPinWarning, schemaPinWarnings)
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant
-import Shikigami.Trust.LocalOperator.Host (compatibilityPrincipal, recordGrantIn)
+import Shikigami.Trust.LocalOperator.Host (compatibilityPrincipal, recordGrantIn, repositorySelectorText)
 import Shikigami.Workspace.Launch (CapturedOutput (..), LaunchOutcome (..), LaunchRequest (..), LaunchResult (..), ProcessLauncher (..), renderLaunchRefusal, worktreeRoot)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
@@ -82,7 +88,7 @@ data LocalCommand
   | -- | Confirm a declaration (a routine agent's name or a path) on a
     -- repository, optionally under a chosen placement, without a run.
     -- At a pack site the grant covers only that site (plan 122).
-    GrantDeclaration !String !(Maybe FilePath) !(Maybe WorkspacePlacement) !WorkspaceSite
+    GrantDeclaration !GrantOptions
   | RevokeGrant !Text
   | Ledger !LedgerOptions
   | -- | A declaration file and the repository it would run in.
@@ -109,6 +115,17 @@ data LocalCommand
     McpBridge !FilePath
   deriving stock (Eq, Show)
 
+data GrantOptions = GrantOptions
+  { agent :: !String,
+    -- | Repositories named with @--in@: checkout paths or Mori identities.
+    repositories :: ![FilePath],
+    -- | A playbook's payload, whose repositories are granted too.
+    payload :: !(Maybe String),
+    placement :: !(Maybe WorkspacePlacement),
+    site :: !WorkspaceSite
+  }
+  deriving stock (Eq, Show)
+
 data ApprovalsFormat = ApprovalsText | ApprovalsJson
   deriving stock (Eq, Show)
 
@@ -127,6 +144,18 @@ approvalInboxDirectory config =
 readLocalPendingApprovals :: AppConfig -> IO [PendingApproval]
 readLocalPendingApprovals config = approvalInboxDirectory config >>= listPendingApprovals
 
+-- | The repositories a playbook declaration works in with this payload.
+payloadRepositories :: AgentDecl -> String -> IO [Text]
+payloadRepositories decl argument = case decl.behavior of
+  Playbook {bundle} -> do
+    supplied <- readPayloadBeforeQuestion (Just argument)
+    payload <- maybe (die "payload input is not valid JSON") pure (supplied >>= Aeson.decodeStrict . Text.Encoding.encodeUtf8 . Text.pack)
+    pinned <- pinPlaybook (Text.unpack bundle) >>= either (die . Text.intercalate "; ") pure
+    named <- either (die . Text.intercalate "; " . fmap renderPlaybookError) pure (bundleRepositories pinned.bundle payload)
+    when (null named) (die "the playbook names no repository with this payload; name them with --in")
+    pure named
+  _ -> die "--payload needs a declaration whose behavior is a Playbook"
+
 runLocal :: LocalCommand -> AppConfig -> IO ()
 runLocal command config = case command of
   ShowApprovals -> do
@@ -138,7 +167,7 @@ runLocal command config = case command of
     store <- stateStore
     grants <- store.list >>= either (die . Text.pack . show) pure
     if null grants then putStrLn "no stored grants" else mapM_ (TextIO.putStrLn . renderGrant) grants
-  GrantDeclaration agent workspace chosen site -> do
+  GrantDeclaration GrantOptions {agent, repositories, payload, placement = chosen, site} -> do
     path <- resolveAgent agent
     decl <- loadAgentFile path >>= either (die . Text.pack . show) pure
     let name = agentNameText decl.name
@@ -149,34 +178,51 @@ runLocal command config = case command of
       die (name <> " requests capabilities but declares no identity; add identity = Some { principal = \"principal_<name>\" }")
     when (not (isCentralSite site) && not (null decl.tools)) (die (renderSiteRefusal DeclaredToolsOffCentralSite))
     when (not (isCentralSite site) && isJust (codingAgentAccessOf decl.behavior)) (die (renderSiteRefusal CodingAgentOffCentralSite))
+    when (not (isCentralSite site) && length repositories > 1) (die "a grant at another site is confirmed for one repository at a time")
+    named <- maybe (pure []) (fmap (fmap repositorySelectorText) . payloadRepositories decl) payload
     approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
     approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (die . renderApprovalsError) pure
-    selected <- selectRepository processCheckoutResolver approvals (maybe (SelectByPath ".") repositorySelector workspace) >>= either (die . renderApprovalsError) pure
-    let on = name <> " on " <> repositoryIdText selected.identity <> (if isCentralSite site then "" else " at site " <> workspaceSiteText site)
-    -- The approvals file grants only on this host.
-    case (if isCentralSite site then approvalFor approvals decl.name selected else Nothing) of
-      Just _ -> do
-        TextIO.putStrLn (on <> " is granted by " <> Text.pack approvalsPath <> ", " <> placementText selected.placement <> "; edit that file to change it")
-        when (maybe False (/= selected.placement) chosen) (die "an approvals-file grant takes its placement from the file's repositories entry")
-      Nothing -> do
-        store <- stateStore
-        existing <- store.lookup (grantDigestAt site decl selected) >>= either (die . Text.pack . show) pure
-        let placement = fromMaybe (maybe selected.placement (.placement) existing) chosen
-        case existing of
-          Just grant
-            | grant.placement == placement ->
-                TextIO.putStrLn ("already granted " <> shortDigest grant.digest <> " " <> on <> ", " <> placementText placement <> renderConfirmed grant)
-          _ ->
-            terminalInteraction False >>= \case
-              Unattended ->
-                die "grant asks for your confirmation on a terminal; run it where standard input and output are both a terminal (a pipe such as tee makes the output not a terminal)"
-              Interactive ask -> do
-                connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local grant" config
-                verifyShikigamiMigrations connection
-                withStore (defaultConnectionSettings connection) \KirokuStore {pool} ->
-                  confirmGrant ask store (recordGrantIn (postgresRecord pool) (compatibilityPrincipal decl.name) Nothing decl.name) site decl (withPlacement placement selected) >>= \case
-                    Left refusal -> die (renderGrantRefusal refusal)
-                    Right grant -> TextIO.putStrLn ("granted " <> shortDigest grant.digest <> " " <> on <> ", " <> placementText grant.placement)
+    let selectors = case named <> (repositorySelector <$> repositories) of
+          one : more -> one :| more
+          [] -> SelectByPath "." :| []
+    targets <- NonEmpty.nubBy (\one two -> one.identity == two.identity) <$> traverse (\selector -> selectRepository processCheckoutResolver approvals selector >>= either (die . renderApprovalsError) pure) selectors
+    store <- stateStore
+    let on :: LocalRepository -> Text
+        on repository = name <> " on " <> repositoryIdText repository.identity <> (if isCentralSite site then "" else " at site " <> workspaceSiteText site)
+    -- Every refusal comes before the first question.
+    wanted <- forM (NonEmpty.toList targets) \selected ->
+      -- The approvals file grants only on this host.
+      case (if isCentralSite site then approvalFor approvals decl.name selected else Nothing) of
+        Just _ -> do
+          -- A stored grant never stands in for a file entry that is too narrow.
+          resolveGrant Unattended approvals store (\_ -> pure (Right ())) site decl selected >>= either (die . ((on selected <> ": ") <>) . renderGrantRefusal) (const (pure ()))
+          TextIO.putStrLn (on selected <> " is granted by " <> Text.pack approvalsPath <> ", " <> placementText selected.placement <> "; edit that file to change it")
+          when (maybe False (/= selected.placement) chosen) (die "an approvals-file grant takes its placement from the file's repositories entry")
+          pure Nothing
+        Nothing -> do
+          existing <- store.lookup (grantDigestAt site decl selected) >>= either (die . Text.pack . show) pure
+          let placement = fromMaybe (maybe selected.placement (.placement) existing) chosen
+          case existing of
+            Just grant
+              | grant.placement == placement -> do
+                  TextIO.putStrLn ("already granted " <> shortDigest grant.digest <> " " <> on selected <> ", " <> placementText placement <> renderConfirmed grant)
+                  pure Nothing
+            _ -> pure (Just (withPlacement placement selected))
+    for_ (NonEmpty.nonEmpty (catMaybes wanted)) \missing ->
+      terminalInteraction False >>= \case
+        Unattended ->
+          die "grant asks for your confirmation on a terminal; run it where standard input and output are both a terminal (a pipe such as tee makes the output not a terminal)"
+        Interactive ask -> do
+          connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local grant" config
+          verifyShikigamiMigrations connection
+          withStore (defaultConnectionSettings connection) \KirokuStore {pool} -> do
+            let recordGrant = recordGrantIn (postgresRecord pool) (compatibilityPrincipal decl.name) Nothing decl.name
+            granted <-
+              if isCentralSite site
+                then confirmGrants ask store recordGrant decl missing >>= either (die . Text.intercalate "\n" . renderBatchFailure) (pure . NonEmpty.toList)
+                else confirmGrant ask store recordGrant site decl (NonEmpty.head missing) >>= either (die . renderGrantRefusal) (pure . (: []))
+            forM_ granted \grant ->
+              TextIO.putStrLn ("granted " <> shortDigest grant.digest <> " " <> name <> " on " <> repositoryIdText grant.repository <> (if isCentralSite site then "" else " at site " <> workspaceSiteText site) <> ", " <> placementText grant.placement)
   RevokeGrant prefix -> do
     store <- stateStore
     removed <- store.revoke prefix >>= either (die . Text.pack . show) pure

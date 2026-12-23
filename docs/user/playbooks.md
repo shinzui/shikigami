@@ -194,17 +194,41 @@ shikigami agent run --set trust.tier=local-operator \
   --payload '{"repositories":["mori://shinzui/fsrs-hs","mori://shinzui/mina"],"focus":"an exported function without a Haddock comment"}'
 ```
 
-You confirm the declaration for the run's repository; a step in another repository asks once
-for that repository too, and the grant is kept. To confirm before the run, and to choose where
-each repository is worked, run `shikigami local grants add <declaration> --in <repository>
---placement in-place|separate-worktree` once per repository in a terminal. The run can then start
-with `--no-confirm`, or from a pane whose output is piped. The bundle is loaded, checked and pinned when
-the run starts, so editing the file affects only later runs.
+Before its first step the run works out every repository the playbook will use with this payload:
+its own (`--workspace`, or the current checkout) and each `workspace` its steps name. It checks
+that each is granted and, where a grant is in place, that the checkout is on a branch, clean and
+not held by another run. In a terminal it asks once for all the grants that are missing. Without one
+it refuses, lists every failure, and prints one command that grants them all. No step has run
+at that point and no worktree exists. A stale clean worktree or a grant you revoke later is still
+found only when its step starts.
 
-Before the first step the run checks this machine: the vendor CLI, `shikigami-agent-launch`,
+To see the same checks without starting, and to grant beforehand:
+
+```bash
+shikigami local doctor --agent-only --agent <declaration> --workspace <repository> --payload '<JSON>'
+shikigami local grants add <declaration> --in <repository> --payload '<JSON>' --placement separate-worktree
+```
+
+`grants add --payload` takes every repository the steps name. The run's own repository is not in
+that list unless a step works there, so name it with `--in`, which may be repeated. One answer
+covers them all, and repeating the command asks only for what is still missing. `--placement`
+applies to every repository named; to mix placements, run it once for each. The run
+can then start with `--no-confirm`, or from a pane whose output is piped.
+
+A playbook with a `Reflect` step also gets one line saying what will happen to a suggested edit of its
+bundle: committed on a run branch, committed in place, or kept only in the report because the
+bundle's repository is not granted. The run goes on in each case.
+
+The bundle is loaded and pinned at this check, and that is the bundle the run uses: editing the file
+affects only later runs, and a resumed run reads the recorded one.
+
+A condition of your own campaign, such as a vendored kit being current, belongs in a `Tool` step at
+the top of the main playbook. A `Tool` step must exit 0, so the run ends before the first repository
+when the condition does not hold.
+
+The run also checks this machine: the vendor CLI, `shikigami-agent-launch`,
 `shikigami-local` and the Baikai ceiling. It refuses to start when one is missing and names the
-fix; `shikigami local doctor --agent <declaration> --workspace <repository>` runs the same checks
-and also says whether the declaration is granted there.
+fix.
 
 Add `--wait` to keep the command running at an approval. It prints this run's asks once and
 polls for your answer, which you give in another terminal; the run then goes on by itself:

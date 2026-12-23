@@ -38,12 +38,13 @@ import Shikigami.Agent.Approval.Workflow qualified as ApprovalWorkflow
 import Shikigami.Agent.CliSession (RunProvider (..), openRunProvider)
 import Shikigami.Agent.Command.Approvals (askSummary)
 import Shikigami.Agent.Command.Parking (ParkBehavior (..), WaitOutcome (..), Waiting (..), awaitAnswer, earliestOf, parkProblem, resumeCommand, runAsks)
-import Shikigami.Agent.Decl (AgentDecl (..), Behavior (CoordinatingSkill, Skill), IdentityDecl (..))
+import Shikigami.Agent.Command.PlaybookAdmission (PlaybookAdmission (..), PlaybookRun (..), admitPlaybookRun)
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (CoordinatingSkill, Playbook, Skill), IdentityDecl (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Loader (AgentLoadEntry (..), AgentLoadReport (..), loadAgentFile)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Agent.Payload (readPayloadArgument)
-import Shikigami.Agent.Preflight (localRunChecks, passed, renderCheck)
+import Shikigami.Agent.Preflight (PreflightHost (..), localRunChecks, passed, renderCheck, renderProposal)
 import Shikigami.Agent.Principal (AgentIdentity, compatibilityIdentity)
 import Shikigami.Agent.Run (AgentRunResult (..), recordActivityAsMemory, renderMemoryRecord)
 import Shikigami.Agent.Run.Key (newCliRunKey, runKeyFromUUID)
@@ -86,11 +87,13 @@ import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Sink (GrantSource (DbGrants))
 import Shikigami.Sink.Http (HttpLimits (..))
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
-import Shikigami.Trust.LocalOperator.Approvals (Budget (..))
-import Shikigami.Trust.LocalOperator.Grant (Interaction, defaultStateDirectory)
+import Shikigami.Trust.LocalOperator.Approvals (Budget (..), defaultApprovalsPath, loadLocalApprovals, renderApprovalsError)
+import Shikigami.Trust.LocalOperator.Grant (Interaction (..), defaultStateDirectory, openGrantStore)
+import Shikigami.Trust.LocalOperator.Host (recordGrantIn)
 import Shikigami.Trust.Runtime (RunSubject (..), TierComposition (..), TierRuntime (..), renderTierRefusal)
 import Shikigami.Trust.Tier (TrustTier (LocalOperator), trustTierText)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
+import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Site (WorkspaceSite (..), WorkspaceSiteRegistration, isCentralSite, workspaceSiteText)
 import System.Directory (makeAbsolute)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
@@ -161,7 +164,7 @@ runAgentRun packs agentArg mActivity workspace site payloadArgument noConfirm re
               withGrantHint
                 ("  (to choose where it works, answer N and run: shikigami local grants add " <> Text.pack agentArg <> maybe "" ((" --in " <>) . Text.pack) workspace <> (if isCentralSite site then "" else " --site " <> workspaceSiteText site) <> " --placement in-place|separate-worktree)")
                 <$> terminalInteraction noConfirm
-            runDurableAgent flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) (FlowPack.packDirectorySources packs config.packSettings) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId park json
+            runDurableAgent path flows (concatMap (.outputs) packs) (concatMap (.authorities) packs) (concatMap (.workspaceSites) packs) (FlowPack.packDirectorySources packs config.packSettings) logger store appEnv (parseWorkspaceArgument <$> workspace) site triggerPayload interaction config decl resume requestedId park json
 
 -- | The declared principal, admitted by a snapshot of the configured
 -- directory, and that snapshot. A one-shot command never runs the
@@ -177,8 +180,8 @@ admitDeclaredIdentity sources config decl = do
       >>= either dieAgentRun pure
   pure (admitted, runtime.handle)
 
-runDurableAgent :: FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> DirectorySources -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> ParkBehavior -> Bool -> IO ()
-runDurableAgent flows outputRegistrations authorities sites directorySources logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId park json = do
+runDurableAgent :: FilePath -> FlowPack.FlowRegistry -> [OutputRegistration] -> [AuthorityAdapter] -> [WorkspaceSiteRegistration] -> DirectorySources -> Log.Logger -> KirokuStore -> AppEnv -> Maybe WorkspaceArgument -> WorkspaceSite -> Aeson.Value -> Interaction -> AppConfig -> AgentDecl -> Maybe Text -> Maybe Text -> ParkBehavior -> Bool -> IO ()
+runDurableAgent declarationPath flows outputRegistrations authorities sites directorySources logger store@KirokuStore {pool} appEnv workspace site triggerPayload interaction config decl resume requestedId park json = do
   occurredAt <- getCurrentTime
   freshKey <- case requestedId of
     Nothing -> newCliRunKey decl.name
@@ -255,6 +258,26 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
             Right entry -> void (record.append RecordEvent {at, run = Just (runJobWorkflowId unrooted), principal = declarationCoordinateText subject.principal, tier, agent = Just decl.name, entry})
             Left _ -> pure ()
           _ -> pure ()
+  -- A local playbook run checks every repository it can name, and asks for
+  -- all missing grants once, before it opens a worktree or a session.
+  let localTier = config.trustTier == LocalOperator
+  playbookAdmission <- case decl.behavior of
+    Playbook {} | localTier -> do
+      let runId = runJobWorkflowId unrooted
+      journal <- runAppIO appEnv (loadStepIndex agentRunWorkflowName runId 0) >>= either (\problem -> refuseProvider ("cannot read the run's journal: " <> Text.pack (show problem))) pure
+      approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
+      approvals <- loadLocalApprovals processCheckoutResolver approvalsPath >>= either (refuseProvider . renderApprovalsError) pure
+      grants <- openGrantStore stateDirectory >>= either (refuseProvider . Text.pack . show) pure
+      let host = PreflightHost {approvals, store = grants, stateDirectory, declaration = declarationPath}
+      admitPlaybookRun host interaction (recordGrantIn record subject.principal (Just runId) decl.name) decl PlaybookRun {runId, payload = unrooted.triggerPayload, repository = workspaceSelector <$> named, journal}
+        >>= either (refuseProvider . Text.intercalate "\n") pure
+    _ -> pure NothingToCheck
+  -- A grant revoked after the check fails at its use instead of asking again.
+  (tierInteraction, hooks) <- case playbookAdmission of
+    NothingToCheck -> pure (interaction, AgentWorkflow.defaultAgentRunHooks)
+    ReadyToRun proposal loadChecked -> do
+      for_ proposal \disposition -> TIO.hPutStrLn (if json then stderr else stdout) (renderProposal disposition)
+      pure (Unattended, AgentWorkflow.defaultAgentRunHooks {AgentWorkflow.loadPlaybook = loadChecked})
   runProvider <- openRunProvider logger config.trustTier noteRun config.behaviorProvider >>= either (\detail -> refuseProvider detail) pure
   -- Outside the local tier a run's outputs are enqueued through the adapters
   -- the composed packs register, for a worker's publisher (plan 135, M3).
@@ -274,7 +297,7 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
     if config.trustTier == LocalOperator
       then pure denyAll
       else buildConfiguredAuthority authorities logger config >>= either (\problem -> dieAgentRun ("refusing to run: " <> problem)) pure
-  tierRuntime <- (lightComposition config LightSites {registrations = sites, appEnv = Just appEnv} organization organizationAuthority interaction record).resolve subject >>= either refuseRun pure
+  tierRuntime <- (lightComposition config LightSites {registrations = sites, appEnv = Just appEnv} organization organizationAuthority tierInteraction record).resolve subject >>= either refuseRun pure
   -- A run that may mutate the repository spends under a resource root sized by
   -- its grant's budget (K5).
   job <- case (journaled, tierRuntime.workspace, tierRuntime.grant) of
@@ -289,8 +312,7 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
     _ -> pure unrooted
   -- Under the local operator, an output that needs approval asks through the
   -- local inbox (EP-8 M2).
-  let localTier = config.trustTier == LocalOperator
-      approvalPolicy
+  let approvalPolicy
         | localTier = Approval.ApprovalPolicySnapshot {requireFor = Set.fromList (rights (mkOutputKind <$> config.approvalRequiredOutputs)), channel = Approval.localInboxChannel, deadline = config.localOperatorApprovalDeadline}
         | otherwise = Approval.autoApprovePolicy ((.approvalDeadline) config)
       approvalEnv
@@ -313,7 +335,7 @@ runDurableAgent flows outputRegistrations authorities sites directorySources log
             AgentWorkflow.workspace = tierRuntime.workspace,
             AgentWorkflow.repositoryEvidence = Nothing,
             AgentWorkflow.agents = [decl],
-            AgentWorkflow.hooks = AgentWorkflow.defaultAgentRunHooks,
+            AgentWorkflow.hooks = hooks,
             AgentWorkflow.codingAgents = tierRuntime.codingAgents,
             AgentWorkflow.outputs = tierRuntime.outputs,
             AgentWorkflow.declaredTools = tierRuntime.declaredTools,

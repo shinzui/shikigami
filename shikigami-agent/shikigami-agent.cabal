@@ -51,6 +51,7 @@ library
     Shikigami.Agent.Command.Local
     Shikigami.Agent.Command.LocalRuns
     Shikigami.Agent.Command.Parking
+    Shikigami.Agent.Command.PlaybookAdmission
     Shikigami.Agent.Command.Routine
     Shikigami.Agent.Command.RunBehavior
     Shikigami.Agent.Command.Schema
@@ -139,6 +140,7 @@ test-suite shikigami-agent-test
   hs-source-dirs: test
   other-modules:
     Shikigami.Agent.ArtifactsSpec
+    Shikigami.Agent.CampaignSpec
     Shikigami.Agent.Capability.OneOffSpec
     Shikigami.Agent.Capability.WorkspaceSpec
     Shikigami.Agent.CommandSpec

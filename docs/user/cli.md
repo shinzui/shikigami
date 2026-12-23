@@ -110,13 +110,13 @@ $ shikigami local new <NAME> [--coder] [--every <CRON>]
 $ shikigami local run <AGENT> [TASK…] [--in <DIR|mori://…>] [--no-confirm]
 $ shikigami local runs list [--agent <NAME>] [--limit <N>] [--after <CURSOR>] [--json]
 $ shikigami local runs show <RUN-ID> [--artifacts [--tools] [--out <DIR>]]
-$ shikigami local doctor [--agent <AGENT.dhall>]… [--workspace <DIR|mori://…>]
+$ shikigami local doctor [--agent <AGENT.dhall>]… [--agent-only] [--workspace <DIR|mori://…>] [--payload <JSON|->]
 $ shikigami local up [--for <MINUTES>]
 $ shikigami local grants [list]
 $ shikigami local approvals pending [--json]
 $ shikigami local approvals show <REVIEW-ID> [--json]
 $ shikigami local approvals resolve <REVIEW-ID> [--reject <REASON>]
-$ shikigami local grants add <AGENT> [--in <DIR|mori://…>] [--placement in-place|separate-worktree] [--site <PROVIDER:TARGET>]
+$ shikigami local grants add <AGENT> [--in <DIR|mori://…>]… [--payload <JSON|->] [--placement in-place|separate-worktree] [--site <PROVIDER:TARGET>]
 $ shikigami local grants revoke <DIGEST>
 $ shikigami local ledger [--run <WORKFLOW-ID>] [--refusals] [--limit <N>] [--json]
 $ shikigami local tools <AGENT.dhall> [--workspace <DIR|mori://…>]
@@ -159,12 +159,14 @@ provider, the agents directory, each declaration and its tools and vendor CLI, t
 `shikigami-agent-launch` and `shikigami-local` executables a coding agent or a declared tool needs, and the
 Baikai ceiling a coding agent launches under, and prints the fix for each failure (`--agent` adds
 a declaration outside the agents directory, such as a playbook campaign; `--workspace` also
-checks that each declaration is granted on that repository). `shikigami agent run` makes the
+checks that each declaration is granted on that repository; `--payload` checks every repository a
+playbook given with `--agent` works in, as its run would, and says what becomes of its suggestions). `shikigami agent run` makes the
 same machine checks before a local run's first step and refuses to start when one fails; `up` runs scheduled routine agents that have a stored approval and says why the
 others are skipped ([Routine agents](./routine-agents.md)). `grants` validates the
 approvals file and lists its repositories, approvals and every stored confirmation with its
 placement; `grants add` confirms a declaration (a routine agent's name or a path) on a repository in a
-terminal without starting a run, under the placement `--placement` chooses, and its runs then work
+terminal without starting a run (repeat `--in`, or give a playbook's `--payload`, to confirm several with one
+answer), under the placement `--placement` chooses, and its runs then work
 there (`--site machines:<NAME>` confirms it for an enrolled machine instead of this computer); `grants revoke`
 deletes a stored confirmation (give at least eight characters of its digest); `ledger` prints the
 action record oldest first; `approvals pending` and `approvals resolve` list and answer the asks

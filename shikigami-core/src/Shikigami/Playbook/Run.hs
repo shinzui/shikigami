@@ -103,12 +103,6 @@ data Carried = Carried
 data Reflection = Reflection {learnings :: ![Text], suggestion :: !(Maybe Text)}
   deriving stock (Eq, Show)
 
--- | The top-level string fields of the payload: the run parameters.
-payloadParameters :: Value -> Map Text Text
-payloadParameters = \case
-  Object fields -> Map.fromList [(Key.toText name, value) | (name, String value) <- KeyMap.toList fields]
-  _ -> Map.empty
-
 -- | The kernel's instruction before a Reflect step's own prompt.
 reflectionInstruction :: Text
 reflectionInstruction =
@@ -335,17 +329,14 @@ runSteps agent base bundle payload parameters variables prefix = go []
       Just child -> runSteps agent base bundle payload parameters scope (key <> ".") carried child.steps
     each _ _ [] done carried = pure (done, Nothing, carried)
     each key name ((index, bound) : rest) done carried = do
-      (results, stopped, carried') <- nested (key <> "." <> Text.pack (show (index :: Int))) name (Map.union bound variables) carried
+      (results, stopped, carried') <- nested (key <> "." <> Text.pack (show (index :: Int))) name (bindItem bound variables) carried
       case stopped of
         Just reason -> pure (done <> results, Just reason, carried')
         Nothing -> each key name rest (done <> results) carried'
     -- Each item's variables: the item itself, and for an object its string
     -- fields as ITEM.FIELD.
-    itemsFor carried variable = \case
-      Literal values -> Right [Map.singleton variable value | value <- values]
-      FromPayload field -> Right case payload of
-        Object fields | Just (Array values) <- KeyMap.lookup (Key.fromText field) fields -> [Map.singleton variable value | String value <- toList values]
-        _ -> []
+    itemsFor carried variable items = case items of
+      _ | Just values <- staticItems payload items -> Right [Map.singleton variable value | value <- values]
       FromStep {step = source, at, key = keyField} -> case Map.lookup (prefix <> source) carried.outputs of
         Nothing -> Left ("step " <> source <> " left no JSON output")
         Just output -> case jsonPointer at output of

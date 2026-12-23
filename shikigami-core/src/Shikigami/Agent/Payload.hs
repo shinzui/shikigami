@@ -1,12 +1,12 @@
 -- | Explicit, bounded JSON input for agent command-line entry points.
-module Shikigami.Agent.Payload (payloadArgument, readPayloadArgument) where
+module Shikigami.Agent.Payload (payloadArgument, readPayloadArgument, readPayloadBeforeQuestion) where
 
 import Data.ByteString qualified as Bytes
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Options.Applicative
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr, stdin)
+import System.IO (hIsTerminalDevice, hPutStrLn, stderr, stdin)
 
 payloadArgument :: Parser (Maybe String)
 payloadArgument =
@@ -26,3 +26,18 @@ readPayloadArgument (Just "-") = do
   where
     refused message = hPutStrLn stderr message >> exitFailure
 readPayloadArgument literal = pure literal
+
+-- | 'readPayloadArgument' for a command that asks a question afterwards: from a
+-- terminal, @-@ reads one line, so the answer that follows is still unread.
+readPayloadBeforeQuestion :: Maybe String -> IO (Maybe String)
+readPayloadBeforeQuestion argument = do
+  terminal <- hIsTerminalDevice stdin
+  if argument == Just "-" && terminal
+    then do
+      hPutStrLn stderr "payload (one line of JSON):"
+      -- A terminal delivers at most one line for each read.
+      bytes <- Bytes.hGetSome stdin 65536
+      case Text.decodeUtf8' bytes of
+        Right line | Text.isSuffixOf "\n" line -> pure (Just (Text.unpack line))
+        _ -> hPutStrLn stderr "payload input must be one line of UTF-8 JSON" >> exitFailure
+    else readPayloadArgument argument

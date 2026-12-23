@@ -20,6 +20,11 @@ module Shikigami.Playbook
     PlaybookError (..),
     renderPlaybookError,
     validateBundle,
+    bundleRepositories,
+    bundleReflects,
+    payloadParameters,
+    staticItems,
+    bindItem,
     lookupPlaybook,
     renderTemplate,
     templateReferences,
@@ -31,11 +36,17 @@ module Shikigami.Playbook
   )
 where
 
-import Data.Aeson (FromJSON, ToJSON)
+import Data.Aeson (FromJSON, ToJSON, Value (..))
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Containers.ListUtils (nubOrd)
+import Data.Either (partitionEithers)
+import Data.Foldable (toList)
 import Data.List (nub)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Dhall (FromDhall)
@@ -128,6 +139,8 @@ data PlaybookError
   | EmptyStepId !Text
   | UnknownSourceStep !Text !Text !Text
   | ObservedWorkspace !Text !Text !Text
+  | -- | A workspace names a run parameter the payload does not hold.
+    UnresolvedWorkspace !Text !Text !Text
   deriving stock (Eq, Show)
 
 renderPlaybookError :: PlaybookError -> Text
@@ -140,7 +153,8 @@ renderPlaybookError = \case
   UndefinedReference playbook step reference -> playbook <> "/" <> step <> ": {{" <> reference <> "}} names no run parameter or enclosing item"
   EmptyStepId playbook -> playbook <> ": a step has an empty id"
   UnknownSourceStep playbook step source -> playbook <> "/" <> step <> ": items come from " <> source <> ", which is not an earlier step of this playbook"
-  ObservedWorkspace playbook step reference -> playbook <> "/" <> step <> ": the workspace names {{" <> reference <> "}}, which comes from step output; a repository must come from the bundle or the payload"
+  ObservedWorkspace playbook step reference -> playbook <> "/" <> step <> ": the workspace names {{" <> reference <> "}}, which a run observes; a repository must come from the bundle or the payload"
+  UnresolvedWorkspace playbook step reference -> playbook <> "/" <> step <> ": the workspace names {{" <> reference <> "}}, which the payload does not give as a string"
 
 lookupPlaybook :: Bundle -> Text -> Maybe Playbook
 lookupPlaybook Bundle {playbooks} wanted = case filter (\playbook -> playbook.name == wanted) playbooks of
@@ -157,7 +171,7 @@ validateBundle bundle@Bundle {main, playbooks} =
       Just root -> nub (walk [] [] root)
   where
     names = (.name) <$> playbooks
-    -- Variables are (name, observed).
+    -- Bindings are innermost first, as execution resolves them.
     walk path variables Playbook {name, steps} =
       let ids = stepId <$> steps
        in [EmptyStepId name | any Text.null ids]
@@ -165,26 +179,20 @@ validateBundle bundle@Bundle {main, playbooks} =
             <> concat (zipWith (\earlier step -> checkStep (path <> [name]) variables name earlier step) (List.inits ids) steps)
     checkStep path variables playbookName earlier step =
       [UndefinedReference playbookName (stepId step) reference | reference <- references step, not (defined variables reference || earlierStepReference earlier reference)]
-        <> [ObservedWorkspace playbookName (stepId step) reference | reference <- workspaceReferences step, observed variables reference || "steps." `Text.isPrefixOf` reference]
+        <> [ObservedWorkspace playbookName (stepId step) reference | Just workspace <- [stepWorkspace step], reference <- templateReferences workspace, observedReference variables reference]
         <> case step of
           ForEach {items = FromStep {step = source}}
             | source `notElem` earlier -> [UnknownSourceStep playbookName (stepId step) source]
           _ -> []
         <> case step of
-          ForEach {playbook = target, item = variable, items} -> into path (variables <> [(variable, isObserved items)]) playbookName (stepId step) target
+          ForEach {playbook = target, item = variable, items} -> into path (Binding {variable, observed = isObserved items} : variables) playbookName (stepId step) target
           RunPlaybook {playbook = target} -> into path variables playbookName (stepId step) target
           _ -> []
     isObserved = \case
       FromStep {} -> True
       _ -> False
-    workspaceReferences = \case
-      CodingAgent {workspace} -> templateReferences workspace
-      Reflect {workspace} -> templateReferences workspace
-      ToolIn {workspace} -> templateReferences workspace
-      ProbeIn {workspace} -> templateReferences workspace
-      _ -> []
-    variableOf reference = fst (Text.breakOn "." reference)
-    observed variables reference = maybe False id (lookup (variableOf reference) variables)
+    observedReference variables reference =
+      reference == "learnings" || "steps." `Text.isPrefixOf` reference || (not ("run." `Text.isPrefixOf` reference) && maybe False (.observed) (bindingFor variables reference))
     -- steps.ID.summary or steps.ID.output of an earlier step of this playbook.
     earlierStepReference earlier reference = case Text.splitOn "." reference of
       ["steps", source, field] -> source `elem` earlier && field `elem` ["summary", "output"]
@@ -197,8 +205,7 @@ validateBundle bundle@Bundle {main, playbooks} =
     defined variables reference =
       "run." `Text.isPrefixOf` reference
         || reference == "learnings"
-        || reference `elem` (fst <$> variables)
-        || maybe False id (lookup (variableOf reference) variables)
+        || isJust (bindingFor variables reference)
     references = \case
       CodingAgent {prompt, workspace} -> templateReferences prompt <> templateReferences workspace
       Tool {args} -> concatMap templateReferences args
@@ -207,6 +214,89 @@ validateBundle bundle@Bundle {main, playbooks} =
       ProbeIn {args, workspace} -> concatMap templateReferences args <> templateReferences workspace
       Approval {prompt} -> templateReferences prompt
       Reflect {prompt, workspace} -> templateReferences prompt <> templateReferences workspace
+      _ -> []
+
+-- | A variable an enclosing 'ForEach' binds. An observed one may also bind any
+-- @NAME.FIELD@, which only its item decides.
+data Binding = Binding {variable :: !Text, observed :: !Bool}
+
+-- | The binding a reference may resolve to, given the innermost first. An
+-- observed binding that could supply the reference counts, so that a static
+-- name behind it is never mistaken for the value a step will see.
+bindingFor :: [Binding] -> Text -> Maybe Binding
+bindingFor bindings reference = List.find binds bindings
+  where
+    binds binding = binding.variable == reference || (binding.observed && (binding.variable <> ".") `Text.isPrefixOf` reference)
+
+-- | The workspace template of a step that can work in another repository.
+stepWorkspace :: PlaybookStep -> Maybe Text
+stepWorkspace = \case
+  CodingAgent {workspace} -> Just workspace
+  Reflect {workspace} -> Just workspace
+  ToolIn {workspace} -> Just workspace
+  ProbeIn {workspace} -> Just workspace
+  _ -> Nothing
+
+-- | The top-level string fields of the payload: the run parameters.
+payloadParameters :: Value -> Map Text Text
+payloadParameters = \case
+  Object fields -> Map.fromList [(Key.toText name, value) | (name, String value) <- KeyMap.toList fields]
+  _ -> Map.empty
+
+-- | The items a 'ForEach' runs over when the bundle and the payload decide
+-- them; 'Nothing' for items an earlier step's output decides.
+staticItems :: Value -> Items -> Maybe [Text]
+staticItems payload = \case
+  Literal values -> Just values
+  FromPayload field -> Just case payload of
+    Object fields | Just (Array values) <- KeyMap.lookup (Key.fromText field) fields -> [value | String value <- toList values]
+    _ -> []
+  FromStep {} -> Nothing
+
+-- | An item's variables over those of the enclosing steps.
+bindItem :: Map Text Text -> Map Text Text -> Map Text Text
+bindItem = Map.union
+
+-- | Every repository a run of this bundle with this payload can name in a
+-- step's workspace, in first-use order, without duplicates. The run's own
+-- repository (an empty workspace) is not included. A step under a 'ForEach'
+-- over step output is visited once: validation guarantees that its
+-- workspace cannot name the observed item.
+bundleRepositories :: Bundle -> Value -> Either [PlaybookError] [Text]
+bundleRepositories bundle payload = case validateBundle bundle of
+  problems@(_ : _) -> Left problems
+  [] -> case partitionEithers (maybe [] (visit Map.empty) (lookupPlaybook bundle bundle.main)) of
+    ([], targets) -> Right (nubOrd (filter (not . Text.null) targets))
+    (problems, _) -> Left (nub problems)
+  where
+    parameters = payloadParameters payload
+    visit variables playbook = concatMap (step variables playbook.name) playbook.steps
+    step variables playbookName current = case current of
+      ForEach {items, item, playbook} -> case staticItems payload items of
+        Just values -> concat [into (bindItem (Map.singleton item value) variables) playbook | value <- values]
+        Nothing -> into (Map.filterWithKey (\name _ -> name /= item && not ((item <> ".") `Text.isPrefixOf` name)) variables) playbook
+      RunPlaybook {playbook} -> into variables playbook
+      _ -> maybe [] (pure . target variables playbookName (stepId current)) (stepWorkspace current)
+    into variables name = maybe [] (visit variables) (lookupPlaybook bundle name)
+    target variables playbookName name workspace =
+      case [reference | reference <- templateReferences workspace, not (resolves variables reference)] of
+        reference : _ -> Left (UnresolvedWorkspace playbookName name reference)
+        [] -> Right (renderTemplate parameters variables workspace)
+    resolves variables reference = maybe (Map.member reference variables) (`Map.member` parameters) (Text.stripPrefix "run." reference)
+
+-- | Whether any step of the bundle, reachable from its main playbook, is a 'Reflect'.
+bundleReflects :: Bundle -> Bool
+bundleReflects bundle = go [] [bundle.main]
+  where
+    go _ [] = False
+    go seen (name : rest)
+      | name `elem` seen = go seen rest
+      | otherwise =
+          let steps = maybe [] (.steps) (lookupPlaybook bundle name)
+           in any (\case Reflect {} -> True; _ -> False) steps || go (name : seen) (concatMap children steps <> rest)
+    children = \case
+      ForEach {playbook} -> [playbook]
+      RunPlaybook {playbook} -> [playbook]
       _ -> []
 
 -- | The names inside @{{…}}@.

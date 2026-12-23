@@ -100,11 +100,13 @@ second approval authority.
   answers. Beyond the fake-clock tests it was exercised with two processes and a scratch database
   on an output approval: it continued after an answer, printed one JSON result, showed only its
   own asks, and exited 3 at an expired deadline. Core 956, agent 113 and PostgreSQL 574 tests pass.
-- [ ] M4: Repository preflight and one confirmation for many repositories.
-  `shikigami local doctor --agent <DECLARATION> --payload <JSON>` checks every repository
-  the run will touch; `shikigami local grants add <DECLARATION> --payload <JSON>` (or repeated
-  `--in`) confirms them all with one answer; a fresh local playbook run settles every grant
-  and clean-tree check before its first step.
+- [x] M4 (2026-12-22): Every repository is checked before the first step and granted with one
+  answer. `shikigami local doctor --payload`, `grants add --payload` with repeated `--in`, and the
+  start of a local playbook run share one enumeration and one set of checks; the bundle that was
+  checked is the one journaled and run. In the two-repository fixture, with A granted by a scratch
+  approvals file, doctor and an unattended run each exit 1, name B and leave no worktree; a terminal
+  read the payload and the answer (a "no") separately. A "yes" was exercised only through the
+  confirmation function in tests. Core 961, agent 121 and PostgreSQL 575 tests and the keiro gate pass.
 - [ ] M5: The `Gate` step. A bundle declares checks over earlier steps; the run asks only
   when one fails (or always, when the gate says so). The playbook schema, validation, step
   tree, interpreter, API baseline corpus and pin, the playbook guide and a new ADR are
@@ -246,6 +248,22 @@ second approval authority.
   or a similarly named file cannot establish the promised check.
   Date: 2026-12-21
 
+- Decision: A run whose `playbook-admission` is already journaled is not checked again and keeps
+  its existing per-step confirmation.
+  Rationale: It may have started before this check existed. Refusing its later steps for want of
+  a terminal answer would fail a durable run that could still go on.
+  Date: 2026-12-22
+
+- Decision: `playbookRunChecks` takes a `PreflightHost` record and its result carries the repair
+  command as well as the checks, the missing grants and the blockers.
+  Rationale: Doctor and the run must print the same repair command, and four positional host
+  arguments were easy to transpose.
+  Date: 2026-12-22
+
+- Decision: One `--placement` applies to every repository of a `grants add`; mixed placements
+  take one command each.
+  Rationale: A per-repository syntax would be a permanent option for a case one more command covers.
+  Date: 2026-12-22
 
 ## Outcomes & Retrospective
 

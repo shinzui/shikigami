@@ -218,7 +218,8 @@ tests databaseFixture =
                 hooks =
                   AgentRunHooks
                     { beforeStepBody = \stepName -> recordCapabilityEvent events ("before:" <> unStepName stepName),
-                      afterStepBody = \stepName -> recordCapabilityEvent events ("after:" <> unStepName stepName)
+                      afterStepBody = \stepName -> recordCapabilityEvent events ("after:" <> unStepName stepName),
+                      loadPlaybook = defaultAgentRunHooks.loadPlaybook
                     }
                 runtime =
                   capabilityRuntime

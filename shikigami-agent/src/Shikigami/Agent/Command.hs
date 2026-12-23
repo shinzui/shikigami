@@ -48,7 +48,7 @@ import Shikigami.Agent.Command.AgentRun (runAgentRun)
 import Shikigami.Agent.Command.Artifacts (ArtifactSelection (..))
 import Shikigami.Agent.Command.Completers (declarationFileCompleter, pendingApprovalCompleter, routineAgentCompleter)
 import Shikigami.Agent.Command.Doctor (DoctorOptions (..), runDoctor)
-import Shikigami.Agent.Command.Local (ApprovalsFormat (..), LedgerOptions (..), LocalCommand (..), runLocal)
+import Shikigami.Agent.Command.Local (ApprovalsFormat (..), GrantOptions (..), LedgerOptions (..), LocalCommand (..), runLocal)
 import Shikigami.Agent.Command.LocalRuns (ArtifactsQuery (..), RunsFormat (..), RunsQuery (..), runLocalRuns)
 import Shikigami.Agent.Command.Parking (ParkBehavior (..))
 import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNewRoutine, runRoutine)
@@ -271,6 +271,7 @@ localOperatorCommands =
                     <$> many (strOption (long "agent" <> metavar "AGENT.dhall" <> help "Also check this declaration, for example a playbook campaign" <> completer declarationFileCompleter))
                     <*> optional (Text.pack <$> strOption (long "workspace" <> metavar "DIR|mori://…" <> help "Also check that each declaration is granted on this repository"))
                     <*> switch (long "agent-only" <> help "Check only the declarations given with --agent")
+                    <*> optional (strOption (long "payload" <> metavar "JSON|-" <> help "Also check every repository each --agent playbook works in with this payload; - reads stdin"))
                 )
             )
             (progDesc "Check every prerequisite of routine agents; each failure names its fix")
@@ -316,11 +317,15 @@ grantsParser =
 
 grantParser :: Parser LocalCommand
 grantParser =
-  GrantDeclaration
-    <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's" <> completer routineAgentCompleter)
-    <*> optional (strOption (long "in" <> metavar "DIR|mori://…" <> help "The repository (default: the current checkout)"))
-    <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> completeWith ["in-place", "separate-worktree"] <> help "Where its runs work (default: the stored grant's, else the approvals file's, else separate-worktree)"))
-    <*> siteOption
+  fmap
+    GrantDeclaration
+    ( GrantOptions
+        <$> strArgument (metavar "AGENT" <> help "A routine agent's name, or a declaration path such as a playbook campaign's" <> completer routineAgentCompleter)
+        <*> many (strOption (long "in" <> metavar "DIR|mori://…" <> help "A repository; repeat it to grant several with one answer (default: the current checkout)"))
+        <*> optional (strOption (long "payload" <> metavar "JSON|-" <> help "Also grant every repository a playbook works in with this payload; - reads it from stdin, one line on a terminal"))
+        <*> optional (option (eitherReader (first Text.unpack . parsePlacement . Text.pack)) (long "placement" <> metavar "in-place|separate-worktree" <> completeWith ["in-place", "separate-worktree"] <> help "Where its runs work, in every repository named (default: the stored grant's, else the approvals file's, else separate-worktree)"))
+        <*> siteOption
+    )
 
 revokeParser :: Parser LocalCommand
 revokeParser = RevokeGrant . Text.pack <$> strArgument (metavar "DIGEST" <> help "At least eight characters of a stored grant's digest")

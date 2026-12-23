@@ -13,6 +13,7 @@ module Shikigami.Trust.LocalOperator.Grant
     requestedGrantAt,
     proposeBudget,
     renderGrantRequest,
+    renderGrantRequests,
 
     -- * Grants
     GrantDigest,
@@ -36,16 +37,22 @@ module Shikigami.Trust.LocalOperator.Grant
     renderGrantRefusal,
     resolveGrant,
     confirmGrant,
+    BatchGrantFailure (..),
+    confirmGrants,
     grantsForAgent,
   )
 where
 
 import Control.Exception (IOException, try)
+import Control.Monad (mfilter)
 import Data.Aeson (FromJSON, ToJSON, Value, object, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.List (isSuffixOf)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -110,12 +117,15 @@ proposeBudget :: Budget -> GrantRequest -> GrantRequest
 proposeBudget proposed GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, site} = GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, budget = proposed, site}
 
 renderGrantRequest :: GrantRequest -> Text
-renderGrantRequest GrantRequest {agent, repository, placement, capabilities, codingAgent, tools, site, budget = Budget {modelAttempts, toolAttempts, tokens, minutes}} =
+renderGrantRequest = renderGrantRequests . (:| [])
+
+-- | One request for one declaration on several repositories: what is common
+-- once, and one line per repository with its checkout and placement.
+renderGrantRequests :: NonEmpty GrantRequest -> Text
+renderGrantRequests requests@(GrantRequest {agent, capabilities, codingAgent, tools, site, budget = Budget {modelAttempts, toolAttempts, tokens, minutes}} :| others) =
   Text.unlines
-    ( [ "local-operator: " <> agentNameText agent <> " asks for",
-        "  repository   " <> repositoryIdText repository.identity <> " (" <> Text.pack repository.source <> ")",
-        "  placement    " <> placementText placement
-      ]
+    ( ["local-operator: " <> agentNameText agent <> " asks for"]
+        <> repositories
         <> ["  site         " <> workspaceSiteText site | not (isCentralSite site)]
         <> maybe [] (\(provider, access) -> ["  coding agent " <> provider <> " with " <> access <> " access, unattended"]) codingAgent
         <> (("  tool         " <>) <$> tools)
@@ -129,8 +139,16 @@ renderGrantRequest GrantRequest {agent, repository, placement, capabilities, cod
                <> " tokens, "
                <> Text.pack (show minutes)
                <> " minutes"
+               <> (if null others then "" else " for each run")
            ]
     )
+  where
+    repositories
+      | null others = concat [["  repository   " <> named request, "  placement    " <> placementText request.placement] | request <- NonEmpty.toList requests]
+      | otherwise =
+          ("  repositories " <> Text.pack (show (length requests)))
+            : ["    " <> named request <> ", " <> placementText request.placement | request <- NonEmpty.toList requests]
+    named request = repositoryIdText request.repository.identity <> " (" <> Text.pack request.repository.source <> ")"
 
 -- | @versionedDigest "shikigami.local-grant/1"@ over the declaration's
 -- journal JSON and the repository identity.
@@ -417,14 +435,63 @@ confirmGrant ask store recordGrant site decl repository = do
   accepted <- ask (renderGrantRequest request)
   if not accepted
     then pure (Left OperatorDeclined)
-    else do
-      now <- getCurrentTime
-      let grant = LocalGrant request.agent repository.identity repository.source request.placement request.capabilities [] request.budget (ConfirmedByOperator now) (grantDigestAt site decl repository) site
-      recordGrant grant >>= \case
-        Left problem -> pure (Left (GrantUnavailable problem))
-        Right () -> either (Left . GrantUnavailable . renderGrantError) (const (Right grant)) <$> store.save grant
+    else storeConfirmed store recordGrant site decl repository
   where
     request = requestedGrantAt site decl repository
+
+-- | Record, then store, a grant the operator just confirmed.
+storeConfirmed :: GrantStore -> (LocalGrant -> IO (Either Text ())) -> WorkspaceSite -> AgentDecl -> LocalRepository -> IO (Either GrantRefusal LocalGrant)
+storeConfirmed store recordGrant site decl repository = do
+  now <- getCurrentTime
+  let request = requestedGrantAt site decl repository
+      grant = LocalGrant request.agent repository.identity repository.source request.placement request.capabilities [] request.budget (ConfirmedByOperator now) (grantDigestAt site decl repository) site
+  recordGrant grant >>= \case
+    Left problem -> pure (Left (GrantUnavailable problem))
+    Right () -> either (Left . GrantUnavailable . renderGrantError) (const (Right grant)) <$> store.save grant
+
+-- | Why a batch confirmation ended early: the grants it had stored by then,
+-- and the repository it could not grant, when one is to blame.
+data BatchGrantFailure = BatchGrantFailure
+  { stored :: ![LocalGrant],
+    failedTarget :: !(Maybe RepositoryId),
+    reason :: !GrantRefusal
+  }
+  deriving stock (Eq, Show)
+
+-- | Show one request, and on a yes record and store one grant per
+-- repository. A no grants nothing. A grant already stored for a repository
+-- under the same placement is left as it is and is not asked for again, so a
+-- batch that failed partway asks only for the rest when repeated.
+confirmGrants ::
+  (Text -> IO Bool) ->
+  GrantStore ->
+  (LocalGrant -> IO (Either Text ())) ->
+  AgentDecl ->
+  NonEmpty LocalRepository ->
+  IO (Either BatchGrantFailure (NonEmpty LocalGrant))
+confirmGrants ask store recordGrant decl repositories =
+  -- Read every stored grant before asking for any.
+  traverse held (NonEmpty.nubBy (\one two -> one.identity == two.identity) repositories) >>= \looked -> case sequence looked of
+    Left problem -> pure (Left problem)
+    Right targets -> case NonEmpty.nonEmpty [repository | (repository, Nothing) <- NonEmpty.toList targets] of
+      Nothing -> storeAll [] targets
+      Just missing -> do
+        accepted <- ask (renderGrantRequests (requestedGrant decl <$> missing))
+        if accepted
+          then storeAll [] targets
+          else pure (Left BatchGrantFailure {stored = [], failedTarget = Nothing, reason = OperatorDeclined})
+  where
+    held repository =
+      store.lookup (grantDigest decl repository) >>= \case
+        Left problem -> pure (Left (failure [] repository (GrantUnavailable (renderGrantError problem))))
+        Right found -> pure (Right (repository, mfilter (\grant -> grant.placement == repository.placement) found))
+    storeAll done ((repository, existing) :| rest) =
+      maybe (storeConfirmed store recordGrant CentralSite decl repository) (pure . Right) existing >>= \case
+        Left problem -> pure (Left (failure done repository problem))
+        Right grant -> case NonEmpty.nonEmpty rest of
+          Nothing -> pure (Right (grant :| []))
+          Just more -> fmap (NonEmpty.cons grant) <$> storeAll (done <> [grant | isNothing existing]) more
+    failure done repository reason = BatchGrantFailure {stored = done, failedTarget = Just repository.identity, reason}
 
 renderGrantError :: GrantError -> Text
 renderGrantError = \case

@@ -4,7 +4,9 @@ module Shikigami.PlaybookSpec (tests) where
 import Control.Monad (forM_)
 import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.List (nub)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
 import Data.Text qualified as Text
 import Effectful (runPureEff)
 import Effectful.Dispatch.Dynamic (interpret)
@@ -193,5 +195,51 @@ tests =
         case stepField "learn" "summary" unparsed of
           Just (String summary) -> assertBool (Text.unpack summary) ("--artifacts" `Text.isInfixOf` summary)
           other -> assertFailure (show other)
-        outputField "outcome" refused @?= Just (String "stopped")
+        outputField "outcome" refused @?= Just (String "stopped"),
+      testCase "a workspace may not name anything a run observes, whatever outer name it shadows" do
+        let tool = Tool {id = "list", tool = "mori", args = [], deadlineMinutes = 1}
+            fix workspace = Playbook {name = "one", steps = [CodingAgent {id = "fix", prompt = "Fix", workspace, deadlineMinutes = 5, skills = []}]}
+            nested outer inner workspace =
+              Bundle
+                { main = "m",
+                  playbooks =
+                    [ Playbook {name = "m", steps = [ForEach {id = "outer", items = FromPayload "repos", item = outer, playbook = "mid"}]},
+                      Playbook {name = "mid", steps = [tool, ForEach {id = "inner", items = FromStep {step = "list", at = "", key = "name"}, item = inner, playbook = "one"}]},
+                      fix workspace
+                    ]
+                }
+            payload = object ["repos" .= (["a"] :: [Text.Text])]
+        -- The inner item shadows the payload's.
+        bundleRepositories (nested "repo" "repo" "{{repo}}") payload @?= Left [ObservedWorkspace "one" "fix" "repo"]
+        bundleRepositories (nested "repo" "repo" "{{repo.path}}") payload @?= Left [ObservedWorkspace "one" "fix" "repo.path"]
+        -- An observed item's field could supply the outer dotted name.
+        bundleRepositories (nested "package.repo" "package" "{{package.repo}}") payload @?= Left [ObservedWorkspace "one" "fix" "package.repo"]
+        bundleRepositories (nested "repo" "package" "{{learnings}}") payload @?= Left [ObservedWorkspace "one" "fix" "learnings"]
+        -- A static outer binding survives an observed loop beneath it.
+        bundleRepositories (nested "repo" "package" "{{repo}}") payload @?= Right ["a"],
+      testCase "the enumerated repositories are the ones a run works in, in first-use order" do
+        let step name workspace = CodingAgent {id = name, prompt = "Fix", workspace, deadlineMinutes = 5, skills = []}
+            check name workspace = ProbeIn {id = name, tool = "git", args = ["status"], deadlineMinutes = 1, workspace}
+            bundle =
+              Bundle
+                { main = "m",
+                  playbooks =
+                    [ Playbook {name = "m", steps = [step "own" "", RunPlaybook {id = "call", playbook = "sibling"}, ForEach {id = "wave", items = FromPayload "waves", item = "repo", playbook = "each"}, step "focus" "{{run.extra}}"]},
+                      Playbook {name = "sibling", steps = [check "look" "mori://test/z"]},
+                      Playbook {name = "each", steps = [check "look" "{{repo}}", ForEach {id = "pair", items = Literal ["{{repo}}", "mori://test/a"], item = "other", playbook = "leaf"}]},
+                      Playbook {name = "leaf", steps = [step "fix" "{{other}}", step "again" "{{repo}}"]}
+                    ]
+                }
+            payload = object ["waves" .= [toJSON ("mori://test/b" :: Text.Text), toJSON ("mori://test/a" :: Text.Text), toJSON (3 :: Int)], "extra" .= ("mori://test/c" :: Text.Text)]
+            visited = nub (mapMaybe snd . (.steps) . snd $ runCanned canned (pinned bundle) payload)
+        bundleRepositories bundle payload @?= Right visited
+        take 3 visited @?= ["mori://test/z", "mori://test/b", "{{repo}}"]
+        bundleRepositories bundle (object ["waves" .= ([] :: [Text.Text])]) @?= Left [UnresolvedWorkspace "m" "focus" "run.extra"],
+      testCase "the corpus campaign names each repository of its payload once" do
+        bundle <- loadBundle "../api-baseline/corpus/playbooks/keiro-modernization.dhall" >>= either (assertFailure . show) pure
+        let repos = ["mori://shinzui/kizashi", "mori://shinzui/koyomi", "mori://shinzui/kizashi"] :: [Text.Text]
+        bundleRepositories bundle (object ["repos" .= repos]) @?= Right ["mori://shinzui/kizashi", "mori://shinzui/koyomi"]
+        bundleReflects bundle @?= True
+        review <- loadBundle "../agents/playbooks/two-repo-review.dhall" >>= either (assertFailure . show) pure
+        bundleReflects review @?= False
     ]

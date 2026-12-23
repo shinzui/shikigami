@@ -35,6 +35,7 @@ import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.Capability.OneOff (oneOffCapabilityRuntime, renderOneOffCapabilityError)
 import Shikigami.Agent.Capability.Workspace (renderWorkspaceError, resolveWorkspaceScope, workspaceReadDescriptor, workspaceReadProvider)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), codingAgentAccessOf, requestedOverlays)
+import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.App (AppEnv)
 import Shikigami.App.Config (AppConfig (..))
@@ -251,7 +252,7 @@ lightComposition config sites organization organizationAuthority interaction rec
                                 -- for this declaration (asked once, then stored)
                                 -- and worked in its own worktree of this run. The
                                 -- step's coding agent or declared tool works there.
-                                workspaceFor parent = \case
+                                workspaceFor asking parent = \case
                                   Nothing -> pure (Right local)
                                   Just named ->
                                     selectRepository processCheckoutResolver approvals (repositorySelectorText named) >>= \case
@@ -259,7 +260,7 @@ lightComposition config sites organization organizationAuthority interaction rec
                                       Right other
                                         | other.identity == repo.identity -> pure (Right local)
                                         | otherwise ->
-                                            resolveGrant interaction approvals grants (recordGrantIn record principal (Just (WorkflowId parent)) decl.name) CentralSite decl other >>= \case
+                                            resolveGrant asking approvals grants (recordGrantIn record principal (Just (WorkflowId parent)) decl.name) CentralSite decl other >>= \case
                                               Left refusal -> pure (Left (grantFailure refusal))
                                               Right otherGrant ->
                                                 openLocalRun stateDirectory record decl (localRunAuthority record decl (Just (WorkflowId parent)) otherGrant) otherGrant other (WorkflowId parent) >>= \case
@@ -267,8 +268,13 @@ lightComposition config sites organization organizationAuthority interaction rec
                                                   Right (otherLocal, otherWorktree) -> do
                                                     atomicModifyIORef' elsewhere \held -> (otherWorktree : filter (/= otherWorktree) held, ())
                                                     pure (Right otherLocal)
-                                runners (input :: CodingAgentStepInput) = fmap (localCodingAgentRunner config') <$> workspaceFor input.parent input.repository
-                                toolRunners (input :: DeclaredToolStepInput) = either (Left . failureText) (Right . localDeclaredToolRunner gatePath) <$> workspaceFor input.parent input.repository
+                                runners (input :: CodingAgentStepInput) = fmap (localCodingAgentRunner config') <$> workspaceFor (askingFor input.key) input.parent input.repository
+                                toolRunners (input :: DeclaredToolStepInput) = either (Left . failureText) (Right . localDeclaredToolRunner gatePath) <$> workspaceFor interaction input.parent input.repository
+                                -- A playbook's optional proposal never asks:
+                                -- without a grant it is skipped.
+                                askingFor key = case decl.behavior of
+                                  Playbook {} | declarationCoordinateText key == "playbook-propose" -> Unattended
+                                  _ -> interaction
                                 failureText = \case
                                   TierRefused detail -> detail
                                   MissingGrant detail -> detail

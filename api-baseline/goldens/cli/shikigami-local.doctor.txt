@@ -1,5 +1,5 @@
 Usage: shikigami-local doctor [--agent AGENT.dhall] [--workspace DIR|mori://…] 
-                              [--agent-only]
+                              [--agent-only] [--payload JSON|-]
 
   Check every prerequisite of routine agents; each failure names its fix
 
@@ -9,4 +9,6 @@ Available options:
   --workspace DIR|mori://… Also check that each declaration is granted on this
                            repository
   --agent-only             Check only the declarations given with --agent
+  --payload JSON|-         Also check every repository each --agent playbook
+                           works in with this payload; - reads stdin
   -h,--help                Show this help text

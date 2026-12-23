@@ -1,4 +1,4 @@
-Usage: shikigami-local grant AGENT [--in DIR|mori://…] 
+Usage: shikigami-local grant AGENT [--in DIR|mori://…] [--payload JSON|-] 
                              [--placement in-place|separate-worktree] 
                              [--site PROVIDER:TARGET]
 
@@ -8,10 +8,15 @@ Usage: shikigami-local grant AGENT [--in DIR|mori://…]
 Available options:
   AGENT                    A routine agent's name, or a declaration path such as
                            a playbook campaign's
-  --in DIR|mori://…        The repository (default: the current checkout)
+  --in DIR|mori://…        A repository; repeat it to grant several with one
+                           answer (default: the current checkout)
+  --payload JSON|-         Also grant every repository a playbook works in with
+                           this payload; - reads it from stdin, one line on a
+                           terminal
   --placement in-place|separate-worktree
-                           Where its runs work (default: the stored grant's,
-                           else the approvals file's, else separate-worktree)
+                           Where its runs work, in every repository named
+                           (default: the stored grant's, else the approvals
+                           file's, else separate-worktree)
   --site PROVIDER:TARGET   Where the run's workspace lives: central (this host,
                            the default) or a site a pack serves, such as
                            machines:mac-b

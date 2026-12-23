@@ -28,6 +28,7 @@ import Shikigami.ObjectiveCheckpointSpec qualified as ObjectiveCheckpointSpec
 import Shikigami.ObjectiveStoreSpec qualified as ObjectiveStoreSpec
 import Shikigami.ObjectiveTrackerStoreSpec qualified as ObjectiveTrackerStoreSpec
 import Shikigami.ObjectiveWorkflowSpec qualified as ObjectiveWorkflowSpec
+import Shikigami.PlaybookAdmissionSpec qualified as PlaybookAdmissionSpec
 import Shikigami.ProfileResolutionSpec qualified as ProfileResolutionSpec
 import Shikigami.RemoteMcpWorkflowSpec qualified as RemoteMcpWorkflowSpec
 import Shikigami.RepositoryEvidenceSpec qualified as RepositoryEvidenceSpec
@@ -92,6 +93,7 @@ suite = withShikigamiMigratedSuite \databaseFixture ->
           DirectoryStoreSpec.tests databaseFixture,
           FlowLifecycleSpec.tests databaseFixture,
           CodingAgentFlowSpec.tests databaseFixture,
+          PlaybookAdmissionSpec.tests databaseFixture,
           DeclaredToolFlowSpec.tests databaseFixture,
           RemoteMcpWorkflowSpec.tests databaseFixture,
           GrantStoreSpec.tests databaseFixture,

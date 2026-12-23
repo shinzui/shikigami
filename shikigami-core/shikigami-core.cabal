@@ -1272,6 +1272,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.ObjectiveStoreSpec
     Shikigami.ObjectiveTrackerStoreSpec
     Shikigami.ObjectiveWorkflowSpec
+    Shikigami.PlaybookAdmissionSpec
     Shikigami.ProfileResolutionSpec
     Shikigami.RemoteMcpSpec
     Shikigami.RemoteMcpWorkflowSpec

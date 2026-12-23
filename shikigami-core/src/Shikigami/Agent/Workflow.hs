@@ -188,7 +188,7 @@ import Shikigami.Objective.Types qualified as Objective
 import Shikigami.Output (OutputDelivery (..), OutputRegistry, lookupAdapter, resolveOutputs, resolvedOutputList)
 import Shikigami.Output qualified as Output
 import Shikigami.Pack.Setting (PackSettings)
-import Shikigami.Playbook (pinPlaybook)
+import Shikigami.Playbook (PinnedPlaybook, pinPlaybook)
 import Shikigami.Playbook qualified as Playbook
 import Shikigami.Playbook.Run (PlaybookAgent (..), runPlaybook, stoppedByEnvironment)
 import Shikigami.Prelude hiding ((.=))
@@ -301,7 +301,11 @@ data AgentRunDeps = AgentRunDeps
 
 data AgentRunHooks = AgentRunHooks
   { beforeStepBody :: !(StepName -> IO ()),
-    afterStepBody :: !(StepName -> IO ())
+    afterStepBody :: !(StepName -> IO ()),
+    -- | Load, check and pin the bundle a run's @playbook-admission@ step
+    -- journals. A local command supplies the bundle its preflight checked, so
+    -- a file edited in between cannot run unchecked. A replay never calls it.
+    loadPlaybook :: !(WorkflowId -> FilePath -> IO (Either [Text] PinnedPlaybook))
   }
   deriving stock (Generic)
 
@@ -313,7 +317,8 @@ defaultAgentRunHooks :: AgentRunHooks
 defaultAgentRunHooks =
   AgentRunHooks
     { beforeStepBody = \_ -> pure (),
-      afterStepBody = \_ -> pure ()
+      afterStepBody = \_ -> pure (),
+      loadPlaybook = \_ -> pinPlaybook
     }
 
 agentDeclName :: AgentDecl -> Text
@@ -1292,7 +1297,7 @@ runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForR
     -- The bundle is loaded, checked and pinned once; a replay reads the
     -- journaled bundle, so an edited file affects only later runs (EP-4).
     Playbook {bundle, provider, access, model, effort} -> do
-      admitted <- step (StepName "playbook-admission") (liftIO (pinPlaybook (Text.unpack bundle)))
+      admitted <- step (StepName "playbook-admission") (liftIO (deps.hooks.loadPlaybook (runJobWorkflowId job) (Text.unpack bundle)))
       case admitted of
         Left problems -> pure (Left (Text.intercalate "; " problems))
         Right pinned -> runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job Nothing (playbookFlow PlaybookAgent {provider, access, model, effort} pinned)

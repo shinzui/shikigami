@@ -11,15 +11,18 @@ where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (forM, unless)
+import Data.Aeson qualified as Aeson
 import Data.List (isSuffixOf, sort)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as TextIO
 import Shikigami.Agent.Command.Routine (defaultAgentsDirectory)
 import Shikigami.Agent.Command.Schema (declarationSchemaFiles, schemaNotices)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.Loader (loadAgentFile)
 import Shikigami.Agent.Name (agentNameText)
-import Shikigami.Agent.Preflight (Check (..), Problem (..), grantCheck, localRunChecks, passed, renderCheck)
+import Shikigami.Agent.Payload (readPayloadArgument)
+import Shikigami.Agent.Preflight (Check (..), PlaybookReadiness (..), PreflightHost (..), Problem (..), grantCheck, localRunChecks, passed, playbookRunChecks, renderCheck, renderProposal)
 import Shikigami.App.Config (AppConfig (..), ProviderSelection (..), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Capability.Declared (cliTools, mcpRequests)
@@ -29,6 +32,7 @@ import Shikigami.Flow (FlowDef (..))
 import Shikigami.Flow.Builtin (builtinFlowRegistry)
 import Shikigami.Flow.Pack (PackFlow (..), RegisteredFlow (..), flowDeclarationErrors, lookupFlow)
 import Shikigami.Migrations (verifyShikigamiMigrations)
+import Shikigami.Playbook (pinPlaybook)
 import Shikigami.RuntimePolicy (DefaultModelRequirement (..))
 import Shikigami.Schema.Load (renderSchemaPinWarning)
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath, loadLocalApprovals, renderApprovalsError)
@@ -45,12 +49,15 @@ data DoctorOptions = DoctorOptions
     -- | The repository whose grants to check: a checkout path or a Mori
     -- identity. Absent, no grant is checked.
     workspace :: !(Maybe Text.Text),
-    agentOnly :: !Bool
+    agentOnly :: !Bool,
+    -- | A payload whose repositories to check for each playbook in 'agents'.
+    payload :: !(Maybe String)
   }
 
 runDoctor :: DoctorOptions -> AppConfig -> IO ()
 runDoctor options config = do
   whenAgentMissing
+  campaign <- traverse readCampaignPayload options.payload
   database <- try @SomeException do
     connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local doctor" config
     verifyShikigamiMigrations connection
@@ -65,10 +72,10 @@ runDoctor options config = do
       then fmap (agentsDirectory </>) . sort . filter (".dhall" `isSuffixOf`) <$> listDirectory agentsDirectory
       else pure []
   loaded <- forM (routine <> options.agents) \path -> (path,) <$> loadAgentFile path
-  grants <- grantChecker
+  granting <- openGrants
   catalog <- loadToolCatalog =<< defaultToolCatalogPath
-  agentChecks <- forM loaded \(path, result) -> case result of
-    Left failure -> pure [Check (Text.pack path <> " loads") (Just (Problem (Text.take 300 (Text.pack (show failure))) "fix the declaration, or recreate it with: shikigami local new NAME"))]
+  outcomes <- forM loaded \(path, result) -> case result of
+    Left failure -> pure ([Check (Text.pack path <> " loads") (Just (Problem (Text.take 300 (Text.pack (show failure))) "fix the declaration, or recreate it with: shikigami local new NAME"))], [])
     Right decl -> do
       let name = agentNameText decl.name
       located <- locateCliTools (cliTools decl.tools)
@@ -80,15 +87,17 @@ runDoctor options config = do
               (_, Left failure) -> Just (Problem (renderToolResolutionError failure) "bind the server in ~/.config/shikigami/tools.dhall; shikigami local mcp SERVER lists its tools")
               _ -> Nothing
       machine <- localRunChecks decl
-      granted <- grants path decl
+      (granted, proposals) <- case (campaign, decl.behavior) of
+        (Just payload, Playbook {bundle}) | path `elem` options.agents -> campaignChecks granting path decl (Text.unpack bundle) payload
+        _ -> (,[]) <$> grantChecks granting path decl
       let selectedChecks
             | options.agentOnly =
                 [providerCheck | needsModel decl.behavior]
                   <> [Check (name <> ": flow resolves") (Just (Problem problem "use a declaration for this executable's built-in flow pack")) | problem <- flowDeclarationErrors builtinFlowRegistry decl]
             | otherwise = []
-      pure (Check (name <> " loads") Nothing : selectedChecks <> [Check (name <> ": declared tools resolve") toolCheck | not (null decl.tools)] <> machine <> granted)
+      pure (Check (name <> " loads") Nothing : selectedChecks <> [Check (name <> ": declared tools resolve") toolCheck | not (null decl.tools)] <> machine <> granted, proposals)
   let directoryCheck = Check ("agents directory " <> Text.pack agentsDirectory) (if exists then Nothing else Just (Problem "missing" "create a routine agent: shikigami local new NAME"))
-      checks = [databaseCheck] <> [check | not options.agentOnly, check <- [providerCheck, directoryCheck]] <> concat agentChecks
+      checks = [databaseCheck] <> [check | not options.agentOnly, check <- [providerCheck, directoryCheck]] <> concatMap fst outcomes
   -- A file that names another shikigami-schema commit still loads; the
   -- notice says so and how to repin, without failing the check.
   notices <- do
@@ -97,6 +106,7 @@ runDoctor options config = do
     toolsPath <- defaultToolCatalogPath
     schemaNotices ((fst <$> loaded) <> others <> [approvalsPath, toolsPath])
   mapM_ (TextIO.putStrLn . renderCheck) checks
+  mapM_ (\proposal -> TextIO.putStrLn ("note  " <> renderProposal proposal)) (concatMap snd outcomes)
   mapM_ (\notice -> TextIO.putStrLn ("note  " <> renderSchemaPinWarning notice)) notices
   unless (all passed checks) exitFailure
   where
@@ -111,14 +121,35 @@ runDoctor options config = do
         Just entry -> entry.flow.definition.requiresDefaultModel /= DefaultModelOptional
         Nothing -> False
       _ -> False
-    grantChecker = case options.workspace of
-      Nothing -> pure (\_ _ -> pure [])
-      Just named -> do
-        approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
-        stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
-        approvals <- loadLocalApprovals processCheckoutResolver approvalsPath
-        store <- openGrantStore stateDirectory
-        pure case (approvals, store) of
-          (Left problem, _) -> \_ _ -> pure [Check ("approvals file " <> Text.pack approvalsPath) (Just (Problem (renderApprovalsError problem) "fix the approvals file"))]
-          (_, Left problem) -> \_ _ -> pure [Check "grant store" (Just (Problem (Text.pack (show problem)) ("check the permissions of " <> Text.pack stateDirectory)))]
-          (Right loadedApprovals, Right grantStore) -> \path decl -> (: []) <$> grantCheck loadedApprovals grantStore path decl (repositorySelectorText named)
+    -- The operator's approvals and grants, or the check that says why not;
+    -- read only when a grant is to be checked.
+    openGrants
+      | null options.workspace && null options.payload = pure Nothing
+      | otherwise = do
+          approvalsPath <- maybe defaultApprovalsPath pure config.localOperatorApprovalsFile
+          stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
+          approvals <- loadLocalApprovals processCheckoutResolver approvalsPath
+          store <- openGrantStore stateDirectory
+          pure . Just $ case (approvals, store) of
+            (Left problem, _) -> Left (Check ("approvals file " <> Text.pack approvalsPath) (Just (Problem (renderApprovalsError problem) "fix the approvals file")))
+            (_, Left problem) -> Left (Check "grant store" (Just (Problem (Text.pack (show problem)) ("check the permissions of " <> Text.pack stateDirectory))))
+            (Right loadedApprovals, Right grantStore) -> Right (\declaration -> PreflightHost {approvals = loadedApprovals, store = grantStore, stateDirectory, declaration})
+    grantChecks granting path decl = case (granting, options.workspace) of
+      (Just (Left problem), _) -> pure [problem]
+      (Just (Right hostFor), Just named) -> let host = hostFor path in (: []) <$> grantCheck host.approvals host.store path decl (repositorySelectorText named)
+      _ -> pure []
+    -- What a run of the playbook would check, in the workspace it would use.
+    campaignChecks granting path decl bundle payload = case granting of
+      Just (Right hostFor) ->
+        pinPlaybook bundle >>= \case
+          Left problems -> pure ([Check (agentNameText decl.name <> ": playbook loads") (Just (Problem (Text.intercalate "; " problems) "correct the bundle; shikigami local playbook validate checks it"))], [])
+          Right pinned -> do
+            readiness <- playbookRunChecks (hostFor path) decl pinned payload (repositorySelectorText <$> options.workspace) Nothing
+            let together = [Check (agentNameText decl.name <> ": all repositories granted") (Just (Problem (Text.pack (show (length readiness.missing)) <> " not granted") ("confirm them with one answer in a terminal: " <> repair))) | length readiness.missing > 1, Just repair <- [readiness.repair]]
+            pure (readiness.checks <> together, foldMap (: []) readiness.proposal)
+      Just (Left problem) -> pure ([problem], [])
+      Nothing -> pure ([], [])
+    readCampaignPayload argument =
+      readPayloadArgument (Just argument) >>= \supplied -> case supplied >>= Aeson.decodeStrict . Text.Encoding.encodeUtf8 . Text.pack of
+        Just payload -> pure (payload :: Aeson.Value)
+        Nothing -> TextIO.putStrLn "FAIL  payload input is not valid JSON" >> exitFailure

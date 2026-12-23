@@ -6,6 +6,9 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LazyByteString
+import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
@@ -22,16 +25,16 @@ import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgent.Workflow (CodingAgentAdmission (..), CodingAgentRunner (..), CodingAgentStepInput (..))
 import Shikigami.Process.Attempt (AttemptResult (..))
 import Shikigami.Record (memoryRecord, unspecifiedTier)
-import Shikigami.Repository (repositoryId)
+import Shikigami.Repository (repositoryId, repositoryIdText)
 import Shikigami.Trust.LocalOperator.Approvals
-import Shikigami.Trust.LocalOperator.Grant (Interaction (..), confirmGrant, openGrantStore, resolveGrant)
+import Shikigami.Trust.LocalOperator.Grant (BatchGrantFailure (..), GrantRefusal (..), GrantStore (list), Interaction (..), confirmGrant, confirmGrants, openGrantStore, renderGrantRequests, requestedGrant, resolveGrant)
 import Shikigami.Trust.LocalOperator.Host (openLocalRun)
 import Shikigami.Workspace.Launch
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..), editTool, gitTool)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Local.Worktree
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
-import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, getTemporaryDirectory, removePathForcibly)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, intersectFileModes)
@@ -168,7 +171,58 @@ tests =
           Left CheckoutLocked {} -> pure ()
           other -> assertFailure ("expected a lock refusal, got " <> show other)
         releaseRunWorktree state (WorkflowId "run-a") held
-        openRunWorktree state agent (WorkflowId "run-b") repository >>= (@?= Left CheckoutDirty)
+        openRunWorktree state agent (WorkflowId "run-b") repository >>= (@?= Left CheckoutDirty),
+      testCase "inspecting an in-place checkout finds what a run would, and changes nothing" $ withRepository \repo state -> do
+        let repository = localRepo repo InPlace
+            inspect = inspectInPlace state
+        Right head' <- gitIn repo ["rev-parse", "HEAD"]
+        inspect Nothing repository >>= (@?= Right (ReadyToOpen "main" head'))
+        doesDirectoryExist (state </> "locks") >>= (@?= False)
+        Right held <- openRunWorktree state agent (WorkflowId "run-a") repository
+        writeFile (repo </> "edited.txt") "x"
+        inspect (Just (WorkflowId "run-a")) repository >>= (@?= Right (HeldByRun "main" head'))
+        inspect (Just (WorkflowId "run-b")) repository >>= (@?= Left (CheckoutLocked "run-a"))
+        inspect Nothing repository >>= (@?= Left (CheckoutLocked "run-a"))
+        releaseRunWorktree state (WorkflowId "run-a") held
+        inspect Nothing repository >>= (@?= Left CheckoutDirty)
+        removePathForcibly (repo </> "edited.txt")
+        _ <- gitIn repo ["checkout", "-q", "--detach"]
+        inspect Nothing repository >>= (@?= Left DetachedHead),
+      testCase "one answer grants several repositories, and a repeated batch asks only for the rest" $ withDirectory \state -> do
+        store <- either (fail . show) pure =<< openGrantStore state
+        asked <- newIORef []
+        recorded <- newIORef []
+        let named name = testLocalRepository (repositoryId ("mori://test/" <> name)) "HEAD" ("/repos/" <> Text.unpack name)
+            repositories = named "a" SeparateWorktree :| [named "b" InPlace, named "a" SeparateWorktree, named "c" SeparateWorktree]
+            ask yes request = modifyIORef' asked (<> [request]) >> pure yes
+            record failing grant
+              | repositoryIdText grant.repository == failing = pure (Left "disk full")
+              | otherwise = modifyIORef' recorded (<> [repositoryIdText grant.repository]) >> pure (Right ())
+            stored = either (fail . show) (pure . length) =<< store.list
+        declined <- confirmGrants (ask False) store (record "") fixtureDecl repositories
+        either (.reason) (const (GrantUnavailable "granted")) declined @?= OperatorDeclined
+        stored >>= (@?= 0)
+        partial <- confirmGrants (ask True) store (record "mori://test/c") fixtureDecl repositories
+        case partial of
+          Left BatchGrantFailure {stored = done, failedTarget, reason} -> do
+            (repositoryIdText . (.repository) <$> done) @?= ["mori://test/a", "mori://test/b"]
+            failedTarget @?= Just (repositoryId "mori://test/c")
+            reason @?= GrantUnavailable "disk full"
+          Right _ -> assertFailure "the third grant was not recorded"
+        modifyIORef' asked (const [])
+        Right granted <- confirmGrants (ask True) store (record "") fixtureDecl repositories
+        ((\grant -> (repositoryIdText grant.repository, grant.placement)) <$> NonEmpty.toList granted) @?= [("mori://test/a", SeparateWorktree), ("mori://test/b", InPlace), ("mori://test/c", SeparateWorktree)]
+        readIORef asked >>= \case
+          [request] -> do
+            assertBool (Text.unpack request) ("mori://test/c" `Text.isInfixOf` request)
+            assertBool (Text.unpack request) (not ("mori://test/a" `Text.isInfixOf` request))
+          other -> assertFailure (show other)
+        readIORef recorded >>= (@?= ["mori://test/a", "mori://test/b", "mori://test/c"])
+        -- Nothing is missing now, so nothing is asked.
+        _ <- confirmGrants (\_ -> assertFailure "asked again") store (record "") fixtureDecl repositories
+        let request = renderGrantRequests (requestedGrant fixtureDecl <$> (named "a" SeparateWorktree :| [named "b" InPlace]))
+        assertBool (Text.unpack request) (all (`Text.isInfixOf` request) ["repositories 2", "mori://test/a (/repos/a), separate worktree", "mori://test/b (/repos/b), in place"])
+        Text.count "budget" request @?= 1
     ]
   where
     request sh root arguments seconds bytes =
