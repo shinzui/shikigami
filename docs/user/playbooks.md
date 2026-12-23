@@ -72,6 +72,8 @@ The steps are:
   `Tool` or `Probe` always runs in the run's own workspace, whichever item is current
   (FRIC-122).
 * `Approval` — the run waits for you in the local approval inbox.
+* `Gate` — the run decides declared checks over its earlier steps, and waits for you only when
+  one fails ([Gates](#gates)).
 * `Reflect` — a read-only coding agent looks at the work in `workspace` and answers with up
   to three learnings and an optional suggestion for the bundle (see below).
 * `ForEach` — run a sibling playbook once per item, binding the item to the variable named by
@@ -116,6 +118,113 @@ that is not an array end the run.
 Values from step output are observed: they may appear in prompts and as tool arguments, but a
 `workspace` may never name one, so a repository always comes from the bundle or the payload.
 `playbook validate` refuses a workspace that does.
+
+## Gates
+
+A gate replaces the checks you would make by hand before you approve. Each check has a label, an
+earlier step of the same playbook, and what that step must show:
+
+```dhall
+P.gate
+  "review"
+  "Continue after reviewing the change in {{repository}}?"
+  [ { label = "improve changed only README.md"
+    , step = "improve"
+    , expect = P.Expectation.ChangesWithin [ "README.md" ]
+    }
+  , { label = "tree is clean", step = "tree-after", expect = P.Expectation.StdoutEmpty }
+  , { label = "branch exists", step = "branch", expect = P.Expectation.ExitZero }
+  ]
+```
+
+| Expectation | Reads | Passes when |
+|---|---|---|
+| `ExitZero` | a tool step | the command exited 0 |
+| `StdoutEmpty` | a tool step | it exited 0 and its standard output is blank |
+| `OutputLacks [ … ]` | a tool step | it exited 0 and neither stream holds any of these texts |
+| `NoNewLines { baseline, marker }` | two tool steps | both exited 0, and every line of either stream that holds `marker` is also a line of the earlier step `baseline`; an empty marker means every nonblank line |
+| `ChangesWithin [ … ]` | a coding agent | every path it changed is one of these files, or below one of these directories, which end with `/`; no change passes |
+
+A tool step here is a `Tool`, `Probe`, `ToolIn` or `ProbeIn`. Use a probe when a nonzero exit should
+reach the gate: a failed `Tool` ends the run before it. Texts and paths are literal and
+case-sensitive, not templates or patterns. A rename counts as both of its paths. Files Git ignores
+are never committed, so `ChangesWithin` does not see them.
+
+When every check passes the run goes on and asks nothing. When one fails it asks once, and the ask
+begins with the verdicts, failed ones first:
+
+```text
+Gate each-repository.0.review: 1 of 3 checks failed.
+FAILED  branch exists (branch): the command exited 1
+passed  improve changed only README.md (improve)
+passed  tree is clean (tree-after)
+
+Continue after reviewing the change in mori://shinzui/fsrs-hs?
+```
+
+Approving goes on; declining or not answering ends the run, as at an `Approval`. The run's result
+holds every verdict in either case, under the step's `checks`.
+
+A check that cannot be shown to hold fails. That includes a step with no result, output beyond 256
+KiB on a stream or that is not valid text, and a change of more than 200 files.
+
+`P.gate` asks on failure only. To see every verdict at first, write the step out with
+`P.Step.Gate { id, prompt, checks, ask = P.Ask.Always }`. In a bundle with a gate, step ids may not
+contain `.` or `:`, nor differ only in letter case or punctuation; `playbook validate` names the
+steps. [gated-review](../../agents/playbooks/gated-review.dhall) is a complete example.
+
+### Writing a campaign's review as gates
+
+The Kikan registration campaign had one approval, `register-review`, before `mori register`. The
+operator checked the same things in each repository first. As a gate before registering:
+
+```dhall
+P.gate
+  "register-review"
+  "Register {{repo}}?"
+  [ { label = "pin-schema changed only mori files"
+    , step = "pin-schema"
+    , expect = P.Expectation.ChangesWithin [ "mori.dhall", "mori/" ]
+    }
+  , { label = "model changed only mori files"
+    , step = "model"
+    , expect = P.Expectation.ChangesWithin [ "mori.dhall", "mori/" ]
+    }
+  , { label = "tree is clean", step = "tree-now", expect = P.Expectation.StdoutEmpty }
+  , { label = "mori validates", step = "validate", expect = P.Expectation.ExitZero }
+  , { label = "DDD model loads"
+    , step = "ddd-load"
+    , expect =
+        P.Expectation.OutputLacks
+          [ "ddd config validation errors:", "failed to load ddd config" ]
+    }
+  ]
+```
+
+and one after registering, against a probe taken before it:
+
+```dhall
+P.gate
+  "refs-review"
+  "Accept the references of {{repo}}?"
+  [ { label = "no new broken reference"
+    , step = "refs-after"
+    , expect = P.Expectation.NoNewLines { baseline = "refs-before", marker = "✗" }
+    }
+  ]
+```
+
+- `ExitZero` alone does not cover a loader that prints an error and exits 0, which is why the DDD
+  check names the messages. Copy them from the tool's real output.
+- If the reference scan exits nonzero when it finds a known broken reference, declare a small
+  command that runs it and exits 0 only for a complete report, and use it for both probes. Never
+  use `|| true`: a scan that crashed would then look like one that found nothing.
+- Keep a strict validation the campaign must pass as a `Tool` step before the gate, so that its
+  failure ends the run instead of asking.
+- Comparing extracted values, such as two outputs that must name the same stable id, or counting
+  deleted lines, stays with a command of the campaign whose exit code is the verdict.
+- Run the pilot with `ask = P.Ask.Always`, then switch to `OnFailure`. That edits only the bundle,
+  so the grants stay valid.
 
 ## Learnings and suggestions
 

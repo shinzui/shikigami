@@ -19,8 +19,10 @@ module Shikigami.CodingAgent.Local
   )
 where
 
+import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
-import Control.Monad (forM, forM_, void)
+import Control.Monad (forM, forM_, unless, void)
+import Control.Monad.Trans.Except (ExceptT (..), runExceptT)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -52,7 +54,7 @@ import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkR
 import Shikigami.Repository (repositoryIdText)
 import Shikigami.Workspace.Launch (worktreeRootPath)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
-import Shikigami.Workspace.Local.Worktree (RunWorktree (..), gitIn, openRunWorktree, renderWorktreeError)
+import Shikigami.Workspace.Local.Worktree (RunWorktree (..), gitBytes, gitIn, openRunWorktree, renderWorktreeError)
 import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute, renameFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -93,16 +95,17 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
               -- The step's own starting commit: an earlier step of the run
               -- may have committed on this worktree since it opened, and the
               -- step's change and "unchanged" are measured from here (FRIC-126).
-              head' <- gitIn (worktreeRootPath worktree.root) ["rev-parse", "HEAD"]
+              started <- headCommit (worktreeRootPath worktree.root)
               let child = (codingAgentStepWorkflowId input).unWorkflowId
                   directory = local.stateDirectory </> "attempts" </> Text.unpack (safeName child)
               createDirectoryIfMissing True directory
               copied <- copySkills directory requested.skills
               rendered <- renderTools config requested.provider (worktreeRootPath worktree.root) directory tools
-              pure case (copied, rendered) of
-                (Left problem, _) -> Left (WorkspaceUnavailable problem)
-                (_, Left problem) -> Left (Misconfigured problem)
-                (Right skills, Right (providerArgs, toolLines)) ->
+              pure case (copied, rendered, started) of
+                (_, _, Left problem) -> Left (WorkspaceUnavailable ("its starting commit cannot be read: " <> problem))
+                (Left problem, _, _) -> Left (WorkspaceUnavailable problem)
+                (_, Left problem, _) -> Left (Misconfigured problem)
+                (Right skills, Right (providerArgs, toolLines), Right base) ->
                   Right
                     CodingAgentAdmission
                       { step = requested,
@@ -110,7 +113,7 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
                         repository = repositoryIdText worktree.repository,
                         root = worktreeRootPath worktree.root,
                         branch = worktree.branch,
-                        base = either (const worktree.base) id head',
+                        base,
                         deadline = addUTCTime (fromIntegral (deadlineMinutesValue requested.deadlineMinutes * 60)) now,
                         attemptDirectory = directory,
                         skills,
@@ -292,9 +295,11 @@ settleEnvelope local admission envelope evidence = case (exitCode, outcomeText) 
   (Just code, Just outcome)
     | outcome /= "ran", code `elem` [64, 69, 77, 78] -> pure (Failed (failure code))
   (Just code, _) -> do
-    committed <- commitChanges local admission (finalMessageOf envelope)
-    changes <- changeSummary admission.root admission.base
-    pure (Completed CompletedRun {exit = code, changes, result = committed, finalMessage = finalMessageOf envelope, evidence})
+    (committed, unsettled) <- commitChanges local admission (finalMessageOf envelope)
+    (changes, measured) <- changeSummary admission committed
+    -- The first problem met explains the later ones.
+    let changeEvidence = maybe VerifiedDelta (UnverifiedDelta . Text.take 512) (unsettled <|> measured)
+    pure (Completed CompletedRun {exit = code, changes, result = committed, finalMessage = finalMessageOf envelope, evidence, changeEvidence = Just changeEvidence})
   (Nothing, _) -> pure (Failed (Misconfigured "the Baikai envelope carries no exit code"))
   where
     field name = case envelope of
@@ -316,20 +321,24 @@ settleEnvelope local admission envelope evidence = case (exitCode, outcomeText) 
 
 -- | Commit everything the agent changed, only when something changed. The
 -- subject is the one the agent proposed in its final message (see
--- 'commitSubject').
-commitChanges :: LocalWorkspace -> CodingAgentAdmission -> Text -> IO ResultCommit
+-- 'commitSubject'). The second component says why the commit named may not
+-- hold everything the agent changed.
+commitChanges :: LocalWorkspace -> CodingAgentAdmission -> Text -> IO (ResultCommit, Maybe Text)
 commitChanges local admission finalMessage = do
-  status <- gitIn admission.root ["status", "--porcelain"]
-  case status of
-    Right porcelain | not (Text.null porcelain) -> do
-      _ <- gitIn admission.root ["add", "-A"]
+  committing <- runExceptT do
+    dirty <- ExceptT (explain "the worktree's status cannot be read" <$> worktreeStatus admission.root)
+    unless (ByteString.null dirty) do
+      _ <- ExceptT (explain "the changes could not be staged" <$> gitIn admission.root ["add", "-A"])
       let message = commitSubject (agentNameText local.agent) (stepOf admission.child) finalMessage <> "\n\nShikigami-Run: " <> parentOf admission.child <> "\nShikigami-Agent: " <> agentNameText local.agent
-      _ <- gitIn admission.root ["-c", "commit.gpgsign=false", "commit", "--no-verify", "--quiet", "-m", message]
-      head' <- gitIn admission.root ["rev-parse", "HEAD"]
-      pure (either (const (Unchanged admission.base)) Committed head')
-    _ -> do
-      head' <- gitIn admission.root ["rev-parse", "HEAD"]
-      pure (if either (const True) (== admission.base) head' then Unchanged admission.base else either (const (Unchanged admission.base)) Committed head')
+      void (ExceptT (explain "the changes could not be committed" <$> gitIn admission.root ["-c", "commit.gpgsign=false", "commit", "--no-verify", "--quiet", "-m", message]))
+  -- The agent may have committed itself, so HEAD decides either way.
+  ended <- explain "the final commit cannot be read" <$> headCommit admission.root
+  pure
+    ( case ended of
+        Right commit | commit /= admission.base -> Committed commit
+        _ -> Unchanged admission.base,
+      either Just (const Nothing) (committing >> void ended)
+    )
   where
     parentOf = fst . Text.breakOn ":coding-agent:"
     -- The child is PARENT:coding-agent:GENERATION:KEY.
@@ -359,10 +368,52 @@ commitSubject agent step finalMessage =
           afterBang = maybe afterScope id (Text.stripPrefix "!" afterScope)
        in not (Text.null kind) && maybe False (not . Text.null . Text.strip) (Text.stripPrefix ": " afterBang)
 
-changeSummary :: FilePath -> Text -> IO ChangeSummary
-changeSummary root base = do
-  listed <- gitIn root ["diff", "--name-status", base <> "..HEAD"]
-  pure (summaryOf (either (const []) Text.lines listed))
+-- | The step's whole committed change, from its first commit to its last, and
+-- why that list may not be complete. A rename is a deletion and an addition,
+-- so both of its paths are listed.
+changeSummary :: CodingAgentAdmission -> ResultCommit -> IO (ChangeSummary, Maybe Text)
+changeSummary admission result = do
+  let commit = case result of
+        Committed ended -> ended
+        Unchanged base -> base
+  listed <- gitBytes admission.root ["diff", "--no-ext-diff", "--ignore-submodules=none", "--no-renames", "--name-status", "-z", admission.base <> ".." <> commit, "--"]
+  branch <- gitIn admission.root ["symbolic-ref", "--quiet", "--short", "HEAD"]
+  left <- worktreeStatus admission.root
+  let parsed = explain "the change cannot be listed" listed >>= parseNameStatus
+      settled = do
+        _ <- parsed
+        _ <- if branch == Right admission.branch then Right () else Left ("the worktree is no longer on branch " <> admission.branch)
+        remaining <- explain "the worktree's status cannot be read" left
+        if ByteString.null remaining then Right () else Left "the worktree still holds uncommitted changes"
+  pure (listedChanges (either (const []) id parsed), either Just (const Nothing) settled)
+
+-- | Read @--no-renames --name-status -z@: a status and a path, each ended by NUL.
+parseNameStatus :: ByteString.ByteString -> Either Text [ChangedFile]
+parseNameStatus bytes
+  | ByteString.null bytes = Right []
+  | otherwise = case ByteString.unsnoc bytes of
+      Just (records, 0) -> pairs (ByteString.split 0 records)
+      _ -> malformed
+  where
+    malformed = Left "Git's list of changed files is malformed"
+    pairs = \case
+      [] -> Right []
+      status : path : rest
+        | not (ByteString.null path) -> do
+            change <- maybe malformed Right (lookup status [("A", Added), ("M", Modified), ("D", Deleted), ("T", Modified)])
+            name <- either (const (Left "a changed file's name is not UTF-8")) Right (Text.Encoding.decodeUtf8' path)
+            (ChangedFile {path = name, change} :) <$> pairs rest
+      _ -> malformed
+
+-- | Every uncommitted path, whatever the repository's own settings hide.
+worktreeStatus :: FilePath -> IO (Either Text ByteString.ByteString)
+worktreeStatus root = gitBytes root ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none"]
+
+headCommit :: FilePath -> IO (Either Text Text)
+headCommit root = gitIn root ["rev-parse", "--verify", "HEAD^{commit}"]
+
+explain :: Text -> Either Text a -> Either Text a
+explain what = either (Left . ((what <> ": ") <>)) Right
 
 statusSummary :: FilePath -> IO ChangeSummary
 statusSummary root = do
@@ -375,8 +426,7 @@ statusSummary root = do
 
 summaryOf :: [Text] -> ChangeSummary
 summaryOf lines' =
-  let parsed = mapMaybe parse lines'
-   in ChangeSummary {files = take 200 parsed, omitted = fromIntegral (max 0 (length parsed - 200))}
+  listedChanges (mapMaybe parse lines')
   where
     parse line = case Text.splitOn "\t" line of
       code : rest@(_ : _) -> Just ChangedFile {path = last rest, change = changeOf (Text.take 1 code)}
@@ -386,6 +436,10 @@ summaryOf lines' =
       "D" -> Deleted
       "R" -> Renamed
       _ -> Modified
+
+-- | At most 200 files listed; the rest are counted.
+listedChanges :: [ChangedFile] -> ChangeSummary
+listedChanges changed = ChangeSummary {files = take 200 changed, omitted = fromIntegral (max 0 (length changed - 200))}
 
 -- | The agent's answer in an attempt directory, up to 1 MiB, for the operator
 -- to read. No step reads it: a workflow's input is the journaled message.

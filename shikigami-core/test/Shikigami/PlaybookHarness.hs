@@ -82,7 +82,7 @@ pinned :: Bundle -> PinnedPlaybook
 pinned bundle = PinnedPlaybook {bundle, file = "bundle.dhall", repository = Nothing, relative = "bundle.dhall"}
 
 completed :: Text -> CompletedRun
-completed finalMessage = CompletedRun {exit = 0, changes = ChangeSummary {files = [], omitted = 0}, result = Unchanged "abc", finalMessage, evidence = Nothing}
+completed finalMessage = CompletedRun {exit = 0, changes = ChangeSummary {files = [], omitted = 0}, result = Unchanged "abc", finalMessage, evidence = Nothing, changeEvidence = Just VerifiedDelta}
 
 toolRun :: Int -> Text -> Text -> ToolRun
 toolRun exit stdout stderr = ToolRun {exit, stdout, stderr, droppedBytes = 0, elapsedMs = 0}

@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-23
+* **Addition**: FRIC-156 records slowdown tooling friction with mori://shinzui/shikigami: CLI session tests flake and once hung the core suite
+
 ## 2026-12-22
 
 * **Addition**: FRIC-155 records slowdown tooling friction with mori://shinzui/shikigami: The durable-wire baseline reports BREAKING for unstaged source edits

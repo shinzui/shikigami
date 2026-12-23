@@ -1,3 +1,5 @@
+{-# LANGUAGE RecordWildCards #-}
+
 module Shikigami.LocalHostSpec (tests) where
 
 import Control.Exception (SomeException, try)
@@ -5,6 +7,7 @@ import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -13,6 +16,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as TextIO
+import Data.Time (getCurrentTime)
 import Data.Unique (hashUnique, newUnique)
 import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), Trigger (..), defaultMemoryPolicy)
@@ -23,6 +27,10 @@ import Shikigami.Authority (allowAllForTests)
 import Shikigami.CodingAgent.Local (LocalCodingAgentConfig (..), localCodingAgentRunner)
 import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgent.Workflow (CodingAgentAdmission (..), CodingAgentRunner (..), CodingAgentStepInput (..))
+import Shikigami.DeclaredTool.Local (ToolAttemptResult (..), localDeclaredToolRunner)
+import Shikigami.DeclaredTool.Workflow (DeclaredToolAdmission (..), DeclaredToolRunner (..), ToolRun (..), ToolStepOutcome (..))
+import Shikigami.Playbook qualified as Playbook
+import Shikigami.PlaybookHarness (Canned (..), Seen (..), canned, pinned, runCanned)
 import Shikigami.Process.Attempt (AttemptResult (..))
 import Shikigami.Record (memoryRecord, unspecifiedTier)
 import Shikigami.Repository (repositoryId, repositoryIdText)
@@ -34,7 +42,7 @@ import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..), editTool, gitToo
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.Local.Worktree
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, getTemporaryDirectory, removePathForcibly)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, getTemporaryDirectory, removePathForcibly, renameFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, intersectFileModes)
@@ -75,6 +83,97 @@ tests =
         case settled of
           Completed CompletedRun {finalMessage} -> finalMessage @?= "Done."
           other -> assertFailure (show other),
+      testCase "a coding step's committed change is listed whole, and only a complete list satisfies a gate" $ withRepository \repo state -> do
+        let run command = gitIn repo command >>= either (assertFailure . Text.unpack) (const (pure ()))
+        createDirectoryIfMissing True (repo </> "src")
+        writeFile (repo </> "src/lib.txt") (unlines (replicate 20 "the same line"))
+        writeFile (repo </> "README.md") "hello\n"
+        run ["add", "-A"] >> run ["commit", "-q", "-m", "files"]
+        let step key act = do
+              (runner, admission) <- admitted repo state key
+              () <- act admission.root
+              outcome <- runner.settle admission (Collected (claudeEnvelope "Done."))
+              decoded <- decodedAgain outcome
+              case decoded of
+                Completed completedRun -> pure (admission, completedRun, decoded)
+                other -> assertFailure (show other)
+            asksFor outcome allowed = gateAsks canned {coding = const outcome} (Playbook.CodingAgent {id = "s", prompt = "p", workspace = "", deadlineMinutes = 1, skills = []}) (Playbook.ChangesWithin allowed)
+            paths completedRun = (.path) <$> completedRun.changes.files
+        (_, none, same) <- step "nothing" \_ -> pure ()
+        (none.changes, none.changeEvidence) @?= (ChangeSummary [] 0, Just VerifiedDelta)
+        asksFor same ["mori/"] @?= 0
+        -- A rename into an allowed directory still shows where it came from.
+        (_, moved, movedOutcome) <- step "rename" \root -> createDirectoryIfMissing True (root </> "mori") >> renameFile (root </> "src/lib.txt") (root </> "mori/lib.txt")
+        paths moved @?= ["mori/lib.txt", "src/lib.txt"]
+        moved.changeEvidence @?= Just VerifiedDelta
+        asksFor movedOutcome ["mori/"] @?= 1
+        asksFor movedOutcome ["mori/", "src/lib.txt"] @?= 0
+        (_, similar, similarOutcome) <- step "similar" \root -> writeFile (root </> "README.mdx") "x"
+        paths similar @?= ["README.mdx"]
+        asksFor similarOutcome ["README.md"] @?= 1
+        (_, odd', oddOutcome) <- step "odd-name" \root -> writeFile (root </> "a\tb é.txt") "x"
+        paths odd' @?= ["a\tb é.txt"]
+        asksFor oddOutcome ["a\tb é.txt"] @?= 0
+        (_, many, manyOutcome) <- step "many" \root -> mapM_ (\n -> writeFile (root </> ("f" <> show (n :: Int))) "x") [1 .. 201]
+        (length many.changes.files, many.changes.omitted) @?= (200, 1)
+        asksFor manyOutcome ["f1"] @?= 1
+        -- The journaled result decides again, whatever the files are now.
+        asksFor similarOutcome ["README.mdx"] @?= 0,
+      testCase "a change that cannot be established is reported as unverified" $ withRepository \repo state -> do
+        let settledWith admission runner = do
+              outcome <- runner.settle admission (Collected (claudeEnvelope "Done.")) >>= decodedAgain
+              case outcome of
+                Completed completedRun -> do
+                  gateAsks canned {coding = const outcome} (Playbook.CodingAgent {id = "s", prompt = "p", workspace = "", deadlineMinutes = 1, skills = []}) (Playbook.ChangesWithin ["a"]) @?= 1
+                  pure completedRun
+                other -> assertFailure (show other)
+            unverified wanted completedRun = case completedRun.changeEvidence of
+              Just (UnverifiedDelta reason) -> assertBool (Text.unpack reason) (wanted `Text.isInfixOf` reason)
+              other -> assertFailure (show other)
+        (runner, admission) <- admitted repo state "bad-base"
+        settledWith (rebased "0123456789012345678901234567890123456789" admission) runner >>= unverified "cannot be listed"
+        -- A commit that fails is not reported as one.
+        (blockedRunner, blocked) <- admitted repo state "blocked"
+        writeFile (blocked.root </> "a") "x"
+        Right index <- gitIn blocked.root ["rev-parse", "--git-path", "index.lock"]
+        writeFile (blocked.root </> Text.unpack index) ""
+        stuck <- settledWith blocked blockedRunner
+        stuck.result @?= Unchanged blocked.base
+        unverified "could not be staged" stuck
+        removePathForcibly (blocked.root </> Text.unpack index)
+        _ <- gitIn blocked.root ["checkout", "-q", "-b", "elsewhere"]
+        settledWith blocked blockedRunner >>= unverified "no longer on branch",
+      testCase "a tool's captured streams decide a gate only when they are whole" $ withRepository \repo state -> do
+        local <- fixtureWorkspace repo state
+        let runner = localDeclaredToolRunner "/nonexistent" local
+            attempts = state </> "tool-attempt"
+            settledWith dropped out err = do
+              removePathForcibly attempts
+              createDirectoryIfMissing True attempts
+              mapM_ (ByteString.writeFile (attempts </> "stdout.log")) out
+              mapM_ (ByteString.writeFile (attempts </> "stderr-tool.log")) err
+              now <- getCurrentTime
+              let admission = DeclaredToolAdmission {child = "run:declared-tool:0:s", tool = "cli.git", program = "/usr/bin/git", arguments = [], root = repo, deadline = now, outputLimit = 262144, attemptDirectory = attempts}
+              runner.settle admission (Collected (Aeson.toJSON ToolAttemptResult {exitCode = Just 0, timedOut = False, droppedBytes = dropped, elapsedMs = 1})) >>= decodedAgain
+            lacks outcome = gateAsks canned {tool = const outcome} (Playbook.Probe {id = "s", tool = "git", args = [], deadlineMinutes = 1}) (Playbook.OutputLacks ["forbidden"])
+            full = ByteString.replicate 262144 120
+        settledWith 0 (Just full) (Just "") >>= \outcome -> lacks outcome @?= 0
+        settledWith 0 (Just "fine") (Just "forbidden") >>= \outcome -> lacks outcome @?= 1
+        -- One byte over, reported by the launcher or found in the log.
+        settledWith 1 (Just full) (Just "") >>= \outcome -> lacks outcome @?= 1
+        settledWith 0 (Just (full <> "forbidden")) (Just "") >>= \outcome -> do
+          lacks outcome @?= 1
+          case outcome of
+            ToolCompleted toolRun' -> toolRun'.droppedBytes @?= 9
+            other -> assertFailure (show other)
+        settledWith 0 (Just "\xff") (Just "") >>= \outcome -> lacks outcome @?= 1
+        mapM_
+          ( \(out, err) ->
+              settledWith 0 out err >>= \case
+                ToolFailed reason -> assertBool (Text.unpack reason) ("cannot be read" `Text.isInfixOf` reason)
+                other -> assertFailure (show other)
+          )
+          [(Nothing, Just ""), (Just "", Nothing)],
       testCase "output beyond the bound is counted, not kept" $ withDirectory \root -> do
         sh <- maybe (assertFailure "no sh" >> undefined) pure =<< resolveProgram "sh"
         result <- hostProcessLauncher.launch (request sh root ["-c", "head -c 10485760 /dev/zero | tr '\\\\0' a"] 60 1024)
@@ -261,6 +360,20 @@ fixtureWorkspace repo state = do
       }
 
 -- | A coding-agent step admitted in a fresh run worktree, and its runner.
+-- | How many times a gate over one canned step asks.
+gateAsks :: Canned -> Playbook.PlaybookStep -> Playbook.Expectation -> Int
+gateAsks world source expect =
+  length (snd (runCanned world (pinned bundle) Null)).asks
+  where
+    bundle = Playbook.Bundle {main = "m", playbooks = [Playbook.Playbook {name = "m", steps = [source, Playbook.Gate {id = "g", prompt = "?", checks = [Playbook.Check {label = "c", step = "s", expect}], ask = Playbook.OnFailure}]}]}
+
+rebased :: Text -> CodingAgentAdmission -> CodingAgentAdmission
+rebased commit CodingAgentAdmission {base = _, ..} = CodingAgentAdmission {base = commit, ..}
+
+-- | An outcome as a replay reads it from the journal.
+decodedAgain :: (Aeson.ToJSON a, Aeson.FromJSON a) => a -> IO a
+decodedAgain value = either assertFailure pure (Aeson.eitherDecode (Aeson.encode value))
+
 admitted :: FilePath -> FilePath -> Text -> IO (CodingAgentRunner, CodingAgentAdmission)
 admitted repo state key = do
   workspace <- fixtureWorkspace repo state

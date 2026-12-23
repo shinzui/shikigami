@@ -17,6 +17,7 @@ module Shikigami.Workspace.Local.Worktree
     releaseRunWorktree,
     worktreeOpenedEntry,
     gitIn,
+    gitBytes,
 
     -- * A separate worktree at a given base, for the machine daemon
     GitOptions (..),
@@ -31,6 +32,7 @@ where
 import Control.Exception (IOException, try)
 import Data.Aeson (object, (.=))
 import Data.Bifunctor (first)
+import Data.ByteString qualified as ByteString
 import Data.Char (isAlphaNum, isHexDigit)
 import Data.Functor ((<&>))
 import Data.Text (Text)
@@ -48,7 +50,7 @@ import System.FilePath (takeDirectory, (</>))
 import System.IO (IOMode (WriteMode), hPutStr, withFile)
 import System.Posix.Files (fileExist)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (WriteOnly), closeFd, defaultFileFlags, openFd)
-import System.Process (readProcessWithExitCode)
+import System.Process (CreateProcess (..), StdStream (..), proc, readProcessWithExitCode, waitForProcess, withCreateProcess)
 
 -- | Where one run works in one repository.
 data RunWorktree = RunWorktree
@@ -258,6 +260,19 @@ worktreeOpenedEntry RunWorktree {repository, root, branch, base, placement} = do
 -- | Run @git -C directory args@ and return trimmed standard output.
 gitIn :: FilePath -> [Text] -> IO (Either Text Text)
 gitIn = gitWith noGitOptions
+
+-- | Run @git -C directory args@ and return standard output byte for byte, for
+-- @-z@ output: 'gitIn' decodes and trims.
+gitBytes :: FilePath -> [Text] -> IO (Either Text ByteString.ByteString)
+gitBytes directory arguments = do
+  result <- try $ withFile "/dev/null" WriteMode \discarded ->
+    withCreateProcess (proc "git" ("-C" : directory : (Text.unpack <$> arguments))) {std_in = NoStream, std_out = CreatePipe, std_err = UseHandle discarded} \_ out _ process -> do
+      bytes <- maybe (pure ByteString.empty) ByteString.hGetContents out
+      (,bytes) <$> waitForProcess process
+  pure case result of
+    Left (problem :: IOException) -> Left (Text.pack (show problem))
+    Right (ExitSuccess, bytes) -> Right bytes
+    Right (ExitFailure code, _) -> Left ("git " <> Text.unwords (take 1 arguments) <> " exited " <> Text.pack (show code))
 
 -- | Run @git -C directory options args@ and return trimmed standard output.
 gitWith :: GitOptions -> FilePath -> [Text] -> IO (Either Text Text)

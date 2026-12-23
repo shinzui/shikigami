@@ -107,10 +107,13 @@ second approval authority.
   approvals file, doctor and an unattended run each exit 1, name B and leave no worktree; a terminal
   read the payload and the answer (a "no") separately. A "yes" was exercised only through the
   confirmation function in tests. Core 961, agent 121 and PostgreSQL 575 tests and the keiro gate pass.
-- [ ] M5: The `Gate` step. A bundle declares checks over earlier steps; the run asks only
-  when one fails (or always, when the gate says so). The playbook schema, validation, step
-  tree, interpreter, API baseline corpus and pin, the playbook guide and a new ADR are
-  updated together.
+- [x] M5 (2026-12-22): The `Gate` step. A bundle declares checks over earlier steps and the run asks
+  only when one fails, or always. Coding steps verify their change list against Git and tool steps
+  report every dropped byte, so incomplete evidence makes a gate ask. The schema change is published as
+  shikigami-schema `0e69a1b` and both playbook surfaces are re-pinned;
+  [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md), the example
+  campaign, the guide's "Gates" section and the review-as-gates section of M6 are written. Core 978, agent
+  121 and PostgreSQL 575 tests, `api-baseline`, `kernel-fitness` and `keiro-gate api-baseline-v1` pass.
 - [ ] M6: Real use. The example campaign runs over two of the operator's repositories with
   no asks for `HEAD` and two successive asks for the missing branch, and the guide shows how the
   `mori-keiro-ddd` review would be written as gates.
@@ -132,6 +135,11 @@ second approval authority.
 - 2026-12-22. `shikigami-agent-test` was built without the threaded runtime, so under load a
   `waitForProcess` in one case blocked the thread that closes a fake vendor's input and the suite
   hung. It now links `-threaded`, as the other suites do.
+- 2026-12-22. An empty change list could hide a repository's own Git settings
+  (`status.showUntrackedFiles`, ignored submodules), a failed commit or a switched branch. The runner now
+  overrides those settings, checks each Git command and requires the run's branch before it calls a
+  change list verified. Files Git ignores remain invisible, which the guide states.
+- 2026-12-22. The cli session tests flake in code this plan does not touch (FRIC-156).
 
 ## Decision Log
 
@@ -263,6 +271,18 @@ second approval authority.
 - Decision: One `--placement` applies to every repository of a `grants add`; mixed placements
   take one command each.
   Rationale: A per-repository syntax would be a permanent option for a case one more command covers.
+  Date: 2026-12-22
+
+- Decision: Validation has one more error than planned, `AmbiguousStepKey`, and refuses two forms the
+  plan did not name: a `NoNewLines` whose baseline is its own step, and a marker that spans lines.
+  Rationale: The first compares a result with itself and the second matches no line, so both would
+  always pass.
+  Date: 2026-12-22
+
+- Decision: `NoNewLines` looks for the marker in the line as printed and compares lines without
+  surrounding whitespace.
+  Rationale: A marker with a leading or trailing space would never match a trimmed line, and the
+  check would pass on anything.
   Date: 2026-12-22
 
 ## Outcomes & Retrospective

@@ -26,6 +26,8 @@ cannot express.
 * **Format.** A bundle names its main playbook and holds siblings; `ForEach` and
   `RunPlaybook` name a sibling instead of embedding steps, because Dhall has no recursive
   types. Steps are `CodingAgent`, `Tool`, `Approval`, `Reflect`, `ForEach` and `RunPlaybook`.
+  (2026-12-22: `Probe`, `ToolIn` and `ProbeIn` were added since, and `Gate` by
+  [ADR 147](0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md).)
   `shikigami-local playbook validate` refuses unknown siblings, cycles, duplicate ids and
   template references to nothing, naming the step.
 * **Running.** The `Playbook` behavior names the bundle and the coding agent its steps use.

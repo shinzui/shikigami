@@ -15,6 +15,7 @@ module Shikigami.DeclaredTool.Workflow
   ( ToolStep (..),
     mkToolStep,
     ToolRun (..),
+    keptToolOutput,
     ToolStepOutcome (..),
     toolStepOutcomeLabel,
     renderToolStepOutcome,
@@ -80,6 +81,12 @@ mkToolStep :: ToolName -> [Text] -> Natural -> Either Text ToolStep
 mkToolStep tool arguments deadlineMinutes
   | deadlineMinutes < 1 || deadlineMinutes > 720 = Left "a declared-tool step deadline is 1 to 720 minutes"
   | otherwise = Right ToolStep {tool, arguments, deadlineMinutes}
+
+-- | Per-stream bytes kept in the outcome. A rendered Seihou migration chain
+-- (EP-7) is about 64 KiB per edge, and playbooks quote tool output in later
+-- prompts, which hold as much (FRIC-125).
+keptToolOutput :: Int
+keptToolOutput = 262144
 
 data ToolRun = ToolRun
   { exit :: !Int,

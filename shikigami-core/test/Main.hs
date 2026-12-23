@@ -57,6 +57,7 @@ import Shikigami.ObjectiveTrackerSpec qualified as ObjectiveTrackerSpec
 import Shikigami.OutputsSpec qualified as OutputsSpec
 import Shikigami.PackageArchitectureSpec qualified as PackageArchitectureSpec
 import Shikigami.PayloadValueSpec qualified as PayloadValueSpec
+import Shikigami.PlaybookGateSpec qualified as PlaybookGateSpec
 import Shikigami.PlaybookSpec qualified as PlaybookSpec
 import Shikigami.ProcessLocalSpec qualified as ProcessLocalSpec
 import Shikigami.RecordInvariantSpec qualified as RecordInvariantSpec
@@ -157,6 +158,7 @@ suite = do
             RemoteMcpSpec.tests,
             StdioMcpSpec.tests,
             OutputsSpec.tests,
+            PlaybookGateSpec.tests,
             PlaybookSpec.tests,
             ProcessLocalSpec.tests,
             CodingAgentSpec.tests,

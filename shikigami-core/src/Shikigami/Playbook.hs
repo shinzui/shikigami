@@ -16,6 +16,9 @@ module Shikigami.Playbook
     Playbook (..),
     PlaybookStep (..),
     Items (..),
+    Expectation (..),
+    Check (..),
+    Ask (..),
     stepId,
     PlaybookError (..),
     renderPlaybookError,
@@ -39,6 +42,7 @@ where
 import Data.Aeson (FromJSON, ToJSON, Value (..))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Char (isAlphaNum, isDigit)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (partitionEithers)
 import Data.Foldable (toList)
@@ -46,7 +50,7 @@ import Data.List (nub)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Dhall (FromDhall)
@@ -84,6 +88,35 @@ data Items
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromDhall, ToJSON, FromJSON)
 
+-- | What a 'Gate' requires of one earlier step of the same playbook. A
+-- check that cannot be shown to hold fails ("Shikigami.Playbook.Gate"). The
+-- meaning of each is fixed once shipped, because a replayed run evaluates it
+-- again.
+data Expectation
+  = -- | The step's command exited 0.
+    ExitZero
+  | -- | It exited 0 and its standard output is blank.
+    StdoutEmpty
+  | -- | It exited 0 and neither stream holds any of these literal texts.
+    OutputLacks ![Text]
+  | -- | Both probes exited 0, and each line holding @marker@ (every nonblank
+    -- line when it is empty) is also a line of the earlier step @baseline@.
+    NoNewLines {baseline :: !Text, marker :: !Text}
+  | -- | Every path a coding agent changed is one of these files or below one
+    -- of these directories, which end with @/@.
+    ChangesWithin ![Text]
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromDhall, ToJSON, FromJSON)
+
+data Check = Check {label :: !Text, step :: !Text, expect :: !Expectation}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromDhall, ToJSON, FromJSON)
+
+-- | When a 'Gate' asks the operator.
+data Ask = OnFailure | Always
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromDhall, ToJSON, FromJSON)
+
 data PlaybookStep
   = -- | A coding agent works in @workspace@ (the run's repository when
     -- empty) and its change is committed on the run branch.
@@ -105,6 +138,9 @@ data PlaybookStep
     ProbeIn {id :: !Text, tool :: !Text, args :: ![Text], deadlineMinutes :: !Natural, workspace :: !Text}
   | -- | Wait for the operator (the local inbox under the local operator).
     Approval {id :: !Text, prompt :: !Text}
+  | -- | Decide declared checks over earlier steps of this playbook, and ask
+    -- the operator as 'Approval' does only when one fails, or always.
+    Gate {id :: !Text, prompt :: !Text, checks :: ![Check], ask :: !Ask}
   | -- | Run a sibling playbook once per item, binding the item to the
     -- variable named @item@.
     ForEach {id :: !Text, items :: !Items, item :: !Text, playbook :: !Text}
@@ -125,6 +161,7 @@ stepId = \case
   ToolIn {id = value} -> value
   ProbeIn {id = value} -> value
   Approval {id = value} -> value
+  Gate {id = value} -> value
   ForEach {id = value} -> value
   RunPlaybook {id = value} -> value
   Reflect {id = value} -> value
@@ -141,6 +178,16 @@ data PlaybookError
   | ObservedWorkspace !Text !Text !Text
   | -- | A workspace names a run parameter the payload does not hold.
     UnresolvedWorkspace !Text !Text !Text
+  | -- | A gate that asks only on failure and has no check would never ask.
+    EmptyGate !Text !Text
+  | -- | A check (or a baseline) names a step that is not an earlier step of this playbook.
+    UnknownCheckStep !Text !Text !Text
+  | -- | The expectation cannot read that kind of step.
+    CheckKindMismatch !Text !Text !Text
+  | -- | A gate, and what is wrong with one of its checks.
+    InvalidExpectation !Text !Text !Text
+  | -- | In a bundle with a gate, a step whose key could be another step's.
+    AmbiguousStepKey !Text !Text !Text
   deriving stock (Eq, Show)
 
 renderPlaybookError :: PlaybookError -> Text
@@ -155,6 +202,11 @@ renderPlaybookError = \case
   UnknownSourceStep playbook step source -> playbook <> "/" <> step <> ": items come from " <> source <> ", which is not an earlier step of this playbook"
   ObservedWorkspace playbook step reference -> playbook <> "/" <> step <> ": the workspace names {{" <> reference <> "}}, which a run observes; a repository must come from the bundle or the payload"
   UnresolvedWorkspace playbook step reference -> playbook <> "/" <> step <> ": the workspace names {{" <> reference <> "}}, which the payload does not give as a string"
+  EmptyGate playbook step -> playbook <> "/" <> step <> ": the gate asks only when a check fails and has no check"
+  UnknownCheckStep playbook step source -> playbook <> "/" <> step <> ": a check reads " <> source <> ", which is not an earlier step of this playbook"
+  CheckKindMismatch playbook step source -> playbook <> "/" <> step <> ": a check cannot read " <> source <> ": ChangesWithin reads a CodingAgent step, every other expectation a Tool, Probe, ToolIn or ProbeIn step"
+  InvalidExpectation playbook step problem -> playbook <> "/" <> step <> ": " <> problem
+  AmbiguousStepKey playbook step problem -> playbook <> "/" <> step <> ": " <> problem <> "; a bundle with a gate needs step ids that cannot be confused"
 
 lookupPlaybook :: Bundle -> Text -> Maybe Playbook
 lookupPlaybook Bundle {playbooks} wanted = case filter (\playbook -> playbook.name == wanted) playbooks of
@@ -168,26 +220,29 @@ validateBundle bundle@Bundle {main, playbooks} =
   [DuplicatePlaybook name | name <- nub names, length (filter (== name) names) > 1]
     <> case lookupPlaybook bundle main of
       Nothing -> [UnknownMainPlaybook main]
-      Just root -> nub (walk [] [] root)
+      Just root -> nub (walk [] [] root <> [problem | gated, problem <- ambiguousKeys bundle root])
   where
     names = (.name) <$> playbooks
+    gated = reachesStep (\case Gate {} -> True; _ -> False) bundle
     -- Bindings are innermost first, as execution resolves them.
     walk path variables Playbook {name, steps} =
       let ids = stepId <$> steps
        in [EmptyStepId name | any Text.null ids]
             <> [DuplicateStep name step | step <- nub ids, length (filter (== step) ids) > 1]
-            <> concat (zipWith (\earlier step -> checkStep (path <> [name]) variables name earlier step) (List.inits ids) steps)
-    checkStep path variables playbookName earlier step =
-      [UndefinedReference playbookName (stepId step) reference | reference <- references step, not (defined variables reference || earlierStepReference earlier reference)]
-        <> [ObservedWorkspace playbookName (stepId step) reference | Just workspace <- [stepWorkspace step], reference <- templateReferences workspace, observedReference variables reference]
-        <> case step of
-          ForEach {items = FromStep {step = source}}
-            | source `notElem` earlier -> [UnknownSourceStep playbookName (stepId step) source]
-          _ -> []
-        <> case step of
-          ForEach {playbook = target, item = variable, items} -> into path (Binding {variable, observed = isObserved items} : variables) playbookName (stepId step) target
-          RunPlaybook {playbook = target} -> into path variables playbookName (stepId step) target
-          _ -> []
+            <> concat (zipWith (\earlier step -> checkStep (path <> [name]) variables name earlier step) (List.inits steps) steps)
+    checkStep path variables playbookName before step =
+      let earlier = stepId <$> before
+       in [UndefinedReference playbookName (stepId step) reference | reference <- references step, not (defined variables reference || earlierStepReference earlier reference)]
+            <> [ObservedWorkspace playbookName (stepId step) reference | Just workspace <- [stepWorkspace step], reference <- templateReferences workspace, observedReference variables reference]
+            <> case step of
+              ForEach {items = FromStep {step = source}}
+                | source `notElem` earlier -> [UnknownSourceStep playbookName (stepId step) source]
+              _ -> []
+            <> case step of
+              Gate {checks, ask} -> [EmptyGate playbookName (stepId step) | null checks, ask == OnFailure] <> concatMap (checkProblems playbookName (stepId step) before) checks
+              ForEach {playbook = target, item = variable, items} -> into path (Binding {variable, observed = isObserved items} : variables) playbookName (stepId step) target
+              RunPlaybook {playbook = target} -> into path variables playbookName (stepId step) target
+              _ -> []
     isObserved = \case
       FromStep {} -> True
       _ -> False
@@ -213,8 +268,77 @@ validateBundle bundle@Bundle {main, playbooks} =
       ToolIn {args, workspace} -> concatMap templateReferences args <> templateReferences workspace
       ProbeIn {args, workspace} -> concatMap templateReferences args <> templateReferences workspace
       Approval {prompt} -> templateReferences prompt
+      Gate {prompt} -> templateReferences prompt
       Reflect {prompt, workspace} -> templateReferences prompt <> templateReferences workspace
       _ -> []
+
+-- | What is wrong with one check of a gate, given the steps before it.
+checkProblems :: Text -> Text -> [PlaybookStep] -> Check -> [PlaybookError]
+checkProblems playbook gate before Check {label, step, expect} =
+  [invalid "a check needs a one-line label" | not (oneLine label)] <> case expect of
+    ExitZero -> reads' isTool step
+    StdoutEmpty -> reads' isTool step
+    OutputLacks needles ->
+      reads' isTool step <> [invalid (named <> "OutputLacks needs at least one text, and none of them empty") | null needles || any Text.null needles]
+    NoNewLines {baseline, marker} ->
+      reads' isTool step
+        <> reads' isTool baseline
+        <> [invalid (named <> "NoNewLines compares " <> step <> " with itself") | baseline == step]
+        <> [invalid (named <> "a NoNewLines marker is part of one line") | Text.any (`elem` ("\n\r" :: String)) marker]
+    ChangesWithin allowed ->
+      reads' (\case CodingAgent {} -> True; _ -> False) step
+        <> [invalid (named <> "ChangesWithin needs at least one path") | null allowed]
+        <> [invalid (named <> "\"" <> path <> "\" is not a relative path without empty, . or .. parts") | path <- allowed, not (relativePath path)]
+  where
+    invalid = InvalidExpectation playbook gate
+    named = "check \"" <> label <> "\": "
+    oneLine value = not (Text.null (Text.strip value)) && not (Text.any (`elem` ("\n\r" :: String)) value)
+    reads' wanted source = case List.find (\earlier -> stepId earlier == source) before of
+      Nothing -> [UnknownCheckStep playbook gate source]
+      Just found -> [CheckKindMismatch playbook gate source | not (wanted found)]
+    isTool = \case
+      Tool {} -> True
+      Probe {} -> True
+      ToolIn {} -> True
+      ProbeIn {} -> True
+      _ -> False
+    relativePath path = all (`notElem` ["", ".", ".."]) (Text.splitOn "/" (fromMaybe path (Text.stripSuffix "/" path)))
+
+-- | Steps whose keys, or the attempt directories named after them, could be
+-- one another's. A gate reads a step's result by its key, so a bundle with a
+-- gate may not leave that open.
+ambiguousKeys :: Bundle -> Playbook -> [PlaybookError]
+ambiguousKeys bundle root =
+  [AmbiguousStepKey playbook step "a step id may not contain . or :, which separate the parts of its key" | (playbook, step, _) <- reached, Text.any (`elem` (".:" :: String)) step]
+    <> [AmbiguousStepKey playbook step "playbook-propose is the key of the run's own proposal" | (playbook, step, key) <- reached, key == (KeyChar <$> "playbook_propose") || key == (KeyChar <$> "playbook-propose")]
+    <> [ AmbiguousStepKey playbook step ("its key could be the same as that of " <> otherPlaybook <> "/" <> other)
+       | (playbook, step, key) : rest <- List.tails reached,
+         (otherPlaybook, other, otherKey) <- rest,
+         overlap key otherKey
+       ]
+  where
+    reached = visit [] [] root
+    visit path prefix Playbook {name, steps}
+      | name `elem` path = []
+      | otherwise = concatMap (stepKeys (path <> [name]) prefix name) steps
+    stepKeys path prefix name step =
+      let key = prefix <> attemptName (stepId step)
+       in (name, stepId step, key) : case step of
+            ForEach {playbook} -> into path (key <> [KeyChar '_', KeyIndex, KeyChar '_']) playbook
+            RunPlaybook {playbook} -> into path (key <> [KeyChar '_']) playbook
+            _ -> []
+    into path prefix target = maybe [] (visit path prefix) (lookupPlaybook bundle target)
+    -- As the runners name an attempt directory; a file system may ignore case.
+    attemptName = fmap (\c -> KeyChar (if isAlphaNum c || c == '-' then c else '_')) . Text.unpack . Text.toCaseFold
+    overlap (KeyChar a : one) (KeyChar b : two) = a == b && overlap one two
+    overlap (KeyIndex : one) (KeyIndex : two) = overlap one two || overlap one (KeyIndex : two) || overlap (KeyIndex : one) two
+    overlap one@(KeyIndex : rest) (KeyChar c : two) = isDigit c && (overlap rest two || overlap one two)
+    overlap one two@(KeyIndex : _) = not (null one) && overlap two one
+    overlap one two = null one && null two
+
+-- | One character of a step's key, or the number of a 'ForEach' item.
+data KeyPart = KeyChar !Char | KeyIndex
+  deriving stock (Eq)
 
 -- | A variable an enclosing 'ForEach' binds. An observed one may also bind any
 -- @NAME.FIELD@, which only its item decides.
@@ -286,14 +410,20 @@ bundleRepositories bundle payload = case validateBundle bundle of
 
 -- | Whether any step of the bundle, reachable from its main playbook, is a 'Reflect'.
 bundleReflects :: Bundle -> Bool
-bundleReflects bundle = go [] [bundle.main]
+bundleReflects = reachesStep \case
+  Reflect {} -> True
+  _ -> False
+
+-- | Whether the main playbook reaches a step like this.
+reachesStep :: (PlaybookStep -> Bool) -> Bundle -> Bool
+reachesStep wanted bundle = go [] [bundle.main]
   where
     go _ [] = False
     go seen (name : rest)
       | name `elem` seen = go seen rest
       | otherwise =
           let steps = maybe [] (.steps) (lookupPlaybook bundle name)
-           in any (\case Reflect {} -> True; _ -> False) steps || go (name : seen) (concatMap children steps <> rest)
+           in any wanted steps || go (name : seen) (concatMap children steps <> rest)
     children = \case
       ForEach {playbook} -> [playbook]
       RunPlaybook {playbook} -> [playbook]
@@ -340,6 +470,7 @@ renderStepTree bundle@Bundle {main} = maybe [] (go 0 []) (lookupPlaybook bundle 
       ToolIn {tool, args, workspace} -> "tool " <> tool <> " " <> Text.unwords args <> inWorkspace workspace
       ProbeIn {tool, args, workspace} -> "probe " <> tool <> " " <> Text.unwords args <> inWorkspace workspace
       Approval {} -> "approval"
+      Gate {checks, ask} -> "gate, " <> (case ask of OnFailure -> "asks on failure"; Always -> "always asks") <> ": " <> Text.pack (show (length checks)) <> (if length checks == 1 then " check" else " checks")
       ForEach {items, item, playbook} -> "for each " <> item <> " in " <> itemsText items <> " run " <> playbook
       RunPlaybook {playbook} -> "run " <> playbook
       Reflect {workspace} -> "reflect" <> (if Text.null workspace then "" else " in " <> workspace)

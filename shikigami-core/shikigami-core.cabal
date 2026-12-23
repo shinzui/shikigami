@@ -301,6 +301,7 @@ library internal
     Shikigami.Pack.Sdk
     Shikigami.Pack.Setting
     Shikigami.Playbook
+    Shikigami.Playbook.Gate
     Shikigami.Playbook.Run
     Shikigami.Prelude
     Shikigami.Process.Attempt
@@ -1138,6 +1139,7 @@ test-suite shikigami-core-test
     Shikigami.OutputsSpec
     Shikigami.PackageArchitectureSpec
     Shikigami.PayloadValueSpec
+    Shikigami.PlaybookGateSpec
     Shikigami.PlaybookHarness
     Shikigami.PlaybookSpec
     Shikigami.ProcessLocalSpec

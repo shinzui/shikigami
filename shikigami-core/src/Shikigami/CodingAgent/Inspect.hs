@@ -32,7 +32,7 @@ codingAgentInspection steps =
       object
         ( ["child" .= child, "outcome" .= outcomeLabel outcome, "summary" .= renderOutcome outcome]
             <> case outcome of
-              Completed CompletedRun {exit, changes, result, finalMessage, evidence} ->
+              Completed CompletedRun {exit, changes, result, finalMessage, evidence, changeEvidence} ->
                 [ "exitCode" .= exit,
                   "commit" .= case result of
                     Committed commit -> commit
@@ -43,7 +43,8 @@ codingAgentInspection steps =
                   "changedFiles" .= changes.files,
                   "omittedFiles" .= changes.omitted,
                   "finalMessage" .= Text.take 2048 finalMessage,
-                  "evidence" .= evidence
+                  "evidence" .= evidence,
+                  "changeEvidence" .= changeEvidence
                 ]
               TimedOut PartialRun {uncommitted, evidence} -> ["uncommitted" .= uncommitted.files, "evidence" .= evidence]
               Uncertain UncertainRun {reason, uncommitted, launcherPid} -> ["reason" .= reason, "uncommitted" .= uncommitted.files, "launcherPid" .= launcherPid]

@@ -23,6 +23,7 @@ import Control.Monad (forM, forM_, when)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy.Char8 qualified as LazyChar8
 import Data.Foldable (for_)
 import Data.List (find)
@@ -303,8 +304,8 @@ runLocal command config = case command of
     case launched of
       Left refusal -> die (renderLaunchRefusal refusal)
       Right LaunchResult {outcome, stdout, stderr, elapsedMs} -> do
-        TextIO.writeFile stdoutFile stdout.text
-        TextIO.writeFile stderrFile stderr.text
+        ByteString.writeFile stdoutFile (Text.Encoding.encodeUtf8 stdout.text)
+        ByteString.writeFile stderrFile (Text.Encoding.encodeUtf8 stderr.text)
         LazyChar8.putStrLn
           ( Aeson.encode
               ToolAttemptResult

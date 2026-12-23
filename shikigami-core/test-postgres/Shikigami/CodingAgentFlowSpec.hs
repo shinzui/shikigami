@@ -96,7 +96,7 @@ countingRunner attempts =
         let label = if ":first" `Text.isSuffixOf` admission.child then "first-attempt" else "second-attempt"
         atomicModifyIORef' attempts (\seen -> (seen <> [label], ()))
         pure (Collected Null),
-      settle = \_ _ -> pure (Completed CompletedRun {exit = 0, changes = ChangeSummary [] 0, result = Unchanged "0000000", finalMessage = "done", evidence = Nothing})
+      settle = \_ _ -> pure (Completed CompletedRun {exit = 0, changes = ChangeSummary [] 0, result = Unchanged "0000000", finalMessage = "done", evidence = Nothing, changeEvidence = Just VerifiedDelta})
     }
 
 sampleStep :: CodingAgentStep

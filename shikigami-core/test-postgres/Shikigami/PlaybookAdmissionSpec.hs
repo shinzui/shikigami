@@ -123,5 +123,5 @@ recordingRunner attempts =
                 }
           ),
       attempt = \_ -> pure (Collected Null),
-      settle = \_ _ -> pure (Completed CompletedRun {exit = 0, changes = ChangeSummary [] 0, result = Unchanged "0000000", finalMessage = "done", evidence = Nothing})
+      settle = \_ _ -> pure (Completed CompletedRun {exit = 0, changes = ChangeSummary [] 0, result = Unchanged "0000000", finalMessage = "done", evidence = Nothing, changeEvidence = Just VerifiedDelta})
     }

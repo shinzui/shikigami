@@ -12,7 +12,7 @@ import Effectful (runPureEff)
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.State.Static.Local (execState, modify, runState)
 import Shikigami.Agent.Approval (ApprovalRequest (..))
-import Shikigami.CodingAgent.Types (ChangeSummary (..), ChangedFile (..), CodingAgentOutcome (..), CodingAgentProvider (ClaudeCode), CompletedRun (..), FailureReason (..), FileChange (Modified), ResultCommit (..), WorkspaceAccess (EditWorkspace))
+import Shikigami.CodingAgent.Types (ChangeEvidence (..), ChangeSummary (..), ChangedFile (..), CodingAgentOutcome (..), CodingAgentProvider (ClaudeCode), CompletedRun (..), FailureReason (..), FileChange (Modified), ResultCommit (..), WorkspaceAccess (EditWorkspace))
 import Shikigami.DeclaredTool.Workflow (ToolRun (..), ToolStepOutcome (..))
 import Shikigami.Flow.Acknowledgement (Ack (..), Acknowledgement (..))
 import Shikigami.Flow.Capability (Memory (..))
@@ -150,7 +150,7 @@ tests =
             run exit =
               runPureEff
                 . runState []
-                . interpret (\_ -> \case RunCodingAgentStep {} -> pure (Completed CompletedRun {exit, changes = ChangeSummary {files = [], omitted = 0}, result = Unchanged "abc", finalMessage = "\nFailed to authenticate: this login reached its time limit\nthen: resume", evidence = Nothing}))
+                . interpret (\_ -> \case RunCodingAgentStep {} -> pure (Completed CompletedRun {exit, changes = ChangeSummary {files = [], omitted = 0}, result = Unchanged "abc", finalMessage = "\nFailed to authenticate: this login reached its time limit\nthen: resume", evidence = Nothing, changeEvidence = Just VerifiedDelta}))
                 . unavailableDeclaredTool
                 . interpret (\_ -> \case AwaitAcknowledgement _ request -> modify ((request.prompt :: Text.Text) :) >> pure (Acknowledged Null); AwaitAcknowledgementWithin _ _ request -> modify ((request.prompt :: Text.Text) :) >> pure (Acknowledged Null))
                 . interpret (\_ -> \case Recall {} -> pure []; Remember {} -> error "nothing is remembered without learnings")

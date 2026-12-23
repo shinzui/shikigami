@@ -15,6 +15,7 @@ module Shikigami.DeclaredTool.Local
   )
 where
 
+import Control.Exception (IOException, try)
 import Data.Aeson (FromJSON, ToJSON, Value, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as ByteString
@@ -40,7 +41,7 @@ import Shikigami.Trust.LocalOperator.Approvals (programPathText, resolveProgram)
 import Shikigami.Workspace.Launch (worktreeRootPath)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
 import Shikigami.Workspace.Local.Worktree (RunWorktree (..), openRunWorktree, renderWorktreeError)
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>))
 
 -- | What @shikigami-local tool-attempt@ prints when the command ends.
@@ -52,12 +53,6 @@ data ToolAttemptResult = ToolAttemptResult
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
-
--- | Per-stream bytes kept in the outcome. A rendered Seihou migration chain
--- (EP-7) is about 64 KiB per edge, and playbooks quote tool output in later
--- prompts, which hold as much (FRIC-125).
-keptOutput :: Natural
-keptOutput = 262144
 
 localDeclaredToolRunner :: FilePath -> LocalWorkspace -> DeclaredToolRunner
 localDeclaredToolRunner wrapper local =
@@ -128,7 +123,7 @@ admitStep local input@DeclaredToolStepInput {parent, step = requested, tools} =
                               arguments = requested.arguments,
                               root = worktreeRootPath worktree.root,
                               deadline = addUTCTime (fromIntegral (requested.deadlineMinutes * 60)) now,
-                              outputLimit = keptOutput,
+                              outputLimit = fromIntegral keptToolOutput,
                               attemptDirectory = directory
                             }
                       )
@@ -141,10 +136,13 @@ settleStep local admission result = do
     Collected value -> case Aeson.fromJSON value of
       Aeson.Error problem -> pure (ToolFailed ("unreadable attempt result: " <> Text.pack problem))
       Aeson.Success ToolAttemptResult {exitCode, timedOut, droppedBytes, elapsedMs} -> do
-        stdout <- kept (admission.attemptDirectory </> "stdout.log")
-        stderr <- kept (admission.attemptDirectory </> "stderr-tool.log")
-        let run = ToolRun {exit = maybe (-1) id exitCode, stdout, stderr, droppedBytes, elapsedMs}
-        pure (if timedOut then ToolTimedOut run else ToolCompleted run)
+        captured <- try ((,) <$> kept (admission.attemptDirectory </> "stdout.log") <*> kept (admission.attemptDirectory </> "stderr-tool.log"))
+        pure case captured of
+          -- An absent capture is not an empty one.
+          Left (problem :: IOException) -> ToolFailed ("the command's output cannot be read: " <> Text.take 256 (Text.pack (show problem)))
+          Right ((stdout, cutOut), (stderr, cutErr)) ->
+            let run = ToolRun {exit = maybe (-1) id exitCode, stdout, stderr, droppedBytes = droppedBytes + cutOut + cutErr, elapsedMs}
+             in if timedOut then ToolTimedOut run else ToolCompleted run
   at <- getCurrentTime
   case mkRecordKind "tool.called" of
     Right kind
@@ -165,6 +163,7 @@ settleStep local admission result = do
     _ -> pure ()
   pure outcome
   where
+    -- The kept text of one stream, and how many bytes of its log it leaves out.
     kept path = do
-      exists <- doesFileExist path
-      if exists then Text.Encoding.decodeUtf8Lenient . ByteString.take (fromIntegral keptOutput) <$> ByteString.readFile path else pure ""
+      bytes <- ByteString.readFile path
+      pure (Text.Encoding.decodeUtf8Lenient (ByteString.take keptToolOutput bytes), fromIntegral (max 0 (ByteString.length bytes - keptToolOutput)))

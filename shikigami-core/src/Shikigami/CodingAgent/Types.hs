@@ -36,6 +36,7 @@ module Shikigami.CodingAgent.Types
     FailureReason (..),
     ResultCommit (..),
     ChangeSummary (..),
+    ChangeEvidence (..),
     ChangedFile (..),
     FileChange (..),
     EvidenceSummary (..),
@@ -209,6 +210,17 @@ data ChangeSummary = ChangeSummary
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
+-- | Whether a completed step's change list was established from Git.
+data ChangeEvidence
+  = -- | The list holds every path that differs between the step's first commit
+    -- and its last, and the worktree held nothing else (files beyond the
+    -- listed ones are counted in 'omitted').
+    VerifiedDelta
+  | -- | Why it could not be established, at most 512 characters.
+    UnverifiedDelta !Text
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
 -- | Never a 'Maybe': a completed run either left the base or committed.
 data ResultCommit
   = Unchanged !Text
@@ -232,7 +244,10 @@ data CompletedRun = CompletedRun
     result :: !ResultCommit,
     -- | The agent's last message, at most 16 KiB.
     finalMessage :: !Text,
-    evidence :: !(Maybe EvidenceSummary)
+    evidence :: !(Maybe EvidenceSummary),
+    -- | Whether 'changes' is known to be the step's whole change. A result
+    -- journaled before this field existed has 'Nothing'.
+    changeEvidence :: !(Maybe ChangeEvidence)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)

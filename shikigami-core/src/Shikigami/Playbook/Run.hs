@@ -33,6 +33,7 @@ import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -48,13 +49,14 @@ import Shikigami.Agent.Approval (ApprovalRequest (..), configuredApprovalChannel
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Capability.Declared (mkToolName)
 import Shikigami.CodingAgent.Types
-import Shikigami.DeclaredTool.Workflow (ToolRun (..), ToolStepOutcome (..), mkToolStep, renderToolStepOutcome, toolStepOutcomeLabel)
+import Shikigami.DeclaredTool.Workflow (ToolRun (..), ToolStepOutcome (..), keptToolOutput, mkToolStep, renderToolStepOutcome, toolStepOutcomeLabel)
 import Shikigami.Flow.Acknowledgement (Ack (Acknowledged, Declined), Acknowledgement, awaitAck)
 import Shikigami.Flow.Acknowledgement qualified as Ack
 import Shikigami.Flow.Capability (Memory, MemoryQuery (..), RememberOptions (..), defaultRememberOptions, recall, rememberWith)
 import Shikigami.Flow.CodingAgent (CodingAgent, codingAgentKey, runCodingAgentStep, runCodingAgentStepIn)
 import Shikigami.Flow.DeclaredTool (DeclaredTool, runDeclaredTool, runDeclaredToolIn, toolStepKey)
 import Shikigami.Playbook
+import Shikigami.Playbook.Gate
 import System.FilePath (takeDirectory, (</>))
 
 -- | What the declaration fixes for the bundle's coding-agent steps.
@@ -69,16 +71,17 @@ data PlaybookAgent = PlaybookAgent
 -- of the bundle's shape rather than of the work: nothing was attempted in
 -- the repository (a helper that would not start, a ceiling refusal, a prompt
 -- over the limit, a missing playbook). Such a stop is not a lesson about the
--- repository, so the run records no learning for it (FRIC-104).
-data StepResult = StepResult {key :: !Text, outcome :: !Text, summary :: !Text, environmental :: !Bool}
+-- repository, so the run records no learning for it (FRIC-104). @checks@
+-- holds every verdict of a gate.
+data StepResult = StepResult {key :: !Text, outcome :: !Text, summary :: !Text, environmental :: !Bool, checks :: !(Maybe [CheckResult])}
 
 -- | A step that ran, or was answered, whatever its outcome.
 attempted :: Text -> Text -> Text -> StepResult
-attempted key outcome summary = StepResult {key, outcome, summary, environmental = False}
+attempted key outcome summary = StepResult {key, outcome, summary, environmental = False, checks = Nothing}
 
 -- | A step that could not be attempted on this machine.
 unattempted :: Text -> Text -> Text -> StepResult
-unattempted key outcome summary = StepResult {key, outcome, summary, environmental = True}
+unattempted key outcome summary = StepResult {key, outcome, summary, environmental = True, checks = Nothing}
 
 -- | Whether a playbook run's output says it stopped before it could attempt
 -- a step (see 'StepResult'). The agent run records no learning for it.
@@ -96,7 +99,9 @@ data Carried = Carried
     -- | Each finished step's JSON output, by step key.
     outputs :: !(Map Text Value),
     -- | Each finished step's summary and bounded text output, by step key.
-    texts :: !(Map Text (Text, Text))
+    texts :: !(Map Text (Text, Text)),
+    -- | What a gate can read of each finished step, by step key.
+    facts :: !(Map Text StepFacts)
   }
 
 -- | What a 'Reflect' step's agent answered.
@@ -146,7 +151,7 @@ runPlaybook agent pinned payload = do
   -- line finds this playbook's learnings and not the run outcomes that also
   -- name the playbook.
   prior <- recall (declarationCoordinate "playbook-learnings") MemoryQuery {query = learningsHeader bundle.main}
-  let start = Carried {recalled = take 10 (concatMap (filter (\line -> not (Text.null line) && line /= learningsHeader bundle.main) . Text.lines . (.content)) (filter (isPlaybookMemory bundle.main) prior)), learned = [], suggestions = [], outputs = Map.empty, texts = Map.empty}
+  let start = Carried {recalled = take 10 (concatMap (filter (\line -> not (Text.null line) && line /= learningsHeader bundle.main) . Text.lines . (.content)) (filter (isPlaybookMemory bundle.main) prior)), learned = [], suggestions = [], outputs = Map.empty, texts = Map.empty, facts = Map.empty}
   (results, stopped, carried) <- case lookupPlaybook bundle bundle.main of
     Nothing -> pure ([], Just "the main playbook is missing", start)
     Just root -> runSteps agent (takeDirectory pinned.file) bundle payload (payloadParameters payload) Map.empty "" start root.steps
@@ -162,7 +167,7 @@ runPlaybook agent pinned payload = do
         [ "outcome" .= (maybe "completed" (const "stopped") stopped :: Text),
           "stoppedBy" .= (stopped >> Just (if all (.environmental) (lastResult results) then "environment" else "work" :: Text)),
           "summary" .= maybe ("playbook " <> bundle.main <> " completed " <> Text.pack (show (length results)) <> " steps") id stopped,
-          "steps" .= [object ["key" .= key, "outcome" .= outcome', "summary" .= summary] | StepResult {key, outcome = outcome', summary} <- results],
+          "steps" .= [object (["key" .= key, "outcome" .= outcome', "summary" .= summary] <> ["checks" .= (checkValue <$> verdicts) | Just verdicts <- [checks]]) | StepResult {key, outcome = outcome', summary, checks} <- results],
           "learnings" .= remembered,
           "suggestions" .= [object ["step" .= key, "text" .= text] | (key, text) <- carried.suggestions],
           "proposal" .= proposal
@@ -191,6 +196,7 @@ propose agent pinned payload = \case
       let requested = CodingAgentStep {provider = agent.provider, prompt = stepPrompt, access = EditWorkspace, model = agent.model, effort = agent.effort, deadlineMinutes = deadline, skills = []}
       outcome <- runCodingAgentStepIn (Text.pack repository) (codingAgentKey "playbook-propose") requested payload
       pure case outcome of
+        Completed CompletedRun {changeEvidence = Just (UnverifiedDelta reason)} -> object ["outcome" .= ("unverified" :: Text), "reason" .= ("what the proposal changed could not be verified: " <> reason)]
         Completed CompletedRun {changes = ChangeSummary {files}, result}
           | any (\changed -> changed.path /= Text.pack pinned.relative) files ->
               object ["outcome" .= ("refused" :: Text), "reason" .= ("the proposal changed files other than " <> Text.pack pinned.relative), "files" .= ((.path) <$> files)]
@@ -246,7 +252,7 @@ runSteps agent base bundle payload parameters variables prefix = go []
               not (Text.isInfixOf "." local)
             ]
         )
-    remember key summary' output carried = carried {texts = Map.insert key (summary', Text.take 262144 output) carried.texts}
+    remember key summary' output carried = carried {texts = Map.insert key (summary', Text.take keptToolOutput output) carried.texts}
     -- ": <the first nonblank line, at most 200 characters>", or nothing.
     firstLine message = case filter (not . Text.null) (Text.strip <$> Text.lines message) of
       line : _ -> ": " <> Text.take 200 line
@@ -268,7 +274,7 @@ runSteps agent base bundle payload parameters variables prefix = go []
                               Just (key <> ": the coding agent exited " <> Text.pack (show exit) <> firstLine finalMessage),
                               carried
                             )
-                      Completed CompletedRun {finalMessage} -> ([result], Nothing, remember key result.summary finalMessage carried {outputs = maybe carried.outputs (\value -> Map.insert key value carried.outputs) (lastJsonObject finalMessage)})
+                      Completed run@CompletedRun {finalMessage} -> ([result], Nothing, remember key result.summary finalMessage carried {facts = Map.insert key (changeFacts run) carried.facts, outputs = maybe carried.outputs (\value -> Map.insert key value carried.outputs) (lastJsonObject finalMessage)})
                       _ -> ([result], Just (key <> ": " <> renderOutcome outcome), carried)
             Reflect {prompt, workspace} ->
               coding carried key (reflectionInstruction <> "\n" <> render carried prompt) (render carried workspace) ReadOnly 15 [] \outcome -> case outcome of
@@ -285,15 +291,28 @@ runSteps agent base bundle payload parameters variables prefix = go []
             Tool {tool, args, deadlineMinutes} -> declaredTool carried key "" tool args deadlineMinutes
             ToolIn {tool, args, deadlineMinutes, workspace} -> declaredTool carried key workspace tool args deadlineMinutes
             Approval {prompt} -> do
-              ack <- awaitAck (StepName ("playbook-" <> key)) ApprovalRequest {prompt = render carried prompt, context = object ["step" .= key, "playbook" .= bundle.main], channel = configuredApprovalChannel}
-              pure case ack of
-                Acknowledged _ -> ([attempted key "approved" "approved"], Nothing, carried)
-                Declined reason -> ([attempted key "declined" reason], Just (key <> ": declined" <> (if Text.null reason then "" else " (" <> reason <> ")")), carried)
-                Ack.TimedOut -> ([attempted key "timed_out" "no answer before the deadline"], Just (key <> ": no answer before the deadline"), carried)
+              (result, stopped) <- asking key (render carried prompt) [] "approved"
+              pure ([result], stopped, carried)
+            Gate {prompt, checks, ask} -> case evaluateGate ask (\step -> Map.lookup (prefix <> step) carried.facts) checks of
+              GateContinues results ->
+                pure ([(attempted key "passed" (tally (toList results) <> ": " <> labels (toList results))) {checks = Just (toList results)}], Nothing, carried)
+              GateAsks results -> do
+                let failures = [result | result <- results, result.verdict /= CheckPassed]
+                    approved = "approved with " <> tally results <> (if null failures then "" else ": " <> labels failures)
+                (result, stopped) <- asking key (renderGateVerdict key results <> "\n" <> render carried prompt) ["gate" .= gateContext ask results] approved
+                pure ([result {checks = Just results}], stopped, carried)
             RunPlaybook {playbook} -> nested key playbook variables carried
             ForEach {items, item, playbook} -> case itemsFor carried item items of
               Left problem -> pure ([attempted key "failed" problem], Just (key <> ": " <> problem), carried)
               Right bound -> each key playbook (zip [0 ..] bound) [] carried
+    labels results = Text.intercalate "; " ((.label) <$> results)
+    -- Ask the operator; an answer other than an approval ends the run.
+    asking key prompt extra approved = do
+      ack <- awaitAck (StepName ("playbook-" <> key)) ApprovalRequest {prompt, context = object (["step" .= key, "playbook" .= bundle.main] <> extra), channel = configuredApprovalChannel}
+      pure case ack of
+        Acknowledged _ -> (attempted key "approved" approved, Nothing)
+        Declined reason -> (attempted key "declined" reason, Just (key <> ": declined" <> (if Text.null reason then "" else " (" <> reason <> ")")))
+        Ack.TimedOut -> (attempted key "timed_out" "no answer before the deadline", Just (key <> ": no answer before the deadline"))
     -- A declared tool in @target@ (the run's repository when empty).
     toolIn carried key target tool args deadlineMinutes run' =
       case mkToolName tool >>= \name -> mkToolStep name (filter (not . Text.null) (render carried <$> args)) deadlineMinutes of
@@ -306,12 +325,12 @@ runSteps agent base bundle payload parameters variables prefix = go []
               else runDeclaredToolIn rendered (toolStepKey key) requested
           pure (run' (toolResult key outcome) outcome)
     probe carried key target tool args deadlineMinutes = toolIn carried key target tool args deadlineMinutes \result outcome -> case outcome of
-      ToolCompleted ToolRun {exit, stdout, stderr} ->
+      ToolCompleted run@ToolRun {exit, stdout, stderr} ->
         let shown = "exit " <> Text.pack (show exit) <> "\n" <> stdout <> (if exit /= 0 && not (Text.null stderr) then "\n" <> stderr else "")
-         in ([result], Nothing, remember key result.summary shown carried {outputs = maybe carried.outputs (\value -> Map.insert key value carried.outputs) (Aeson.decodeStrict (Text.Encoding.encodeUtf8 stdout))})
+         in ([result], Nothing, remember key result.summary shown carried {facts = Map.insert key (toolFacts run) carried.facts, outputs = maybe carried.outputs (\value -> Map.insert key value carried.outputs) (Aeson.decodeStrict (Text.Encoding.encodeUtf8 stdout))})
       _ -> ([result], Just (key <> ": " <> renderToolStepOutcome outcome), carried)
     declaredTool carried key target tool args deadlineMinutes = toolIn carried key target tool args deadlineMinutes \result outcome -> case outcome of
-      ToolCompleted ToolRun {exit = 0, stdout} -> ([result], Nothing, remember key result.summary stdout carried {outputs = maybe carried.outputs (\value -> Map.insert key value carried.outputs) (Aeson.decodeStrict (Text.Encoding.encodeUtf8 stdout))})
+      ToolCompleted run@ToolRun {exit = 0, stdout} -> ([result], Nothing, remember key result.summary stdout carried {facts = Map.insert key (toolFacts run) carried.facts, outputs = maybe carried.outputs (\value -> Map.insert key value carried.outputs) (Aeson.decodeStrict (Text.Encoding.encodeUtf8 stdout))})
       -- A Tool step must succeed; a nonzero exit fails it and ends the run.
       ToolCompleted ToolRun {} -> ([result {outcome = "failed"}], Just (key <> ": " <> renderToolStepOutcome outcome), carried)
       _ -> ([result], Just (key <> ": " <> renderToolStepOutcome outcome), carried)
@@ -353,6 +372,22 @@ runSteps agent base bundle payload parameters variables prefix = go []
         | Just (String itemKey) <- KeyMap.lookup (Key.fromText keyField) fields ->
             Right (Map.fromList ((variable, itemKey) : [(variable <> "." <> Key.toText name, value) | (name, String value) <- KeyMap.toList fields]))
       _ -> Left ("an item has no string " <> (if Text.null keyField then "value" else "field " <> keyField))
+
+-- | A finished command as a gate reads it. The count of dropped bytes covers
+-- both streams, and a replacement character may stand for bytes that were not
+-- text, so either one leaves the output unchecked.
+toolFacts :: ToolRun -> StepFacts
+toolFacts ToolRun {exit, stdout, stderr, droppedBytes} =
+  ToolFacts {exit, stdout, stderr, cut = if droppedBytes > 0 || any lossy [stdout, stderr] then Cut else Complete}
+  where
+    lossy stream = Text.any (== '\xFFFD') stream || ByteString.length (Text.Encoding.encodeUtf8 stream) > keptToolOutput
+
+-- | A coding agent's changes as a gate reads them: only a verified list counts.
+changeFacts :: CompletedRun -> StepFacts
+changeFacts CompletedRun {changes = ChangeSummary {files, omitted}, changeEvidence} = case changeEvidence of
+  Just VerifiedDelta -> ChangeFacts {paths = (.path) <$> files, omitted}
+  Just (UnverifiedDelta reason) -> UnavailableFacts ("what it changed could not be verified: " <> reason)
+  Nothing -> UnavailableFacts "it was recorded before change lists were verified"
 
 -- | A declared tool's result. A call refused by the declaration or grant,
 -- or a command that could not start, attempted nothing.

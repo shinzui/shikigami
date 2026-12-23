@@ -197,7 +197,7 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.DhallSchema
             { schema = "schema/Playbook.dhall"
-            , hash = "sha256:d9d0aea51e9b8f9c41585fabdd90bc5b796329e2d75b7bad10a7c8024c79ef9e"
+            , hash = "sha256:70265746e04082423792bd58a83b13699eb36920341bc2b0b365b61c2e39dba2"
             , corpus = "api-baseline/corpus/playbooks"
             }
       , freeze = S.Freeze.Declaration
@@ -242,7 +242,7 @@ in  [ { name = "agent-declaration"
       , check =
           S.Check.DhallSchema
             { schema = "schema/Playbook.dhall"
-            , hash = "sha256:d9d0aea51e9b8f9c41585fabdd90bc5b796329e2d75b7bad10a7c8024c79ef9e"
+            , hash = "sha256:70265746e04082423792bd58a83b13699eb36920341bc2b0b365b61c2e39dba2"
             , corpus = "api-baseline/corpus/pinned/playbooks"
             }
       , freeze = S.Freeze.Declaration
