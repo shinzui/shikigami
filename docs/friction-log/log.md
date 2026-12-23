@@ -1,6 +1,12 @@
 # Bundle Update Log
 
 ## 2026-12-23
+
+* **Update**: FRIC-155 accepted: Status set to accepted.
+
+
+* **Update**: FRIC-154 resolved: Status set to resolved.
+
 * **Addition**: FRIC-156 records slowdown tooling friction with mori://shinzui/shikigami: CLI session tests flake and once hung the core suite
 
 ## 2026-12-22

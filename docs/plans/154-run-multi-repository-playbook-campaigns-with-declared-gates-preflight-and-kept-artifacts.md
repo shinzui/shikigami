@@ -114,9 +114,9 @@ second approval authority.
   [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md), the example
   campaign, the guide's "Gates" section and the review-as-gates section of M6 are written. Core 978, agent
   121 and PostgreSQL 575 tests, `api-baseline`, `kernel-fitness` and `keiro-gate api-baseline-v1` pass.
-- [ ] M6: Real use. The example campaign runs over two of the operator's repositories with
-  no asks for `HEAD` and two successive asks for the missing branch, and the guide shows how the
-  `mori-keiro-ddd` review would be written as gates.
+- [x] M6 (2026-12-22): Real use over `mori://shinzui/fsrs-hs` and `mori://shinzui/mina`, granted by the
+  operator with one answer. With `HEAD` the run asked nothing; with a missing branch it asked twice in
+  turn, and `--wait` continued after each answer. The guide shows the campaign review as gates.
 
 
 ## Surprises & Discoveries
@@ -287,7 +287,55 @@ second approval authority.
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+All six milestones are done, and the two real runs behaved as Validation and Acceptance describes.
+
+The passing run, `b7ec9a15-bd10-5517-8612-60ed4434abf8` (`"branch":"HEAD"`), took about half a minute,
+printed no ask and was not resumed. Both gates, `each-repository.0.review` and `each-repository.1.review`,
+have the outcome `passed` and the summary
+`3 of 3 checks passed: improve changed only README.md; tree is clean; branch exists`, with every verdict in
+the result. `runs show --artifacts --out` copied two answers, and repeating it changed neither.
+
+The asking run, `cf83d0cc-bb7a-54f2-9883-0c497444f756` (`"branch":"refs/heads/no-such-branch"`), parked at
+each gate in turn. `approvals pending` printed one line with `1 of 3 checks failed`, and `show` began:
+
+```text
+Gate each-repository.0.review: 1 of 3 checks failed.
+FAILED  branch exists (branch): the command exited 1
+passed  improve changed only README.md (improve)
+passed  tree is clean (tree-after)
+
+Continue after reviewing the change in mori://shinzui/fsrs-hs?
+```
+
+followed by the run id and the path of that repository's kept answer. With the operator's agreement the
+implementing session answered both asks. Both gates ended `approved` with
+`approved with 1 of 3 checks failed: branch exists`.
+
+**Not exercised as written.** The refusal check with the gated declaration used an empty grant store,
+not one holding only the first repository: a declaration with declared tools can be granted only by a
+person on a terminal, and the operator was asked once. Doctor and the run each exited 1, named both
+repositories, printed one repair command and opened no worktree. The case with one repository granted
+passed in M4 with the `two-repo-review` declaration.
+
+**Left behind.** Four worktrees under `~/.local/state/shikigami/worktrees/`, each on a run branch with one
+README commit for the operator to keep or discard:
+
+| Repository | Run | Branch | Commit |
+|---|---|---|---|
+| fsrs-hs | passing | `shikigami/gated-review/59014e6eccd3` | `5c39660` |
+| fsrs-hs | asking | `shikigami/gated-review/d90dfeadbfa1` | `0cad89c` |
+| mina | passing | `shikigami/gated-review/25a2bfd0cd3c` | `60f29ae` |
+| mina | asking | `shikigami/gated-review/429666407b06` | `8bb51bd` |
+
+**Friction.** FRIC-154 (the agent suite was not threaded) is resolved. FRIC-155 (the baseline reads the
+index) is accepted: stage first. FRIC-156 (the cli session tests flake, and hung once) stays logged; its
+cause is in the session bridge, outside this plan.
+
+**Lessons.** Most of the work in the gate was not deciding checks but making the producers admit what they
+did not know: an empty change list, an absent log and a cut stream had all looked like good news. That rule and
+the closed expectation set are recorded in
+[ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md); no other
+decision here outlives the plan.
 
 
 ## Context and Orientation
