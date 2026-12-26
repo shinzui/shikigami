@@ -29,11 +29,11 @@ The summary request preserves the initial user anchor and original system prompt
 It includes complete omitted groups and a factual-summary instruction. If those
 required source groups do not fit, admission refuses explicitly. Signed or opaque
 continuations remain mandatory in the ordinary context and are not replaced by
-summary prose. A successful nonempty plain-text summary enters the following
+summary prose. Only a nonblank plain-text reply with a valid header, normal Stop and no failure enters the following
 context as labeled data. Its source is retained separately. It grants no tools,
 model settings, root resources or permissions. A summary that requests tools or
 returns an invalid result fails visibly instead of dispatching tools or entering
-an unbounded summary-repair loop.
+an unbounded summary-repair loop. A token cutoff remains an accounted attempt\neven if it returned plausible text. Ordinary answer policies are independent.
 
 ## Alternatives rejected
 

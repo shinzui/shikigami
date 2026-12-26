@@ -94,7 +94,7 @@ runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy bas
                           then pure (refused "model output exceeds the payload ceiling")
                           else
                             if actualKind == ModelSummary
-                              then case validateTerminalOutput (policy & #output .~ NonemptyReply) assistant of
+                              then case validateSummary assistant of
                                 Left _ -> pure (refused "summary output is invalid")
                                 Right _ -> do
                                   let execution = executionIdentity "ephemeral"

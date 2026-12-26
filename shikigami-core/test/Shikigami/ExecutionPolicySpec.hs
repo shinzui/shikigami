@@ -1,7 +1,7 @@
 module Shikigami.ExecutionPolicySpec (tests) where
 
 import Baikai.Api (Api (OpenAIResponses))
-import Baikai.StopReason (StopReason (Stop, ToolUse))
+import Baikai.StopReason (StopReason (Length, Stop, ToolUse))
 import Control.Lens ((%~), (&), (.~))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
@@ -108,6 +108,11 @@ tests =
         input.view.context.systemPrompt @?= source.systemPrompt
         input.view.context.format @?= RequestContext
         contextRequest input.view.context.messages @?= Just request
+        let partial = answer "partial" & #stopReason .~ Length
+        validateTerminalOutput policy partial @?= Right (Aeson.object ["reply" .= ("partial" :: Text)])
+        mapM_
+          (\bad -> prepareModelOperationInput policy ModelTurn source Nothing (Just (operation, input, bad)) @?= Left ExecutionOutputInvalid)
+          [partial, answer " \n ", answer "x" & #blocks %~ (<> [ThinkingBlock "x" Nothing False Nothing]), answer "x" & #stopReason .~ ToolUse]
         (next, accepted) <- expectRight (prepareModelOperationInput policy ModelTurn source Nothing (Just (operation, input, answer "retained facts")))
         next @?= ModelTurn
         accepted.view.context.systemPrompt @?= source.systemPrompt

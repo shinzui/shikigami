@@ -81,7 +81,7 @@ separate qualification.
 |---|-------|------|-----------|-----------|--------|
 | 1 | Record denied tool calls as refused before dispatch | [docs/plans/155-record-denied-tool-calls-as-refused-before-dispatch.md](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) | None | None | Complete |
 | 2 | Verify declared outcomes before completing agent runs | [docs/plans/156-verify-declared-outcomes-before-completing-agent-runs.md](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) | M3 requires EP-3 M2 (repair input and replay) | EP-1 | In Progress |
-| 3 | Preserve context coverage and reject incomplete summaries | [docs/plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) | None | None | Not Started |
+| 3 | Preserve context coverage and reject incomplete summaries | [docs/plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) | None | None | In Progress |
 | 4 | Exercise gated campaigns at every durable restart boundary | [docs/plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) | EP-2 | None | Not Started |
 
 
@@ -145,7 +145,8 @@ ADRs. Apply [workflow versioning](../workflow-versioning.md) to changed workflow
 
 ## Progress
 
-EP-1 is complete. EP-2 M1 is in progress. EP-3 can start. EP-2 M3 awaits EP-3 M2.
+EP-1 is complete. EP-2 M1 is complete. EP-2 M2 awaits publication of the declaration schema.
+EP-3 is in progress. EP-2 M3 awaits EP-3 M2.
 EP-4 awaits EP-2 completion. The combined recovery run remains open.
 
 

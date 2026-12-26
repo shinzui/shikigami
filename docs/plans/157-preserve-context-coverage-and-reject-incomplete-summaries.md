@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-26T21:26:53Z
       mode: "update"
       note: "Own the protected input codec and prove bounded summary-to-repair replay in M2 before evidence repair consumes it."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:49:27Z
+      mode: "implement"
+      note: "Implement summary acceptance, protected repair coverage and model bounds."
 ---
 
 # Preserve context coverage and reject incomplete summaries
@@ -42,7 +47,7 @@ remain disabled by default.
 
 ## Progress
 
-- [ ] M1. A token-limited summary cannot replace history.
+- [x] (2026-12-26 21:51Z) M1. A token-limited summary cannot replace history.
 - [ ] M2. Every source position has a reproducible disposition and a pending repair survives summary restart.
 - [ ] M3. Restart reuses the same selection under the pinned model budget.
 
@@ -66,6 +71,10 @@ it into an unrestricted model turn.
 
 
 ## Outcomes & Retrospective
+
+Before M1 the matching-digest Length example returned a ModelTurn. All 18 policy
+tests now pass, including invalid summary blocks and the ordinary Length control.
+Validation happens on consumption, leaving the original attempt accounted.
 
 
 ## Context and Orientation
