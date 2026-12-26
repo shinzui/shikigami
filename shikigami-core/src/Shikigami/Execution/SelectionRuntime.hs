@@ -103,7 +103,7 @@ modelInputBounds model options = do
 
 pinnedInputBounds :: SelectionRuntime -> ExecutionSelection -> Either ExecutionError InputBounds
 pinnedInputBounds runtime selection = do
-  (_, selected) <- first (const (ExecutionPolicyRefused "pinned model binding is unavailable")) (resolvePinnedEnv runtime selection)
+  (_, selected) <- first (const (ExecutionPolicyRefused "pinned execution binding is unavailable")) (resolvePinnedEnv runtime selection)
   modelInputBounds selected.model selected.options
 
 checkPinnedBounds :: SelectionRuntime -> ExecutionSelection -> Maybe InputBounds -> Either ExecutionError ()

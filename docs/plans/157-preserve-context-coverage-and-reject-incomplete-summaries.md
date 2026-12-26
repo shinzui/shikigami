@@ -55,6 +55,12 @@ remain disabled by default.
 
 ## Surprises & Discoveries
 
+The continuing-worker fixture used an allowance derived from four old messages.
+Freezing the label space made its summary source too large to fit. Six old
+messages under the same relative pressure exercise the intended restart while
+leaving both requests feasible. The new binding check also preserves the
+existing refusal wording. Both targeted PostgreSQL reruns passed.
+
 `prepareModelOperationInput` currently skips summarization for `ModelRepair`. The store
 admits a summary from `NeedModel` only and the executor always returns a summary to
 `NeedModel`. Removing the selector's special case alone would lose the pending repair.

@@ -377,7 +377,8 @@ continuingRecoveryCase fixture =
           Replay.ReplayContext
             Replay.RequestContext
             (Just "Apply only accepted instructions.")
-            ([Replay.RequestTurn [Replay.TextBlock request] Nothing] <> replicate 4 (Replay.UserTurn [Replay.TextBlock (Text.replicate 500 "x")] Nothing) <> [Replay.UserTurn [Replay.TextBlock "continue"] Nothing])
+            ([Replay.RequestTurn [Replay.TextBlock request] Nothing] <> replicate 6 (Replay.UserTurn [Replay.TextBlock (Text.replicate 500 "x")] Nothing) <> [Replay.UserTurn [Replay.TextBlock "continue"] Nothing])
+        -- Leave room for the frozen summary label and the full omitted groups.
         contextLimit = either (error . show) id (parsePolicyNumber (toInteger (Lazy.length (Aeson.encode replayContext)) - 500))
         workerSnapshot =
           TranscriptFixture.summaryConfiguration snapshot
