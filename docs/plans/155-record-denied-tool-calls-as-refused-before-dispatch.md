@@ -48,7 +48,7 @@ protect the potentially completed effect.
 ## Progress
 
 - [x] M1 (2026-12-26). The tightened revoked-grant case first parked unresolved, then passed with one committed refusal, no send and offline replay.
-- [ ] M2. Recovery preserves unknown effects and prior reservations.
+- [x] M2 (2026-12-26). The real executor covered both dynamic policies and typed tools, and a superseded sender settled independently after a refused replacement.
 
 
 ## Surprises & Discoveries
@@ -68,6 +68,13 @@ validation failure and elapsed time cannot prove that nothing ran.
 
 
 ## Outcomes & Retrospective
+
+The 979 core and 585 PostgreSQL tests passed. The 14 focused cases passed again
+with lease cleanup failures after body entry. Kernel fitness, the Keiro gate
+against api-baseline-v1 and the API baseline passed on the committed candidate.
+ADR 54 records the distinction between a started lease and entry to a tool.
+FRIC-157 in docs/friction-log/ was resolved by refreshing stale current-schema
+fixtures without changing historical imports.
 
 
 ## Context and Orientation
