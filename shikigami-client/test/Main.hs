@@ -2,7 +2,8 @@ module Main (main) where
 
 import Data.List (isInfixOf, isPrefixOf)
 import Options.Applicative
-import Shikigami.Client.Command (clientInfo, clientSubcommands)
+import Shikigami.AgentRun.Api qualified as Run
+import Shikigami.Client.Command (clientInfo, clientSubcommands, outcomeLines)
 import Shikigami.Client.ConfigSpec qualified as ConfigSpec
 import Shikigami.Client.Invocation (invokedAsVariable, invokedProgramName, wellFormedProgramName)
 import System.Environment (getProgName, lookupEnv, setEnv)
@@ -23,7 +24,11 @@ commandTests :: TestTree
 commandTests =
   testGroup
     "command line"
-    [ testCase "global token is accepted and help never supplies its default" do
+    [ testCase "typed outcome distinguishes unmet rules from approved exceptions" do
+        let evidence = Run.ValidationView "repository" "base" Nothing Nothing Nothing [Run.ValidationCheckView "build" (Just 1) False]
+        outcomeLines (Run.RunOutcomeView 1 "validated_commit" (Just "work") Nothing 0 0 (Just evidence)) @?= ["repository   repository", "base         base", "check        build unmet (exit 1)"]
+        outcomeLines (Run.RunOutcomeView 1 "playbook" Nothing Nothing 1 2 Nothing) @?= ["gates        1 passed, 2 overridden"],
+      testCase "global token is accepted and help never supplies its default" do
         case execParserPure defaultPrefs (clientInfo "shikigami-client") ["--token", "test-token-value", "agents", "show", "heartbeat"] of
           Success _ -> pure ()
           _ -> assertBool "token option rejected" False

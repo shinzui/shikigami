@@ -27,10 +27,12 @@ import Shikigami.Api.Problem
 import Shikigami.App.Config (AppConfig (..), HttpAuthSettings (..))
 import Shikigami.Caller.Api
 import Shikigami.Directory qualified as Directory
+import Shikigami.Execution.Transcript qualified as Evidence
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Server.Seam
 import Shikigami.Trigger.Enqueue (addressedRunJob)
+import Shikigami.Workspace.Value (workspaceCoordinateText)
 
 agentRunServer :: ServerEnv -> ApiCaller -> AgentName -> AgentRunApi (AsServerT ServerM)
 agentRunServer env caller agent = AgentRunApi {request = requestRun, show = showRun, list = listRuns}
@@ -97,7 +99,7 @@ statusView view =
     (RepositoryEvidenceView <$> view.repositoryEvidence)
     (renderOutcome <$> view.outcome)
   where
-    renderOutcome (value :: Outcome.RunOutcome) = RunOutcomeView 1 "playbook" (Outcome.stopCauseText <$> value.stoppedBy) value.stoppingStep value.passedGates value.overriddenGates
+    renderOutcome (value :: Outcome.RunOutcome) = RunOutcomeView 1 (maybe "playbook" (const "validated_commit") value.workspace) (Outcome.stopCauseText <$> value.stoppedBy) value.stoppingStep value.passedGates value.overriddenGates (value.workspace <&> \decision -> ValidationView decision.repository decision.base (workspaceCoordinateText <$> decision.commit) (workspaceCoordinateText <$> decision.parent) (workspaceCoordinateText <$> decision.tree) [ValidationCheckView check.rule check.exitCode check.passed | check <- decision.checks])
 
 requestView :: Ledger.RunRequestRow -> RunRequestView
 requestView row = RunRequestView row.runId.unWorkflowId (requestKeyText row.idempotencyKey) row.acceptedAt (Ledger.callerAttributionText row.requestedBy) (Ledger.renderRunDisposition row.disposition)

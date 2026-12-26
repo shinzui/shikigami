@@ -2229,7 +2229,8 @@
           },
           "mode": {
             "enum": [
-              "playbook"
+              "playbook",
+              "validated_commit"
             ],
             "type": "string"
           },
@@ -2253,6 +2254,9 @@
           "stoppingStep": {
             "maxLength": 1024,
             "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/ValidationView"
           }
         },
         "required": [
@@ -2357,6 +2361,71 @@
         "example": "2016-07-22T00:00:00Z",
         "format": "yyyy-mm-ddThh:MM:ssZ",
         "type": "string"
+      },
+      "ValidationCheckView": {
+        "properties": {
+          "exitCode": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "rule": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "passed"
+        ],
+        "type": "object"
+      },
+      "ValidationView": {
+        "properties": {
+          "base": {
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationCheckView"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "commit": {
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          },
+          "parent": {
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          },
+          "repository": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tree": {
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "base",
+          "checks"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {

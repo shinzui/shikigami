@@ -92,6 +92,7 @@ test-suite shikigami-client-test
     settei,
     settei-env,
     settei-optparse-applicative,
+    shikigami-api,
     shikigami-client,
     tasty,
     tasty-hunit,

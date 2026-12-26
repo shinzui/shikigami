@@ -57,9 +57,18 @@ tests =
                 Nothing
                 Nothing
                 (Just (RepositoryEvidenceView metadata))
-                (Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repos.0.gate") 1 0))
+                (Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repos.0.gate") 1 0 Nothing))
         Aeson.eitherDecode (encode view) @?= Right view
         validateToJSON view @?= [],
+      testCase "workspace facts are bounded even on failed tasks" do
+        let check = ValidationCheckView "build" (Just 1) False
+            validation checks = ValidationView "mori://fixture/repo" (Text.replicate 40 "a") Nothing Nothing Nothing checks
+            outcome checks = RunOutcomeView 1 "validated_commit" (Just "work") Nothing 0 0 (Just (validation checks))
+        Aeson.eitherDecode (encode (outcome [check])) @?= Right (outcome [check])
+        validateToJSON (outcome [check]) @?= []
+        null (validateToJSON (validation [])) @?= False
+        null (validateToJSON (validation (replicate 17 check))) @?= False
+        null (validateToJSON (ValidationCheckView "build" (Just 256) False)) @?= False,
       testCase "request bytes are stable" $
         encode request @?= "{\"idempotencyKey\":\"key\",\"payload\":{}}",
       testCase "acceptance bytes are stable" $

@@ -11,6 +11,7 @@
 module Shikigami.Client.Command
   ( clientInfo,
     clientSubcommands,
+    outcomeLines,
     runHealthCommand,
   )
 where
@@ -258,8 +259,20 @@ printStatus view =
     ( ["runId        " <> view.runId, "agent        " <> view.agentName, "status       " <> view.status]
         <> maybe [] (\session -> ["session      " <> session]) view.sessionId
         <> maybe [] (\summary -> ["summary      " <> summary]) view.summary
+        <> maybe [] outcomeLines view.outcome
         <> maybe [] (\failure -> ["failure      " <> failure.kind <> ": " <> failure.reason]) view.failure
     )
+
+outcomeLines :: Run.RunOutcomeView -> [Text]
+outcomeLines outcome =
+  case outcome.workspace of
+    Just validation ->
+      ["repository   " <> validation.repository, "base         " <> validation.base]
+        <> catMaybes [("parent       " <>) <$> validation.parent, ("commit       " <>) <$> validation.commit, ("tree         " <>) <$> validation.tree]
+        <> ["check        " <> check.rule <> (if check.passed then " passed" else " unmet") <> maybe "" (\code -> " (exit " <> Text.pack (show code) <> ")") check.exitCode | check <- validation.checks]
+    Nothing ->
+      ["gates        " <> Text.pack (show outcome.passedGates) <> " passed, " <> Text.pack (show outcome.overriddenGates) <> " overridden"]
+        <> maybe [] (\cause -> ["stopped      " <> cause <> maybe "" (" at " <>) outcome.stoppingStep]) outcome.stoppedBy
 
 whenInvalid :: Bool -> String -> IO ()
 whenInvalid condition message = if condition then hPutStrLn stderr message >> exitFailure else pure ()

@@ -12,6 +12,8 @@ module Shikigami.AgentRun.Api
     AgentRunStatus (..),
     RepositoryEvidenceView (..),
     RunOutcomeView (..),
+    ValidationView (..),
+    ValidationCheckView (..),
     RunFailureView (..),
     RunRequestView (..),
     RunShowResponses,
@@ -165,10 +167,40 @@ data RunOutcomeView = RunOutcomeView
     stoppedBy :: !(Maybe Text),
     stoppingStep :: !(Maybe Text),
     passedGates :: !Int,
-    overriddenGates :: !Int
+    overriddenGates :: !Int,
+    workspace :: !(Maybe ValidationView)
   }
   deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON)
+
+instance ToJSON RunOutcomeView where
+  toJSON view = case Aeson.genericToJSON Aeson.defaultOptions view of
+    Aeson.Object fields | isNothing view.workspace -> Aeson.Object (Keys.delete "workspace" fields)
+    value -> value
+
+data ValidationView = ValidationView
+  {repository :: !Text, base :: !Text, commit :: !(Maybe Text), parent :: !(Maybe Text), tree :: !(Maybe Text), checks :: ![ValidationCheckView]}
+  deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
+
+instance ToSchema ValidationView where
+  declareNamedSchema proxy = do
+    O.NamedSchema name schema <- genericDeclareNamedSchema (fromAesonOptions defaultOptions) proxy
+    let field key = O.properties . ix key . O._Inline
+        objectId key current = current & field key . O.minLength ?~ 40 & field key . O.maxLength ?~ 64
+        bounded = foldr objectId schema ["base", "commit", "parent", "tree"]
+    pure (O.NamedSchema name (bounded & field "repository" . O.minLength ?~ 1 & field "repository" . O.maxLength ?~ 256 & field "checks" . O.minItems ?~ 1 & field "checks" . O.maxItems ?~ 16))
+
+data ValidationCheckView = ValidationCheckView
+  {rule :: !Text, exitCode :: !(Maybe Int), passed :: !Bool}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance ToSchema ValidationCheckView where
+  declareNamedSchema proxy = do
+    O.NamedSchema name schema <- genericDeclareNamedSchema (fromAesonOptions defaultOptions) proxy
+    let field key = O.properties . ix key . O._Inline
+    pure (O.NamedSchema name (schema & field "rule" . O.minLength ?~ 1 & field "rule" . O.maxLength ?~ 64 & field "exitCode" . O.minimum_ ?~ 0 & field "exitCode" . O.maximum_ ?~ 255))
 
 instance ToSchema RunOutcomeView where
   declareNamedSchema proxy = do
@@ -187,7 +219,7 @@ instance ToSchema RunOutcomeView where
               . ix "mode"
               . O._Inline
               . O.enum_
-              ?~ [Aeson.String "playbook"]
+              ?~ [Aeson.String "playbook", Aeson.String "validated_commit"]
               & O.properties
               . ix "stoppedBy"
               . O._Inline
