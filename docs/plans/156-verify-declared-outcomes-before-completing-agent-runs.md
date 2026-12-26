@@ -124,6 +124,17 @@ again without environment overrides. The worker tests verified a published
 commit, refusal with unresolved work, refusal of an injected validation tree
 and distinct writable and read-only profiles. All 11 kernel checks passed.
 
+The schema publication check, both declaration baselines, Keiro conformance
+and all 24 API surfaces passed at `3ae1c426`. The public reader changes
+were also built and tested with the prior declaration. On the published
+revision all 983 core, 598 PostgreSQL, 311 worker, 121 agent, 105 server,
+37 API and 13 client tests passed. Repeated HTTP reads were identical.
+Three dependent packs passed another 248 tests.
+
+Two broader Linux runs each stopped at a different unlaunched process with
+one rejected authorization proof. FRIC-159 records this recurrence of
+FRIC-143. Retain the production verifier and rerun in a fresh guest.
+
 
 ## Context and Orientation
 

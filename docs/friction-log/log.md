@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+* **Update**: FRIC-159 accepted: Corrected duplicate triage because this recurrence cost a different plan two runs.
+
+
+* **Update**: FRIC-159 duplicate: Recurrence of FRIC-143 in the translated controller. Preserve the verifier and rerun the complete gate.
+
+
+* **Addition**: FRIC-159 records slowdown environment friction with mori://shinzui/en: Translated authorization intermittently refuses a fixture process before launch
+
+
 * **Update**: FRIC-158 resolved: Make the CLI refusal test independent of ambient database configuration.
 
 
