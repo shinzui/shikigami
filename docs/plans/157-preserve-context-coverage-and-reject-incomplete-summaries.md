@@ -50,7 +50,7 @@ remain disabled by default.
 - [x] (2026-12-26 21:51Z) M1. A token-limited summary cannot replace history.
 - [x] (2026-12-26 21:57Z) M2. Every source position has a reproducible disposition and a pending repair survives summary restart.
 - [x] (2026-12-26 21:57Z) M3. Restart reuses the same selection under the pinned model budget.
-- [ ] Finish full PostgreSQL and committed compatibility checks.
+- [x] (2026-12-26 22:14Z) All 597 PostgreSQL cases, the workflow gate and both API baselines passed on the committed implementation.
 
 
 ## Surprises & Discoveries
@@ -88,7 +88,7 @@ Before M1 the matching-digest Length example returned a ModelTurn. All 18 policy
 tests now pass, including invalid summary blocks and the ordinary Length control.
 Validation happens on consumption, leaving the original attempt accounted.
 
-M2 and M3 passed 982 unit tests, 16 focused PostgreSQL examples and 11
+M2 and M3 passed 982 unit tests, 597 PostgreSQL examples and 11
 kernel checks. The repair fixture stopped after summary commitment and
 rejected a different response, a replacement summary, a skipped repair and a
 wider model window. Duplicate delivery and two resumes left three model calls,
