@@ -49,6 +49,7 @@ distinguishable from a passing check.
 ## Progress
 
 - [x] (2026-12-26 21:49Z) M1. An operator can distinguish a stopped playbook from an approved exception.
+- [x] (2026-12-26 22:02Z) M2 substrate. Capture materialization and the isolated validation profile passed worker and Linux checks.
 - [ ] M2. A declared validation requirement binds to the actual commit through a read-only validation fixture.
 - [ ] M3. Bounded repair and all status readers agree after restart.
 
@@ -78,6 +79,13 @@ and core module baselines. The focused PostgreSQL verdict tests compare resumed
 legacy, stopped, passing and overridden runs. The 36 API and 105 server tests
 passed, including missing and contradictory journal evidence. Two generations
 of the OpenAPI document were identical. Workspace evidence remains open.
+
+M2 substrate passed six systemd and fourteen Git object/allocation tests.
+A real temporary commit matched the materialized tree, including new paths and
+executable mode. The arm64 Apple collector probe passed all 19 cases including
+a validation process unable to overwrite, rename, delete or create source files.
+It could create a scratch result and could not see the live sentinel. This
+qualifies the profile only. The coupled supervisor and publication checks remain open.
 
 
 ## Context and Orientation

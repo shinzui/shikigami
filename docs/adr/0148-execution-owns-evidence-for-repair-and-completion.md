@@ -53,4 +53,8 @@ Readers must understand the admission marker and bounded result before writers e
 New validation profiles must isolate the candidate from writes and recover the original
 receipt across restarts. Unsupported hosts refuse the requirement. The restart tests must
 exercise both store transitions, the child-to-parent handoff and the public read.
-This proposal does not establish runtime qualification.
+An isolated profile mounts a tree rebuilt from Git blobs at the workspace
+path and mounts only fresh scratch writable. Its identity includes the original
+profile and the validation properties. Existing writable registrations retain
+their original identity. Profile qualification alone cannot attest that the
+supervisor selected the right candidate or recovered the correct receipt.

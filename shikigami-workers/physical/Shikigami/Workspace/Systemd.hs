@@ -10,6 +10,7 @@ module Shikigami.Workspace.Systemd
     systemdProperties,
     systemdPropertiesIdentity,
     systemdProfileIdentity,
+    validationProfileIdentity,
     processArguments,
     collectorArguments,
     startProcess,
@@ -61,6 +62,8 @@ data SystemdProfile = SystemdProfile
 
 instance Show SystemdProfile where show _ = "SystemdProfile <protected>"
 
+foreign import ccall unsafe "shikigami_validation_systemd_profile" validationBytes :: IO CString
+
 foreign import ccall unsafe "shikigami_workspace_systemd_profile" profileBytes :: IO CString
 
 foreign import ccall safe "shikigami_workspace_stop" stopUnit :: CString -> CString -> CString -> CString -> IO CInt
@@ -79,8 +82,11 @@ stopProcess record = guarded record do
             pure (if result == 0 then Right () else Left SystemdUncertain)
 
 systemdProperties :: IO [Text]
-systemdProperties = do
-  body <- profileBytes >>= Bytes.packCString
+systemdProperties = propertiesFor profileBytes
+
+propertiesFor :: IO CString -> IO [Text]
+propertiesFor compiled = do
+  body <- compiled >>= Bytes.packCString
   -- This is a compiled-in, shared qualification asset, not external JSON.
   either (const (ioError (userError "invalid compiled workspace profile"))) pure (Aeson.eitherDecodeStrict body)
 
@@ -88,6 +94,14 @@ systemdProfileIdentity :: SystemdProfile -> IO (WorkspaceCoordinate "process-pro
 systemdProfileIdentity profile = do
   properties <- systemdProperties
   pure (workspaceCoordinate (versionedDigest "shikigami.workspace-systemd-profile/2" (toJSON (profile.rootDirectory, profile.rootIdentity, profile.environmentExecutable, profile.deadlineExecutable, profile.collectorExecutable, profile.userId, profile.groupId, properties))))
+
+-- Historical profiles keep their exact identity. This profile has only
+-- a private read-only candidate and an operation-specific scratch mount.
+validationProfileIdentity :: SystemdProfile -> IO (WorkspaceCoordinate "process-profile")
+validationProfileIdentity profile = do
+  base <- systemdProfileIdentity profile
+  properties <- propertiesFor validationBytes
+  pure (workspaceCoordinate (versionedDigest "shikigami.workspace-validation-profile/1" (toJSON (base, properties))))
 
 systemdPropertiesIdentity :: IO (WorkspaceCoordinate "process-properties")
 systemdPropertiesIdentity = workspaceCoordinate . versionedDigest "shikigami.workspace-systemd-properties/2" . toJSON <$> systemdProperties
@@ -129,17 +143,20 @@ collectorActive record = guarded record do
 -- the service manager's operator-configured DefaultEnvironment.
 processArguments :: UTCTime -> SystemdProfile -> FilePath -> FilePath -> FilePath -> ProcessRecord -> IO (Either SystemdError [String])
 processArguments now profile files scratch metadata record = do
-  properties <- systemdProperties
-  identity <- systemdProfileIdentity profile
+  validation <- validationProfileIdentity profile
+  let immutable = record.command.profile == validation
+  properties <- propertiesFor (if immutable then validationBytes else profileBytes)
+  identity <- if immutable then pure validation else systemdProfileIdentity profile
   pure do
     remaining <- remainingSeconds now record
     unless (validProfile profile && all safeAbsolute [files, scratch, metadata] && record.command.profile == identity && validLaunchRecord record && safeDirectory (workspaceCoordinateText record.command.directory) && safeAbsolute (Text.unpack (workspaceCoordinateText record.command.executable))) (Left SystemdRefused)
+    when (immutable && (files /= metadata <> "/candidate" || scratch /= metadata <> "/scratch")) (Left SystemdRefused)
     let cwd = "/workspace" <> if Text.null (workspaceCoordinateText record.command.directory) then "" else "/" <> (workspaceCoordinateText record.command.directory)
         dynamic =
           [ "RootDirectory=" <> Text.pack (workspaceLocatorPath profile.rootDirectory),
             "User=" <> tshow profile.userId,
             "Group=" <> tshow profile.groupId,
-            "BindPaths=" <> Text.pack files <> ":/workspace " <> Text.pack scratch <> ":/scratch",
+            "BindPaths=" <> (if immutable then "" else Text.pack files <> ":/workspace ") <> Text.pack scratch <> ":/scratch",
             "WorkingDirectory=" <> cwd,
             "RuntimeMaxSec=" <> tshow remaining,
             "Description=shikigami-workspace/1 " <> (workspaceCoordinateText record.fingerprint),
@@ -151,7 +168,7 @@ processArguments now profile files scratch metadata record = do
       ( map
           Text.unpack
           ( ["--quiet", "--no-ask-password", "--expand-environment=no", "--unit=" <> (workspaceCoordinateText record.unit)]
-              <> concatMap (\property -> ["--property", property]) (properties <> dynamic)
+              <> concatMap (\property -> ["--property", property]) (properties <> dynamic <> ["BindReadOnlyPaths=" <> Text.pack files <> ":/workspace" | immutable])
               <> ["--", Text.pack (workspaceLocatorPath profile.deadlineExecutable), "1", tshow (floor (utcTimeToPOSIXSeconds record.deadline * 1000000000) :: Integer), "--", Text.pack (workspaceLocatorPath profile.environmentExecutable), "-i"]
               <> environment
               <> [(workspaceCoordinateText record.command.executable)]

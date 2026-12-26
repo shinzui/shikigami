@@ -49,8 +49,19 @@ cat >"$prefix/payload.c" <<'C'
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/ptrace.h>
+#include <stdio.h>
+#include <errno.h>
 extern char **environ;
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1],"immutable")) {
+    if (!access("/workspace/.git",F_OK) || !access("/workspace/live-only",F_OK)) return 10;
+    if (access("/workspace/check",X_OK)) return 11;
+    if (open("/workspace/check",O_TRUNC|O_WRONLY) >= 0 || errno != EROFS) return 12;
+    if (!rename("/workspace/check","/workspace/other") || errno != EROFS) return 13;
+    if (!unlink("/workspace/check") || errno != EROFS) return 14;
+    if (open("/workspace/new",O_CREAT|O_WRONLY,0600) >= 0 || errno != EROFS) return 15;
+    return open("/scratch/result",O_CREAT|O_EXCL|O_WRONLY,0600) < 0 ? 16 : 0;
+  }
   char bytes[8192]; memset(bytes, 'x', sizeof(bytes));
   int fd = open("/workspace/launch-count", O_WRONLY|O_CREAT|O_APPEND, 0600);
   if (fd < 0 || write(fd,"1",1)!=1) return 1;
@@ -118,6 +129,24 @@ launch() {
   while [[ "$1" == -p ]]; do overrides+=("$1" "$2"); shift 2; done
   timeout 12 systemd-run --quiet --no-ask-password --expand-environment=no --unit="$unit" "${props[@]}" "${overrides[@]}" -p "Description=shikigami-workspace/1 $fingerprint" -p "StandardOutput=file:$op/stdout.pipe" -p "StandardError=file:$op/stderr.pipe" -- /bin/deadline 1 "$deadline" -- "$@"
 }
+(
+  prepare 80
+  mkdir "$op/candidate" "$op/scratch"
+  printf 'captured\n' >"$op/candidate/check"
+  touch "$prefix/workspace/live-only"
+  chmod 755 "$op/candidate/check"
+  # Writable by the payload identity on the host, so only the mount blocks it.
+  chown -R 62001:62001 "$op/candidate" "$op/scratch"
+  props=(-p RuntimeMaxSec=15 -p "RootDirectory=$prefix/root" -p WorkingDirectory=/workspace
+    -p "BindReadOnlyPaths=$op/candidate:/workspace" -p "BindPaths=$op/scratch:/scratch"
+    -p User=62001 -p Group=62001)
+  while IFS= read -r property; do props+=(-p "$property"); done < <("$prefix/collector" --validation-profile | jq -r '.[]')
+  launch /bin/payload immutable
+  wait_file "$op/complete.json"
+  jq -e '.exitCode==0 and .outputComplete and .descendantsEmpty' "$op/complete.json" >/dev/null
+  [[ -f "$op/scratch/result" && $(cat "$op/candidate/check") == captured ]]
+  echo 'PASS validation rejects overwrite, rename, deletion and creation while fresh scratch works'
+)
 prepare 1
 launch /bin/payload flood
 wait_file "$op/complete.json"
@@ -258,5 +287,5 @@ before=$(wc -c <"$prefix/workspace/orphan")
 sleep 0.3
 [[ $(wc -c <"$prefix/workspace/orphan") == "$before" ]]
 echo 'PASS a realtime clock change expires the guard and settles every descendant before the original cutoff'
-echo 'Collector, deadline and cancellation probe passed (18 cases); full supervisor RPC and PostgreSQL integration remain unqualified.'
+echo 'Collector, deadline and cancellation probe passed (19 cases); full supervisor RPC and PostgreSQL integration remain unqualified.'
 GUEST

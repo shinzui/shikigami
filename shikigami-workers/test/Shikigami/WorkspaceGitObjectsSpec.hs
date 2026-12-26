@@ -3,6 +3,7 @@
 module Shikigami.WorkspaceGitObjectsSpec (tests) where
 
 import Control.Exception (bracket)
+import Data.Bits ((.&.))
 import Data.ByteString qualified as Bytes
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
@@ -13,12 +14,13 @@ import Shikigami.Execution.Identity (OperationId)
 import Shikigami.Fixture.ExecutionIdentity (fixtureOperationId)
 import Shikigami.Workspace.ContainedFile (ensurePrivateDirectory)
 import Shikigami.Workspace.Git (runWorkspaceGit, runWorkspaceGitInput)
+import Shikigami.Workspace.GitCapture (materializeCandidate)
 import Shikigami.Workspace.GitObjects
 import Shikigami.Workspace.Types (WorkspaceError)
 import Shikigami.Workspace.Value
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.FilePath ((</>))
-import System.Posix.Files (setFileMode)
+import System.Posix.Files (fileMode, getFileStatus, setFileMode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -38,6 +40,24 @@ tests =
         readFlatTree metadata parent >>= assertLeft
         readBlob metadata 1024 tree >>= assertLeft
         readBlob metadata 2 entry.objectId >>= assertLeft,
+      testCase "a private validation tree has the exact committed blobs and modes" $ fixture \root metadata parent -> do
+        let operation = root </> "operation"
+            candidate = operation </> "candidate"
+        createDirectory operation
+        ensurePrivateDirectory operation >>= (@?= Right ())
+        blob <- right =<< storeBlob metadata "raw\r\n"
+        tree <- right =<< storeFlatTree metadata [GitEntry (workspaceCoordinate "bin/check") GitExecutable blob, GitEntry (workspaceCoordinate "new") GitRegular blob]
+        materializeCandidate metadata operation tree >>= (@?= Right ())
+        Bytes.readFile (candidate </> "bin/check") >>= (@?= "raw\r\n")
+        Bytes.readFile (candidate </> "new") >>= (@?= "raw\r\n")
+        let mode path = (\info -> fileMode info .&. 0o777) <$> getFileStatus (candidate </> path)
+        mode "bin/check" >>= (@?= 0o555)
+        mode "new" >>= (@?= 0o444)
+        materializeCandidate metadata operation tree >>= assertLeft
+        commit <- right =<< storeCommit metadata parent tree author now (fixtureOperationId "validation") (workspaceCoordinate "Validated")
+        publishCommit metadata parent commit >>= (@?= Right ())
+        readCommit metadata commit >>= (@?= Right (tree, [parent]))
+        setFileMode candidate 0o755,
       testCase "immutable artifacts remain readable after source HEAD advances" $ fixture \_ metadata parent -> do
         blob <- right =<< storeBlob metadata "first\n"
         tree <- right =<< storeFlatTree metadata [GitEntry (workspaceCoordinate "dependency.txt") GitRegular blob]

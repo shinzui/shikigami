@@ -36,6 +36,14 @@ tests =
         assertBool "disable manager expansion" ("--expand-environment=no" `elem` argv)
         assertBool "bounded deadline" ("RuntimeMaxSec=30" `elem` argv)
         assertBool "never use command text as service diagnostics" (("Description=shikigami-workspace/1 " <> Text.unpack (workspaceCoordinateText record.fingerprint)) `elem` argv),
+      testCase "validation mounts only the operation candidate and fresh scratch" $ withRecord \profile record -> do
+        identity <- validationProfileIdentity profile
+        assertBool "profile identity differs" (record.command.profile /= identity)
+        let validation = record & #command . #profile .~ identity
+        arguments now profile validation >>= (@?= Left SystemdRefused)
+        argv <- right =<< processArguments now profile "/private/operation/candidate" "/private/operation/scratch" "/private/operation" validation
+        mapM_ (\flag -> assertBool flag (elem flag argv)) ["ReadOnlyPaths=/workspace", "ReadWritePaths=/scratch", "BindReadOnlyPaths=/private/operation/candidate:/workspace", "BindPaths=/private/operation/scratch:/scratch"]
+        assertBool "no writable source" (not (elem "ReadWritePaths=/workspace /scratch" argv)),
       testCase "launch time consumes the accepted deadline and never extends it" $ withRecord \profile record -> do
         argv <- right =<< arguments (addUTCTime 0.5 now) profile record
         assertBool "fractional remaining time is rounded down" ("RuntimeMaxSec=29" `elem` argv)

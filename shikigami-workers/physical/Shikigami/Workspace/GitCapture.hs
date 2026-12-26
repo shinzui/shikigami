@@ -2,12 +2,13 @@
 
 -- | Capture inputs only after exact admission and settlement. This module is
 -- not a capability adapter and cannot publish a commit or grant a process fence.
-module Shikigami.Workspace.GitCapture (CapturedTree (..), captureGitTree, captureTreeAt) where
+module Shikigami.Workspace.GitCapture (CapturedTree (..), captureGitTree, captureTreeAt, materializeCandidate) where
 
 import Control.Exception (IOException, catch)
 import Control.Monad (foldM)
 import Data.ByteString qualified as Bytes
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Shikigami.Prelude (Generic)
 import Shikigami.Workspace.Allocation (workspaceFiles, workspaceMetadata)
 import Shikigami.Workspace.ContainedFile
@@ -16,6 +17,9 @@ import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.Systemd (systemdBootIdentity)
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
+import System.Directory (createDirectory, createDirectoryIfMissing)
+import System.FilePath (takeDirectory, (</>))
+import System.Posix.Files (setFileMode)
 import System.Timeout (timeout)
 
 data CapturedTree = CapturedTree {target :: !(WorkspaceCoordinate "file-target"), tree :: !(WorkspaceCoordinate "git-object"), paths :: !([WorkspaceCoordinate "relative-path"])}
@@ -91,3 +95,50 @@ captureTreeAt storage files metadataPath uid expectedTarget admitPath = catch bo
         _ -> pure refused
     flatten value = either (const refused) id value
     refused = Left WorkspaceAllocationRefused
+
+-- The operation directory is supervisor-private. Create the candidate once
+-- from verified objects, never via worktree checkout, hooks or filters. A
+-- partial copy is unusable and cannot be reused by a subsequent launch.
+materializeCandidate :: FilePath -> FilePath -> WorkspaceCoordinate "git-object" -> IO (Either WorkspaceError ())
+materializeCandidate metadata directory tree = catch bounded (\(_ :: IOException) -> pure refused)
+  where
+    root = directory </> "candidate"
+    refused = Left WorkspaceAllocationRefused
+    bounded =
+      maybe refused id
+        <$> timeout
+          60000000
+          ( do
+              private <- checkPrivateDirectory directory
+              case private of
+                Left _ -> pure refused
+                Right () -> do
+                  entries <- readFlatTree metadata tree
+                  case entries of
+                    Left _ -> pure refused
+                    Right files -> do
+                      createDirectory root
+                      copied <- foldM copy (Right 0) files
+                      case copied of
+                        Left _ -> pure refused
+                        Right _ -> do
+                          setFileMode root 0o555
+                          pure (Right ())
+          )
+    copy (Left err) _ = pure (Left err)
+    copy (Right total) entry = do
+      blob <- readBlob metadata (min 16777216 (67108864 - total)) entry.objectId
+      case blob of
+        Right bytes | total + Bytes.length bytes <= 67108864 -> do
+          let path = root </> Text.unpack (workspaceCoordinateText entry.name)
+              prepare dir
+                | dir == root = pure ()
+                | otherwise = do
+                    prepare (takeDirectory dir)
+                    createDirectoryIfMissing False dir
+                    setFileMode dir 0o755
+          prepare (takeDirectory path)
+          Bytes.writeFile path bytes
+          setFileMode path (if entry.mode == GitExecutable then 0o555 else 0o444)
+          pure (Right (total + Bytes.length bytes))
+        _ -> pure (Left WorkspaceAllocationRefused)

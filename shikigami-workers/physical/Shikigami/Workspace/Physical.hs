@@ -77,6 +77,7 @@ module Shikigami.Workspace.Physical
     objectDiff,
     CapturedTree (..),
     captureGitTree,
+    materializeCandidate,
     captureTreeAt,
     planIntegration,
 

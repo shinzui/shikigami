@@ -8,6 +8,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+const char *shikigami_validation_systemd_profile(void) {
+  return SHIKIGAMI_VALIDATION_SYSTEMD_PROFILE;
+}
+
 const char *shikigami_workspace_systemd_profile(void) {
   return SHIKIGAMI_WORKSPACE_SYSTEMD_PROFILE;
 }
@@ -313,6 +317,9 @@ int shikigami_workspace_collect(const char *directory, const char *unit, const c
 #ifdef SHIKIGAMI_COLLECTOR_STANDALONE
 int main(int argc, char **argv) {
   if (argc == 6 && !strcmp(argv[1], "--stop")) return shikigami_workspace_stop(argv[2], argv[3], argv[4], argv[5]);
+  if (argc == 2 && !strcmp(argv[1], "--validation-profile")) {
+    puts(shikigami_validation_systemd_profile()); return 0;
+  }
   if (argc == 2 && !strcmp(argv[1], "--profile")) {
     puts(shikigami_workspace_systemd_profile()); return 0;
   }
