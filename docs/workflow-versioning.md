@@ -294,6 +294,13 @@ after verifying ADR 0027's unused-state conditions. See
 [plan 26](plans/26-conversation-workflow-lifecycle-idle-timeout-journal-rotation-session-completion.md).
 
 
+## Playbook outcomes
+
+The permanent patch `shikigami-run-outcome-v1` adds `outcome-contract`
+before playbook admission and `run-outcome` before recording or delivering
+the result. Pre-patch generations retain their old completion behavior.
+Deploy readers that understand the contract before the patched writer.
+
 ## The rules
 
 ### The one pre-v1 baseline exception

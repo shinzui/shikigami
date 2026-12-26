@@ -21,7 +21,13 @@ APIs need the full handle, not only its Hasql pool. No request opens another sto
 The closed lifecycle is accepted, running, succeeded, failed, or cancelled.
 Cancellation and workflow failure take precedence. Running/suspended instances
 remain running. Completed instances succeed only when the complete step records
-StepProduced (). Other completed instances fail with behavior_failed. With no
+StepProduced (). New playbooks additionally require the typed verdict of
+[ADR 148](0148-execution-owns-evidence-for-repair-and-completion.md).
+The recorded deployment patch set and declaration identify that requirement
+even if the result is missing. A stopped playbook fails with task_failed and
+never delivers success outputs. An approved failed gate remains an override.
+A successful completion with missing mandatory evidence fails with outcome_missing.
+A stop alongside success is corrupt history. Other completed instances fail with behavior_failed. With no
 instance, an explicit dead-letter receipt or drain refusal supplies terminal truth;
 otherwise the accepted resource remains accepted. Store/read-model errors become
 unavailable responses, never failed lifecycle values. Malformed known journal

@@ -21,6 +21,7 @@
 module Shikigami.Playbook.Run
   ( PlaybookAgent (..),
     runPlaybook,
+    runPlaybookWithOutcome,
     payloadParameters,
     Reflection (..),
     parseReflection,
@@ -47,6 +48,7 @@ import Keiro.Workflow (StepName (..))
 import Kioku.Api.Types (MemoryRecord (..))
 import Shikigami.Agent.Approval (ApprovalRequest (..), configuredApprovalChannel)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
+import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.Capability.Declared (mkToolName)
 import Shikigami.CodingAgent.Types
 import Shikigami.DeclaredTool.Workflow (ToolRun (..), ToolStepOutcome (..), keptToolOutput, mkToolStep, renderToolStepOutcome, toolStepOutcomeLabel)
@@ -145,7 +147,18 @@ runPlaybook ::
   PinnedPlaybook ->
   Value ->
   Eff es Value
-runPlaybook agent pinned payload = do
+runPlaybook agent pinned payload = snd <$> runPlaybookWithOutcome Nothing agent pinned payload
+
+-- Journal the typed result before any success-dependent memory or proposal.
+-- A legacy caller keeps the old reporting and learning behavior.
+runPlaybookWithOutcome ::
+  (CodingAgent :> es, DeclaredTool :> es, Acknowledgement :> es, Memory :> es) =>
+  Maybe (Outcome.RunOutcome -> Eff es Outcome.RunOutcome) ->
+  PlaybookAgent ->
+  PinnedPlaybook ->
+  Value ->
+  Eff es (Maybe Outcome.RunOutcome, Value)
+runPlaybookWithOutcome publish agent pinned payload = do
   let bundle = pinned.bundle
   -- Kioku's keyword recall matches every word of the query, so the header
   -- line finds this playbook's learnings and not the run outcomes that also
@@ -155,15 +168,24 @@ runPlaybook agent pinned payload = do
   (results, stopped, carried) <- case lookupPlaybook bundle bundle.main of
     Nothing -> pure ([], Just "the main playbook is missing", start)
     Just root -> runSteps agent (takeDirectory pinned.file) bundle payload (payloadParameters payload) Map.empty "" start root.steps
+  let final = lastResult results
+      cause = stopped >> Just (if all (.environmental) final then Outcome.Environment else Outcome.Work)
+      stopping = stopped >> case final of [result] -> Just result.key; _ -> Nothing
+      passed = length [() | result <- results, Just checks <- [result.checks], result.outcome == "passed" || result.outcome == "approved", all ((== CheckPassed) . (.verdict)) checks]
+      overridden = length [() | result <- results, Just checks <- [result.checks], result.outcome == "approved", any ((/= CheckPassed) . (.verdict)) checks]
+      verdict = Outcome.playbookOutcome cause stopping passed overridden
+  recorded <- traverse ($ verdict) publish
+  let blocked = any (maybe False (const True) . (.stoppedBy)) recorded
   remembered <-
-    if null carried.learned
+    if blocked || null carried.learned
       then pure []
       else do
         _ <- rememberWith (declarationCoordinate "playbook-learnings") defaultRememberOptions {extraTags = Set.fromList ["playbook", bundle.main]} (object ["summary" .= Text.unlines (learningsHeader bundle.main : carried.learned), "playbook" .= bundle.main])
         pure carried.learned
-  proposal <- propose agent pinned payload (snd <$> carried.suggestions)
+  proposal <- if blocked then pure Null else propose agent pinned payload (snd <$> carried.suggestions)
   pure
-    ( object
+    ( recorded,
+      object
         [ "outcome" .= (maybe "completed" (const "stopped") stopped :: Text),
           "stoppedBy" .= (stopped >> Just (if all (.environmental) (lastResult results) then "environment" else "work" :: Text)),
           "summary" .= maybe ("playbook " <> bundle.main <> " completed " <> Text.pack (show (length results)) <> " steps") id stopped,

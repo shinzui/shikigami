@@ -20,6 +20,7 @@ import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.RunJob (RunRouteKind (..))
 import Shikigami.AgentRun.Api
 import Shikigami.AgentRun.Ledger qualified as Ledger
+import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.RequestKey (requestKeyText)
 import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.Api.Problem
@@ -94,6 +95,9 @@ statusView view =
     view.summary
     (fmap (\failure -> RunFailureView (Status.failureKindText failure.kind) failure.reason) view.failure)
     (RepositoryEvidenceView <$> view.repositoryEvidence)
+    (renderOutcome <$> view.outcome)
+  where
+    renderOutcome (value :: Outcome.RunOutcome) = RunOutcomeView 1 "playbook" (Outcome.stopCauseText <$> value.stoppedBy) value.stoppingStep value.passedGates value.overriddenGates
 
 requestView :: Ledger.RunRequestRow -> RunRequestView
 requestView row = RunRequestView row.runId.unWorkflowId (requestKeyText row.idempotencyKey) row.acceptedAt (Ledger.callerAttributionText row.requestedBy) (Ledger.renderRunDisposition row.disposition)

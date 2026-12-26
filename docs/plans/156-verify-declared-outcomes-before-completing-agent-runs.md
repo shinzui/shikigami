@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-26T21:26:53Z
       mode: "update"
       note: "Require immutable worker inputs, checked store transitions and a failed-child verdict that reaches status under an explicit contract."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:41:29Z
+      mode: "implement"
+      note: "Add the patched playbook contract and owner-derived status."
 ---
 
 # Verify declared outcomes before completing agent runs
@@ -43,7 +48,7 @@ distinguishable from a passing check.
 
 ## Progress
 
-- [ ] M1. An operator can distinguish a stopped playbook from an approved exception.
+- [x] (2026-12-26 21:49Z) M1. An operator can distinguish a stopped playbook from an approved exception.
 - [ ] M2. A declared validation requirement binds to the actual commit through a read-only validation fixture.
 - [ ] M3. Bounded repair and all status readers agree after restart.
 
@@ -67,6 +72,12 @@ admission marker so readers can distinguish a missing mandatory verdict from a l
 
 
 ## Outcomes & Retrospective
+
+M1 introduced the permanent run outcome patch and reviewed the additive HTTP
+and core module baselines. The focused PostgreSQL verdict tests compare resumed
+legacy, stopped, passing and overridden runs. The 36 API and 105 server tests
+passed, including missing and contradictory journal evidence. Two generations
+of the OpenAPI document were identical. Workspace evidence remains open.
 
 
 ## Context and Orientation

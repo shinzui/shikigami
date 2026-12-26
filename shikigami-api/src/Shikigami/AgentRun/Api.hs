@@ -11,6 +11,7 @@ module Shikigami.AgentRun.Api
     validRunKey,
     AgentRunStatus (..),
     RepositoryEvidenceView (..),
+    RunOutcomeView (..),
     RunFailureView (..),
     RunRequestView (..),
     RunShowResponses,
@@ -147,15 +148,70 @@ data AgentRunStatus = AgentRunStatus
     sessionId :: !(Maybe Text),
     summary :: !(Maybe Text),
     failure :: !(Maybe RunFailureView),
-    repositoryEvidence :: !(Maybe RepositoryEvidenceView)
+    repositoryEvidence :: !(Maybe RepositoryEvidenceView),
+    outcome :: !(Maybe RunOutcomeView)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON)
 
 instance ToJSON AgentRunStatus where
   toJSON view = case Aeson.genericToJSON Aeson.defaultOptions view of
-    Aeson.Object fields | isNothing view.repositoryEvidence -> Aeson.Object (Keys.delete "repositoryEvidence" fields)
+    Aeson.Object fields -> Aeson.Object (foldr Keys.delete fields (["repositoryEvidence" | isNothing view.repositoryEvidence] <> ["outcome" | isNothing view.outcome]))
     value -> value
+
+data RunOutcomeView = RunOutcomeView
+  { format :: !Int,
+    mode :: !Text,
+    stoppedBy :: !(Maybe Text),
+    stoppingStep :: !(Maybe Text),
+    passedGates :: !Int,
+    overriddenGates :: !Int
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance ToSchema RunOutcomeView where
+  declareNamedSchema proxy = do
+    O.NamedSchema name schema <- genericDeclareNamedSchema (fromAesonOptions defaultOptions) proxy
+    let boundedCount field = O.properties . ix field . O._Inline
+    pure
+      ( O.NamedSchema
+          name
+          ( schema
+              & O.properties
+              . ix "format"
+              . O._Inline
+              . O.enum_
+              ?~ [Aeson.Number 1]
+              & O.properties
+              . ix "mode"
+              . O._Inline
+              . O.enum_
+              ?~ [Aeson.String "playbook"]
+              & O.properties
+              . ix "stoppedBy"
+              . O._Inline
+              . O.enum_
+              ?~ fmap Aeson.String ["work", "environment"]
+              & O.properties
+              . ix "stoppingStep"
+              . O._Inline
+              . O.maxLength
+              ?~ 1024
+              & boundedCount "passedGates"
+              . O.minimum_
+              ?~ 0
+              & boundedCount "overriddenGates"
+              . O.minimum_
+              ?~ 0
+              & boundedCount "passedGates"
+              . O.maximum_
+              ?~ 1000000
+              & boundedCount "overriddenGates"
+              . O.maximum_
+              ?~ 1000000
+          )
+      )
 
 -- | Metadata selected by the run evidence store. The underlying response
 -- has a pin or refusal plus bounded counters and per-site references.
@@ -243,7 +299,7 @@ instance ToSchema AgentRunStatus where
 instance ToSchema RunFailureView where
   declareNamedSchema proxy = do
     O.NamedSchema name schema <- genericDeclareNamedSchema (fromAesonOptions defaultOptions) proxy
-    pure (O.NamedSchema name (schema & O.properties . ix "kind" . O._Inline . O.enum_ ?~ fmap Aeson.String ["refused", "dead_lettered", "behavior_failed", "workflow_failed"]))
+    pure (O.NamedSchema name (schema & O.properties . ix "kind" . O._Inline . O.enum_ ?~ fmap Aeson.String ["refused", "dead_lettered", "behavior_failed", "workflow_failed", "task_failed", "outcome_missing"]))
 
 type RunShowResponses =
   '[ Respond 200 "The run lifecycle" (AgentRunStatus),

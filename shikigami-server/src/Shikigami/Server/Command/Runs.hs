@@ -377,6 +377,6 @@ stamp = Text.pack . iso8601Show
 withLifecycle :: Maybe Status.RunStatusView -> Value -> Value
 withLifecycle status (Aeson.Object fields) = Aeson.Object (KeyMap.insert "lifecycle" (maybe Aeson.Null render status) fields)
   where
-    render view = object ["status" .= Status.lifecycleText view.lifecycle, "failure" .= fmap renderFailure view.failure]
+    render view = object (["status" .= Status.lifecycleText view.lifecycle, "failure" .= fmap renderFailure view.failure] <> ["outcome" .= value | Just value <- [view.outcome]])
     renderFailure failure = object ["kind" .= Status.failureKindText failure.kind, "reason" .= failure.reason]
 withLifecycle _ value = value

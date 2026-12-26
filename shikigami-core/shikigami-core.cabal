@@ -74,6 +74,7 @@ library internal
     Shikigami.Agent.Workflow.Name
     Shikigami.AgentRun.Index
     Shikigami.AgentRun.Ledger
+    Shikigami.AgentRun.Outcome
     Shikigami.AgentRun.RequestKey
     Shikigami.AgentRun.Status
     Shikigami.App
@@ -603,6 +604,7 @@ library
     Shikigami.Agent.Workflow.Name,
     Shikigami.AgentRun.Index,
     Shikigami.AgentRun.Ledger,
+    Shikigami.AgentRun.Outcome,
     Shikigami.AgentRun.RequestKey,
     Shikigami.AgentRun.Status,
     Shikigami.App,

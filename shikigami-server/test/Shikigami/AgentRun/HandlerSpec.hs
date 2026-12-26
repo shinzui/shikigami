@@ -5,12 +5,13 @@ import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as LBS
 import Data.Generics.Labels ()
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.PGMQ qualified as Job
-import Keiro.Workflow (StepName (..), WorkflowId (..), runWorkflow, step)
+import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowRunOptions (..), defaultWorkflowRunOptions, patch, runWorkflow, runWorkflowWith, step)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Network.HTTP.Client qualified as Http
@@ -24,15 +25,18 @@ import Relay.Pagination.Servant (RelayPageError (..))
 import Servant.Health (ProbeVerdict (Healthy))
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Catalog (AgentCatalog (..))
+import Shikigami.Agent.Decl (Behavior (Playbook))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Loader (loadAgent)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Api
 import Shikigami.AgentRun.Ledger qualified as Ledger
+import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.Status (deriveRunStatus)
 import Shikigami.Api.Problem (ProblemDetails (..))
 import Shikigami.App.Config (defaultAppConfig)
+import Shikigami.CodingAgent.Types (CodingAgentProvider (ClaudeCode), WorkspaceAccess (ReadOnly))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport
@@ -86,6 +90,38 @@ tests fixture =
           details <- right (Aeson.eitherDecode (Http.responseBody result) :: Either String ProblemDetails)
           details.retryable @?= False
           assertBool "stored payload is not an HTTP diagnostic" (not ("MUST_NOT_LEAK" `Text.isInfixOf` Text.decodeUtf8 (LBS.toStrict (Http.responseBody result)))),
+      testCase "HTTP distinguishes a declined nested gate, an approved exception and missing or corrupt outcomes" $
+        withRunServerStore fixture Directory.disabledDirectoryHandle \store request -> do
+          declaration <- loadAgent "../agents/heartbeat.dhall" >>= right
+          let playbook = declaration & #behavior .~ Playbook "fixture" ClaudeCode ReadOnly Nothing Nothing
+              options = defaultWorkflowRunOptions {activePatches = Set.singleton Outcome.outcomePatch}
+              terminal key outcome complete = do
+                accepted <- decodeBody =<< request "POST" "/agents/heartbeat/runs" (Aeson.object ["idempotencyKey" .= (key :: Text), "payload" .= Aeson.object []])
+                _ <-
+                  right
+                    =<< runStoreIO
+                      store
+                      ( runWorkflowWith options agentRunWorkflowName (WorkflowId accepted.runId) do
+                          _ <- step (StepName "lookup-agent") (pure (Just playbook))
+                          _ <- patch Outcome.outcomePatch
+                          _ <- step (StepName "outcome-contract") (pure Outcome.PlaybookContract)
+                          forM_ outcome \value -> void (step (StepName "run-outcome") (pure (value :: Aeson.Value)))
+                          when complete (step (StepName "complete") (pure ()))
+                      )
+                request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
+              decode response = right (Aeson.eitherDecode (Http.responseBody response) :: Either String AgentRunStatus)
+              stopped = Just (toJSON (Outcome.playbookOutcome (Just Outcome.Work) (Just "repo.review") 0 0))
+          declined <- terminal "declined" stopped False >>= decode
+          declined.status @?= "failed"
+          fmap (.kind) declined.failure @?= Just "task_failed"
+          declined.outcome @?= Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repo.review") 0 0)
+          approved <- terminal "approved" (Just (toJSON (Outcome.playbookOutcome Nothing Nothing 0 1))) True >>= decode
+          approved.status @?= "succeeded"
+          fmap (.overriddenGates) approved.outcome @?= Just 1
+          missing <- terminal "missing" Nothing True >>= decode
+          fmap (.kind) missing.failure @?= Just "outcome_missing"
+          terminal "corrupt" (Just Aeson.Null) True >>= assertProblem 500 "internal_error"
+          terminal "contradictory" stopped True >>= assertProblem 500 "internal_error",
       testCase "HTTP completion without a successful complete step is failed" $
         withRunServerStore fixture Directory.disabledDirectoryHandle \store request -> do
           response <- request "POST" "/agents/heartbeat/runs" (Aeson.object ["idempotencyKey" .= ("terminal" :: Text), "payload" .= Aeson.object []])

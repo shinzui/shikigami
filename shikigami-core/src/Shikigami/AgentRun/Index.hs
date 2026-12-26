@@ -164,6 +164,7 @@ statusFields status =
     "completedAt" .= completedAt,
     "failure" .= fmap failureObject failure
   ]
+    <> ["outcome" .= value | Classified view _ <- [status], Just value <- [view.outcome]]
   where
     (label, activity, startedAt, completedAt, failure) = case status of
       Classified view running -> (Status.lifecycleText view.lifecycle, activityText <$> running, view.startedAt, view.completedAt, view.failure)

@@ -190,6 +190,9 @@
           "failure": {
             "$ref": "#/components/schemas/RunFailureView"
           },
+          "outcome": {
+            "$ref": "#/components/schemas/RunOutcomeView"
+          },
           "repositoryEvidence": {
             "$ref": "#/components/schemas/RepositoryEvidenceView"
           },
@@ -2198,7 +2201,9 @@
               "refused",
               "dead_lettered",
               "behavior_failed",
-              "workflow_failed"
+              "workflow_failed",
+              "task_failed",
+              "outcome_missing"
             ],
             "type": "string"
           },
@@ -2209,6 +2214,52 @@
         "required": [
           "kind",
           "reason"
+        ],
+        "type": "object"
+      },
+      "RunOutcomeView": {
+        "properties": {
+          "format": {
+            "enum": [
+              1
+            ],
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "playbook"
+            ],
+            "type": "string"
+          },
+          "overriddenGates": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passedGates": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stoppedBy": {
+            "enum": [
+              "work",
+              "environment"
+            ],
+            "type": "string"
+          },
+          "stoppingStep": {
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "mode",
+          "passedGates",
+          "overriddenGates"
         ],
         "type": "object"
       },

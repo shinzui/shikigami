@@ -32,6 +32,10 @@ workflow AgentRun
       step adaptive-admission -> AdaptiveAdmissionResolution
       child adaptive-delivery id input via admittedAdaptiveWorkflowId -> AdaptiveDeliveryResult
     }
+    patch shikigami-run-outcome-v1 {
+      step outcome-contract -> OutcomeContract
+      step run-outcome -> RunOutcome
+    }
     step playbook-admission -> PlaybookAdmission
     step recall-playbook-learnings -> RecalledLearnings
     step remember-playbook-learnings -> RecordedLearning

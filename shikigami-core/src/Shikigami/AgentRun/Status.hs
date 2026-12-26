@@ -22,7 +22,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..), WorkflowInstanceRow (..))
+import Keiro.Workflow (PatchId (..), WorkflowId (..), WorkflowInstanceRow (..), patchSetStepName, patchStepName)
 import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance)
 import Keiro.Workflow.Schema (lookupStepResult)
 import Kioku.Id (parseId)
@@ -31,11 +31,13 @@ import Kioku.Session qualified as Session
 import Kiroku.Store.Connection (KirokuStore (..))
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (Playbook))
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..))
 import Shikigami.Agent.Workflow (StepResult (..))
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Ledger (RunDisposition (..), RunRequestRow (..), lookupRunRequest, refreshRunDisposition)
+import Shikigami.AgentRun.Outcome
 import Shikigami.Behavior.Error (boundedBehaviorDetail)
 import Shikigami.Directory.Store (RunSkip (..), lookupDrainSkip)
 import Shikigami.Memory.Access (shikigamiMemorySpace)
@@ -45,7 +47,7 @@ import Shikigami.Repository.Evidence.Store (inspectEvidenceTx)
 data RunLifecycle = Accepted | Running | Succeeded | Failed | Cancelled
   deriving stock (Eq, Show, Enum, Bounded)
 
-data RunFailureKind = Refused | DeadLettered | BehaviorFailed | WorkflowFailed
+data RunFailureKind = Refused | DeadLettered | BehaviorFailed | WorkflowFailed | TaskFailed | OutcomeMissing
   deriving stock (Eq, Show)
 
 data RunFailure = RunFailure {kind :: !RunFailureKind, reason :: !Text}
@@ -62,7 +64,8 @@ data RunStatusView = RunStatusView
     sessionId :: !(Maybe Text),
     summary :: !(Maybe Text),
     failure :: !(Maybe RunFailure),
-    repositoryEvidence :: !(Maybe Aeson.Value)
+    repositoryEvidence :: !(Maybe Aeson.Value),
+    outcome :: !(Maybe RunOutcome)
   }
   deriving stock (Generic, Eq, Show)
 
@@ -122,10 +125,10 @@ gatherStoredFacts source store agent runId = do
         let job = recordedJob (maybe Map.empty (Map.singleton "ingest-job") ingest)
             owned = maybe False ((== agent) . (.agentName)) job
             gather extraLabels = do
-              linked <- forM (["open-session", "record", "complete"] <> extraLabels) \label -> (label,) <$> lookupAt label
+              linked <- forM (["open-session", "record", "complete", "lookup-agent", patchSetStepName, patchStepName outcomePatch, "outcome-contract", "run-outcome"] <> extraLabels) \label -> (label,) <$> lookupAt label
               let steps = Map.fromList [(label, value) | (label, Just value) <- ("ingest-job", ingest) : linked]
               evidence <- runTransaction (inspectEvidenceTx runId)
-              case sessionLink steps of
+              case outcomeFacts steps >> sessionLink steps of
                 Left err -> pure (Left err)
                 Right Nothing -> pure (Right (Just (RunFacts accepted instance_ steps Nothing Nothing evidence)))
                 Right (Just sid) ->
@@ -157,6 +160,36 @@ gatherStoredFacts source store agent runId = do
             Aeson.Success (StepRefused _) -> Right Nothing
             Aeson.Error _ -> Left RunStatusHistoryInvalid
 
+-- The recorded patch snapshot also identifies a new playbook if both
+-- outcome steps are missing. A suspended workflow may still be before them.
+outcomeFacts :: Map Text Aeson.Value -> Either RunStatusFailure (Bool, Maybe RunOutcome)
+outcomeFacts steps = do
+  let readStep :: (FromJSON a) => Text -> Either RunStatusFailure (Maybe a)
+      readStep name =
+        traverse
+          ( \value -> case Aeson.fromJSON value of
+              Aeson.Error _ -> Left RunStatusHistoryInvalid
+              Aeson.Success result -> Right result
+          )
+          (Map.lookup name steps)
+  patches <- readStep patchSetStepName
+  branch <- readStep (patchStepName outcomePatch)
+  contract <- readStep @OutcomeContract "outcome-contract"
+  outcome <- readStep "run-outcome"
+  let enabled = maybe False (elem outcomePatch.unPatchId) (patches :: Maybe [Text])
+  when (maybe False (/= enabled) branch) (Left RunStatusHistoryInvalid)
+  playbook <-
+    if enabled
+      then do
+        declaration <- readStep @(Maybe AgentDecl) "lookup-agent"
+        pure case declaration of Just (Just AgentDecl {behavior = Playbook {}}) -> True; _ -> False
+      else pure False
+  when (branch == Just True && not playbook) (Left RunStatusHistoryInvalid)
+  when (isJust contract && branch /= Just True) (Left RunStatusHistoryInvalid)
+  when (isJust outcome && isNothing contract) (Left RunStatusHistoryInvalid)
+  when (isJust (outcome >>= (.stoppedBy)) && Map.member "complete" steps) (Left RunStatusHistoryInvalid)
+  pure (playbook, outcome)
+
 recordedJob :: Map Text Aeson.Value -> Maybe RunJob
 recordedJob steps =
   Map.lookup "ingest-job" steps >>= \value -> case Aeson.fromJSON value of
@@ -176,19 +209,26 @@ classifyRun agent runId facts =
       sessionId = (.sessionId) <$> facts.session,
       summary = if lifecycle == Succeeded then Text.take 2000 <$> ((.summary) =<< facts.session) else Nothing,
       failure,
-      repositoryEvidence = snd <$> facts.evidence
+      repositoryEvidence = snd <$> facts.evidence,
+      outcome
     }
   where
+    (required, outcome) = either (const (True, Nothing)) id (outcomeFacts facts.steps)
     (lifecycle, failure) = case facts.instance_ of
       Just row -> case row.status of
         WfCancelled -> (Cancelled, Nothing)
         WfFailed -> failed WorkflowFailed (fromMaybe "workflow failed" row.lastError)
         WfRunning -> (Running, Nothing)
         WfSuspended -> (Running, Nothing)
-        WfCompleted ->
-          if completedSuccessfully
-            then (Succeeded, Nothing)
-            else failed BehaviorFailed (fromMaybe "run completed without a successful session" behaviorReason)
+        WfCompleted
+          | Just result <- outcome,
+            Just cause <- result.stoppedBy ->
+              failed TaskFailed ("playbook stopped (" <> stopCauseText cause <> ")" <> maybe "" (" at " <>) result.stoppingStep)
+          | required && isNothing outcome && completedSuccessfully -> failed OutcomeMissing "required run outcome is missing"
+          | otherwise ->
+              if completedSuccessfully
+                then (Succeeded, Nothing)
+                else failed BehaviorFailed (fromMaybe "run completed without a successful session" behaviorReason)
       Nothing -> case facts.request of
         Just row | row.disposition == RunDeadLettered -> failed DeadLettered (fromMaybe "run job dead-lettered" row.dispositionDetail)
         _ -> case facts.skip of
@@ -215,7 +255,7 @@ lifecycleText :: RunLifecycle -> Text
 lifecycleText = \case Accepted -> "accepted"; Running -> "running"; Succeeded -> "succeeded"; Failed -> "failed"; Cancelled -> "cancelled"
 
 failureKindText :: RunFailureKind -> Text
-failureKindText = \case Refused -> "refused"; DeadLettered -> "dead_lettered"; BehaviorFailed -> "behavior_failed"; WorkflowFailed -> "workflow_failed"
+failureKindText = \case Refused -> "refused"; DeadLettered -> "dead_lettered"; BehaviorFailed -> "behavior_failed"; WorkflowFailed -> "workflow_failed"; TaskFailed -> "task_failed"; OutcomeMissing -> "outcome_missing"
 
 triggerText :: TriggerKind -> Text
 triggerText = \case TriggeredByEvent -> "event"; TriggeredByStream -> "stream"; TriggeredBySchedule -> "schedule"; TriggeredByDelegation -> "delegation"; TriggeredByOperator -> "operator"

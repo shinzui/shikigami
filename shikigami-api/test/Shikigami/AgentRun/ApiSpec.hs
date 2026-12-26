@@ -57,6 +57,7 @@ tests =
                 Nothing
                 Nothing
                 (Just (RepositoryEvidenceView metadata))
+                (Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repos.0.gate") 1 0))
         Aeson.eitherDecode (encode view) @?= Right view
         validateToJSON view @?= [],
       testCase "request bytes are stable" $
@@ -76,7 +77,7 @@ statusTests = testGroup "lifecycle bytes and schema" [testCase label (check (Tex
   where
     check status literal = do
       let failure = if status == "failed" then Just (RunFailureView "behavior_failed" "failed") else Nothing
-          view = AgentRunStatus "run" "heartbeat" status Nothing Nothing Nothing Nothing Nothing Nothing failure Nothing
+          view = AgentRunStatus "run" "heartbeat" status Nothing Nothing Nothing Nothing Nothing Nothing failure Nothing Nothing
       encode view @?= literal
       validateToJSON view @?= []
     vectors =

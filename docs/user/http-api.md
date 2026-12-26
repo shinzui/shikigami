@@ -127,13 +127,19 @@ journals, session state, and admission/dead-letter receipts:
 | --- | --- |
 | `accepted` | Durable request exists; no workflow or terminal refusal is visible yet. |
 | `running` | Workflow is running or suspended, including a durable human wait. |
-| `succeeded` | Workflow completed with a successful `complete` step. |
+| `succeeded` | Workflow completed with a successful `complete` step and any required task outcome. |
 | `failed` | Admission refusal, dead letter, behavior failure, or workflow failure. |
 | `cancelled` | Workflow was cancelled. |
 
 The response includes available acceptance/start/completion timestamps, session
 ID, a bounded successful summary, and structured failure kind/reason. Failure
-kinds are `refused`, `dead_lettered`, `behavior_failed`, and `workflow_failed`.
+kinds include `refused`, `dead_lettered`, `behavior_failed` and `workflow_failed`.
+New playbook runs report an `outcome` with `mode` set to `playbook` and `format` set to 1.
+A stop fails the run with `task_failed`. The outcome names `stoppedBy` (`work` or
+`environment`) and `stoppingStep` when a step ran. A successful run can still have
+`overriddenGates` when a reviewer approved a failed check. Only gates whose checks
+passed contribute to `passedGates`. Missing mandatory evidence prevents success
+with `outcome_missing`. Older runs omit the field.
 A storage failure returns 503; it does not mean the agent failed. A missing run
 or a run belonging to another agent returns 404. Status can also find non-HTTP
 agent runs once their workflow has journaled ownership, with no HTTP acceptance

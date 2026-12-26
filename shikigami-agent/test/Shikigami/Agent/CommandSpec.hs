@@ -386,7 +386,8 @@ listedPage =
             sessionId = Nothing,
             summary = Nothing,
             failure = Just (Status.RunFailure Status.BehaviorFailed "refused input"),
-            repositoryEvidence = Nothing
+            repositoryEvidence = Nothing,
+            outcome = Nothing
           }
       row = Index.RunIndexRow {runId, agent, admittedAt = started, trigger = "operator", principal = "test", status = Index.Classified status Nothing, decisions = Index.DecisionTally 3 2, reports = Index.Reports ["/example/report"] 7}
    in Index.RunIndexPage [row] (Just (checked (Index.parseRunCursor "r7")))

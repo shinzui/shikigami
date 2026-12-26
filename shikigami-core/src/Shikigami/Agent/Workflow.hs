@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE RankNTypes #-}
 {-# OPTIONS_GHC -O0 #-}
 
 -- GHC 9.12.4 at -O1 crashes in GC after the expanded Flow interpreter suspends,
@@ -114,6 +115,7 @@ import Shikigami.Agent.RunFailure (AgentRunFailure (..), agentRunFailureDetail)
 import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..), runJobWorkflowId)
 import Shikigami.Agent.RunRecord qualified as RunRecord
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName, ingestJobStepName)
+import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.App (AppEffects, AppEnv (..), runAppIO)
 import Shikigami.Attestation.PolicyValue qualified as DecisionLimits
 import Shikigami.Attestation.Profile (ProfileId (..), ProfileVersion (..))
@@ -190,7 +192,7 @@ import Shikigami.Output qualified as Output
 import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Playbook (PinnedPlaybook, pinPlaybook)
 import Shikigami.Playbook qualified as Playbook
-import Shikigami.Playbook.Run (PlaybookAgent (..), runPlaybook, stoppedByEnvironment)
+import Shikigami.Playbook.Run (PlaybookAgent (..), runPlaybookWithOutcome, stoppedByEnvironment)
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Program.DecisionRunner (DecisionAbort (..))
 import Shikigami.Program.DecisionRunner qualified as DecisionRunner
@@ -818,6 +820,8 @@ runProfiledAgentWith deps reader activeBehaviorEnv durableSelection resolvedProf
         StepProduced sid -> runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl sid
 
 -- | The rest of one agent run, once its kioku session is open.
+data BehaviorCompletion = ProducedOutput !Value | StoppedPlaybook !Outcome.RunOutcome
+
 runSessionedAgent ::
   AgentRunDeps ->
   Maybe FlowEvidence.EvidenceReader ->
@@ -842,52 +846,86 @@ runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile
           supported = case decl.behavior of Flow {} -> True; Playbook {} -> True; Skill {} -> isJust durableSelection; CoordinatingSkill {} -> isJust durableSelection; _ -> False
       if useObjectives && requested && not supported
         then pure (Left (PermanentAgentRunFailure "objective work requires durable Skill or Flow execution"))
-        else do
-          case (.behavior) decl of
-            CoordinatingSkill {path}
-              | Just selection <- durableSelection ->
-                  first PermanentAgentRunFailure <$> runDurableSkillStep deps resolvedProfile resolvedOverlays job decl sid prior selection path
-              | otherwise -> pure (Left (PermanentAgentRunFailure "coordinating Skills require compatible durable execution and no routing policy"))
-            Skill {path}
-              | Just selection <- durableSelection ->
-                  first PermanentAgentRunFailure <$> runDurableSkillStep deps resolvedProfile resolvedOverlays job decl sid prior selection path
-            Flow {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
-            Playbook {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
-            CodingAgent {} | Just requested <- codingAgentStepOf decl.behavior -> first PermanentAgentRunFailure <$> runCodingAgentBehavior job decl requested
-            _
-              | not (null ((.delegates) decl)) ->
-                  first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
-              | otherwise ->
-                  first PermanentAgentRunFailure
-                    <$> runStep
-                      deps
-                      (StepName "run-behavior-v2")
-                      ( liftIO
-                          ( runBehaviorAttemptWith
-                              (durationTime (depsRunTimeout deps))
-                              do
-                                acquired <-
-                                  runBehaviorWithCapabilities
-                                    (depsLogger deps)
-                                    ((.actionAuthority) deps)
-                                    ((.capabilities) deps)
-                                    (capabilityScopeForRun job)
-                                    resolvedOverlays
-                                    activeBehaviorEnv
-                                    decl
-                                    BehaviorInput {payload = (.triggerPayload) job, recalled = prior}
-                                case acquired of
-                                  Left runtimeError ->
-                                    throwIO
-                                      ( TransientBehaviorFailure
-                                          (boundedBehaviorDetail (Text.pack (show runtimeError)))
-                                      )
-                                  Right behaviorResult -> pure behaviorResult
-                          )
-                      )
+        else case decl.behavior of
+          Playbook {bundle, provider, access, model, effort} -> do
+            enabled <- Workflow.patch Outcome.outcomePatch
+            when enabled do
+              _ <- runStep deps (StepName "outcome-contract") (pure Outcome.PlaybookContract)
+              pure ()
+            admitted <- runStep deps (StepName "playbook-admission") (liftIO (deps.hooks.loadPlaybook (runJobWorkflowId job) (Text.unpack bundle)))
+            let agent = PlaybookAgent {provider, access, model, effort}
+                publish outcome = runStep deps (StepName "run-outcome") (pure outcome)
+            case admitted of
+              Left problems | not enabled -> pure (Left (PermanentAgentRunFailure (Text.intercalate "; " problems)))
+              Left _ -> Right . StoppedPlaybook <$> publish (Outcome.playbookOutcome (Just Outcome.Environment) Nothing 0 0)
+              Right pinned -> do
+                result <-
+                  runFlowDefinition
+                    deps
+                    reader
+                    activeBehaviorEnv
+                    resolvedProfile
+                    approvalPolicyForRun
+                    recordedIdentity
+                    sid
+                    decl
+                    job
+                    Nothing
+                    playbookDefinition
+                    (\_ -> runPlaybookWithOutcome (if enabled then Just (\outcome -> runStep deps (StepName "run-outcome") (pure outcome)) else Nothing) agent pinned)
+                pure case result of
+                  Left reason -> Left (PermanentAgentRunFailure reason)
+                  Right (Just outcome, _) | isJust outcome.stoppedBy -> Right (StoppedPlaybook outcome)
+                  Right (_, output) -> Right (ProducedOutput output)
+          _ -> fmap (fmap ProducedOutput) do
+            case decl.behavior of
+              CoordinatingSkill {path}
+                | Just selection <- durableSelection ->
+                    first PermanentAgentRunFailure <$> runDurableSkillStep deps resolvedProfile resolvedOverlays job decl sid prior selection path
+                | otherwise -> pure (Left (PermanentAgentRunFailure "coordinating Skills require compatible durable execution and no routing policy"))
+              Skill {path}
+                | Just selection <- durableSelection ->
+                    first PermanentAgentRunFailure <$> runDurableSkillStep deps resolvedProfile resolvedOverlays job decl sid prior selection path
+              Flow {} -> first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
+              CodingAgent {} | Just requested <- codingAgentStepOf decl.behavior -> first PermanentAgentRunFailure <$> runCodingAgentBehavior job decl requested
+              _
+                | not (null ((.delegates) decl)) ->
+                    first PermanentAgentRunFailure <$> runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job prior
+                | otherwise ->
+                    first PermanentAgentRunFailure
+                      <$> runStep
+                        deps
+                        (StepName "run-behavior-v2")
+                        ( liftIO
+                            ( runBehaviorAttemptWith
+                                (durationTime (depsRunTimeout deps))
+                                do
+                                  acquired <-
+                                    runBehaviorWithCapabilities
+                                      (depsLogger deps)
+                                      ((.actionAuthority) deps)
+                                      ((.capabilities) deps)
+                                      (capabilityScopeForRun job)
+                                      resolvedOverlays
+                                      activeBehaviorEnv
+                                      decl
+                                      BehaviorInput {payload = (.triggerPayload) job, recalled = prior}
+                                  case acquired of
+                                    Left runtimeError ->
+                                      throwIO
+                                        ( TransientBehaviorFailure
+                                            (boundedBehaviorDetail (Text.pack (show runtimeError)))
+                                        )
+                                    Right behaviorResult -> pure behaviorResult
+                            )
+                        )
   case behaviorE of
     Left err -> finishRunFailure deps recordedIdentity decl sid err
-    Right output -> finishSuccessfulRun deps (maybe (behaviorModelId activeBehaviorEnv) (\selection -> providerCoordinateText selection.descriptor.modelId) durableSelection) approvalPolicyForRun recordedIdentity job decl sid prior output
+    Right (StoppedPlaybook outcome) -> do
+      let failureDecl = if outcome.stoppedBy == Just Outcome.Environment then decl & #memory . #recordPolicy .~ Never else decl
+          reason = "playbook stopped" <> maybe "" (" at " <>) outcome.stoppingStep
+      finishRunFailure deps recordedIdentity failureDecl sid (PermanentAgentRunFailure reason)
+    Right (ProducedOutput output) -> finishSuccessfulRun deps (maybe (behaviorModelId activeBehaviorEnv) (\selection -> providerCoordinateText selection.descriptor.modelId) durableSelection) approvalPolicyForRun recordedIdentity job decl sid prior output
 
 -- The new branch journals admission metadata and awaits a registered child.
 -- The terminal body is a protected read; memory and sinks retain their existing
@@ -1294,13 +1332,6 @@ runBehaviorStep ::
 runBehaviorStep deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl@AgentDecl {behavior = currentBehavior} job@RunJob {triggerPayload} prior =
   case currentBehavior of
     Flow {name = flowName} -> runFlowBehavior deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job flowName
-    -- The bundle is loaded, checked and pinned once; a replay reads the
-    -- journaled bundle, so an edited file affects only later runs (EP-4).
-    Playbook {bundle, provider, access, model, effort} -> do
-      admitted <- step (StepName "playbook-admission") (liftIO (deps.hooks.loadPlaybook (runJobWorkflowId job) (Text.unpack bundle)))
-      case admitted of
-        Left problems -> pure (Left (Text.intercalate "; " problems))
-        Right pinned -> runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job Nothing (playbookFlow PlaybookAgent {provider, access, model, effort} pinned)
     _
       | not (null ((.delegates) decl)) -> Right <$> runDeclaredSupervisor deps decl sid job
       | otherwise ->
@@ -1326,20 +1357,18 @@ runFlowBehavior deps reader activeBehaviorEnv resolvedProfile approvalPolicyForR
     Nothing -> pure (Left ("unknown flow " <> declarationCoordinateText flowName))
     Just entry -> do
       Log.logInfo deps.logger "flow.selected" ["agent" .= agentNameText decl.name, "flow" .= declarationCoordinateText flowName, "pack" .= FlowPack.flowPackNameText entry.pack, "run_id" .= runCorrelationId (jobIdempotencyKey job)]
-      runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job (Just entry.pack) entry.flow
+      case entry.flow of
+        FlowPack.PackFlow {definition, run} -> runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job (Just entry.pack) definition run
 
--- | A pinned playbook bundle as a flow body.
-playbookFlow :: PlaybookAgent -> Playbook.PinnedPlaybook -> FlowPack.PackFlow
-playbookFlow agent pinned =
-  FlowPack.kernelCapabilityFlow
-    Flow.FlowDef
-      { Flow.name = declarationCoordinate "playbook",
-        Flow.lifecycle = Flow.LifecycleDiagram "flowchart LR\n Admit --> Steps --> Report" [],
-        Flow.decisionSlots = [],
-        Flow.requiresDefaultModel = DefaultModelOptional,
-        Flow.decisionMode = Flow.StrictDecisions
-      }
-    (runPlaybook agent pinned)
+playbookDefinition :: Flow.FlowDef
+playbookDefinition =
+  Flow.FlowDef
+    { Flow.name = declarationCoordinate "playbook",
+      Flow.lifecycle = Flow.LifecycleDiagram "flowchart LR\n Admit --> Steps --> Report" [],
+      Flow.decisionSlots = [],
+      Flow.requiresDefaultModel = DefaultModelOptional,
+      Flow.decisionMode = Flow.StrictDecisions
+    }
 
 runFlowDefinition ::
   AgentRunDeps ->
@@ -1353,9 +1382,10 @@ runFlowDefinition ::
   RunJob ->
   -- | The pack that owns the flow; 'Nothing' for a flow the kernel builds.
   Maybe FlowPack.FlowPackName ->
-  FlowPack.PackFlow ->
-  Eff (Workflow : AppEffects) (Either Text Value)
-runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job owner FlowPack.PackFlow {FlowPack.definition = flow, FlowPack.run = runFlow} = do
+  Flow.FlowDef ->
+  (forall es. (Flow.FlowEffects es, IOE :> es, Store :> es, Error StoreError :> es) => FlowPack.FlowRunContext -> Value -> Eff es a) ->
+  Eff (Workflow : AppEffects) (Either Text a)
+runFlowDefinition deps reader activeBehaviorEnv resolvedProfile approvalPolicyForRun recordedIdentity sid decl job owner flow runFlow = do
   (flowWorkflowName, childWorkflowId) <- currentWorkflow
   -- The read view a pack's interpreter is given. It is plain data built
   -- outside every step, so it adds nothing to the journal.

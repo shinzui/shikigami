@@ -16,7 +16,7 @@ import Data.List (elemIndex, find)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -75,6 +75,7 @@ import Shikigami.Agent.Run (AgentRunResult (..), recallAgentLearnings, recallPri
 import Shikigami.Agent.Run.Key (RunKey, parseRunKey, runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), AgentRunHooks (..), SinkIntent (..), agentRunFailureDetail, agentRunRegistry, agentRunWorkflow, agentRunWorkflowName, defaultAgentRunHooks, executionRuntime, noCodingAgents, noDeclaredTools, publishSinkIntent, runAgentRunWorkflow)
+import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.Status qualified as RunStatus
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Approval.Channel (composeApprovalNotifier)
@@ -105,6 +106,8 @@ import Shikigami.Behavior.Run (BehaviorEnv, newBehaviorEnv, newBehaviorEnvWithTr
 import Shikigami.Capability.Catalog qualified as CapabilityCatalog
 import Shikigami.Capability.Overlay qualified as CapabilityOverlay
 import Shikigami.Capability.Provider qualified as CapabilityProvider
+import Shikigami.CodingAgent.Types qualified as Coding
+import Shikigami.DeclaredTool.Workflow qualified as Tool
 import Shikigami.Directory (PrincipalRecord (..), disabledDirectoryHandle, newDirectoryHandle, refreshDirectory, staticDirectorySource)
 import Shikigami.Directory qualified as Directory
 import Shikigami.Duration (parseDuration)
@@ -133,6 +136,7 @@ import Shikigami.Memory.Scope (agentScope, legacyAgentScope)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Output (OutputDecl (..))
 import Shikigami.Pack.Setting (noPackSettings)
+import Shikigami.Playbook qualified as P
 import Shikigami.Record (RecordEvent (..), memoryRecord, recordEntry, recordKindText, unspecifiedTier)
 import Shikigami.Record.Invariant (RunCheck (..), RunFacts (..), checkRun)
 import Shikigami.RunEvidence.Catalog qualified as ExecutionCatalog
@@ -142,18 +146,85 @@ import Shikigami.Sink (GrantSource (DbGrants, StaticGrants), defaultGrantTable)
 import Shikigami.Sink.GrantStore (checkGrant, reconcileGrantPrincipal, revokeGrant, upsertGrant)
 import Shikigami.Trigger.Enqueue qualified as Enqueue
 import Shikigami.Workflow.Registry qualified as Registry
-import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions, terminalWorkflowRetention)
+import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions, shikigamiWorkflowRunOptions, terminalWorkflowRetention)
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
 import Shikumi.Tool (SomeTool (..), mkTool)
 import Streamly.Data.Fold qualified as Fold
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+-- Drive the real parent, nested declared child and review. Only the
+-- command result and the human decision are supplied by the fixture.
+playbookOutcomeCases :: DatabaseFixture -> TestTree
+playbookOutcomeCases databaseFixture =
+  testGroup
+    "playbook verdict"
+    [ example "declined nested gate" Always probe (Just (Rejected "no")) False (Just Outcome.Work) (Just "repo.review") 0 0,
+      example "approved exception" OnSuccess probe (Just (Approved (object []))) False Nothing Nothing 0 1,
+      example "approved passing gate" Always (Tool.ToolCompleted (result 0)) (Just (Approved (object []))) False Nothing Nothing 1 0,
+      example "passing probe" OnSuccess (Tool.ToolCompleted (result 0)) Nothing False Nothing Nothing 1 0,
+      example "tool failure" OnSuccess probe Nothing False (Just Outcome.Work) (Just "repo.check") 0 0,
+      example "timed out tool" OnSuccess (Tool.ToolTimedOut (result 1)) Nothing False (Just Outcome.Work) (Just "repo.check") 0 0,
+      example "missing helper always" Always (Tool.ToolFailed "missing") Nothing False (Just Outcome.Environment) (Just "repo.check") 0 0,
+      example "missing helper on success" OnSuccess (Tool.ToolFailed "missing") Nothing False (Just Outcome.Environment) (Just "repo.check") 0 0,
+      example "old suspended run keeps its completion contract" OnSuccess probe Nothing True Nothing Nothing 0 0
+    ]
+  where
+    result code = Tool.ToolRun code "" "" 0 1
+    probe = Tool.ToolCompleted (result 1)
+    example label policy observed decision legacy cause key passed overridden = testCase label $
+      withShikigamiFreshDatabase databaseFixture \connStr ->
+        withStore (defaultConnectionSettings connStr) \store -> do
+          tracer <- noopTracer
+          behaviorEnv <- newBehaviorEnv
+          token <- newIORef Nothing
+          let env = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
+              steps =
+                if isJust decision || passed > 0
+                  then [P.Probe "check" "check" [] 1, P.Gate "review" "Release?" [P.Check "exit" "check" P.ExitZero] (if passed > 0 && isJust decision then P.Always else P.OnFailure)]
+                  else [P.Tool "check" "check" [] 1]
+              pinned = P.PinnedPlaybook (P.Bundle "main" [P.Playbook "main" [P.RunPlaybook "repo" "nested"], P.Playbook "nested" steps]) "fixture" Nothing "fixture"
+              campaign = withRecordPolicy policy (decl & #outputs .~ [] & #behavior .~ Playbook "fixture" Coding.ClaudeCode Coding.ReadOnly Nothing Nothing)
+              runners _ = pure (Right (Tool.DeclaredToolRunner (\_ -> pure (Left observed)) (\_ -> error "unexpected launch") (\_ _ -> error "unexpected settlement")))
+              hooks = defaultAgentRunHooks {loadPlaybook = \_ _ -> pure (Right pinned)}
+              deps = (testDepsWithApproval env behaviorEnv hooks (approvalEnv token)) {agents = [campaign], declaredTools = runners}
+              runId = runJobWorkflowId job
+              drive = runAgentRunWorkflow deps job
+              status = RunStatus.deriveRunStatus store job.agentName runId
+          started <- if legacy then runAppIO env (runWorkflowWith defaultWorkflowRunOptions agentRunWorkflowName runId (agentRunWorkflow deps (Just job))) else drive
+          assertEqual "child pending" (Right Suspended) started
+          Right (Just pending) <- status
+          assertEqual "not yet terminal" RunStatus.Running pending.lifecycle
+          let child = Tool.declaredToolChildId runId.unWorkflowId 0 (declarationCoordinate "repo.check")
+          runAppIO env (runChildWorkflow (shikigamiWorkflowRunOptions env) Tool.declaredToolStepWorkflowName child (Tool.declaredToolStepWorkflow runners Nothing)) >>= assertEqual "input settled" (Right (Completed observed))
+          forM_ decision \answer -> do
+            drive >>= assertEqual "review pending" (Right Suspended)
+            driveApprovalChildToPark env deps
+            aid <- readCapturedAwakeable token
+            resolveApproval env aid answer >>= assertBool "decision accepted"
+            void (resumeApprovalToCompletion env deps)
+          terminal <- drive
+          assertEqual (show terminal) (isNothing cause) (isCompleted terminal)
+          Right (Just view) <- status
+          assertEqual "lifecycle" (if isJust cause then RunStatus.Failed else RunStatus.Succeeded) view.lifecycle
+          assertEqual "failure kind" (RunStatus.TaskFailed <$ cause) ((.kind) <$> view.failure)
+          assertEqual "bounded result" (if legacy then Nothing else Just (Outcome.playbookOutcome cause key passed overridden)) view.outcome
+          Right journal <- runAppIO env (loadStepIndex agentRunWorkflowName runId 0)
+          assertEqual "admission" (not legacy) (Map.member "outcome-contract" journal)
+          assertEqual "no success on stop" (isNothing cause) (Map.member "complete" journal)
+          when (isJust cause) do
+            assertBool "no delivery or success learning" (all (\name -> Map.notMember name journal) ["deliver-outputs", "record", "dispatch-sinks"])
+            Right (Right memories) <- runAppIO env (Memory.getActiveRowsByScope shikigamiMemorySpace (agentScope (CompatibilityAgent job.agentName)))
+            assertEqual "failure learning policy" (if policy == Always && cause == Just Outcome.Work then 1 else 0) (length memories)
+          drive >>= assertEqual "identical parent replay" terminal
+          status >>= assertEqual "stable status" (Right (Just view))
+
 tests :: DatabaseFixture -> TestTree
 tests databaseFixture =
   testGroup
     "AgentWorkflow"
-    [ testCase "compatibility names with colliding old punctuation retain separate stored sessions" do
+    [ playbookOutcomeCases databaseFixture,
+      testCase "compatibility names with colliding old punctuation retain separate stored sessions" do
         withShikigamiFreshDatabase databaseFixture \connStr -> do
           tracer <- noopTracer
           let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
