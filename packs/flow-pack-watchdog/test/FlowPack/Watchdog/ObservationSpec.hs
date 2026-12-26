@@ -138,7 +138,7 @@ tests fixture =
             outputBytes <- right (parseProcessOutputBytes 1024)
             let digest :: WorkspaceCoordinate scope
                 digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
-                command = Process.ProcessCommand (workspaceCoordinate "validate") digest (workspaceCoordinate "/bin/validate") [workspaceCoordinate "WATCHDOG_PRIVATE_SENTINEL"] (workspaceCoordinate "") Map.empty timeoutSeconds outputBytes
+                command = Process.ProcessCommand (workspaceCoordinate "validate") digest (workspaceCoordinate "/bin/validate") [workspaceCoordinate "WATCHDOG_PRIVATE_SENTINEL"] (workspaceCoordinate "") Map.empty timeoutSeconds outputBytes Nothing
                 logical = OperationContext snapshot.executionId operation.specification.operationId operation.specification.operationId operation.fingerprint operation.specification.scopeDigest
                 fingerprint = Process.processFingerprint binding digest logical command
                 record = Process.ProcessRecord operation.specification.operationId attempt owner (advanceRevision initialRevision) (Workspace.workspaceBindingDigest binding) digest fingerprint command (addUTCTime 30 now) (Process.processUnit operation.specification.operationId fingerprint) Nothing Nothing Process.ProcessReserved Nothing Nothing

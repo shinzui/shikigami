@@ -18,6 +18,7 @@ import Shikigami.Execution.Payload (PayloadDigest, parsePayloadDigest)
 import Shikigami.Execution.Transcript (ExecutionId (..), NextWork (NeedModel), executionIdentity)
 import Shikigami.Fixture.ExecutionIdentity (fixtureAttemptId, fixtureOperationId)
 import Shikigami.Prelude ((&), (.~))
+import Shikigami.StateRevision (initialRevision)
 import Shikigami.StateRevision qualified as Generation
 import Shikigami.Workspace.Process
 import Shikigami.Workspace.Systemd
@@ -39,7 +40,10 @@ tests =
       testCase "validation mounts only the operation candidate and fresh scratch" $ withRecord \profile record -> do
         identity <- validationProfileIdentity profile
         assertBool "profile identity differs" (record.command.profile /= identity)
-        let validation = record & #command . #profile .~ identity
+        let capture = ValidationCandidate (workspaceCoordinate (Text.replicate 40 "a")) (workspaceCoordinate (Text.replicate 40 "b")) initialRevision otherDigest
+            validation = record & #command . #profile .~ identity & #command . #validation .~ Just capture
+        arguments now profile (record & #command . #validation .~ Just capture) >>= (@?= Left SystemdRefused)
+        processArguments now profile "/private/operation/candidate" "/private/operation/scratch" "/private/operation" (validation & #command . #validation .~ Nothing) >>= (@?= Left SystemdRefused)
         arguments now profile validation >>= (@?= Left SystemdRefused)
         argv <- right =<< processArguments now profile "/private/operation/candidate" "/private/operation/scratch" "/private/operation" validation
         mapM_ (\flag -> assertBool flag (elem flag argv)) ["ReadOnlyPaths=/workspace", "ReadWritePaths=/scratch", "BindReadOnlyPaths=/private/operation/candidate:/workspace", "BindPaths=/private/operation/scratch:/scratch"]
@@ -94,7 +98,7 @@ withRecord :: (SystemdProfile -> ProcessRecord -> IO a) -> IO a
 withRecord use = do
   let profile = SystemdProfile (workspaceLocator "/private/root") digest (workspaceLocator "/bin/env") (workspaceLocator "/bin/deadline") (workspaceLocator "/bin/shikigami-workspace-collector") ((either (error . show) id . parseWorkspaceIdentity) 62001) ((either (error . show) id . parseWorkspaceIdentity) 62001)
   identity <- systemdProfileIdentity profile
-  let command = ProcessCommand (workspaceCoordinate "validate") identity (workspaceCoordinate "/bin/validate") [(workspaceCoordinate "$HOME"), (workspaceCoordinate "%n"), (workspaceCoordinate ""), (workspaceCoordinate "line\né")] (workspaceCoordinate "") (Map.singleton (workspaceCoordinate "HOME") (workspaceCoordinate "/scratch")) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)
+  let command = ProcessCommand (workspaceCoordinate "validate") identity (workspaceCoordinate "/bin/validate") [(workspaceCoordinate "$HOME"), (workspaceCoordinate "%n"), (workspaceCoordinate ""), (workspaceCoordinate "line\né")] (workspaceCoordinate "") (Map.singleton (workspaceCoordinate "HOME") (workspaceCoordinate "/scratch")) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024) Nothing
       operation = fixtureOperationId "process-operation"
       record = ProcessRecord operation (fixtureAttemptId "original-attempt") (fixtureOwner "claim") (fixtureGeneration 1) digest digest digest command (addUTCTime 30 now) (processUnit operation digest) (Just (workspaceCoordinate ("11111111-1111-4111-8111-111111111111"))) Nothing ProcessLaunchRequested Nothing (Just (ProcessRouting ProcessRoutingV1 (executionIdentity "transport-execution") (CompatibilityIdentity (fixtureAgentName "worker")) (fixturePayloadDigest (workspaceCoordinateText digest)) NeedModel))
   use profile record

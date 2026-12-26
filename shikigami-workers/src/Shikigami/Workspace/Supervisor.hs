@@ -31,8 +31,10 @@ import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
+import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Generics.Labels ()
+import Data.List (lookup)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
 import Data.Time (addUTCTime)
@@ -65,21 +67,25 @@ import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Physical hiding (SystemdError (..), collectorActive, startCollector, startProcess, stopProcess, systemdBootIdentity)
 import Shikigami.Workspace.Physical qualified as Systemd (SystemdError (..), collectorActive, startCollector, startProcess, stopProcess, systemdBootIdentity)
 import Shikigami.Workspace.Process
+import Shikigami.Workspace.ProcessPolicy (processFileAllowed, processPolicyCommand)
 import Shikigami.Workspace.ProcessStore qualified as Processes
+import Shikigami.Workspace.Profile (retainedFileProfile)
 import Shikigami.Workspace.Protocol (SupervisorError (..), SupervisorRequest (..))
-import Shikigami.Workspace.Provider (workspaceProcessAction, workspaceTransferredProcessAction)
+import Shikigami.Workspace.Provider (workspaceGitObservationAction, workspaceProcessAction, workspaceTransferredGitObservationAction, workspaceTransferredProcessAction)
 import Shikigami.Workspace.Publication (PublicationError (..), ToolRouting (..), publishToolResult)
 import Shikigami.Workspace.Publication qualified as Publication
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Store qualified as Workspaces
-import Shikigami.Workspace.Systemd qualified as Systemd (SystemdProfile, processArguments, systemdProfileIdentity)
+import Shikigami.Workspace.Systemd qualified as Systemd (SystemdProfile (..), processArguments, systemdProfileIdentity, validationProfileIdentity)
 import Shikigami.Workspace.TransferStore qualified as Transfers
 import Shikigami.Workspace.Types
+import Shikigami.Workspace.Validation qualified as Validation
 import Shikigami.Workspace.Value
 import Shikumi.Tool (ToolError (ToolRunFailed), renderToolError)
 import Shikumi.Tool.Output (ToolOutput, textToolOutput)
 import System.Directory (createDirectory, doesPathExist)
 import System.FilePath ((</>))
+import System.Posix.Files (setFileMode, setOwnerAndGroup)
 
 -- An error carries no completion/no-launch proof: another request may already
 -- have committed intent. Only a retained ProcessRefused record proves a
@@ -209,7 +215,48 @@ loadAccepted runtime request = do
   let key = request.operationId
       context = OperationContext snapshot.executionId request.operationId key operation.fingerprint operation.specification.scopeDigest
       dispatch = DispatchContext context request.attemptId request.owner request.generation
-  pure (AcceptedProcess snapshot access binding admission dispatch command profile routing)
+  when (isJust command.validation) (abort SupervisorRefused)
+  selected <- case snapshot.completion of
+    Just requirement | isJust (lookup command.rule requirement.rules) -> do
+      immutable <- Systemd.validationProfileIdentity profile
+      pure (command & #profile .~ immutable)
+    _ -> pure command
+  pure (AcceptedProcess snapshot access binding admission dispatch selected profile routing)
+
+-- Capture happens only for a fresh registration. Duplicate intake observes
+-- the retained candidate, even after publication has advanced the live tip.
+validationCommand :: SupervisorRuntime -> AcceptedProcess -> IO ProcessCommand
+validationCommand runtime accepted = case accepted.snapshot.completion of
+  Just requirement | Just ruleRevision <- lookup accepted.command.rule requirement.rules -> do
+    let binding = accepted.binding
+        admission = accepted.admission
+        metadata = workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding
+        files = workspaceFiles (workspaceLocatorPath binding.storageRoot) binding
+        operation = accepted.dispatch.operation.operationId
+        transfer = admission.filePolicy == Just transferableFilePolicy
+        settled = transact runtime (if transfer then Transfers.checkWorkspaceAdmissionTx binding admission operation else Workspaces.checkWorkspaceOperationTx binding admission.owner admission.epoch operation) >>= either (const (abort SupervisorRefused)) pure
+    current runtime accepted Nothing
+    settled
+    profile <- retainedFileProfile runtime.appEnv binding admission >>= either (const (abort SupervisorRefused)) pure
+    let names = map (workspaceCoordinateText . fst) requirement.rules
+    unless (Validation.resolveRequirement binding profile names == Right requirement && processPolicyCommand profile.policy accepted.command.profile accepted.command.rule == Just accepted.command) (abort SupervisorRefused)
+    (revision, _) <- transact runtime (Validation.revisions binding) >>= either (const (abort SupervisorRefused)) pure
+    root <- withContainedFile files ".shikigami-git-target" containedTargetIdentity >>= either (const (abort SupervisorRefused)) pure
+    let target = workspaceCoordinate root
+    principal <- either (const (abort SupervisorRefused)) pure (identityText admission.owner)
+    action <- either (const (abort SupervisorRefused)) pure ((if transfer then workspaceTransferredGitObservationAction else workspaceGitObservationAction) binding admission accepted.dispatch profile "validation" accepted.routing.inputDigest target)
+    runtime.authorizer.decide (declarationCoordinate principal) action >>= either (const (abort SupervisorRefused)) (const (pure ()))
+    current runtime accepted Nothing
+    settled
+    parent <- readHead metadata >>= either (const (abort SupervisorRefused)) pure
+    let allowed path = pure do
+          unless (processFileAllowed profile.policy "read" path) (Left WorkspaceAllocationRefused)
+          void (first (const WorkspaceAllocationRefused) (instructionsForPath admission.instructions path))
+    tree <- captureGitTree binding profile target allowed >>= either (const (abort SupervisorRefused)) pure
+    current runtime accepted Nothing
+    settled
+    pure (accepted.command & #validation .~ Just (ValidationCandidate parent tree.tree revision ruleRevision))
+  _ -> pure accepted.command
 
 lockedProcess :: SupervisorRuntime -> AcceptedProcess -> IO ProcessRecord
 lockedProcess runtime accepted = do
@@ -221,7 +268,7 @@ lockedProcess runtime accepted = do
   existing <- readProcess runtime dispatch.operation.operationId
   case existing of
     Just record -> do
-      unless (record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest accepted.admission.instructions && record.command == command && record.routing == Just accepted.routing && record.fingerprint == processFingerprint binding record.instructionDigest dispatch.operation command) (abort SupervisorRefused)
+      unless (record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest accepted.admission.instructions && (record.command & #validation .~ Nothing) == command && (record.command.validation <&> (.ruleRevision)) == (accepted.snapshot.completion >>= lookup command.rule . (.rules)) && record.routing == Just accepted.routing && record.fingerprint == processFingerprint binding record.instructionDigest dispatch.operation record.command) (abort SupervisorRefused)
       if record.phase == ProcessReserved
         then do
           transact runtime (Processes.refuseReservedProcessTx record) >>= either (const (abort SupervisorUnresolved)) pure
@@ -233,6 +280,7 @@ lockedProcess runtime accepted = do
       root <- runAppIO runtime.appEnv (Roots.inspectRoot binding.request.rootId) >>= either (const (abort SupervisorUnavailable)) (either (const (abort SupervisorRefused)) pure)
       now <- getCurrentTime
       either (const (abort SupervisorRefused)) pure (Resources.checkRoot now root.revision root)
+      command <- validationCommand runtime accepted
       let deadline = min root.envelope.cutoff (addUTCTime (fromIntegral (processSecondsNumber command.timeoutSeconds)) now)
           fingerprint = processFingerprint binding (bundleDigest accepted.admission.instructions) dispatch.operation command
           proposed = ProcessRecord dispatch.operation.operationId dispatch.attemptId dispatch.owner dispatch.generation (workspaceBindingDigest binding) (bundleDigest accepted.admission.instructions) fingerprint command deadline (processUnit dispatch.operation.operationId fingerprint) Nothing Nothing ProcessReserved Nothing (Just accepted.routing)
@@ -240,14 +288,15 @@ lockedProcess runtime accepted = do
       unless (record == proposed) (abort SupervisorUnresolved)
       let candidate = record & #bootId .~ Just boot & #phase .~ ProcessLaunchRequested
           directory = processDirectory binding record
-          files = workspaceFiles (workspaceLocatorPath binding.storageRoot) binding
-          scratch = workspaceScratch (workspaceLocatorPath binding.storageRoot) binding
+          live = workspaceFiles (workspaceLocatorPath binding.storageRoot) binding
+          files = if isJust command.validation then directory </> "candidate" else live
+          scratch = if isJust command.validation then directory </> "scratch" else workspaceScratch (workspaceLocatorPath binding.storageRoot) binding
           path = (if Text.null (workspaceCoordinateText command.directory) then "" else workspaceCoordinateText command.directory <> "/") <> ".shikigami-process-target"
       -- Validate all serialization constraints before consuming the transition.
       _ <- Systemd.processArguments now accepted.profile files scratch directory candidate >>= either (abort . backendError) pure
       let refuseUnlaunched = void (transact runtime (Processes.refuseReservedProcessTx record))
       resolved <-
-        ( withContainedFile files path $ \target ->
+        ( withContainedFile live path $ \target ->
             Right <$> do
               identity <- containedTargetIdentity target >>= either (const (abort SupervisorRefused)) pure
               authorize runtime accepted candidate boot identity
@@ -256,10 +305,16 @@ lockedProcess runtime accepted = do
                 createDirectory directory
                 needFile =<< ensurePrivateDirectory directory
               needFile =<< checkPrivateDirectory directory
+              forM_ command.validation \captured -> do
+                let metadata = workspaceMetadata (workspaceLocatorPath binding.storageRoot) binding
+                materializeCandidate metadata directory captured.tree >>= either (const (abort SupervisorRefused)) pure
+                createDirectory scratch
+                setFileMode scratch 0o700
+                setOwnerAndGroup scratch (fromIntegral (workspaceIdentityNumber accepted.profile.userId)) (fromIntegral (workspaceIdentityNumber accepted.profile.groupId))
               runtime.backend.capture accepted.profile directory candidate >>= either (abort . backendError) pure
               waitReady directory 100
               -- Retain the resolved parent identity through capture preparation.
-              parent <- withContainedFile files path containedTargetIdentity
+              parent <- withContainedFile live path containedTargetIdentity
               unless (parent == Right identity) (abort SupervisorRefused)
               authorize runtime accepted candidate boot identity
               granted <- transact runtime ((if accepted.admission.filePolicy == Just transferableFilePolicy then Processes.requestAdmittedProcessLaunchTx binding accepted.admission else Processes.requestProcessLaunchTx binding) record boot) >>= either (const (abort SupervisorUnresolved)) pure

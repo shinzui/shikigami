@@ -142,7 +142,7 @@ tests fixture =
           now <- getCurrentTime
           memory <- genSessionId
           selection <- right (resolveExecutionSelection (Selection.assignmentIdFor child.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just context.rootId) now)
-          let assignment = SkillAssignment child (fixtureAgentName "worker") binding.request.owner memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch models")
+          let assignment = SkillAssignment Nothing child (fixtureAgentName "worker") binding.request.owner memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch models")
           catalog <- right (mkWorkspaceCatalog [RepositoryPolicy binding.repository binding.source [binding.base] binding.base binding.policyRevision])
           repository <- right (resolveRepository catalog binding.repository Nothing)
           host <- right (governedWorkspaceHostWithTransfers runtime [transferredWorkspaceEditAdapter runtime] [] (\_ _ admission -> pure (Right admission)) (workspaceLocatorPath binding.storageRoot) (const (pure (Right repository))) (const (pure (Right ()))))
@@ -219,7 +219,7 @@ tests fixture =
           now <- getCurrentTime
           selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just intent.rootId) now)
           let fileRuntime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ admission _ kind _ -> pure (if kind == (workspaceCoordinate ("admit")) && map (.text) (bundleFiles admission.instructions) /= ["PINNED_ROOT_POLICY: validate before committing"] then Left "changed instruction identity" else Right ()))
-              assignment = SkillAssignment (WorkflowId childRun) intent.newWorker intent.newOwner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host loading cannot call a model")
+              assignment = SkillAssignment Nothing (WorkflowId childRun) intent.newWorker intent.newOwner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host loading cannot call a model")
           catalog <- right (mkWorkspaceCatalog [RepositoryPolicy binding.repository binding.source [binding.base] binding.base binding.policyRevision])
           repository <- right (resolveRepository catalog binding.repository Nothing)
           let hostFor runtime = right (governedWorkspaceHostWithTransfers runtime [transferredWorkspaceEditAdapter runtime] [workspaceEditAdapter runtime, supervisedWorkspaceEditAdapter runtime] (\_ _ admission -> pure (Right admission)) (workspaceLocatorPath binding.storageRoot) (const (pure (Right repository))) (const (pure (Right ()))))
@@ -256,7 +256,7 @@ tests fixture =
             nextRun <- maybe (fail "missing successor followup child") (pure . (.unWorkflowId)) nextStarted.childWorkflowId
             nextSelection <- right (resolveExecutionSelection (Selection.assignmentIdFor nextRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just intent.rootId) now)
             let nextAssignment = assignmentFor nextRun nextSelection
-                assignmentFor run selected = SkillAssignment (WorkflowId run) intent.newWorker intent.newOwner session selected Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot call models")
+                assignmentFor run selected = SkillAssignment Nothing (WorkflowId run) intent.newWorker intent.newOwner session selected Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot call models")
             host.load nextAssignment >>= \case Left _ -> pure (); Right _ -> assertFailure "live prior successor execution admitted followup"
             _ <- right =<< run env (Execution.stopExecution snapshot.identity snapshot.executionId state.revision StopAsFailure (ExecutionPolicyRefused "fixture terminal"))
             nextAdmission <- right =<< host.load nextAssignment
@@ -479,7 +479,7 @@ siteFollowup fixture = withSiteSession fixture \SiteSession {env, binding, admis
       nextRun <- maybe (fail "missing follow-up child") pure next.childWorkflowId
       memory <- genSessionId
       selection <- right (resolveExecutionSelection (Selection.assignmentIdFor nextRun.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-      let assignment = SkillAssignment nextRun (fixtureAgentName "worker") old memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
+      let assignment = SkillAssignment Nothing nextRun (fixtureAgentName "worker") old memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
       -- The follow-up names the session's workspace at the site.
       planned <- right =<< worker.request assignment
       (planned.workspace, fmap (.workspace) planned.resumed, planned.request) @?= (binding.workspace, Just binding.workspace, binding.request)
@@ -557,7 +557,7 @@ siteSuccessor fixture = withSiteSession fixture \SiteSession {env, binding, admi
     childRun <- establishSuccessor env binding intent proof
     memory <- genSessionId
     selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-    let assignment = SkillAssignment (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
+    let assignment = SkillAssignment Nothing (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
     planned <- right =<< taker.request assignment
     (planned.workspace, fmap (.workspace) planned.resumed, planned.request.owner, planned.request.epoch) @?= (binding.workspace, Just binding.workspace, successor, fixtureRevision 1)
     (refusing successorGrant).reserve assignment planned admission.instructions >>= \case Left _ -> pure (); Right _ -> assertFailure "a denied successor action admitted it"
@@ -600,7 +600,7 @@ sitePartition fixture = withSiteSession fixture \SiteSession {env, binding, admi
       assignmentFor childRun = do
         memory <- genSessionId
         selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-        pure (SkillAssignment (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
+        pure (SkillAssignment Nothing (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
   withOfflinePool \pool -> do
     let worker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings grant repository
         taker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings successorGrant repository
@@ -653,7 +653,7 @@ reserveProcess env binding = do
   let digest :: WorkspaceCoordinate scope
       digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
       operation = fixtureOperationId "retained-process"
-      command = ProcessCommand (workspaceCoordinate "validate") digest (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") Map.empty ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)
+      command = ProcessCommand (workspaceCoordinate "validate") digest (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") Map.empty ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024) Nothing
       record = ProcessRecord operation (fixtureAttemptId "original-process-actual") (fixtureOwner "actual-owner") (fixtureGeneration 1) (workspaceBindingDigest binding) digest digest command (addUTCTime 30 now) (processUnit operation digest) Nothing Nothing ProcessReserved Nothing Nothing
   right =<< run env (runTransaction (Processes.reserveProcessTx binding record))
 

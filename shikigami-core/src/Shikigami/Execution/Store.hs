@@ -9,6 +9,9 @@ module Shikigami.Execution.Store
     ExecutionEffects,
     ExecutionReadEffects,
     admitExecution,
+    resolveCompletion,
+    proposeCompletion,
+    repairDigest,
     authorizeReplay,
     loadExecution,
     inspectExecution,
@@ -50,6 +53,7 @@ module Shikigami.Execution.Store
     recordOutcomeAndAdvance,
     recordOutcomeAndAdvanceWith,
     finishExecution,
+    finishProposedExecution,
     payloadReference,
     outcomeReference,
   )
@@ -65,6 +69,7 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as Lazy
+import Data.Either (isLeft)
 import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
 import Data.Int (Int64)
@@ -105,7 +110,7 @@ import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, at
 import Shikigami.Execution.Instance (ExecutorInstance)
 import Shikigami.Execution.Observation
 import Shikigami.Execution.Payload
-import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), formatRepair, prepareSnapshotInput, summaryContinuation, validateTerminalOutput, validateToolInvocation)
+import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), Repair (..), RepairPurpose (..), formatRepair, prepareSnapshotInput, summaryContinuation, validateTerminalOutput, validateToolInvocation)
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Policy.Types (HarnessPolicy (..), RecoveryClass (..), ToolInvoiceCost (..))
 import Shikigami.Execution.Progress
@@ -123,6 +128,9 @@ import Shikigami.ExecutionLookup.Generated.ReadModel (executionLookupReadModel)
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
+import Shikigami.Workspace.Instructions (WorkspaceAdmission (..))
+import Shikigami.Workspace.Validation qualified as Validation
+import Shikigami.Workspace.Value (workspaceCoordinateText)
 
 type ExecutionReadEffects es = (IOE :> es, Store :> es, Error StoreError :> es)
 
@@ -188,6 +196,17 @@ writePayload execution body = do
   unless (stored == Just (Right (ref.digest, ref.bytes, body))) (abort CorruptReplay)
   pure ref
 
+resolveCompletion :: (ExecutionReadEffects es) => ExecutionSnapshot -> Maybe [Text] -> Eff es (Either ExecutionError (Maybe CompletionRequirement))
+resolveCompletion _ Nothing = pure (Right Nothing)
+resolveCompletion snapshot (Just names) = protected (Just <$> completionTx snapshot names)
+
+completionTx :: ExecutionSnapshot -> [Text] -> Transaction CompletionRequirement
+completionTx snapshot names = do
+  admission <- maybe (abort (ExecutionPolicyRefused "validation requires a supervised workspace")) pure snapshot.workspace
+  (binding, profile) <- Validation.lockProfile admission >>= either abort pure
+  unless (isJust snapshot.inputBounds && snapshot.runId == admission.runId && snapshot.identity == admission.owner && snapshot.selection.assignmentId == admission.assignmentId) (abort ExecutionIdentityConflict)
+  Validation.resolveRequirement binding profile names & either abort pure
+
 admitExecution :: (ExecutionEffects es) => ExecutionSnapshot -> Eff es (Either ExecutionError Admission)
 admitExecution snapshot
   | Left err <- validateSnapshot snapshot = pure (Left err)
@@ -196,7 +215,7 @@ admitExecution snapshot
       Right ref -> do
         let execution = snapshot.executionId
             binding = ExecutionBinding snapshot.identity snapshot.selection.rootId snapshot.selection.assignmentId snapshot.selection.descriptor ref.digest (executionDigestFor "shikigami.harness-policy/1" (toJSON snapshot.policy))
-            state = ExecutionState V1 execution initialRevision Active initialRevision NeedModel ref Nothing Nothing noRepairs noModelTurns Nothing Nothing noPendingReceipts
+            state = ExecutionState V1 execution initialRevision Active initialRevision NeedModel ref Nothing Nothing noRepairs noModelTurns Nothing Nothing noPendingReceipts Nothing
         result <- persistChecked
           execution
           (Generated.AdmitExecution (Generated.AdmitExecutionData execution (payloadDigestText ref.digest)))
@@ -205,6 +224,9 @@ admitExecution snapshot
               checkedAdmissionRoot binding.rootId
               existing <- checkedRows execution.value lockExecution
               when (isJust existing) (throwE ExecutionIdentityConflict)
+              forM_ snapshot.completion \requirement -> do
+                resolved <- lift (completionTx snapshot (map (workspaceCoordinateText . fst) requirement.rules))
+                unless (resolved == requirement) (throwE ExecutionIdentityConflict)
               pure ()
           )
           \() -> do
@@ -486,6 +508,60 @@ resolveOperationControlPermission identity execution expected operation review d
   now <- liftIO getCurrentTime
   resolveOperationPermission (ReplayAccess execution identity (addUTCTime 60 now)) expected operation review decision
 
+-- One owner computes both the driver's proposal and the transaction's
+-- independent check. The decision fingerprint covers the control revision,
+-- accepted response, rule results and immutable requirement.
+assess :: ExecutionSnapshot -> PayloadRef -> ReplayAssistant -> Transaction (Either ExecutionError (Maybe Repair, Maybe ValidationDecision))
+assess snapshot response assistant = do
+  observed <- traverse (Validation.readDecision snapshot) snapshot.completion
+  pure do
+    verdict <- sequence observed
+    let invalid = isLeft (validateTerminalOutput snapshot.policy assistant)
+        proposed = case verdict of
+          Just decision
+            | not (Validation.satisfied decision) ->
+                let unmet = [r.rule | r <- decision.checks, not r.passed]
+                    detail = if isNothing decision.commit then "commit_missing_or_stale" else "checks_missing_or_failed"
+                    correction = "Required workspace evidence is incomplete (" <> detail <> "). Validate the exact tree and publish its matching commit. Required checks: " <> Text.intercalate ", " unmet <> ". Return a corrected reply using the required format."
+                    digest = executionDigestFor "shikigami.workspace-repair/1" (toJSON (snapshot.executionId, response, snapshot.completion, decision))
+                 in Just (Repair response (MissingEvidence digest) (Text.take 1024 correction))
+          _ | invalid -> Just (formatRepair response)
+          _ -> Nothing
+    pure (proposed, verdict)
+
+proposeCompletion :: (ExecutionReadEffects es) => ReplayAccess -> PayloadRef -> Eff es (Either ExecutionError (Maybe Repair, Maybe ValidationDecision))
+proposeCompletion access@(ReplayAccess execution _ _) response = protected do
+  (state, binding) <- getExecution execution
+  _ <- checkAccess access binding
+  unless (state.phase == Active && state.next == NeedValidation response && isNothing state.activeOperation) (abort OperationConflict)
+  snapshot <- readPayload @ExecutionSnapshot access binding "snapshot" state.snapshot
+  outcome <- readPayload @OperationOutcome access binding "operation-outcome" response
+  case outcome of
+    ModelReturned assistant _ -> assess snapshot response assistant >>= either abort pure
+    _ -> abort OperationConflict
+
+-- Terminal task failure is permitted only on the retained response and when
+-- no repair can be admitted. A different revision requires a fresh proposal.
+checkedTaskFailure :: ExecutionBinding -> ExecutionState -> PayloadRef -> ExecutionDigest "repair" -> ExecutionCheck ExecutionState
+checkedTaskFailure binding state ref digest = do
+  unless (state.next == NeedValidation ref && isNothing state.activeOperation && state.pendingReceipts == noPendingReceipts) (throwE OperationConflict)
+  checkedAdmissionRoot binding.rootId
+  now <- checkedStatement () currentTime
+  let access = ReplayAccess state.executionId binding.identity (addUTCTime 60 now)
+  snapshot <- checkedPayload @ExecutionSnapshot access binding "snapshot" state.snapshot
+  response <- checkedPayload @OperationOutcome access binding "operation-outcome" ref
+  case response of
+    ModelReturned assistant _ -> do
+      (pending, verdict) <- lift (assess snapshot ref assistant) >>= except
+      repair <- maybe (throwE ExecutionRevisionConflict) pure pending
+      unless (repairDigest repair == digest && isJust verdict) (throwE ExecutionRevisionConflict)
+      unless (repairLimitReached state.repairs snapshot.policy.outputRepairs || modelTurnLimitReached state.modelTurns snapshot.policy.maxModelTurns) (throwE OperationConflict)
+      pure (state & #verdict .~ verdict)
+    _ -> throwE OperationConflict
+
+repairDigest :: Repair -> ExecutionDigest "repair"
+repairDigest = executionDigestFor "shikigami.checked-repair/1" . toJSON
+
 checkedOperationInput :: ReplayAccess -> ExecutionBinding -> ExecutionState -> ExecutionSnapshot -> OperationSpec -> Aeson.Value -> ExecutionCheck ()
 checkedOperationInput access binding state snapshot specification input = case specification.kind of
   TypedDecision -> do
@@ -504,10 +580,14 @@ checkedOperationInput access binding state snapshot specification input = case s
     repair <- case state.next of
       NeedModel -> pure Nothing
       NeedValidation response -> do
+        when (isJust snapshot.completion && state.pendingReceipts /= noPendingReceipts) (throwE UnresolvedOperation)
         when (repairLimitReached state.repairs snapshot.policy.outputRepairs) (throwE ExecutionOutputInvalid)
         outcome <- checkedPayload access binding "operation-outcome" response
         case outcome of
-          ModelReturned assistant _ | Left ExecutionOutputInvalid <- validateTerminalOutput snapshot.policy assistant -> pure (Just (formatRepair response))
+          ModelReturned assistant _ -> do
+            (proposed, _) <- lift (assess snapshot response assistant) >>= except
+            when (isNothing proposed) (throwE OperationConflict)
+            pure proposed
           _ -> throwE OperationConflict
       _ -> throwE OperationConflict
     (source, predecessor, summary) <- lift (modelReplayWindow access binding snapshot)
@@ -699,7 +779,10 @@ stopExecution identity execution expected termination reason = catchExecutionWit
               status <- either (throwE . ResourceAdmissionRefused . Text.pack . show) pure result
               unless (status.cancelled == Resources.StopWork) (throwE OperationConflict)
             unless (Lazy.length (Aeson.encode reason) <= 1024) (throwE UnsupportedReplay)
-            pure (state, pendingOperation)
+            checkedState <- case reason of
+              ExecutionTaskFailed response digest | not cancelled -> checkedTaskFailure actualBinding state response digest
+              _ -> pure state
+            pure (checkedState, pendingOperation)
         )
         \(state, pendingOperation) -> do
           forM_ pendingOperation \(operationId, operation) -> do
@@ -1328,7 +1411,12 @@ outcomePrecondition (ReplayAccess execution identity _) expected operation outco
         unless (permission.resolution == Just PermissionApproved) (Left (ExecutionPolicyRefused "tool permission was not approved"))
 
 finishExecution :: (ExecutionEffects es) => ReplayAccess -> StateRevision "execution" -> Aeson.Value -> Eff es (Either ExecutionError Admission)
-finishExecution access@(ReplayAccess execution _ _) expected result = catchExecutionWith id $ case payloadReference body of
+finishExecution = finishProposedExecution Nothing
+
+-- The driver can race another registration even when the execution cursor
+-- has not changed. Re-read under the control lock before accepting its result.
+finishProposedExecution :: (ExecutionEffects es) => Maybe ValidationDecision -> ReplayAccess -> StateRevision "execution" -> Aeson.Value -> Eff es (Either ExecutionError Admission)
+finishProposedExecution proposal access@(ReplayAccess execution _ _) expected result = catchExecutionWith id $ case payloadReference body of
   Left err -> pure (Left err)
   Right ref -> do
     recorded <- readMetadata (readRows execution.value selectExecution)
@@ -1352,13 +1440,17 @@ finishExecution access@(ReplayAccess execution _ _) expected result = catchExecu
                   response <- checkedPayload access actualBinding "operation-outcome" responseRef
                   snapshot <- checkedPayload access actualBinding "snapshot" state.snapshot
                   case response of
-                    DecisionReturned decision -> unless (toJSON decision == result) (throwE ExecutionOutputInvalid)
+                    DecisionReturned decision -> do
+                      unless (isNothing snapshot.completion && toJSON decision == result) (throwE ExecutionOutputInvalid)
+                      pure state
                     ModelReturned assistant _ -> do
-                      validated <- except (validateTerminalOutput (snapshot :: ExecutionSnapshot).policy assistant)
-                      unless (validated == result) (throwE ExecutionOutputInvalid)
+                      (pending, verdict) <- lift (assess snapshot responseRef assistant) >>= except
+                      when (isJust proposal && verdict /= proposal) (throwE ExecutionRevisionConflict)
+                      validated <- except (validateTerminalOutput snapshot.policy assistant)
+                      unless (isNothing pending && validated == result && (isNothing verdict || state.pendingReceipts == noPendingReceipts)) (throwE ExecutionOutputInvalid)
+                      pure (state & #verdict .~ verdict)
                     _ -> throwE ExecutionOutputInvalid
                 _ -> throwE ExecutionOutputInvalid
-              pure state
           )
           \state -> do
             actual <- writePayload execution body

@@ -144,7 +144,7 @@ assignmentOf agent = do
   root <- newExecutionRootId
   session <- genSessionId
   selection <- either (assertFailure . show) pure (resolveExecutionSelection (Selection.assignmentIdFor "worker-run") (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-  pure (SkillAssignment (WorkflowId "worker-run") agent (compatibilityIdentity agent) session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "composition cannot call a model"))
+  pure (SkillAssignment Nothing (WorkflowId "worker-run") agent (compatibilityIdentity agent) session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "composition cannot call a model"))
 
 reviewed :: Text
 reviewed = "mori://fixture/review"

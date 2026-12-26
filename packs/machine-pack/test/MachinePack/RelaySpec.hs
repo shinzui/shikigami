@@ -804,7 +804,7 @@ workerAssignment h run = do
   root <- newExecutionRootId
   session <- genSessionId
   selection <- either (assertFailure . show) pure (resolveExecutionSelection h.assignment (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-  pure (SkillAssignment (WorkflowId run) h.f.agent h.f.identity session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
+  pure (SkillAssignment Nothing (WorkflowId run) h.f.agent h.f.identity session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
 
 -- | A provisioned run and the binding its tool commands carry.
 provisionedRun :: Harness -> Text -> IO (MachineRun, SiteBinding)

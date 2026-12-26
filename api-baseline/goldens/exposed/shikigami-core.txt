@@ -286,4 +286,5 @@ Shikigami.Workspace.Store
 Shikigami.Workspace.TransferClient
 Shikigami.Workspace.TransferStore
 Shikigami.Workspace.Types
+Shikigami.Workspace.Validation
 Shikigami.Workspace.Value

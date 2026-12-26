@@ -18,6 +18,7 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Generics.Labels ()
+import Data.Int (Int64)
 import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (listToMaybe)
@@ -54,7 +55,7 @@ import Shikigami.StateRevision
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), instructionPrompt)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
-import Shikigami.Workspace.Value (workspaceCoordinate, workspaceCoordinateText)
+import Shikigami.Workspace.Value (WorkspaceCoordinate, workspaceCoordinate, workspaceCoordinateText)
 import Shikumi.Tool.Output qualified as Tool
 
 executionIdFor :: AssignmentKey -> ExecutionId
@@ -67,6 +68,18 @@ executionWorkflowId execution = WorkflowId (UUID.toText (UUID.generateNamed UUID
 
 operationIdFor :: ExecutionId -> StateRevision "execution-operation" -> OperationId
 operationIdFor execution cursor = operationIdWithPrefix ('o' :| "peration:") (versionedDigest "shikigami.execution-operation/1" (toJSON (execution, cursor)))
+
+-- A trusted callback receives the logical key outside the model arguments.
+-- Actual transport attempts and owner generations are separate coordinates.
+data OperationContext = OperationContext
+  { executionId :: !ExecutionId,
+    operationId :: !OperationId,
+    idempotencyKey :: !OperationId,
+    fingerprint :: !(ExecutionDigest "input"),
+    scopeDigest :: !(ExecutionDigest "tool-scope")
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
 
 data PayloadRef = PayloadRef
   { payloadId :: !PayloadId,
@@ -271,6 +284,27 @@ instance FromJSON InputBounds where
     unless (bounds.outputTokens > 0 && bounds.windowTokens > bounds.outputTokens && bounds.windowTokens <= 2147483647) (fail "invalid model context limits")
     pure bounds
 
+-- A supervised Skill may require one commit and a bounded set of rules.
+-- Each digest identifies the exact immutable operator policy and rule.
+data CompletionRequirement = CompletionRequirement
+  { format :: !(FormatVersion "validated-commit"),
+    rules :: ![(WorkspaceCoordinate "process-rule", WorkspaceCoordinate "rule-revision")]
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON)
+
+instance FromJSON CompletionRequirement where
+  parseJSON value = do
+    requirement <- Aeson.genericParseJSON Aeson.defaultOptions value
+    let names = map (workspaceCoordinateText . fst) requirement.rules
+    unless (validValidationRules names && all ((== 71) . Text.length . workspaceCoordinateText . snd) requirement.rules) (fail "invalid validation rules")
+    pure requirement
+
+validValidationRules :: [Text] -> Bool
+validValidationRules names = not (null names) && length names <= 16 && nub names == names && all valid names
+  where
+    valid name = not (Text.null name) && Text.length name <= 64 && Text.all (\c -> c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || elem c ("._-" :: String)) name
+
 data ExecutionSnapshot = ExecutionSnapshot
   { format :: !(FormatVersion "execution-snapshot"),
     executionId :: !ExecutionId,
@@ -288,7 +322,8 @@ data ExecutionSnapshot = ExecutionSnapshot
     toolBindings :: ![ToolBinding],
     workspace :: !(Maybe WorkspaceAdmission),
     objectiveScope :: !(Maybe ObjectiveScope.ObjectiveScope),
-    inputBounds :: !(Maybe InputBounds)
+    inputBounds :: !(Maybe InputBounds),
+    completion :: !(Maybe CompletionRequirement)
   }
   deriving stock (Eq, Generic)
 
@@ -313,13 +348,14 @@ instance ToJSON ExecutionSnapshot where
           <> ["workspace" .= value | Just value <- [snapshot.workspace]]
           <> ["objectiveScope" .= value | Just value <- [snapshot.objectiveScope]]
           <> ["inputBounds" .= value | Just value <- [snapshot.inputBounds]]
+          <> ["completion" .= value | Just value <- [snapshot.completion]]
       )
 
 instance Show ExecutionSnapshot where show snapshot = "ExecutionSnapshot " <> show snapshot.executionId <> " <protected>"
 
 instance FromJSON ExecutionSnapshot where
   parseJSON = Aeson.withObject "ExecutionSnapshot" \fields -> do
-    snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope" <*> fields .:? "inputBounds"
+    snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope" <*> fields .:? "inputBounds" <*> fields .:? "completion"
     unless (snapshot.format == V1 && snapshot.executionId == executionIdFor snapshot.selection.assignmentId && snapshot.selection.profile == (((.ref) . resolvedProfileView) <$> snapshot.sanctionedProfile)) (fail "unsupported execution snapshot version or identity")
     case snapshot.selection.effectiveOptions of
       Aeson.Object options -> unless (all (\key -> case KeyMap.lookup key options of Nothing -> True; Just Aeson.Null -> True; Just (Aeson.Object fields) -> KeyMap.null fields; _ -> False) ["headers", "metadata", "apiKey"]) (fail "execution snapshot contains unsupported private model options")
@@ -341,6 +377,7 @@ instance FromJSON ExecutionSnapshot where
             PackSite _ _ -> not (Text.null providerText) && Text.length providerText <= 128
       unless (providerAdmitted && not (Text.null (workspaceCoordinateText admission.workspace.resource)) && Text.length (workspaceCoordinateText admission.workspace.resource) <= 128 && Text.length (workspaceCoordinateText admission.bindingDigest) == 71 && "sha256:" `Text.isPrefixOf` workspaceCoordinateText admission.bindingDigest) (fail "unsupported workspace binding")
       unless (maybe False (instructionPrompt admission.instructions `Text.isSuffixOf`) snapshot.initialContext.systemPrompt) (fail "workspace instructions are absent from fixed context")
+    when (isJust snapshot.completion && (isNothing snapshot.workspace || isNothing snapshot.inputBounds)) (fail "a validated commit requires durable workspace execution")
     forM_ snapshot.objectiveScope \scope -> unless (ObjectiveScope.matchesExecution scope snapshot.runId snapshot.identity snapshot.sessionId snapshot.selection.rootId snapshot.selection.permittedAliases snapshot.selection.assignmentId) (fail "objective scope differs from its accepted execution")
     pure snapshot
     where
@@ -363,6 +400,23 @@ data NextWork = NeedModel | NeedTool !PayloadRef !ToolPosition | NeedValidation 
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
+data RuleResult = RuleResult
+  {rule :: !Text, exitCode :: !(Maybe Int), passed :: !Bool}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+data ValidationDecision = ValidationDecision
+  { repository :: !Text,
+    base :: !Text,
+    revision :: !Int64,
+    commit :: !(Maybe (WorkspaceCoordinate "git-object")),
+    parent :: !(Maybe (WorkspaceCoordinate "git-object")),
+    tree :: !(Maybe (WorkspaceCoordinate "git-object")),
+    checks :: ![RuleResult]
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
 data ExecutionState = ExecutionState
   { format :: !(FormatVersion "execution-state"),
     executionId :: !ExecutionId,
@@ -377,13 +431,24 @@ data ExecutionState = ExecutionState
     modelTurns :: !ModelTurnCount,
     wake :: !(Maybe PayloadRef),
     failure :: !(Maybe ExecutionError),
-    pendingReceipts :: !PendingReceiptCount
+    pendingReceipts :: !PendingReceiptCount,
+    verdict :: !(Maybe ValidationDecision)
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON ExecutionState where
   toJSON state = case Aeson.genericToJSON Aeson.defaultOptions state of
-    Aeson.Object raw -> let fields = if state.pendingReceipts == noPendingReceipts then KeyMap.delete "pendingReceipts" raw else raw in Aeson.Object (if isNothing state.failure then KeyMap.delete "failure" (if isNothing state.wake then KeyMap.delete "wake" fields else fields) else if isNothing state.wake then KeyMap.delete "wake" fields else fields)
+    Aeson.Object original ->
+      Aeson.Object
+        ( foldr
+            KeyMap.delete
+            original
+            ( ["verdict" | isNothing state.verdict]
+                <> ["pendingReceipts" | state.pendingReceipts == noPendingReceipts]
+                <> ["failure" | isNothing state.failure]
+                <> ["wake" | isNothing state.wake]
+            )
+        )
     value -> value
 
 instance FromJSON ExecutionState where
@@ -546,6 +611,7 @@ data ExecutionError
   | ResourceAdmissionRefused !Text
   | ProjectionUnavailable
   | ExecutionCommandRefused
+  | ExecutionTaskFailed !PayloadRef !(ExecutionDigest "repair")
   | ExecutionOutputInvalid
   | ExecutionPolicyRefused !Text
   | ExecutionStorageUnavailable

@@ -99,7 +99,7 @@ tests =
           )
           [-1, 256],
       testCase "state revisions and positions keep exact numeric bytes and bounds" do
-        let state = ExecutionState V1 execution (revision 5) Active (revision 7) NeedModel payload Nothing Nothing (progress 2) (progress 3) Nothing Nothing (progress 4)
+        let state = ExecutionState V1 execution (revision 5) Active (revision 7) NeedModel payload Nothing Nothing (progress 2) (progress 3) Nothing Nothing (progress 4) Nothing
             encoded = Aeson.toJSON state
         Aeson.fromJSON encoded @?= Aeson.Success state
         case encoded of

@@ -157,7 +157,7 @@ data SummaryReference = SummaryReference
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
-data RepairPurpose = CorrectFormat | MissingEvidence !PayloadRef
+data RepairPurpose = CorrectFormat | MissingEvidence !(ExecutionDigest "validation")
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 

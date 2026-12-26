@@ -52,6 +52,6 @@ admit runtime admission checkpoint placement operation instruction
             Left _ -> pure (Left (ExecutionPolicyRefused "direct work model is outside its pinned role"))
             Right selection -> do
               let input = Start.SkillInput (triggerOnly (toJSON (instructionText instruction.text))) []
-                  work = Start.SkillAssignment admission.run.runId declaration.name admission.run.identity admission.run.sessionId selection admission.profile emptyResolvedCapabilitySet (narrowHarnessPolicy admission.harness declaration.harness) (SkillDir (Text.unpack (declarationCoordinateText path))) (pure (Right input))
+                  work = Start.SkillAssignment Nothing admission.run.runId declaration.name admission.run.identity admission.run.sessionId selection admission.profile emptyResolvedCapabilitySet (narrowHarnessPolicy admission.harness declaration.harness) (SkillDir (Text.unpack (declarationCoordinateText path))) (pure (Right input))
               Start.admitSkillExecution runtime.execution (const (pure (Right (ExecutionToolMenu (toJSON ([] :: [Text])) [])))) work
         _ -> pure (Left ExecutionIdentityConflict)

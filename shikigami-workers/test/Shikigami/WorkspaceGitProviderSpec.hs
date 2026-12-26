@@ -69,6 +69,7 @@ import Shikigami.Workspace.Service (GitScan (..), scanGitReceipts)
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.Systemd qualified as Systemd
 import Shikigami.Workspace.Types
+import Shikigami.Workspace.Validation qualified as Validation
 import Shikigami.Workspace.Value
 import Shikigami.WorkspaceFileProviderSpec qualified as Fixture
 import System.FilePath ((</>))
@@ -171,6 +172,18 @@ tests fixture =
         state.cursor @?= (fixtureRevision 2)
         source <- right =<< runWorkspaceGit (workspaceLocatorPath binding.storageRoot) 4096 ["-C", workspaceLocatorPath binding.source, "status", "--porcelain"]
         source @?= ""
+        requirement <- right (Validation.resolveRequirement binding profile ["validate"])
+        let observe = run env (runTransaction (Validation.readDecision (snapshot & #completion .~ Just requirement) requirement))
+            mutation = fixtureOperationId "post-publication"
+            fingerprint = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
+        evidence <- right =<< observe
+        evidence.commit @?= Just candidate.result
+        evidence.parent @?= Just candidate.parent
+        evidence.tree @?= Just candidate.tree
+        evidence.checks @?= [RuleResult "validate" Nothing False]
+        assertBool "commit alone cannot satisfy a check" (not (Validation.satisfied evidence))
+        _ <- right =<< run env (runTransaction (Store.reserveWorkspaceEffectTx binding binding.request.owner binding.request.epoch mutation fingerprint))
+        observe >>= (@?= Left UnresolvedOperation)
         metadata <- right =<< run env (Execution.inspectExecution snapshot.executionId)
         assertBool "commit message remains outside public metadata" (not ("PRIVATE_COMMIT_MESSAGE" `Text.isInfixOf` Text.pack (show (Aeson.encode metadata)))),
       testCase "lost publication acknowledgement settles its original actual after authority and ownership freeze" $ withGit fixture "commit" \env binding snapshot access reference runtime profile backend -> do

@@ -66,7 +66,7 @@ tests =
             two = one & processPolicyFields . #rules .~ [otherRule, rule] & processPolicyFields . #writePaths .~ [(workspaceCoordinate ("lib")), (workspaceCoordinate ("src"))]
         processPolicyIdentity one @?= processPolicyIdentity two,
       testCase "only a selected reviewed rule acquires the exact derived Unix profile" $ do
-        processPolicyCommand policy (workspaceCoordinate (digest)) (workspaceCoordinate ("validate")) @?= Just (ProcessCommand (workspaceCoordinate ("validate")) (workspaceCoordinate (digest)) (workspaceCoordinate ("/bin/validate")) [(workspaceCoordinate ("$HOME")), (workspaceCoordinate ("%n"))] (workspaceCoordinate ("")) (Map.singleton (workspaceCoordinate ("HOME")) (workspaceCoordinate ("/scratch"))) ((either (error . show) id . parseProcessSeconds) (30)) ((either (error . show) id . parseProcessOutputBytes) (1024)))
+        processPolicyCommand policy (workspaceCoordinate (digest)) (workspaceCoordinate ("validate")) @?= Just (ProcessCommand (workspaceCoordinate ("validate")) (workspaceCoordinate (digest)) (workspaceCoordinate ("/bin/validate")) [(workspaceCoordinate ("$HOME")), (workspaceCoordinate ("%n"))] (workspaceCoordinate ("")) (Map.singleton (workspaceCoordinate ("HOME")) (workspaceCoordinate ("/scratch"))) ((either (error . show) id . parseProcessSeconds) (30)) ((either (error . show) id . parseProcessOutputBytes) (1024)) Nothing)
         processPolicyCommand policy (workspaceCoordinate (digest)) (workspaceCoordinate ("shell")) @?= Nothing
         processPolicyCommand policy (workspaceCoordinate ("unqualified")) (workspaceCoordinate ("validate")) @?= Nothing,
       testCase "invalid, duplicate and over-budget operator policies refuse" $ do

@@ -9,6 +9,7 @@ module Shikigami.Execution.Start
     admitObjectiveSkillExecution,
     admitObjectiveWorkspaceSkillExecution,
     readExecutionResult,
+    readExecutionVerdict,
   )
 where
 
@@ -43,7 +44,8 @@ import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), instructionPro
 import System.Timeout (timeout)
 
 data SkillAssignment = SkillAssignment
-  { runId :: !WorkflowId,
+  { validatedCommit :: !(Maybe [Text]),
+    runId :: !WorkflowId,
     agent :: !AgentName,
     identity :: !AgentIdentity,
     sessionId :: !SessionId,
@@ -133,7 +135,8 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                               toolBindings = [],
                               workspace,
                               objectiveScope,
-                              inputBounds = Nothing
+                              inputBounds = Nothing,
+                              completion = Nothing
                             }
                     case validateSnapshot initial >> when (isJust workspace) (void (selectContextView policy initial.initialContext)) >> void (Store.payloadReference (toJSON initial)) >> pinnedInputBounds (runtime.selectionRuntime initial) assignment.selection of
                       Left err -> pure (Left err)
@@ -147,8 +150,12 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                             case menu of
                               Left err -> pure (Left err)
                               Right frozen -> do
-                                let snapshot = initial & #inputBounds .~ Just bounds & #offeredTools .~ frozen.offeredTools & #toolBindings .~ frozen.toolBindings
-                                admitted <- owned (Store.admitExecution snapshot)
+                                let selected = initial & #inputBounds .~ Just bounds & #offeredTools .~ frozen.offeredTools & #toolBindings .~ frozen.toolBindings
+                                admitted <- owned do
+                                  requirement <- Store.resolveCompletion selected assignment.validatedCommit
+                                  case requirement of
+                                    Left err -> pure (Left err)
+                                    Right completion -> Store.admitExecution (selected & #completion .~ completion)
                                 case admitted of
                                   Right _ -> pure (Right (ExecutionStart execution))
                                   -- Another admission may have won after the initial
@@ -160,6 +167,21 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
     execution = executionIdFor assignment.selection.assignmentId
     owned :: Eff AppEffects (Either ExecutionError a) -> IO (Either ExecutionError a)
     owned = runExecutionStore runtime
+
+-- Read terminal metadata even for task failure, without granting access to
+-- the protected reply. The parent only accepts its own admitted child.
+readExecutionVerdict :: ExecutionRuntime -> AgentIdentity -> ExecutionStart -> ExecutionDriverResult -> IO (Either ExecutionError (Maybe ValidationDecision))
+readExecutionVerdict runtime identity start accepted = do
+  metadata <- runExecutionStore runtime (Store.inspectExecution start.executionId)
+  pure do
+    (state, binding, _) <- metadata >>= maybe (Left ExecutionIdentityConflict) Right
+    unless (start.executionId == accepted.executionId && state.executionId == accepted.executionId && binding.identity == identity && state.phase == accepted.phase && state.result == accepted.result && state.failure == accepted.failure) (Left ExecutionIdentityConflict)
+    case (state.phase, state.failure, state.verdict) of
+      (Succeeded, Nothing, Just decision) | isJust state.result -> Right (Just decision)
+      (Failed, Just ExecutionTaskFailed {}, Just decision) | isJust state.result -> Right (Just decision)
+      (_, Just ExecutionTaskFailed {}, _) -> Left CorruptReplay
+      (phase, _, Nothing) | phase `elem` [Failed, Cancelled, Unresolved] -> Right Nothing
+      _ -> Left CorruptReplay
 
 readExecutionResult :: ExecutionRuntime -> AgentIdentity -> ExecutionDriverResult -> IO (Either ExecutionError Value)
 readExecutionResult runtime identity accepted = do

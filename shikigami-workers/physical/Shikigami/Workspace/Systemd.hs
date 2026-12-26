@@ -149,7 +149,7 @@ processArguments now profile files scratch metadata record = do
   identity <- if immutable then pure validation else systemdProfileIdentity profile
   pure do
     remaining <- remainingSeconds now record
-    unless (validProfile profile && all safeAbsolute [files, scratch, metadata] && record.command.profile == identity && validLaunchRecord record && safeDirectory (workspaceCoordinateText record.command.directory) && safeAbsolute (Text.unpack (workspaceCoordinateText record.command.executable))) (Left SystemdRefused)
+    unless (immutable == isJust record.command.validation && validProfile profile && all safeAbsolute [files, scratch, metadata] && record.command.profile == identity && validLaunchRecord record && safeDirectory (workspaceCoordinateText record.command.directory) && safeAbsolute (Text.unpack (workspaceCoordinateText record.command.executable))) (Left SystemdRefused)
     when (immutable && (files /= metadata <> "/candidate" || scratch /= metadata <> "/scratch")) (Left SystemdRefused)
     let cwd = "/workspace" <> if Text.null (workspaceCoordinateText record.command.directory) then "" else "/" <> (workspaceCoordinateText record.command.directory)
         dynamic =

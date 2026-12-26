@@ -278,7 +278,7 @@ withProcess fixture use = Fixture.withFixture fixture \env _ root repository -> 
   allocateWorkspace root binding Reserved >>= (@?= Right ())
   run env (Store.markWorkspaceReadyTx binding) >>= (@?= Right ())
   now <- getCurrentTime
-  let command = ProcessCommand (workspaceCoordinate "validate") digest (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") (Map.fromList [((workspaceCoordinate "HOME"), (workspaceCoordinate "/scratch")), ((workspaceCoordinate "TMPDIR"), (workspaceCoordinate "/scratch"))]) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)
+  let command = ProcessCommand (workspaceCoordinate "validate") digest (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") (Map.fromList [((workspaceCoordinate "HOME"), (workspaceCoordinate "/scratch")), ((workspaceCoordinate "TMPDIR"), (workspaceCoordinate "/scratch"))]) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024) Nothing
       operation = fixtureOperationId "process-operation"
       logical = OperationContext (executionIdentity "process-execution") operation (fixtureOperationId "process-operation") (ExecutionValue.executionDigest "input-fingerprint") (ExecutionValue.executionDigest "scope")
       fingerprint = processFingerprint binding digest logical command

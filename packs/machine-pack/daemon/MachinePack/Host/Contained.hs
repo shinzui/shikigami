@@ -676,7 +676,8 @@ ruleCommand image profile rule input = do
             directory = workspaceCoordinate "",
             environment = inherited,
             timeoutSeconds = seconds,
-            outputBytes = bytes
+            outputBytes = bytes,
+            validation = Nothing
           }
   unless (all (`elem` allowed) rule.inherit) (Left (OutsidePolicy ProcessClass))
   unless (validProcessCommand processCommand) (Left (OutsidePolicy ProcessClass))

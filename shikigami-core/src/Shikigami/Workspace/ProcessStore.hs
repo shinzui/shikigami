@@ -38,6 +38,7 @@ import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Store qualified as Store
 import Shikigami.Workspace.TransferStore qualified as Transfers
 import Shikigami.Workspace.Types
+import Shikigami.Workspace.Validation qualified as Validation
 import Shikigami.Workspace.Value
 
 reserveProcessTx :: WorkspaceBinding -> ProcessRecord -> Transaction (Either WorkspaceError ProcessRecord)
@@ -62,8 +63,13 @@ reserveProcessFor checkOwner checkOperation binding proposed
             Right Nothing -> do
               available <- checkOperation proposed.operationId
               fileOperation <- Tx.statement key hasFileOperation
+              matching <- case proposed.command.validation of
+                Nothing -> pure True
+                Just candidate -> do
+                  clock <- Validation.revisions binding
+                  pure (either (const False) ((== candidate.contentRevision) . fst) clock)
               case available of
-                Right () | not fileOperation -> do
+                Right () | matching && not fileOperation -> do
                   Tx.statement (key, workspaceCoordinateText binding.workspace.resource, workspaceCoordinateText proposed.fingerprint, proposed) insertProcess
                   retained <- inspectProcessTx proposed.operationId
                   pure (retained >>= maybe (Left WorkspaceBindingConflict) (\actual -> if sameReservation actual proposed then Right actual else Left WorkspaceBindingConflict))

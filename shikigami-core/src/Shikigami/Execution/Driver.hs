@@ -47,7 +47,7 @@ import Shikigami.Execution.Executor (ExecutionRuntime (..), modelContext, runExe
 import Shikigami.Execution.Identity (newAttemptId)
 import Shikigami.Execution.Policy
 import Shikigami.Execution.Policy.Limits (policyNumber)
-import Shikigami.Execution.Progress (repairLimitReached)
+import Shikigami.Execution.Progress (modelTurnLimitReached, repairLimitReached)
 import Shikigami.Execution.Resources (AttemptRequest (..), Cancellation (StopWork), Envelope (..), Root (..))
 import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Execution.SelectionRuntime (checkPinnedBounds, preparePinnedExecutionCall)
@@ -213,10 +213,16 @@ decide runtime start wake = do
                   outcome <- checked (owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" ref))
                   case outcome of
                     DecisionReturned decision -> checked (owned (Store.finishExecution access fresh.revision (toJSON decision))) >> pure RotateExecution
-                    ModelReturned assistant _ -> case validateTerminalOutput snapshot.policy assistant of
-                      Right value -> checked (owned (Store.finishExecution access fresh.revision value)) >> pure RotateExecution
-                      Left _ | not (repairLimitReached fresh.repairs snapshot.policy.outputRepairs) -> admitModel access snapshot fresh (Just (formatRepair ref))
-                      _ -> throwError ExecutionOutputInvalid
+                    ModelReturned assistant _ -> do
+                      (repair, verdict) <- checked (owned (Store.proposeCompletion access ref))
+                      case repair of
+                        Nothing -> do
+                          value <- either throwError pure (validateTerminalOutput snapshot.policy assistant)
+                          checked (owned (Store.finishProposedExecution verdict access fresh.revision value)) >> pure RotateExecution
+                        Just pending
+                          | not (repairLimitReached fresh.repairs snapshot.policy.outputRepairs || modelTurnLimitReached fresh.modelTurns snapshot.policy.maxModelTurns) -> admitModel access snapshot fresh repair
+                          | isJust snapshot.completion -> throwError (ExecutionTaskFailed ref (Store.repairDigest pending))
+                          | otherwise -> throwError ExecutionOutputInvalid
                     _ -> throwError ExecutionOutputInvalid
                 NeedModel -> admitModel access snapshot fresh Nothing
                 NeedTool ref position -> do

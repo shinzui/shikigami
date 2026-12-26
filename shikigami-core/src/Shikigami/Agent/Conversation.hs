@@ -992,7 +992,8 @@ runConversationSkillStep env recordedIdentity decl msg sid userTurn profile sele
               Right scope -> pure (Right scope)
       assignment =
         ExecutionStart.SkillAssignment
-          { runId = workflowId,
+          { validatedCommit = Nothing,
+            runId = workflowId,
             agent = decl.name,
             identity = resolvedIdentity recordedIdentity,
             sessionId = sid,

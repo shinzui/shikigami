@@ -134,7 +134,7 @@ tests =
         assertBool "expiry enforced" (case result of Left Kikan.ProofExpired -> True; _ -> False)
         assertBool "proof bytes excluded from public contracts" (not (Kikan.decisionProofText proof `Text.isInfixOf` Text.pack (show (toJSON (binding, admission)))))
         let processAdmission = admission & #filePolicy .~ Just supervisedFilePolicy
-            command = ProcessCommand (workspaceCoordinate "validate") (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")) (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "src") (Map.singleton (workspaceCoordinate "HOME") (workspaceCoordinate "/scratch")) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)
+            command = ProcessCommand (workspaceCoordinate "validate") (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")) (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "src") (Map.singleton (workspaceCoordinate "HOME") (workspaceCoordinate "/scratch")) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024) Nothing
             boot = (workspaceCoordinate ("11111111-1111-4111-8111-111111111111"))
             recordFor b a d c =
               let fingerprint = processFingerprint b (bundleDigest a.instructions) d.operation c

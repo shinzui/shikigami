@@ -24,18 +24,6 @@ import Shikigami.Execution.Transcript
 import Shikigami.Prelude
 import Shikigami.StateRevision
 
--- A trusted callback receives the logical key outside the model arguments.
--- Actual transport attempts and owner generations are separate coordinates.
-data OperationContext = OperationContext
-  { executionId :: !ExecutionId,
-    operationId :: !OperationId,
-    idempotencyKey :: !OperationId,
-    fingerprint :: !(ExecutionDigest "input"),
-    scopeDigest :: !(ExecutionDigest "tool-scope")
-  }
-  deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
-
 -- | Process-local evidence of the actual claimed dispatch. Menu construction
 -- has no such context. Providers still check these coordinates against retained
 -- state at their effect boundary; this value is not itself an authority grant.

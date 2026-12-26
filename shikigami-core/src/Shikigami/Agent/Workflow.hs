@@ -961,7 +961,8 @@ runDurableSkillStep deps profile overlays job decl sid prior selection path = do
               pure admitted
       assignment =
         ExecutionStart.SkillAssignment
-          { runId = runJobWorkflowId job,
+          { validatedCommit = Nothing,
+            runId = runJobWorkflowId job,
             agent = job.agentName,
             identity = job.identity,
             sessionId = sid,

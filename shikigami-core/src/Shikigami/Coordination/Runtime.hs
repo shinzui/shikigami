@@ -240,7 +240,7 @@ decisionHost runtime admission = Decision.AcceptedDecisionHost runtime.execution
           assignment = assignmentIdFor ("typed-decision:" <> decisionPreparationIdText prepared.identity)
       selected <- first (const (ExecutionPolicyRefused "pinned decision-only selection unavailable")) (Selection.resolveExecutionSelection assignment runtime.decisions.catalog (Left Selection.ExecutionAliasUnavailable) (Just (ExecutionPolicy alias [alias])) Nothing Nothing admission.profile (Just admission.organization.rootId) now)
       unless (selected.descriptor == prepared.model) (Left ExecutionIdentityConflict)
-      let snapshot = ExecutionSnapshot V1 (decisionExecutionId prepared) admission.run.runId admission.declaration.name admission.run.identity admission.run.sessionId selected admission.profile (SkillInstructions (executionCoordinate "adaptive-decision") "Typed adaptive coordinator" admission.instructions) (ReplayContext RequestContext Nothing [RequestTurn [TextBlock "Accepted typed adaptive decision"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) admission.harness [] Nothing Nothing Nothing
+      let snapshot = ExecutionSnapshot V1 (decisionExecutionId prepared) admission.run.runId admission.declaration.name admission.run.identity admission.run.sessionId selected admission.profile (SkillInstructions (executionCoordinate "adaptive-decision") "Typed adaptive coordinator" admission.instructions) (ReplayContext RequestContext Nothing [RequestTurn [TextBlock "Accepted typed adaptive decision"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) admission.harness [] Nothing Nothing Nothing Nothing
       pure (snapshot, state)
 
 mark :: Objective -> EvidenceMark

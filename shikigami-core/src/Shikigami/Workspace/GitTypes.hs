@@ -15,9 +15,8 @@ import Shikigami.Execution.Claim
 import Shikigami.Execution.Coordinate (executionDigestText)
 import Shikigami.Execution.Identity (AttemptId, OperationId, attemptIdText, operationIdText)
 import Shikigami.Execution.Payload (PayloadDigest)
-import Shikigami.Execution.Runner (OperationContext (..))
 import Shikigami.Execution.ToolPosition
-import Shikigami.Execution.Transcript (ExecutionId (..), NextWork (..))
+import Shikigami.Execution.Transcript (ExecutionId (..), NextWork (..), OperationContext (..))
 import Shikigami.Prelude
 import Shikigami.StateRevision
 import Shikigami.Workspace.Instructions (validWorkspacePath)

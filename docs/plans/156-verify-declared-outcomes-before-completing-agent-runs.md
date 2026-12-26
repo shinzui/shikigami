@@ -78,6 +78,9 @@ an absent field. A registration order shared by writes, Git publication and
 processes lets the owner distinguish identical bytes after an edit and revert.
 The public HTTP contract exposes the check results and Git object identities.
 The core module surface adds the shared validation owner for the worker.
+The SDK exposes the optional assignment field and a checked task failure.
+Existing callers use `Nothing` until the declaration release enables opt-in.
+Both agent journal corpora retained their original encodings.
 
 ## Outcomes & Retrospective
 
@@ -106,7 +109,10 @@ accepted repair before terminal failure. Redelivery preserved both the
 verdict and the model call count. HTTP tests read a successful repair, an
 exhausted check, a contradictory success and a wrong mode. The CLI parking
 test supplies its own unused database setting so configuration reaches the
-intended argument validation (FRIC-158).
+intended argument validation (FRIC-158, resolved). The 121 agent cases passed
+again without environment overrides. The worker tests verified a published
+commit, refusal with unresolved work, refusal of an injected validation tree
+and distinct writable and read-only profiles. All 11 kernel checks passed.
 
 
 ## Context and Orientation

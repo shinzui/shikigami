@@ -15,14 +15,24 @@ import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Claim
 import Shikigami.Execution.Identity (AttemptId, OperationId)
 import Shikigami.Execution.Payload (PayloadDigest)
-import Shikigami.Execution.Runner (OperationContext)
 import Shikigami.Execution.ToolPosition
-import Shikigami.Execution.Transcript (ExecutionId (..), NextWork (..))
+import Shikigami.Execution.Transcript (ExecutionId (..), NextWork (..), OperationContext)
 import Shikigami.Prelude
 import Shikigami.StateRevision
 import Shikigami.Workspace.Instructions (validWorkspacePath)
 import Shikigami.Workspace.Types
 import Shikigami.Workspace.Value
+
+-- Captured under the owner lock before registration. The full command
+-- participates in the process fingerprint and therefore in its receipt.
+data ValidationCandidate = ValidationCandidate
+  { parent :: !(WorkspaceCoordinate "git-object"),
+    tree :: !(WorkspaceCoordinate "git-object"),
+    contentRevision :: !(StateRevision "workspace-content"),
+    ruleRevision :: !(WorkspaceCoordinate "rule-revision")
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
 
 data ProcessCommand = ProcessCommand
   { rule :: !(WorkspaceCoordinate "process-rule"),
@@ -32,10 +42,14 @@ data ProcessCommand = ProcessCommand
     directory :: !(WorkspaceCoordinate "path-prefix"),
     environment :: !(Map.Map (WorkspaceCoordinate "environment-name") (WorkspaceCoordinate "environment-value")),
     timeoutSeconds :: !(ProcessSeconds),
-    outputBytes :: !(ProcessOutputBytes)
+    outputBytes :: !(ProcessOutputBytes),
+    validation :: !(Maybe ValidationCandidate)
   }
   deriving stock (Eq, Generic)
-  deriving anyclass (ToJSON, FromJSON)
+  deriving anyclass (FromJSON)
+
+instance ToJSON ProcessCommand where
+  toJSON = Aeson.genericToJSON Aeson.defaultOptions {Aeson.omitNothingFields = True}
 
 instance Show ProcessCommand where show _ = "ProcessCommand <protected>"
 

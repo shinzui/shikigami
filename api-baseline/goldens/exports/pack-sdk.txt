@@ -58,6 +58,7 @@ Shikigami.Pack.Sdk ExecutionError.ExecutionOutputInvalid
 Shikigami.Pack.Sdk ExecutionError.ExecutionPolicyRefused
 Shikigami.Pack.Sdk ExecutionError.ExecutionRevisionConflict
 Shikigami.Pack.Sdk ExecutionError.ExecutionStorageUnavailable
+Shikigami.Pack.Sdk ExecutionError.ExecutionTaskFailed
 Shikigami.Pack.Sdk ExecutionError.OperationConflict
 Shikigami.Pack.Sdk ExecutionError.OperationMissing
 Shikigami.Pack.Sdk ExecutionError.PayloadTooLarge
@@ -166,6 +167,7 @@ Shikigami.Pack.Sdk SkillAssignment.sanctionedProfile
 Shikigami.Pack.Sdk SkillAssignment.selection
 Shikigami.Pack.Sdk SkillAssignment.sessionId
 Shikigami.Pack.Sdk SkillAssignment.skillDir
+Shikigami.Pack.Sdk SkillAssignment.validatedCommit
 Shikigami.Pack.Sdk Store
 Shikigami.Pack.Sdk StoreError
 Shikigami.Pack.Sdk StreamCandidate

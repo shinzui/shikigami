@@ -124,7 +124,7 @@ loadAssignment q root runId owner = do
   session <- genSessionId
   selection <- right (resolveExecutionSelection (assignmentIdFor runId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
   let agent = fixtureAgentName (if owner == q.initial.binding.request.owner then "fixture" else "successor")
-      assignment = SkillAssignment (WorkflowId runId) agent owner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch a model")
+      assignment = SkillAssignment Nothing (WorkflowId runId) agent owner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch a model")
   let awaitAdmission remaining = do
         result <- q.host.load assignment
         case result of

@@ -321,7 +321,7 @@ validProcessProfile :: ProcessProfile -> Bool
 validProcessProfile profile = digestText (workspaceCoordinateText profile.bindingDigest) && digestText (workspaceCoordinateText profile.instructionDigest) && validProcessPolicy profile.policy && workspaceIdentityNumber profile.userId >= 1000 && workspaceIdentityNumber profile.userId <= 2147483647 && profile.groupId == profile.userId
 
 commandFor :: WorkspaceCoordinate "process-profile" -> CommandRule -> ProcessCommand
-commandFor profile rule = ProcessCommand rule.rule profile rule.executable rule.arguments rule.directory rule.environment rule.timeoutSeconds rule.outputBytes
+commandFor profile rule = ProcessCommand rule.rule profile rule.executable rule.arguments rule.directory rule.environment rule.timeoutSeconds rule.outputBytes Nothing
 
 processPolicyCommand :: ProcessPolicy -> WorkspaceCoordinate "process-profile" -> WorkspaceCoordinate "process-rule" -> Maybe ProcessCommand
 processPolicyCommand policy profile selected

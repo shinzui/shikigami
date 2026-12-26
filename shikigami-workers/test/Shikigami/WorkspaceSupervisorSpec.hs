@@ -237,6 +237,13 @@ tests fixture =
         Just completed <- stored file (Execution.inspectExecutionAttempt reference.attemptId)
         completed.phase @?= Attempt.AttemptCommitted
         readIORef calls >>= (@?= (1, 1)),
+      testCase "a rule selector cannot supply its own validation tree or revision" $ do
+        let injected = ValidationCandidate (workspaceCoordinate (Text.replicate 40 "a")) (workspaceCoordinate (Text.replicate 40 "b")) Generation.initialRevision (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a"))
+            substitute runtime = runtime & #selectRule .~ (\binding admission rule -> fmap (fmap (\(command, profile) -> (command & #validation .~ Just injected, profile))) (runtime.selectRule binding admission rule))
+        withProcess fixture substitute True \file runtime observed calls snapshot reference -> do
+          Executor.executeAcceptedAttempt (Fixture.executorForAdapter (adapter runtime observed) file) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+          readIORef calls >>= (@?= (0, 0))
+          transaction file (Processes.inspectProcessTx reference.operationId) >>= (@?= Right Nothing),
       testCase "denied exact authority proves pre-launch refusal and cannot be retried into a launch" $ withProcess fixture (\runtime -> runtime & #authorizer .~ denyAll) True \file runtime observed calls snapshot reference -> do
         Executor.executeAcceptedAttempt (Fixture.executorForAdapter (adapter runtime observed) file) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
         request <- readIORef observed >>= maybe (fail "missing actual request") pure
@@ -351,7 +358,7 @@ withProcessVersion transferred toolCount fixture configure acknowledge use = do
     select _ _ rule = do
       let profile = Systemd.SystemdProfile (workspaceLocator "/qualified/root") (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")) (workspaceLocator "/bin/env") (workspaceLocator "/bin/deadline") (workspaceLocator "/qualified/collector") ((either (error . show) id . parseWorkspaceIdentity) 62001) ((either (error . show) id . parseWorkspaceIdentity) 62001)
       identity <- Systemd.systemdProfileIdentity profile
-      pure (if rule == workspaceCoordinate "validate" then Right (ProcessCommand rule identity (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") (Map.singleton (workspaceCoordinate "HOME") (workspaceCoordinate "/scratch")) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024), profile) else Left "unknown fixture rule")
+      pure (if rule == workspaceCoordinate "validate" then Right (ProcessCommand rule identity (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") (Map.singleton (workspaceCoordinate "HOME") (workspaceCoordinate "/scratch")) ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024) Nothing, profile) else Left "unknown fixture rule")
 
 adapter :: SupervisorRuntime -> IORef (Maybe SupervisorRequest) -> FileRuntime -> DurableAdapter
 adapter = adapterWithRequest id

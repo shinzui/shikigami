@@ -20,6 +20,7 @@ import Control.Monad (forM_, void, when)
 import Data.Aeson (Value, object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Either (isLeft)
 import Data.Functor ((<&>))
 import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
@@ -133,11 +134,17 @@ import Shikigami.RunEvidence.Catalog qualified as Catalog
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.StateRevision qualified as Generation
 import Shikigami.Trigger.Enqueue (addressedRunJob, enqueueRunJobTx, ensureRunQueue, runQueueName)
+import Shikigami.Workspace.Catalog qualified as CatalogWorkspace
 import Shikigami.Workspace.Instructions
+import Shikigami.Workspace.ProcessPolicy (processPolicyIdentity)
+import Shikigami.Workspace.ProcessProfileStore qualified as ProfileStore
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Site (parseWorkspaceSite)
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
+import Shikigami.Workspace.Store qualified as Workspaces
+import Shikigami.Workspace.Types qualified as Workspace
 import Shikigami.Workspace.Value
+import Shikigami.WorkspaceProcessProfileStoreSpec qualified as Profiles
 import Shikumi.Tool (mkDynTool)
 import Shikumi.Tool.Output qualified as ToolOutput
 import System.Timeout qualified as Timeout
@@ -157,7 +164,7 @@ tests fixture =
           (executor, _, _) <- driverRuntime env False
           described <- newIORef (0 :: Int)
           let snapshot = anotherSnapshot original "admitted-skill"
-              assignment = Start.SkillAssignment snapshot.runId snapshot.agent snapshot.identity snapshot.sessionId snapshot.selection snapshot.sanctionedProfile snapshot.capabilities (Right (snapshot.policy & #maxModelTurns .~ (fixturePolicy 3))) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object ["private" .= ("PRIVATE_ASSIGNMENT_MARKER" :: Text)])) [])))
+              assignment = Start.SkillAssignment Nothing snapshot.runId snapshot.agent snapshot.identity snapshot.sessionId snapshot.selection snapshot.sanctionedProfile snapshot.capabilities (Right (snapshot.policy & #maxModelTurns .~ (fixturePolicy 3))) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object ["private" .= ("PRIVATE_ASSIGNMENT_MARKER" :: Text)])) [])))
               tool = mkDynTool "observe" "Observe fixture." (object []) (\_ -> assertFailureTool)
               assertFailureTool = unsafeEff_ (assertFailure "menu admission invoked a native callback") >> pure (Right (ToolOutput.textToolOutput "unused"))
               factory =
@@ -188,7 +195,7 @@ tests fixture =
           bundle <- expectRight (mkInstructionBundle 65536 (repositoryId "mori://fixture/repo") (workspaceCoordinate (Text.replicate 40 "a")) [(workspaceCoordinate "AGENTS.md", "PRIVATE_ROOT_POLICY"), (workspaceCoordinate "src/AGENTS.md", "PRIVATE_NESTED_POLICY")])
           let snapshot = anotherSnapshot original "workspace-instructions"
               admission = WorkspaceAdmission (WorkspaceRef (workspaceCoordinate "shikigami.workspace/1") (workspaceCoordinate "fixture")) (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")) snapshot.runId snapshot.selection.assignmentId rootId snapshot.identity (fixtureRevision 0) bundle Nothing CentralSite
-              assignment = Start.SkillAssignment snapshot.runId snapshot.agent snapshot.identity snapshot.sessionId snapshot.selection snapshot.sanctionedProfile snapshot.capabilities (Right snapshot.policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
+              assignment = Start.SkillAssignment Nothing snapshot.runId snapshot.agent snapshot.identity snapshot.sessionId snapshot.selection snapshot.sanctionedProfile snapshot.capabilities (Right snapshot.policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
               describe _ = pure (Right (Tools.ExecutionToolMenu (toJSON ([] :: [Value])) []))
           accepted <- expectRight =<< Start.admitWorkspaceSkillExecution (pure (Right admission)) executor describe assignment
           fresh <- expectRight =<< run env (Store.authorizeReplay snapshot.executionId snapshot.identity (pure (Right ())))
@@ -218,7 +225,7 @@ tests fixture =
           bundle <- expectRight (mkInstructionBundle 65536 (repositoryId "mori://fixture/repo") (workspaceCoordinate (Text.replicate 40 "a")) [(workspaceCoordinate "AGENTS.md", Text.replicate 2000 "x")])
           let snapshot = anotherSnapshot original "workspace-budget"
               admission = WorkspaceAdmission (WorkspaceRef (workspaceCoordinate "shikigami.workspace/1") (workspaceCoordinate "fixture")) (workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")) snapshot.runId snapshot.selection.assignmentId rootId snapshot.identity (fixtureRevision 0) bundle Nothing CentralSite
-              assignment = Start.SkillAssignment snapshot.runId snapshot.agent snapshot.identity snapshot.sessionId snapshot.selection Nothing snapshot.capabilities (Right (snapshot.policy & #contextBytes .~ (fixturePolicy 1024))) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
+              assignment = Start.SkillAssignment Nothing snapshot.runId snapshot.agent snapshot.identity snapshot.sessionId snapshot.selection Nothing snapshot.capabilities (Right (snapshot.policy & #contextBytes .~ (fixturePolicy 1024))) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
           result <- Start.admitWorkspaceSkillExecution (pure (Right admission)) executor (\_ -> assertFailure "over-budget policy reached the menu" >> pure (Left UnsupportedReplay)) assignment
           result @?= Left (ExecutionPolicyRefused "required context exceeds the configured byte ceiling")
           observed >>= (@?= []),
@@ -335,6 +342,71 @@ tests fixture =
           root <- expectRight =<< run env (Roots.inspectRoot rootId)
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 2)
           Map.lookup R.ToolAttempts root.usage.settled @?= Just (fixtureAmount 2),
+      testCase "EvidenceRepairRestart rejects invented success, forged feedback and duplicate debit" $
+        withConfiguredResourceFixture fixture repairConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
+          let base = workspaceCoordinate (Text.replicate 40 "a")
+              repository = repositoryId "mori://fixture/repo"
+              proposed = anotherSnapshot original "evidence-repair"
+              request = Workspace.WorkspaceRequest proposed.runId Nothing rootId proposed.identity proposed.identity Generation.initialRevision
+          catalog <- expectRight (CatalogWorkspace.mkWorkspaceCatalog [CatalogWorkspace.RepositoryPolicy repository (workspaceLocator "/approved/source") [base] base (processPolicyIdentity Profiles.policy)])
+          selected <- expectRight (CatalogWorkspace.resolveRepository catalog repository Nothing)
+          (binding, _) <- expectRight =<< run env (runTransaction (Workspaces.reserveWorkspaceTx "/private/owned-workspaces" request selected))
+          run env (runTransaction (Workspaces.markWorkspaceReadyTx binding)) >>= (@?= Right ())
+          bundle <- expectRight (mkInstructionBundle 65536 repository base [])
+          (profile, _) <- expectRight =<< run env (runTransaction (ProfileStore.reserveProcessProfileTx binding (bundleDigest bundle) Profiles.policy Profiles.range))
+          run env (runTransaction (ProfileStore.readyProcessProfileTx binding profile)) >>= (@?= Right ())
+          let admission = WorkspaceAdmission binding.workspace (Workspace.workspaceBindingDigest binding) proposed.runId proposed.selection.assignmentId rootId proposed.identity Generation.initialRevision bundle (Just supervisedFilePolicy) CentralSite
+              candidate = proposed & #policy . #contextBytes .~ fixturePolicy 2850 & #workspace .~ Just admission & #initialContext . #systemPrompt .~ Just (instructionPrompt bundle)
+          forM_ [[], ["unknown"], ["validate", "validate"]] \names -> do
+            refused <- run env (Store.resolveCompletion candidate (Just names))
+            assertBool "unknown or ambiguous requirement accepted" (isLeft refused)
+          requirement <- expectRight =<< run env (Store.resolveCompletion candidate (Just ["validate"]))
+          let snapshot = candidate & #completion .~ requirement
+              reply = "{\"result\":\"" <> Text.replicate 800 "y" <> "\"}"
+              script n response = if n == 0 then response & #message . #content .~ Vector.singleton (Content.AssistantText (Content.TextContent reply)) else repairScript n response
+          run env (Store.admitExecution snapshot) >>= (@?= Right R.Accepted)
+          access <- expectRight =<< run env (Store.authorizeReplay snapshot.executionId snapshot.identity (pure (Right ())))
+          configureTestCapacity env 3
+          (executor, calls, _) <- scriptedDriverRuntime env False script
+          withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+          let start = Driver.ExecutionStart snapshot.executionId
+              drive = run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId snapshot.executionId) (Driver.executionWorkflow executor (Just start)))
+              dispatch = do
+                drive >>= (@?= Suspended)
+                reference <- pendingReference env snapshot
+                Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+                pure reference
+          drive >>= (@?= ContinuedAsNew)
+          _ <- dispatch
+          Just (before, _, [regular]) <- inspect env snapshot.executionId
+          Just ref <- pure regular.outcome
+          run env (Store.finishExecution access before.revision (object ["reply" .= reply])) >>= (@?= Left ExecutionOutputInvalid)
+          (Just repair, Just decision) <- expectRight =<< run env (Store.proposeCompletion access ref)
+          run env (Store.finishProposedExecution (Just (decision & #revision .~ 100)) access before.revision (object ["reply" .= reply])) >>= (@?= Left ExecutionRevisionConflict)
+          assertBool "missing evidence" ("commit_missing_or_stale" `Text.isInfixOf` repair.correction)
+          (source, predecessor, prior) <- expectRight =<< run env (Store.loadModelReplayWindow access)
+          (ModelSummary, forged) <- expectRight (prepareSnapshotInput snapshot (Just (repair & #correction .~ "invented repair")) source predecessor prior)
+          let proposal = spec snapshot 1 & #kind .~ ModelSummary & #name .~ executionCoordinate "summary"
+          run env (Store.acceptOperation access before.revision proposal (toJSON forged)) >>= (@?= Left OperationConflict)
+          drive >>= (@?= ContinuedAsNew)
+          drive >>= (@?= ContinuedAsNew)
+          duplicate <- dispatch
+          Just (paused, _, [_, summary]) <- inspect env snapshot.executionId
+          paused.next @?= NeedValidation ref
+          paused.repairs @?= fixtureProgress 0
+          summary.continuation @?= Just (NeedValidation ref)
+          _ <- Executor.executeAcceptedAttempt executor snapshot.identity duplicate
+          result <- pumpDriver env executor snapshot 12
+          result.phase @?= Replay.Failed
+          pumpDriver env executor snapshot 2 >>= (@?= result)
+          Just (finished, _, [_, _, corrected]) <- inspect env snapshot.executionId
+          finished.repairs @?= fixtureProgress 1
+          corrected.specification.kind @?= ModelRepair
+          Just verdict <- expectRight =<< Start.readExecutionVerdict executor snapshot.identity start result
+          verdict.checks @?= [RuleResult "validate" Nothing False]
+          verdict.commit @?= Nothing
+          Start.readExecutionVerdict executor snapshot.identity start (result & #executionId .~ original.executionId) >>= (@?= Left ExecutionIdentityConflict)
+          length <$> calls >>= (@?= 3),
       testCase "summary preserves pending format repair across restart and duplicate delivery" $
         withConfiguredResourceFixture fixture repairConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
           configureTestCapacity env 3
@@ -1714,7 +1786,7 @@ withRootFixtureIn env selectedRoot configure editLimits use = do
   session <- genSessionId
   let limits = editLimits (Map.insert R.Tokens (R.Limited (fixtureAmount 1000)) (Map.fromList [(dimension, R.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]))
       selection = mustRight (resolveExecutionSelection (fixtureAssignment "transcript-assignment") (mustRight (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just selectedRoot) now)
-      snapshot = configure (ExecutionSnapshot V1 (executionIdFor selection.assignmentId) (WorkflowId "transcript-run") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "PRIVATE_REPLAY_MARKER") (ReplayContext LegacyContext (Just "system") [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing)
+      snapshot = configure (ExecutionSnapshot V1 (executionIdFor selection.assignmentId) (WorkflowId "transcript-run") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "PRIVATE_REPLAY_MARKER") (ReplayContext LegacyContext (Just "system") [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing)
   _ <- expectRight =<< run env Catalog.registerProjectionCatalog
   existing <- run env (Roots.inspectRoot selectedRoot)
   case existing of
