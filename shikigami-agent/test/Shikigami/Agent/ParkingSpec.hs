@@ -72,7 +72,7 @@ tests =
         parkProblem WaitWhenParked LocalOperator False @?= Nothing
         forM_ [(Contained, False), (MultiTenant, False), (LocalOperator, True)] \(tier, activity) ->
           assertBool (show (tier, activity)) (parkProblem WaitWhenParked tier activity /= Nothing)
-        let run arguments = readProcessWithExitCode "shikigami" (["agent", "run", "--agent", "none", "--wait"] <> arguments) ""
+        let run arguments = readProcessWithExitCode "shikigami" (["agent", "run", "--agent", "none", "--wait", "--set", "database.connection_string=postgresql://localhost:1/shikigami_unused"] <> arguments) ""
             refuses arguments expected = do
               (code, out, err) <- run arguments
               (code, out) @?= (ExitFailure 1, "")

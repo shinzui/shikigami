@@ -2,6 +2,12 @@
 
 ## 2026-12-26
 
+* **Update**: FRIC-158 resolved: Make the CLI refusal test independent of ambient database configuration.
+
+
+* **Addition**: FRIC-158 records detour environment friction with mori://shinzui/shikigami: The agent parking test requires an unrelated database setting
+
+
 * **Update**: FRIC-157 resolved: Verified the semantic hashes and refreshed the three stale current pins.
 
 * **Addition**: FRIC-157 records detour tooling friction with mori://shinzui/shikigami: Current schema fixtures still name the previous published commit

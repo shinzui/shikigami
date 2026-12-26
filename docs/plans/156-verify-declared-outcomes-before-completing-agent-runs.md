@@ -72,6 +72,13 @@ approval authorizes continuation but cannot manufacture validation evidence.
 admission marker so readers can distinguish a missing mandatory verdict from a legacy run.
 
 
+2026-12-26. Use an optional list of rule names named `validatedCommit`.
+The initial host is the supervised central workspace. The agent journal omits
+an absent field. A registration order shared by writes, Git publication and
+processes lets the owner distinguish identical bytes after an edit and revert.
+The public HTTP contract exposes the check results and Git object identities.
+The core module surface adds the shared validation owner for the worker.
+
 ## Outcomes & Retrospective
 
 M1 introduced the permanent run outcome patch and reviewed the additive HTTP
@@ -92,6 +99,14 @@ the existing workspace control lock. Old rows have no order and cannot prove
 validation. The migration passed 12 migration tests, 11 smoke tests and schema
 isolation. The separate declaration commit is ready locally. Publication must
 precede the gitlink and the other two pins.
+
+The local candidate passed EvidenceRepairRestart with a syntactically valid
+reply, no commit, a forged correction, a restart after compaction and one
+accepted repair before terminal failure. Redelivery preserved both the
+verdict and the model call count. HTTP tests read a successful repair, an
+exhausted check, a contradictory success and a wrong mode. The CLI parking
+test supplies its own unused database setting so configuration reaches the
+intended argument validation (FRIC-158).
 
 
 ## Context and Orientation
