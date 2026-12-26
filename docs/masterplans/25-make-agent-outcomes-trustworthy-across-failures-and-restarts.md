@@ -145,8 +145,8 @@ ADRs. Apply [workflow versioning](../workflow-versioning.md) to changed workflow
 
 ## Progress
 
-EP-1 and EP-3 are complete. EP-2 M1 is complete. EP-2 M2 and M3 are in progress locally.
-Publication of the declaration schema remains open.
+EP-1 and EP-3 are complete. EP-2 M1 and M2 are complete. The declaration schema is published. EP-2 M3
+is in qualification with the shared repair input and the new public readers.
 EP-4 awaits EP-2 completion. The combined recovery run remains open.
 
 

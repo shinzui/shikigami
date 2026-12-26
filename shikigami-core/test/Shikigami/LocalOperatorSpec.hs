@@ -304,6 +304,7 @@ decl capabilities =
       delegates = [],
       execution = Nothing,
       repositoryEvidence = Nothing,
+      validatedCommit = Nothing,
       harness = Nothing,
       decisionModels = [],
       delegationBudget = Nothing,

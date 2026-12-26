@@ -140,6 +140,31 @@ A stop fails the run with `task_failed`. The outcome names `stoppedBy` (`work` o
 `overriddenGates` when a reviewer approved a failed check. Only gates whose checks
 passed contribute to `passedGates`. Missing mandatory evidence prevents success
 with `outcome_missing`. Older runs omit the field.
+
+A durable workspace Skill can require a validated commit. Its outcome uses
+`mode` of `validated_commit`. The `workspace` object includes the repository,
+base and available commit, parent and tree IDs. Each entry in `checks` names
+a rule, its exit code when known and whether it passed for that commit. A zero
+exit code alone cannot attest a different tree. An exhausted repair fails with
+`task_failed` and preserves these facts. Commands, logs and model replies stay
+private. The typed client shows the same facts in `runs show` and `runs wait`.
+
+To request this check, add these fields to a Skill on a supervised central
+workspace with the named command already approved in its process policy.
+
+```dhall
+, capabilityOverlays = [ "workspace.edit", "workspace.exec", "workspace.git" ]
+, validatedCommit = Some [ "validate" ]
+```
+
+Choose one to sixteen distinct rule names of at most 64 ASCII letters, digits,
+dots, underscores or hyphens. Each rule needs read access to the entire tree.
+The command sees the candidate at `/workspace` and writes temporary files under
+`/scratch`. Validate after the last edit and before creating the commit. An edit
+and revert still requires a fresh check. If a requirement is unmet, the Skill
+can try again only within its existing `outputRepairs` and model turn limits.
+Omitting `validatedCommit` preserves ordinary Skill completion.
+
 A storage failure returns 503; it does not mean the agent failed. A missing run
 or a run belonging to another agent returns 404. Status can also find non-HTTP
 agent runs once their workflow has journaled ownership, with no HTTP acceptance

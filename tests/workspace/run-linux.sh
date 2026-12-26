@@ -83,6 +83,9 @@ diagnose() {
     /usr/bin/psql "$connection" -Atc "SELECT jsonb_build_object('kind','objective','objectiveId',objective_id,'revision',state->'revision','status',state->'status') FROM shikigami.objectives UNION ALL SELECT jsonb_build_object('kind','objective-receipt','objectiveId',objective_id,'operationKey',operation_key,'outcome',outcome) FROM shikigami.objective_receipts LIMIT 128" >"$prefix/adaptive-objectives.jsonl" 2>/dev/null || true
     /usr/bin/psql "$connection" -Atc "SELECT (SELECT count(*) FROM shikigami.workspace_bindings), (SELECT count(*) FROM shikigami.workspace_bindings WHERE state='ready'), (SELECT count(*) FROM shikigami.workspace_process_profiles), (SELECT count(*) FROM shikigami.workspace_process_profiles WHERE ready)" >"$prefix/diagnostics.log" 2>&1 || true
     /usr/bin/psql "$connection" -Atc "SELECT jsonb_build_object('kind','execution','data',to_jsonb(e)) FROM shikigami.executions e WHERE binding->>'rootId' IN (SELECT binding->>'rootId' FROM shikigami.worker_sessions) UNION ALL SELECT jsonb_build_object('kind','session','data',to_jsonb(s)) FROM shikigami.worker_sessions s UNION ALL SELECT jsonb_build_object('kind','message','data',to_jsonb(m)) FROM shikigami.worker_session_messages m UNION ALL SELECT jsonb_build_object('kind','admission','data',to_jsonb(a)) FROM shikigami.workspace_successor_admissions a UNION ALL SELECT jsonb_build_object('kind','control','data',to_jsonb(c)) FROM shikigami.workspace_controls c UNION ALL SELECT jsonb_build_object('kind','operation','data',to_jsonb(o)) FROM shikigami.execution_transcript_operations o JOIN shikigami.executions e USING(execution_id) WHERE e.binding->>'rootId' IN (SELECT binding->>'rootId' FROM shikigami.worker_sessions)" >"$prefix/continuing-diagnostics.jsonl" 2>/dev/null || true
+    if [[ -f "$prefix/workflow-admit.log" ]]; then
+      /usr/bin/psql "$connection" -Atc "SELECT jsonb_build_object('execution',state) FROM shikigami.executions UNION ALL SELECT jsonb_build_object('operation',state) FROM shikigami.execution_transcript_operations UNION ALL SELECT jsonb_build_object('receipt',record->'receipt','validation',record#>'{command,validation}') FROM shikigami.workspace_processes" >"$prefix/workflow-diagnostics.jsonl" 2>/dev/null || true
+    fi
     for uid in 64000 64001; do if getent passwd "$uid" >/dev/null; then echo "identity $uid present"; else echo "identity $uid absent"; fi; done >>"$prefix/diagnostics.log"
     for marker in "$prefix"/workspaces/*/metadata/profile-provision.json; do [[ ! -f "$marker" ]] || jq '{ready}' "$marker" >>"$prefix/diagnostics.log"; done
     for directory in "$prefix"/workspaces/*/files "$prefix"/workspaces/*/scratch; do [[ ! -d "$directory" ]] || stat -c '%u:%g:%a' "$directory" >>"$prefix/diagnostics.log"; done
@@ -410,6 +413,7 @@ prepare_upgrade() {
   "$prototype" prepare-upgrade "$config" "$prefix" "$1" >"$prefix/prepare-$1.log" 2>&1
   start_worker "$1"
   wait_settled "$1"
+  cp "$prefix/status-$1.json" "$prefix/validation-$1.json"
   "$prototype" advance-upgrade "$config" "$prefix" "$1" >"$prefix/advance-$1.log" 2>&1
 }
 inspect() { "$prototype" inspect "$config" "$prefix" "$1" >"$prefix/inspect-$1.log" 2>&1; }
@@ -599,13 +603,22 @@ if [[ "$mode" == --workflow || "$mode" == --workflow-only || "$mode" == --worksp
   if [[ -f /run/shikigami-workspace-prototype.clock-steps ]]; then
     /usr/bin/timeout 40 "$prefix/root/bin/probe" --await-clock-step >>"$prefix/clock-barrier.log"
   fi
+  "$prototype" workflow "$config" "$prefix" validate >"$prefix/workflow-validate.log" 2>&1
   "$prototype" workflow "$config" "$prefix" run >"$prefix/workflow-run.log" 2>&1
   "$prototype" workflow "$config" "$prefix" verify >"$prefix/workflow-verify.log" 2>&1
+  [[ "$(find "$prefix/workspaces" -name validation-launch -type f -exec cat {} +)" == 1 ]]
   echo 'PASS configured durable parent/child upgrades, validates and commits once across worker restart and parent redelivery'
+  for scenario in missing failed reverted new-tip repair; do
+    if [[ -f /run/shikigami-workspace-prototype.clock-steps ]]; then
+      /usr/bin/timeout 40 "$prefix/root/bin/probe" --await-clock-step >>"$prefix/clock-barrier.log"
+    fi
+    "$prototype" workflow "$config" "$prefix" "$scenario" >"$prefix/workflow-$scenario.log" 2>&1
+    echo "PASS durable validated commit outcome $scenario"
+  done
   if [[ "$mode" == --workflow-only ]]; then
-    echo 'Focused configured durable workflow qualification passed (3 cases including native provisioning); the process/Git matrix is separate.'
+    echo 'Focused configured durable workflow qualification passed (8 cases including native provisioning). The process/Git matrix is separate.'
   else
-    echo 'Workspace configured durable workflow qualification passed (14 cases); handoff and full IR-11 qualification remain open.'
+    echo 'Workspace configured durable workflow qualification passed (19 cases). Handoff and full IR-11 qualification remain open.'
   fi
 fi
 
@@ -778,10 +791,10 @@ PRIVACY
   elif [[ "$mode" == --continuing-only ]]; then
     echo 'Focused continuing workspace gates passed (7 cases); the full matrix remains separate.'
   else
-    echo 'Workspace-owned native gates passed (22 cases).'
+    echo 'Workspace-owned native gates passed (27 cases).'
   fi
 
   if [[ "$mode" == --qualify || "$mode" == --ownership-only ]]; then
-    if [[ "$mode" == --qualify ]]; then echo 'Full governed workspace qualification passed (25 cases), including real objective ownership and accepted successor writes across restart.'; fi
+    if [[ "$mode" == --qualify ]]; then echo 'Full governed workspace qualification passed (30 cases), including real objective ownership and accepted successor writes across restart.'; fi
   fi
 fi

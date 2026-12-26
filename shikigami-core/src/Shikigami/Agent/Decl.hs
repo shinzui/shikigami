@@ -292,6 +292,7 @@ data AgentDecl = AgentDecl
     delegates :: ![AgentName],
     execution :: !(Maybe ExecutionPolicy),
     repositoryEvidence :: !(Maybe Text),
+    validatedCommit :: !(Maybe [Text]),
     harness :: !(Maybe HarnessOverrides),
     decisionModels :: ![ModelAlias],
     delegationBudget :: !(Maybe DelegationBudget),
@@ -340,7 +341,8 @@ instance ToJSON AgentDecl where
           tools = if null declaration.tools then KeyMap.delete "tools" harness else harness
           outputs = if null declaration.outputs then KeyMap.delete "outputs" tools else tools
           evidence = if isNothing declaration.repositoryEvidence then KeyMap.delete "repositoryEvidence" outputs else outputs
-       in Aeson.Object evidence
+          checked = if isNothing declaration.validatedCommit then KeyMap.delete "validatedCommit" evidence else evidence
+       in Aeson.Object checked
     value -> value
 
 instance FromJSON AgentDecl where

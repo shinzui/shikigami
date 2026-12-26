@@ -50,15 +50,15 @@ distinguishable from a passing check.
 
 - [x] (2026-12-26 21:49Z) M1. An operator can distinguish a stopped playbook from an approved exception.
 - [x] (2026-12-26 22:02Z) M2 substrate. Capture materialization and the isolated validation profile passed worker and Linux checks.
-- [ ] M2. A declared validation requirement binds to the actual commit through a read-only validation fixture.
+- [x] (2026-12-26 23:22Z) M2. A declared validation requirement binds to the actual commit through a read-only validation fixture.
 - [ ] M3. Bounded repair and all status readers agree after restart.
 
 
 ## Surprises & Discoveries
 
 The driver proposes work, but the store independently checks both repair admission and
-completion. A valid answer currently rules out repair and suffices for success. Also,
-the configured process profile permits writes to the workspace. An isolated checkout
+completion. Before this change, a valid answer ruled out repair and sufficed for success.
+The ordinary process profile permits writes to the workspace. An isolated checkout
 alone cannot prove that a check consumed unchanged inputs.
 
 
@@ -88,20 +88,30 @@ M1 introduced the permanent run outcome patch and reviewed the additive HTTP
 and core module baselines. The focused PostgreSQL verdict tests compare resumed
 legacy, stopped, passing and overridden runs. The 36 API and 105 server tests
 passed, including missing and contradictory journal evidence. Two generations
-of the OpenAPI document were identical. Workspace evidence remains open.
+of the OpenAPI document were identical. M2 and M3 extend this contract to workspace evidence.
 
 M2 substrate passed six systemd and fourteen Git object/allocation tests.
 A real temporary commit matched the materialized tree, including new paths and
 executable mode. The arm64 Apple collector probe passed all 19 cases including
 a validation process unable to overwrite, rename, delete or create source files.
 It could create a scratch result and could not see the live sentinel. This
-qualifies the profile only. The coupled supervisor and publication checks remain open.
+qualifies the profile independently of the coupled supervisor checks.
 
 Migration 0059 gives new file, Git and process reservations a shared order under
 the existing workspace control lock. Old rows have no order and cannot prove
 validation. The migration passed 12 migration tests, 11 smoke tests and schema
-isolation. The separate declaration commit is ready locally. Publication must
-precede the gitlink and the other two pins.
+isolation. The published `mori://shinzui/shikigami-schema` commit
+`94037686e69a2adc530361b6fdafb1a2336cec4c` adds the optional field to
+`Agent.dhall` (artifact-level URI pending). The public branch was verified
+before updating the gitlink, embedded revision and flake input.
+
+The eight-case focused Apple fixture passed. The restarted worker used one
+validation launch and the parent replayed the same verdict. An independent
+Git read matched one commit, its parent and tree. A missing commit, exit 74,
+an intervening edit followed by a revert and a different tip all defeated
+a fabricated success. One repair recovered the failed check. The payload
+checks the read-only mount flag and attempts all four mutations because
+ordinary access checks can also reject writes to service-owned files.
 
 The local candidate passed EvidenceRepairRestart with a syntactically valid
 reply, no commit, a forged correction, a restart after compaction and one

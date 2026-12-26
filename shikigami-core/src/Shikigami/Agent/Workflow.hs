@@ -227,6 +227,7 @@ import Shikigami.WorkerSession.Tools qualified as WorkerTools
 import Shikigami.WorkerSession.Workflow qualified as WorkerSession
 import Shikigami.Workflow.Versioning (LeasedRun (..), runWorkflowLeased, shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
+import Shikigami.Workspace.Validation qualified as Validation
 
 data AgentRunDeps = AgentRunDeps
   { appEnv :: !AppEnv,
@@ -877,6 +878,13 @@ runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile
                   Left reason -> Left (PermanentAgentRunFailure reason)
                   Right (Just outcome, _) | isJust outcome.stoppedBy -> Right (StoppedPlaybook outcome)
                   Right (_, output) -> Right (ProducedOutput output)
+          Skill {path} | Just _ <- decl.validatedCommit -> do
+            enabled <- Workflow.patch Outcome.outcomePatch
+            case durableSelection of
+              Just selection | enabled -> do
+                _ <- runStep deps (StepName "outcome-contract") (pure Outcome.WorkspaceContract)
+                first PermanentAgentRunFailure . fmap ProducedOutput <$> runDurableSkillStep deps resolvedProfile resolvedOverlays job decl sid prior selection path
+              _ -> pure (Left (PermanentAgentRunFailure "validatedCommit requires a durable workspace Skill"))
           _ -> fmap (fmap ProducedOutput) do
             case decl.behavior of
               CoordinatingSkill {path}
@@ -961,7 +969,7 @@ runDurableSkillStep deps profile overlays job decl sid prior selection path = do
               pure admitted
       assignment =
         ExecutionStart.SkillAssignment
-          { validatedCommit = Nothing,
+          { validatedCommit = decl.validatedCommit,
             runId = runJobWorkflowId job,
             agent = job.agentName,
             identity = job.identity,
@@ -991,13 +999,26 @@ runDurableSkillStep deps profile overlays job decl sid prior selection path = do
     Left err -> pure (Left err)
     Right start -> do
       accepted <- ExecutionDriver.requestExecution runtime start
-      liftIO (ExecutionStart.readExecutionResult runtime job.identity accepted >>= executionResult)
+      let readResult = liftIO (ExecutionStart.readExecutionResult runtime job.identity accepted >>= executionResult)
+      case decl.validatedCommit of
+        Nothing -> readResult
+        Just names -> do
+          verdict <- liftIO (ExecutionStart.readExecutionVerdict runtime job.identity start accepted >>= executionResult)
+          case verdict of
+            Left err -> pure (Left err)
+            Right Nothing -> readResult
+            Right (Just decision) | map (.rule) decision.checks == names && (accepted.phase /= Execution.Succeeded || Validation.satisfied decision) -> do
+              let expected = Outcome.workspaceOutcome (accepted.phase == Execution.Succeeded) decision
+              recorded <- runStep deps (StepName "run-outcome") (pure expected)
+              if recorded == expected then readResult else pure (Left "workspace verdict mismatch")
+            _ -> pure (Left "workspace requirement mismatch")
   where
     executionResult :: Either Execution.ExecutionError a -> IO (Either Text a)
     executionResult = \case
       Left Execution.ExecutionStorageUnavailable -> throwIO (TransientBehaviorFailure "execution storage unavailable")
       Left Execution.ProjectionUnavailable -> throwIO (TransientBehaviorFailure "execution projection unavailable")
       Left Execution.ExecutionRevisionConflict -> throwIO (TransientBehaviorFailure "execution admission changed concurrently")
+      Left Execution.ExecutionTaskFailed {} -> pure (Left "workspace completion requirements were not met")
       Left err -> pure (Left (boundedBehaviorDetail (Text.pack (show err))))
       Right value -> pure (Right value)
 

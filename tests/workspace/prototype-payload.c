@@ -2,6 +2,7 @@
  * descendants; this executable cannot see the provider's host namespace. */
 #define _GNU_SOURCE
 #include <sys/mount.h>
+#include <sys/statvfs.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/socket.h>
@@ -54,6 +55,9 @@ static int await_clock_step(void) {
 #ifndef SIBLING_SECRET_PATH
 #define SIBLING_SECRET_PATH "/var/lib/shikigami-prototype-unmounted/sibling/secret"
 #endif
+static int write_denied(void) {
+  return errno == EROFS || errno == EACCES || errno == EPERM;
+}
 static int write_marker(const char *path, const char *value, int append) {
   int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | (append ? O_APPEND : O_TRUNC), 0600);
   if (fd < 0) return -1;
@@ -116,6 +120,18 @@ int main(int argc, char **argv) {
       if (input) { flags[n] = fgetc(input) == '1'; fclose(input); }
     }
     if (flags[0] && flags[1]) return 77;
+    const char *source = "/workspace/src/dependency.txt";
+    struct statvfs mount;
+    if (statvfs(source, &mount)) return 78;
+    if (mount.f_flag & ST_RDONLY) {
+      /* The captured tree also has service-owned files. Either layer may
+       * refuse first. Require a read-only mount and every mutation denied. */
+      if (open(source, O_WRONLY) != -1 || !write_denied()) return 80;
+      if (rename(source, "/workspace/src/renamed") != -1 || !write_denied()) return 81;
+      if (unlink(source) != -1 || !write_denied()) return 82;
+      if (open("/workspace/src/created", O_CREAT | O_WRONLY, 0600) != -1 || !write_denied()) return 83;
+      if (write_marker("/scratch/validation-launch", "1", 1)) return 79;
+    }
     puts("validated upgrade");
     return 0;
   }

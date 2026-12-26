@@ -55,6 +55,7 @@ runEphemeralBehavior :: NominalDiffTime -> HarnessPolicy -> BehaviorEnv -> Agent
 runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy base decl.harness of
   Left reason -> pure (Left (HarnessPolicyRefused reason))
   Right policy
+    | isJust decl.validatedCommit -> pure (refused "validatedCommit requires a durable workspace")
     | Set.fromList (requestedOverlays decl) /= env.activeOverlays || length (requestedOverlays decl) /= Set.size env.activeOverlays -> pure (Left (CapabilityOverlayMismatch (requestedOverlays decl) (Set.toAscList env.activeOverlays)))
     | otherwise -> case decl.behavior of
         Skill {path} -> do

@@ -210,6 +210,7 @@ streamAgent =
       expertise = [],
       execution = Nothing,
       repositoryEvidence = Nothing,
+      validatedCommit = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

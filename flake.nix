@@ -59,7 +59,7 @@
     # A flake's own source carries no submodule content, so the builds read the
     # schema from here.
     shikigami-schema-src = {
-      url = "github:shinzui/shikigami-schema/0e69a1b17bfaba966565b4d9441512193fc1033a";
+      url = "github:shinzui/shikigami-schema/94037686e69a2adc530361b6fdafb1a2336cec4c";
       flake = false;
     };
   };

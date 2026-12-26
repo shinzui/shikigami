@@ -30,7 +30,7 @@ embeddedCommit =
   $( either
        (fail . Text.unpack)
        lift
-       (mkSchemaCommit "0e69a1b17bfaba966565b4d9441512193fc1033a")
+       (mkSchemaCommit "94037686e69a2adc530361b6fdafb1a2336cec4c")
    )
 
 -- | Every schema file under @schema/@, keyed by its path in the repository.

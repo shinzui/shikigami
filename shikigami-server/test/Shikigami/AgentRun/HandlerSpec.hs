@@ -25,7 +25,7 @@ import Relay.Pagination.Servant (RelayPageError (..))
 import Servant.Health (ProbeVerdict (Healthy))
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Catalog (AgentCatalog (..))
-import Shikigami.Agent.Decl (Behavior (Playbook))
+import Shikigami.Agent.Decl (Behavior (Playbook, Skill))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Loader (loadAgent)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
@@ -38,6 +38,7 @@ import Shikigami.Api.Problem (ProblemDetails (..))
 import Shikigami.App.Config (defaultAppConfig)
 import Shikigami.CodingAgent.Types (CodingAgentProvider (ClaudeCode), WorkspaceAccess (ReadOnly))
 import Shikigami.Directory qualified as Directory
+import Shikigami.Execution.Transcript (RuleResult (..), ValidationDecision (..))
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport
 import Shikigami.Prelude hiding ((.=))
@@ -48,6 +49,7 @@ import Shikigami.Server.App (shikigamiApplication)
 import Shikigami.Server.Boot (newServerEnvWith)
 import Shikigami.Trigger.Enqueue (ensureRunQueue, runQueueName)
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workspace.Value (workspaceCoordinate)
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -95,31 +97,59 @@ tests fixture =
           declaration <- loadAgent "../agents/heartbeat.dhall" >>= right
           let playbook = declaration & #behavior .~ Playbook "fixture" ClaudeCode ReadOnly Nothing Nothing
               options = defaultWorkflowRunOptions {activePatches = Set.singleton Outcome.outcomePatch}
-              terminal key outcome complete = do
+              terminal = recorded playbook Outcome.PlaybookContract
+              skill = declaration & #behavior .~ Skill (declarationCoordinate "fixture") & #validatedCommit .~ Just ["build"]
+              validated = recorded skill Outcome.WorkspaceContract
+              recorded agent contract key outcome complete = do
                 accepted <- decodeBody =<< request "POST" "/agents/heartbeat/runs" (Aeson.object ["idempotencyKey" .= (key :: Text), "payload" .= Aeson.object []])
                 _ <-
                   right
                     =<< runStoreIO
                       store
                       ( runWorkflowWith options agentRunWorkflowName (WorkflowId accepted.runId) do
-                          _ <- step (StepName "lookup-agent") (pure (Just playbook))
-                          _ <- patch Outcome.outcomePatch
-                          _ <- step (StepName "outcome-contract") (pure Outcome.PlaybookContract)
+                          _ <- step (StepName "lookup-agent") (pure (Just agent))
+                          when (key /= "lost-marker") do
+                            _ <- patch Outcome.outcomePatch
+                            void (step (StepName "outcome-contract") (pure contract))
                           forM_ outcome \value -> void (step (StepName "run-outcome") (pure (value :: Aeson.Value)))
                           when complete (step (StepName "complete") (pure ()))
                       )
-                request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
+                let readBack = request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
+                firstRead <- readBack
+                when (statusCode (Http.responseStatus firstRead) == 200) do
+                  secondRead <- readBack
+                  Http.responseBody secondRead @?= Http.responseBody firstRead
+                pure firstRead
               decode response = right (Aeson.eitherDecode (Http.responseBody response) :: Either String AgentRunStatus)
               stopped = Just (toJSON (Outcome.playbookOutcome (Just Outcome.Work) (Just "repo.review") 0 0))
           declined <- terminal "declined" stopped False >>= decode
           declined.status @?= "failed"
           fmap (.kind) declined.failure @?= Just "task_failed"
           declined.outcome @?= Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repo.review") 0 0 Nothing)
+          environment <- terminal "environment" (Just (toJSON (Outcome.playbookOutcome (Just Outcome.Environment) Nothing 0 0))) False >>= decode
+          environment.status @?= "failed"
+          fmap (.kind) environment.failure @?= Just "task_failed"
+          environment.outcome @?= Just (RunOutcomeView 1 "playbook" (Just "environment") Nothing 0 0 Nothing)
           approved <- terminal "approved" (Just (toJSON (Outcome.playbookOutcome Nothing Nothing 0 1))) True >>= decode
           approved.status @?= "succeeded"
           fmap (.overriddenGates) approved.outcome @?= Just 1
           missing <- terminal "missing" Nothing True >>= decode
           fmap (.kind) missing.failure @?= Just "outcome_missing"
+          let sha = Text.replicate 40
+              oid = Just . workspaceCoordinate . sha
+              decision = ValidationDecision "mori://fixture/repo" (sha "a") 4 (oid "b") (oid "a") (oid "c") [RuleResult "build" (Just 1) False]
+              passing = decision & #checks .~ [RuleResult "build" (Just 0) True]
+              facts ok evidence = Just (toJSON (Outcome.workspaceOutcome ok evidence))
+          exhausted <- validated "exhausted" (facts False decision) False >>= decode
+          fmap (.kind) exhausted.failure @?= Just "task_failed"
+          (exhausted.outcome >>= (.workspace)) @?= Just (ValidationView "mori://fixture/repo" (sha "a") (Just (sha "b")) (Just (sha "a")) (Just (sha "c")) [ValidationCheckView "build" (Just 1) False])
+          repaired <- validated "repaired" (facts True passing) True >>= decode
+          repaired.status @?= "succeeded"
+          fmap (.mode) repaired.outcome @?= Just "validated_commit"
+          absent <- validated "lost-marker" Nothing True >>= decode
+          fmap (.kind) absent.failure @?= Just "outcome_missing"
+          validated "false-success" (facts True decision) True >>= assertProblem 500 "internal_error"
+          validated "wrong-mode" stopped False >>= assertProblem 500 "internal_error"
           terminal "corrupt" (Just Aeson.Null) True >>= assertProblem 500 "internal_error"
           terminal "contradictory" stopped True >>= assertProblem 500 "internal_error",
       testCase "HTTP completion without a successful complete step is failed" $

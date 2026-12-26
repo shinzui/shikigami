@@ -10,8 +10,8 @@ continues to govern legacy runs.
 ## Context
 
 A playbook can return a structured stop through a successful workflow step. A Skill can
-return valid JSON after a failed validation. The execution store currently permits repair
-only for malformed replies and permits completion on a valid reply. A check in the driver
+return valid JSON after a failed validation. The previous execution store permitted repair
+only for malformed replies and allowed completion on a valid reply. A check in the driver
 alone would leave the two durable transitions enforcing different rules.
 
 
@@ -56,5 +56,10 @@ exercise both store transitions, the child-to-parent handoff and the public read
 An isolated profile mounts a tree rebuilt from Git blobs at the workspace
 path and mounts only fresh scratch writable. Its identity includes the original
 profile and the validation properties. Existing writable registrations retain
-their original identity. Profile qualification alone cannot attest that the
-supervisor selected the right candidate or recovered the correct receipt.
+their original identity. The supervisor fingerprints the parent, Git tree,
+rule revision and workspace content revision. Registration order under the
+workspace control lock separates mutations from publication. Even an edit
+followed by a revert invalidates the original receipt. Older registrations
+lack that order and cannot satisfy a new requirement. A checked terminal
+transition stores the bounded decision. The parent journals that decision
+under `run-outcome` for [ADR 49](0049-public-run-status-composes-owner-reads-and-admission-receipts.md).

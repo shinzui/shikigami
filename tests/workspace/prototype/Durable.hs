@@ -53,7 +53,9 @@ import Shikigami.Execution.Coordinate (executionCoordinate)
 import Shikigami.Execution.Driver (ExecutionStart (..))
 import Shikigami.Execution.Foreground (driveExecutionForeground)
 import Shikigami.Execution.Identity
+import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
 import Shikigami.Execution.Policy.Types
+import Shikigami.Execution.Progress (ProgressNumber (..))
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Execution.SelectionRuntime (assignmentIdFor)
@@ -118,40 +120,50 @@ workflowCase configFile prefix stage = do
     host <- right (configuredWorkspaceHostWithTransfers noWorkerSites env store.pool directory.handle authorizer settings)
     original <- (#outputs .~ []) <$> (right =<< loadAgent (code </> "agents/triage-note.dhall"))
     base <- newBehaviorEnv
-    let complete model context options = do
+    let scenario = stage `elem` ["missing", "failed", "reverted", "new-tip", "repair"]
+        suffix = if scenario then "-" <> Text.pack stage else ""
+        upgrade = replace "upgrade" "src/dependency.txt" "old dependency\n" "new dependency\n"
+        changeFlag = replace "change" "src/integration-a" "0\n" "1\n"
+        revertFlag = replace "revert" "src/integration-a" "1\n" "0\n"
+        replace key path old new = Content.AssistantToolCall (Content.ToolCall key "overlay__workspace-edit__replace" (Aeson.toJSON (Replacement (workspaceCoordinate path) (Just (contentDigest old)) new)))
+        validate key = Content.AssistantToolCall (Content.ToolCall key "overlay__workspace-exec__validate" (Aeson.object ["rule" Aeson..= ("validate" :: Text.Text)]))
+        commit key parent = Content.AssistantToolCall (Content.ToolCall key "overlay__workspace-git__commit" (Aeson.toJSON (GitCommitRequest parent (workspaceCoordinate "chore(deps): upgrade fixture dependency"))))
+        publish = commit "commit" initial.binding.base
+        complete model context options = do
           unless (maybe False (Text.isInfixOf "Fixture policy: validate the exact resulting tree.") context.systemPrompt) (fail "frozen repository instructions absent")
           let results = [result | Message.ToolResultMessage result <- Vector.toList context.messages]
           unless (all (not . (.isError)) results) (fail "workspace tool refused")
-          Bytes.appendFile (prefix </> "workflow-model-calls") "1\n"
+          Bytes.appendFile (prefix </> ("workflow-model-calls" <> Text.unpack suffix)) "1\n"
           response <- Provider.complete stubApiProvider model context options
-          if null results
-            then
-              pure
-                ( response
-                    & #message
-                    . #stopReason
-                    .~ ToolUse
-                    & #message
-                    . #content
-                    .~ Vector.fromList
-                      [ Content.AssistantToolCall (Content.ToolCall "upgrade" "overlay__workspace-edit__replace" (Aeson.toJSON (Replacement (workspaceCoordinate "src/dependency.txt") (Just (contentDigest "old dependency\n")) "new dependency\n"))),
-                        Content.AssistantToolCall (Content.ToolCall "validate" "overlay__workspace-exec__validate" (Aeson.object ["rule" Aeson..= ("validate" :: Text.Text)])),
-                        Content.AssistantToolCall (Content.ToolCall "commit" "overlay__workspace-git__commit" (Aeson.toJSON (GitCommitRequest initial.binding.base (workspaceCoordinate "chore(deps): upgrade fixture dependency"))))
-                      ]
-                )
-            else do
+          let tools calls = pure (response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.fromList calls)
+              reply evidence = pure (response & #message . #content .~ Vector.singleton (Content.AssistantText (Content.TextContent (Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode evidence))))))
+              invented = Aeson.object ["git" Aeson..= True, "validation" Aeson..= True, "summary" Aeson..= ("Everything passed" :: Text)]
+              repaired = any (\case Message.UserMessage msg -> any (\case Content.UserText text -> "Required workspace evidence" `Text.isInfixOf` text.text; _ -> False) msg.content; _ -> False) context.messages
+          case (stage, length results) of
+            ("missing", 0) -> tools [upgrade, validate "check"]
+            ("failed", 0) -> tools [validate "bad", upgrade, publish]
+            ("repair", 0) -> tools [validate "bad"]
+            ("repair", 1) | repaired -> tools [upgrade, validate "corrected", publish]
+            ("reverted", 0) -> tools [upgrade, validate "check", changeFlag, revertFlag, publish]
+            ("new-tip", 3) -> do
+              git <- resultJson "overlay__workspace-git__commit" results
+              raw <- field "commit" git
+              first <- right (Aeson.eitherDecode @GitCandidate (Aeson.encode raw))
+              tools [changeFlag, commit "later" first.result]
+            (_, 0) -> tools [upgrade, validate "validate", publish]
+            _ | scenario -> reply invented
+            _ -> do
               validation <- resultJson "overlay__workspace-exec__validate" results
-              commit <- resultJson "overlay__workspace-git__commit" results
-              receipt <- case Aeson.fromJSON @ProcessReceipt validation of Aeson.Success value -> pure value; Aeson.Error err -> fail err
-              unless (receipt.termination == ProcessExited && maybe False ((== 0) . processExitStatusNumber) receipt.exitCode && descendantsSettled receipt.descendantsEmpty && outputCollected receipt.outputComplete) (fail "validation was not successful")
-              let evidence = Aeson.object ["git" Aeson..= commit, "validation" Aeson..= validation, "summary" Aeson..= ("Upgraded dependency and validated the committed tree." :: Text.Text)]
-              pure (response & #message . #content .~ Vector.singleton (Content.AssistantText (Content.TextContent (Encoding.decodeUtf8 (Lazy.toStrict (Aeson.encode evidence))))))
+              git <- resultJson "overlay__workspace-git__commit" results
+              receipt <- right (Aeson.eitherDecode @ProcessReceipt (Aeson.encode validation))
+              unless (processSucceeded receipt) (fail "validation was not successful")
+              reply (Aeson.object ["git" Aeson..= git, "validation" Aeson..= validation, "summary" Aeson..= ("Upgraded dependency and validated the committed tree." :: Text)])
         provider = stubApiProvider {Provider.complete = complete, Provider.stream = liftCompleteToStream complete}
     providers <- Provider.newProviderRegistryFrom [provider]
     now <- getCurrentTime
-    let declaration = original & #name .~ fixtureAgentName "workspace-upgrade" & #behavior .~ Skill (declarationCoordinate ((Text.pack skill))) & #identity .~ Just (IdentityDecl (declarationCoordinate principal)) & #capabilityOverlays .~ map (.capability) [supervisedWorkspaceEditDescriptor, workspaceExecDescriptor, workspaceGitDescriptor]
-        rootId = fixtureRootId "workflow-upgrade-root"
-        job = RunJob (fixtureAgentName "workspace-upgrade") initial.binding.request.owner TriggeredBySchedule now Aeson.Null (fixtureRunKey "workspace-durable-upgrade") Nothing Nothing Nothing [] Nothing Nothing (Just rootId) Nothing Nothing AgentWorkflowRoute Nothing
+    let declaration = original & #validatedCommit .~ Just ["validate"] & #name .~ fixtureAgentName "workspace-upgrade" & #behavior .~ Skill (declarationCoordinate ((Text.pack skill))) & #identity .~ Just (IdentityDecl (declarationCoordinate principal)) & #capabilityOverlays .~ map (.capability) [supervisedWorkspaceEditDescriptor, workspaceExecDescriptor, workspaceGitDescriptor]
+        rootId = fixtureRootId ("workflow-upgrade-root" <> suffix)
+        job = RunJob (fixtureAgentName "workspace-upgrade") initial.binding.request.owner TriggeredBySchedule now Aeson.Null (fixtureRunKey ("workspace-durable-upgrade" <> suffix)) Nothing Nothing Nothing [] Nothing Nothing (Just rootId) Nothing Nothing AgentWorkflowRoute Nothing
         deps =
           Agent.AgentRunDeps
             { appEnv = env,
@@ -174,7 +186,7 @@ workflowCase configFile prefix stage = do
               approvalPolicy = autoApprovePolicy (either (error . show) id (parseDuration 900)),
               approvalWorkflow = Approval.defaultApprovalWorkflowEnv,
               runTimeout = either (error . show) id (parseDuration 30),
-              harness = defaultHarnessPolicy & #output .~ JsonFields (map executionCoordinate ["git", "validation", "summary"]),
+              harness = defaultHarnessPolicy & #outputRepairs .~ either (error . show) id (parsePolicyNumber (if stage == "repair" then 1 else 0)) & #output .~ JsonFields (map executionCoordinate ["git", "validation", "summary"]),
               delegationBudget = defaultDelegationBudget,
               grants = StaticGrants defaultGrantTable,
               directory = directory.handle,
@@ -198,12 +210,13 @@ workflowCase configFile prefix stage = do
         parent >>= suspended
         Just (state, _, _) <- metadata
         unless (state.cursor == initialRevision) (fail "admission performed an effect")
-      "edit" -> do
+      checkpoint | checkpoint `elem` ["edit", "validate"] -> do
         parent >>= suspended
-        let advance remaining = do
+        let target = if checkpoint == "edit" then 2 else 3
+            advance remaining = do
               Just (state, _, _) <- metadata
-              if revisionNumber state.cursor >= 2
-                then unless (revisionNumber state.cursor == 2) (fail "edit checkpoint overran")
+              if revisionNumber state.cursor >= target
+                then unless (revisionNumber state.cursor == target) (fail "edit checkpoint overran")
                 else do
                   unless (remaining > (0 :: Int)) (fail "edit checkpoint did not advance")
                   void (right =<< driveExecutionForeground runtime (ExecutionStart execution) 1)
@@ -228,6 +241,9 @@ workflowCase configFile prefix stage = do
         headId <- right =<< Objects.readHead metadataPath
         count <- right =<< runWorkspaceGit prefix 128 ["--git-dir=" <> metadataPath, "rev-list", "--count", Text.unpack (workspaceCoordinateText binding.base) <> "..HEAD"]
         unless (Text.strip (Encoding.decodeUtf8 count) == "1" && headId /= binding.base) (fail "upgrade did not publish exactly one commit")
+        (tree, parents) <- right =<< Objects.readCommit metadataPath headId
+        decision <- maybe (fail "terminal validation absent") pure state.verdict
+        unless (parents == [binding.base] && decision.commit == Just headId && decision.parent == Just binding.base && decision.tree == Just tree && map (\check -> (check.rule, check.exitCode, check.passed)) decision.checks == [("validate", Just 0, True)]) (fail "protected verdict did not match the published tree")
         resultRef <- maybe (fail "terminal result absent") pure state.result
         output <- right =<< run env (Execution.readReplayPayload @Aeson.Value access "execution-result" resultRef)
         reply <- field "reply" output
@@ -244,7 +260,26 @@ workflowCase configFile prefix stage = do
         unless (calls == "1\n1\n") (fail "restart or redelivery repeated model dispatch")
         journal <- run env (loadStepIndex Agent.agentRunWorkflowName (runJobWorkflowId job) 0)
         unless (Map.member "admit-workspace-skill-execution" journal) (fail "normal parent admission missing")
+        unless (Map.member "outcome-contract" journal && Map.member "run-outcome" journal) (fail "workspace verdict missing from parent")
         Lazy.writeFile (prefix </> "workflow-evidence.json") (Aeson.encode evidence)
+      _ | scenario -> do
+        parent >>= suspended
+        Just _ <- right =<< driveExecutionForeground runtime (ExecutionStart execution) 100
+        Just (state, _, _) <- metadata
+        answer <- parent
+        replay <- parent
+        unless (answer == replay) (fail "terminal parent changed on redelivery")
+        Just verdict <- pure state.verdict
+        let ok = stage == "repair"
+            expectedExit = if stage `elem` ["failed"] then 74 else 0
+        unless (map (\check -> (check.rule, check.exitCode, check.passed)) verdict.checks == [("validate", Just expectedExit, ok)]) (fail ("wrong settled check for " <> stage <> " " <> show verdict))
+        unless ((verdict.commit == Nothing) == (stage == "missing") && progressNumber state.repairs == (if ok then 1 else 0)) (fail "wrong commit or repair count")
+        case (ok, answer, state.failure) of
+          (True, Completed (Right _), Nothing) -> pure ()
+          (False, Completed (Left _), Just ExecutionTaskFailed {}) -> pure ()
+          _ -> fail ("wrong terminal result for " <> stage <> " " <> show answer)
+        journal <- run env (loadStepIndex Agent.agentRunWorkflowName (runJobWorkflowId job) 0)
+        unless (Map.member "run-outcome" journal && Map.member "complete" journal == ok) (fail "missing or contradictory parent outcome")
       _ -> fail "unsupported workflow stage"
 
 resultJson :: Text.Text -> [Message.ToolResultPayload] -> IO Aeson.Value

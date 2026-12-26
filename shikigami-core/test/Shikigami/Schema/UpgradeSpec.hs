@@ -41,12 +41,12 @@ tests =
         upgrade <- plan (fixture "relative.dhall")
         assertEqual "one import" [2] ((.line) <$> upgrade.imports)
         assertBool "the URL" (canonicalUrl "Agent.dhall" `Text.isInfixOf` upgrade.upgraded)
-        assertBool "the hash" ("sha256:7aaf41775e4a020e1a0b61f8da9fd87adcd52eeea904c5f1d33756492866b7ce" `Text.isInfixOf` upgrade.upgraded)
+        assertBool "the hash" ("sha256:e41d0fa2bedd963fd1dcacf9dfffd5561310c3630fa4586786473ba93e27c42a" `Text.isInfixOf` upgrade.upgraded)
         assertBool "the comment survives" ("-- The baseline" `Text.isInfixOf` upgrade.upgraded)
         comparison upgrade >>= assertEqual "value" ValueUnchanged,
       testCase "an older pin is repinned with its hash kept on its own line" do
         upgrade <- plan (fixture "older.dhall")
-        let expected = "let A =\n      " <> canonicalUrl "Agent.dhall" <> "\n        sha256:7aaf41775e4a020e1a0b61f8da9fd87adcd52eeea904c5f1d33756492866b7ce\n"
+        let expected = "let A =\n      " <> canonicalUrl "Agent.dhall" <> "\n        sha256:e41d0fa2bedd963fd1dcacf9dfffd5561310c3630fa4586786473ba93e27c42a\n"
         assertBool ("layout kept:\n" <> Text.unpack upgrade.upgraded) (expected `Text.isInfixOf` upgrade.upgraded)
         comparison upgrade >>= assertEqual "value" ValueUnchanged,
       testCase "the canonical import is already current" do

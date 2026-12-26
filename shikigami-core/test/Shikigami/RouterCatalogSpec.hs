@@ -205,6 +205,7 @@ routerDeclarationFixture delegates =
       expertise = [],
       execution = Nothing,
       repositoryEvidence = Nothing,
+      validatedCommit = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing =
@@ -246,6 +247,7 @@ specialistWithDescription description name enabled declaredPrincipal =
         ],
       execution = Nothing,
       repositoryEvidence = Nothing,
+      validatedCommit = Nothing,
       harness = Nothing,
       decisionModels = [],
       routing = Nothing

@@ -63,6 +63,7 @@ packageBoundaryTests =
                   sanctionedProfile = Nothing,
                   execution = Nothing,
                   repositoryEvidence = Nothing,
+                  validatedCommit = Nothing,
                   harness = Nothing,
                   capabilityOverlays = [],
                   tools = [],

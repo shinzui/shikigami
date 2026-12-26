@@ -517,17 +517,17 @@
     "shikigami-schema-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1797985864,
-        "narHash": "sha256-1GgCUUfgYS0M8z8rajiBbicM6Y/aRsn5CBJd3DCGx4g=",
+        "lastModified": 1798322692,
+        "narHash": "sha256-y4g/vBw1qwnd169uj9BbMK3nQ+c9XyXxs+K1+DVGIlE=",
         "owner": "shinzui",
         "repo": "shikigami-schema",
-        "rev": "0e69a1b17bfaba966565b4d9441512193fc1033a",
+        "rev": "94037686e69a2adc530361b6fdafb1a2336cec4c",
         "type": "github"
       },
       "original": {
         "owner": "shinzui",
         "repo": "shikigami-schema",
-        "rev": "0e69a1b17bfaba966565b4d9441512193fc1033a",
+        "rev": "94037686e69a2adc530361b6fdafb1a2336cec4c",
         "type": "github"
       }
     },

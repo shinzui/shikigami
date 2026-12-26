@@ -18,6 +18,7 @@ module Shikigami.AgentRun.Status
 where
 
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
@@ -31,7 +32,7 @@ import Kioku.Session qualified as Session
 import Kiroku.Store.Connection (KirokuStore (..))
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
-import Shikigami.Agent.Decl (AgentDecl (..), Behavior (Playbook))
+import Shikigami.Agent.Decl (AgentDecl (..), Behavior (Playbook, Skill))
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..))
 import Shikigami.Agent.Workflow (StepResult (..))
@@ -40,6 +41,7 @@ import Shikigami.AgentRun.Ledger (RunDisposition (..), RunRequestRow (..), looku
 import Shikigami.AgentRun.Outcome
 import Shikigami.Behavior.Error (boundedBehaviorDetail)
 import Shikigami.Directory.Store (RunSkip (..), lookupDrainSkip)
+import Shikigami.Execution.Transcript qualified as Evidence
 import Shikigami.Memory.Access (shikigamiMemorySpace)
 import Shikigami.Prelude
 import Shikigami.Repository.Evidence.Store (inspectEvidenceTx)
@@ -178,17 +180,25 @@ outcomeFacts steps = do
   outcome <- readStep "run-outcome"
   let enabled = maybe False (elem outcomePatch.unPatchId) (patches :: Maybe [Text])
   when (maybe False (/= enabled) branch) (Left RunStatusHistoryInvalid)
-  playbook <-
-    if enabled
-      then do
-        declaration <- readStep @(Maybe AgentDecl) "lookup-agent"
-        pure case declaration of Just (Just AgentDecl {behavior = Playbook {}}) -> True; _ -> False
-      else pure False
-  when (branch == Just True && not playbook) (Left RunStatusHistoryInvalid)
-  when (isJust contract && branch /= Just True) (Left RunStatusHistoryInvalid)
-  when (isJust outcome && isNothing contract) (Left RunStatusHistoryInvalid)
+  -- A validatedCommit declaration cannot predate this patch. Preserve the
+  -- historical decoder path for every declaration that did predate it.
+  let requiresWorkspace = case Map.lookup "lookup-agent" steps of
+        Just (Aeson.Object fields) -> KeyMap.member "validatedCommit" fields
+        _ -> False
+  when (requiresWorkspace && not enabled) (Left RunStatusHistoryInvalid)
+  declaration <- if enabled then readStep @(Maybe AgentDecl) "lookup-agent" else pure Nothing
+  let expected = case declaration of
+        Just (Just AgentDecl {behavior = Playbook {}}) -> Just PlaybookContract
+        Just (Just AgentDecl {behavior = Skill {}, validatedCommit = Just _}) -> Just WorkspaceContract
+        _ -> Nothing
+  when (branch == Just True && isNothing expected) (Left RunStatusHistoryInvalid)
+  when (isJust contract && (branch /= Just True || expected /= contract)) (Left RunStatusHistoryInvalid)
+  forM_ outcome \result -> case (contract, result.workspace) of
+    (Just PlaybookContract, Nothing) -> pure ()
+    (Just WorkspaceContract, Just decision) | (fromMaybe Nothing declaration >>= (.validatedCommit)) == Just (map (.rule) decision.checks) -> pure ()
+    _ -> Left RunStatusHistoryInvalid
   when (isJust (outcome >>= (.stoppedBy)) && Map.member "complete" steps) (Left RunStatusHistoryInvalid)
-  pure (playbook, outcome)
+  pure (isJust expected, outcome)
 
 recordedJob :: Map Text Aeson.Value -> Maybe RunJob
 recordedJob steps =
@@ -223,7 +233,7 @@ classifyRun agent runId facts =
         WfCompleted
           | Just result <- outcome,
             Just cause <- result.stoppedBy ->
-              failed TaskFailed ("playbook stopped (" <> stopCauseText cause <> ")" <> maybe "" (" at " <>) result.stoppingStep)
+              if isJust result.workspace then failed TaskFailed "workspace completion requirements were not met" else failed TaskFailed ("playbook stopped (" <> stopCauseText cause <> ")" <> maybe "" (" at " <>) result.stoppingStep)
           | required && isNothing outcome && completedSuccessfully -> failed OutcomeMissing "required run outcome is missing"
           | otherwise ->
               if completedSuccessfully

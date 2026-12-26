@@ -54,7 +54,13 @@ tests :: TestTree
 tests =
   testGroup
     "AgentLoader"
-    [ testCase "decodes declared identity, memory policy, and enablement" do
+    [ testCase "validatedCommit is explicit and has distinct rule names" do
+        configured <- expectLoaded "test/fixtures/agents/validated-commit.dhall"
+        configured.validatedCommit @?= Just ["validate"]
+        loadAgent "test/fixtures/agents/invalid-validated-commit.dhall" >>= \case
+          Left (LoadError reason) -> assertBool "wrong refusal" ("validatedCommit requires" `Text.isInfixOf` reason)
+          Right _ -> assertFailure "duplicate validation rules accepted",
+      testCase "decodes declared identity, memory policy, and enablement" do
         decl <- expectLoaded "../agents/proof/declared-identity.dhall"
         case decl of
           AgentDecl

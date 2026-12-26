@@ -112,7 +112,7 @@ tests =
             hash <- embeddedHash (pathOf "Agent.dhall")
             assertEqual
               "Agent.dhall"
-              (Right "sha256:7aaf41775e4a020e1a0b61f8da9fd87adcd52eeea904c5f1d33756492866b7ce")
+              (Right "sha256:e41d0fa2bedd963fd1dcacf9dfffd5561310c3630fa4586786473ba93e27c42a")
               (either (Left . renderSchemaLoadError) Right hash)
         ]
     ]

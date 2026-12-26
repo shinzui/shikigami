@@ -22,6 +22,8 @@ import Data.Text qualified as Text
 import Dhall (auto)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.DeclarationValue
+import Shikigami.Capability.Overlay (capabilityIdText)
+import Shikigami.Execution.Transcript (validValidationRules)
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Repository.Evidence (validPolicyKey)
@@ -61,6 +63,9 @@ loadAgentPinned fetch path = do
     Left err -> Left (LoadError (renderSchemaLoadError err))
     Right Loaded {value, pins} -> (\decl -> Loaded {value = decl, pins}) <$> checked value
   where
+    checked decl | Just names <- decl.validatedCommit = case decl.behavior of
+      Skill {} | validValidationRules names && all (\key -> key `elem` map capabilityIdText decl.capabilityOverlays) ["workspace.exec", "workspace.git"] && isNothing decl.repositoryEvidence -> Right decl
+      _ -> Left (LoadError "validatedCommit requires a Skill, workspace.exec and workspace.git, and distinct validation rules")
     checked decl = case decl.repositoryEvidence of
       Just key -> case decl.behavior of
         Flow {} | validPolicyKey key -> Right decl
