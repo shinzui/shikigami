@@ -7,7 +7,10 @@ generated:
   by: process:claude-code
   at: "2026-11-18T23:58:00Z"
 requestId: IR-22
-status: proposed
+status: completed
+completedAt: "2026-12-26T23:59:00Z"
+targetPlan: docs/plans/156-verify-declared-outcomes-before-completing-agent-runs.md
+resolution: "Plan 156 delivers task failure with a typed stop cause, approved overrides and validated commit evidence. The Linux fixture verifies Git identities and rejects false success claims across restart."
 origin: mori://shinzui/mori
 originPlan: mori://shinzui/mori/masterplans/38-close-uc-2-with-constraint-aware-agent-driven-dependency-upgrades
 ---
@@ -16,7 +19,7 @@ originPlan: mori://shinzui/mori/masterplans/38-close-uc-2-with-constraint-aware-
 
 ## Status
 
-**Proposed; no implementation plan selected.** This request was raised by
+**Completed by [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md).** This request was raised by
 `mori://shinzui/mori/masterplans/38-close-uc-2-with-constraint-aware-agent-driven-dependency-upgrades`,
 which reviewed Shikigami at commit `86f31b08`. It is a hard gate on
 `mori://shinzui/mori/plans/283-prove-agent-driven-dependency-upgrades-and-close-uc-2` and therefore

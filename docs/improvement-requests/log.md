@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-26
+
+* IR-22 completed under [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md). The public status reports the retained verdict for stopped playbooks and Skills requiring a validated commit.
+
 ## 2026-12-14
 
 * IR-28 completed under [plan 145](../plans/145-restore-v1-flow-pack-compatibility-and-the-release-checks.md). The conventions gate passes and a lazy-field mutation still fails with its location.

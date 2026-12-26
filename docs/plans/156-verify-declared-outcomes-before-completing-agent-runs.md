@@ -51,7 +51,7 @@ distinguishable from a passing check.
 - [x] (2026-12-26 21:49Z) M1. An operator can distinguish a stopped playbook from an approved exception.
 - [x] (2026-12-26 22:02Z) M2 substrate. Capture materialization and the isolated validation profile passed worker and Linux checks.
 - [x] (2026-12-26 23:22Z) M2. A declared validation requirement binds to the actual commit through a read-only validation fixture.
-- [ ] M3. Bounded repair and all status readers agree after restart.
+- [x] (2026-12-26 23:59Z) M3. Bounded repair and all status readers agree after restart.
 
 
 ## Surprises & Discoveries
@@ -131,9 +131,13 @@ revision all 983 core, 598 PostgreSQL, 311 worker, 121 agent, 105 server,
 37 API and 13 client tests passed. Repeated HTTP reads were identical.
 Three dependent packs passed another 248 tests.
 
-Two broader Linux runs each stopped at a different unlaunched process with
+Three broader Linux runs each stopped at a different unlaunched process with
 one rejected authorization proof. FRIC-159 records this recurrence of
-FRIC-143. Retain the production verifier and rerun in a fresh guest.
+FRIC-143. With the production verifier unchanged, the full 27-case
+workspace gate passed in a fresh Apple guest against the published pin.
+The configured builder compiled the controller. Native arm64 payloads
+ran under the guest supervisor. This qualifies the tested central profile.
+It does not enable a remote machine profile or source-ref publication.
 
 
 ## Context and Orientation
@@ -161,7 +165,7 @@ freezes policy at admission.
 governs publication of the declaration schema.
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md)
 requires the execution owner to recheck facts inside the command transaction.
-[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
 extends this boundary to evidence decisions and the parent handoff.
 
 

@@ -60,7 +60,7 @@ terminal status from workflow and completion evidence.
 [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md) keeps failed
 checks visible even after approval.
 [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) requires accepted,
-accounted summaries. [Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
+accounted summaries. [ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
 defines which owner can accept repair or completion and how the parent learns the result.
 A fourth child exercises these decisions across restarts using the campaign from
 [Plan 154](../plans/154-run-multi-repository-playbook-campaigns-with-declared-gates-preflight-and-kept-artifacts.md).
@@ -80,7 +80,7 @@ separate qualification.
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 1 | Record denied tool calls as refused before dispatch | [docs/plans/155-record-denied-tool-calls-as-refused-before-dispatch.md](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) | None | None | Complete |
-| 2 | Verify declared outcomes before completing agent runs | [docs/plans/156-verify-declared-outcomes-before-completing-agent-runs.md](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) | M3 requires EP-3 M2 (repair input and replay) | EP-1 | In Progress |
+| 2 | Verify declared outcomes before completing agent runs | [docs/plans/156-verify-declared-outcomes-before-completing-agent-runs.md](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) | M3 requires EP-3 M2 (repair input and replay) | EP-1 | Complete |
 | 3 | Preserve context coverage and reject incomplete summaries | [docs/plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) | None | None | Complete |
 | 4 | Exercise gated campaigns at every durable restart boundary | [docs/plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) | EP-2 | None | Not Started |
 
@@ -145,9 +145,9 @@ ADRs. Apply [workflow versioning](../workflow-versioning.md) to changed workflow
 
 ## Progress
 
-EP-1 and EP-3 are complete. EP-2 M1 and M2 are complete. The declaration schema is published. EP-2 M3
-is in qualification with the shared repair input and the new public readers.
-EP-4 awaits EP-2 completion. The combined recovery run remains open.
+EP-1, EP-2 and EP-3 are complete. The published declaration, the repair
+handoff, both journal corpora and the 27-case Linux workspace gate passed.
+EP-4 is ready. The combined recovery run remains open.
 
 
 ## Surprises & Discoveries

@@ -2,7 +2,7 @@
 
 Date: 2026-12-26
 
-Status: Proposed. Applies to new admissions under [MasterPlan 25](../masterplans/25-make-agent-outcomes-trustworthy-across-failures-and-restarts.md).
+Status: Accepted. Applies to new admissions under [MasterPlan 25](../masterplans/25-make-agent-outcomes-trustworthy-across-failures-and-restarts.md).
 The current classifier in [ADR 49](0049-public-run-status-composes-owner-reads-and-admission-receipts.md)
 continues to govern legacy runs.
 
