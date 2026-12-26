@@ -507,6 +507,7 @@ column	workspace_effects.fingerprint	text not null
 column	workspace_effects.kind	text not null default 'file'::text
 column	workspace_effects.operation_id	text not null
 column	workspace_effects.receipt	jsonb
+column	workspace_effects.registration_order	bigint default nextval('shikigami.workspace_registration_order'::regclass)
 column	workspace_effects.resource	text not null
 column	workspace_effects.settled	boolean not null default false
 column	workspace_file_registrations.operation_id	text not null
@@ -518,6 +519,7 @@ column	workspace_process_profiles.user_id	integer not null
 column	workspace_processes.fingerprint	text not null
 column	workspace_processes.operation_id	text not null
 column	workspace_processes.record	jsonb not null
+column	workspace_processes.registration_order	bigint default nextval('shikigami.workspace_registration_order'::regclass)
 column	workspace_processes.resource	text not null
 column	workspace_processes.settled	boolean not null default false
 column	workspace_profile_allocator.singleton	boolean not null
@@ -1442,9 +1444,11 @@ index	workspace_bindings_pkey	CREATE UNIQUE INDEX workspace_bindings_pkey ON shi
 index	workspace_bindings_resource_key	CREATE UNIQUE INDEX workspace_bindings_resource_key ON shikigami.workspace_bindings USING btree (resource)
 index	workspace_cleanup_pkey	CREATE UNIQUE INDEX workspace_cleanup_pkey ON shikigami.workspace_cleanup USING btree (resource)
 index	workspace_controls_pkey	CREATE UNIQUE INDEX workspace_controls_pkey ON shikigami.workspace_controls USING btree (resource)
+index	workspace_effect_order	CREATE INDEX workspace_effect_order ON shikigami.workspace_effects USING btree (resource, registration_order DESC)
 index	workspace_effects_pkey	CREATE UNIQUE INDEX workspace_effects_pkey ON shikigami.workspace_effects USING btree (operation_id)
 index	workspace_entity_identity_unique	CREATE UNIQUE INDEX workspace_entity_identity_unique ON shikigami.workspace_bindings USING btree (workspace_id)
 index	workspace_file_registrations_pkey	CREATE UNIQUE INDEX workspace_file_registrations_pkey ON shikigami.workspace_file_registrations USING btree (operation_id)
+index	workspace_process_order	CREATE INDEX workspace_process_order ON shikigami.workspace_processes USING btree (resource, registration_order DESC)
 index	workspace_process_profiles_pkey	CREATE UNIQUE INDEX workspace_process_profiles_pkey ON shikigami.workspace_process_profiles USING btree (resource)
 index	workspace_process_profiles_user_id_key	CREATE UNIQUE INDEX workspace_process_profiles_user_id_key ON shikigami.workspace_process_profiles USING btree (user_id)
 index	workspace_processes_pkey	CREATE UNIQUE INDEX workspace_processes_pkey ON shikigami.workspace_processes USING btree (operation_id)

@@ -87,6 +87,12 @@ a validation process unable to overwrite, rename, delete or create source files.
 It could create a scratch result and could not see the live sentinel. This
 qualifies the profile only. The coupled supervisor and publication checks remain open.
 
+Migration 0059 gives new file, Git and process reservations a shared order under
+the existing workspace control lock. Old rows have no order and cannot prove
+validation. The migration passed 12 migration tests, 11 smoke tests and schema
+isolation. The separate declaration commit is ready locally. Publication must
+precede the gitlink and the other two pins.
+
 
 ## Context and Orientation
 
