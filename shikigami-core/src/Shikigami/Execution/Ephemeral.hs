@@ -27,7 +27,7 @@ import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Payload
 import Shikigami.Execution.Policy
 import Shikigami.Execution.Policy.Limits (policyNumber)
-import Shikigami.Execution.SelectionRuntime (narrowOutput)
+import Shikigami.Execution.SelectionRuntime (modelInputBounds, narrowOutput)
 import Shikigami.Execution.ToolPosition
 import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -61,23 +61,32 @@ runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy bas
           loaded <- loadSkillManifest (SkillDir (Text.unpack (declarationCoordinateText path)))
           case loaded of
             Left err -> pure (Left err)
-            Right manifest -> loop [] policy 0 0 0 ModelTurn (ReplayContext RequestContext (Just manifest.description) [RequestTurn [TextBlock (skillRequestText manifest input)] Nothing]) Nothing
+            Right manifest -> case modelInputBounds env.model env.options of
+              Left err -> pure (refused (Text.pack (show err)))
+              Right bounds -> loop bounds [] policy 0 0 0 Nothing (ReplayContext RequestContext (Just manifest.description) [RequestTurn [TextBlock (skillRequestText manifest input)] Nothing]) Nothing
         _ -> fmap (\value -> EphemeralResult value 0 0 (EphemeralRecording [])) <$> runBehavior env decl input
   where
     tools = registryTools env.tools
     bindings = [ToolBinding (executionCoordinate (someToolName tool)) (executionCoordinate "ephemeral/1") (executionDigestFor "shikigami.tool-schema/1" (someToolSchema tool)) UncertainEffect UnreportedInvoiceCost | tool <- tools]
     micros = fromInteger (max 1 (min 3500000000 (ceiling (duration * 1000000))))
     refused = Left . HarnessPolicyRefused . boundedBehaviorDetail
-    loop journal policy calls toolCount repairs kind source summary
+    reference value = do
+      payloadId <- parsePayloadId "ephemeral"
+      digest <- parsePayloadDigest (versionedDigest "shikigami.ephemeral-payload/1" value)
+      bytes <- parsePayloadByteCount (fromIntegral (Lazy.length (Aeson.encode value)))
+      pure (PayloadRef payloadId digest bytes)
+    loop bounds journal policy calls toolCount repairs repair source summary
       | length tools > 128 = pure (refused "offered tool menu exceeds its supported ceiling")
       | calls >= policyNumber policy.maxModelTurns = pure (Left (SkillToolTurnLimitExceeded (policyNumber policy.maxModelTurns)))
-      | otherwise = case prepareModelOperationInput policy kind source Nothing summary of
+      | otherwise = case prepareCoveredInput policy bounds (toJSON (registryBaikai env.tools)) repair source Nothing summary of
           Left err -> pure (refused (Text.pack (show err)))
+          Right (ModelSummary, _) | calls + 2 > policyNumber policy.maxModelTurns -> pure (refused "summary requires another model turn")
           Right (_, accepted) | not (withinPayload (toJSON accepted)) -> pure (refused "accepted model input exceeds the payload ceiling")
-          Right (actualKind, accepted) -> case (restoreContext accepted.view.context, narrowOutput env.options (policyNumber <$> accepted.maxOutputTokens)) of
+          Right (actualKind, accepted) -> case (restoreContext accepted.view.context, narrowOutput env.options (requestedOutput accepted)) of
             (Right context, Right options) -> do
               let request = context & #tools .~ if actualKind == ModelSummary then Vector.empty else registryBaikai env.tools
               case validateResponseRequest env.model options request of
+                _ | Left err <- checkRequestSize policy bounds request -> pure (refused (Text.pack (show err)))
                 Left err -> pure (Left (ProviderFailed Permanent (renderResponseCompatibilityError err)))
                 Right () -> do
                   completed <- bounded (completeBehaviorRequest env env.model request options)
@@ -100,15 +109,10 @@ runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy bas
                                   let execution = executionIdentity "ephemeral"
                                       position = advanceRevisions (fromIntegral calls) initialRevision
                                       specification = OperationSpec (operationIdFor execution position) ModelSummary RepeatableObservation (executionCoordinate "summary") (executionDigest "ephemeral") (executionDigest "ephemeral") Nothing
-                                      reference value = do
-                                        payloadId <- parsePayloadId "ephemeral"
-                                        digest <- parsePayloadDigest (versionedDigest "shikigami.ephemeral-payload/1" value)
-                                        bytes <- parsePayloadByteCount (fromIntegral (Lazy.length (Aeson.encode value)))
-                                        pure (PayloadRef payloadId digest bytes)
                                   case (reference (toJSON accepted), reference (toJSON assistant)) of
                                     (Right input, Right output) -> do
-                                      let operation = Operation V1 execution position specification (executionDigest "ephemeral") input (Just output) (Just NeedModel) NotMarkedUncertain Nothing
-                                      loop retained policy calls' toolCount repairs kind source (Just (operation, accepted, assistant))
+                                      let operation = Operation V1 execution position specification (executionDigest "ephemeral") input (Just output) (Just (summaryContinuation accepted)) NotMarkedUncertain Nothing
+                                      loop bounds retained policy calls' toolCount repairs repair source (Just (operation, accepted, assistant))
                                     _ -> pure (refused "ephemeral payload reference is invalid")
                               else
                                 if assistant.stopReason == ToolUse
@@ -116,10 +120,12 @@ runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy bas
                                     observations <- runTools policy assistant
                                     case observations of
                                       Left err -> pure (Left err)
-                                      Right messages -> loop (map toJSON messages <> retained) policy calls' (toolCount + length messages) repairs ModelTurn (transcript & #messages %~ (<> messages)) Nothing
+                                      Right messages -> loop bounds (map toJSON messages <> retained) policy calls' (toolCount + length messages) repairs Nothing (transcript & #messages %~ (<> messages)) Nothing
                                   else case validateTerminalOutput policy assistant of
                                     Right output -> pure (Right (EphemeralResult output calls' toolCount (EphemeralRecording retained)))
-                                    Left _ | repairs < policyNumber policy.outputRepairs -> loop retained policy calls' toolCount (repairs + 1) ModelRepair transcript Nothing
+                                    Left _ | repairs < policyNumber policy.outputRepairs -> case reference (toJSON assistant) of
+                                      Left _ -> pure (refused "ephemeral repair reference is invalid")
+                                      Right ref -> loop bounds retained policy calls' toolCount (repairs + 1) (Just (formatRepair ref)) transcript Nothing
                                     Left _ -> pure (refused "accepted reply failed output validation")
             _ -> pure (refused "model context or output ceiling is unsupported")
     runTools policy assistant = go [] (zip [0 ..] (toolInvocations assistant))

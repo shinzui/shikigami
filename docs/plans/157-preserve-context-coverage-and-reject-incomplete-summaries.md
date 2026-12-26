@@ -48,8 +48,9 @@ remain disabled by default.
 ## Progress
 
 - [x] (2026-12-26 21:51Z) M1. A token-limited summary cannot replace history.
-- [ ] M2. Every source position has a reproducible disposition and a pending repair survives summary restart.
-- [ ] M3. Restart reuses the same selection under the pinned model budget.
+- [x] (2026-12-26 21:57Z) M2. Every source position has a reproducible disposition and a pending repair survives summary restart.
+- [x] (2026-12-26 21:57Z) M3. Restart reuses the same selection under the pinned model budget.
+- [ ] Finish full PostgreSQL and committed compatibility checks.
 
 
 ## Surprises & Discoveries
@@ -60,6 +61,11 @@ admits a summary from `NeedModel` only and the executor always returns a summary
 
 
 ## Decision Log
+
+2026-12-26. Implement M2 and M3 with one optional snapshot marker. The
+estimator charges a token per UTF-8 byte plus 256 framing tokens and the full
+menu. Reserve one quarter of remaining bytes, capped at 4096, for a labeled
+summary. Refuse a changed catalogue limit at preparation and dispatch.
 
 2026-12-26. Freeze the selection of source messages before summarizing. Reserve space for the summary
 and refuse explicitly if it cannot fit. This keeps the operation replayable and avoids an unbounded
@@ -75,6 +81,14 @@ it into an unrestricted model turn.
 Before M1 the matching-digest Length example returned a ModelTurn. All 18 policy
 tests now pass, including invalid summary blocks and the ordinary Length control.
 Validation happens on consumption, leaving the original attempt accounted.
+
+M2 and M3 passed 982 unit tests, 16 focused PostgreSQL examples and 11
+kernel checks. The repair fixture stopped after summary commitment and
+rejected a different response, a replacement summary, a skipped repair and a
+wider model window. Duplicate delivery and two resumes left three model calls,
+one repair debit and the same summary reference. The escaped summary byte
+boundary and one byte over were exercised alongside an ephemeral repair.
+The shared fixture exports the configuration and scripted provider for Plan 156.
 
 
 ## Context and Orientation

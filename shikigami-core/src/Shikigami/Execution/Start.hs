@@ -32,6 +32,7 @@ import Shikigami.Execution.Executor (ExecutionRuntime (..), runExecutionStore)
 import Shikigami.Execution.Policy (selectContextView)
 import Shikigami.Execution.Policy.Types (HarnessPolicy)
 import Shikigami.Execution.Selection (ExecutionSelection (..))
+import Shikigami.Execution.SelectionRuntime (pinnedInputBounds)
 import Shikigami.Execution.Store qualified as Store
 import Shikigami.Execution.Tools (ExecutionToolMenu (..))
 import Shikigami.Execution.Transcript
@@ -131,11 +132,12 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                               policy,
                               toolBindings = [],
                               workspace,
-                              objectiveScope
+                              objectiveScope,
+                              inputBounds = Nothing
                             }
-                    case validateSnapshot initial >> when (isJust workspace) (void (selectContextView policy initial.initialContext)) >> void (Store.payloadReference (toJSON initial)) of
+                    case validateSnapshot initial >> when (isJust workspace) (void (selectContextView policy initial.initialContext)) >> void (Store.payloadReference (toJSON initial)) >> pinnedInputBounds (runtime.selectionRuntime initial) assignment.selection of
                       Left err -> pure (Left err)
-                      Right () -> do
+                      Right bounds -> do
                         authority <- runtime.authorize initial
                         case authority of
                           Left detail -> pure (Left (ExecutionPolicyRefused ("fresh assignment authority refused: " <> Text.take 256 detail)))
@@ -145,7 +147,7 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                             case menu of
                               Left err -> pure (Left err)
                               Right frozen -> do
-                                let snapshot = initial & #offeredTools .~ frozen.offeredTools & #toolBindings .~ frozen.toolBindings
+                                let snapshot = initial & #inputBounds .~ Just bounds & #offeredTools .~ frozen.offeredTools & #toolBindings .~ frozen.toolBindings
                                 admitted <- owned (Store.admitExecution snapshot)
                                 case admitted of
                                   Right _ -> pure (Right (ExecutionStart execution))

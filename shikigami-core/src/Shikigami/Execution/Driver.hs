@@ -50,7 +50,7 @@ import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Progress (repairLimitReached)
 import Shikigami.Execution.Resources (AttemptRequest (..), Cancellation (StopWork), Envelope (..), Root (..))
 import Shikigami.Execution.ResourcesStore qualified as Roots
-import Shikigami.Execution.SelectionRuntime (preparePinnedExecutionCall)
+import Shikigami.Execution.SelectionRuntime (checkPinnedBounds, preparePinnedExecutionCall)
 import Shikigami.Execution.Store qualified as Store
 import Shikigami.Execution.Timer (armObservation)
 import Shikigami.Execution.ToolPosition
@@ -215,10 +215,10 @@ decide runtime start wake = do
                     DecisionReturned decision -> checked (owned (Store.finishExecution access fresh.revision (toJSON decision))) >> pure RotateExecution
                     ModelReturned assistant _ -> case validateTerminalOutput snapshot.policy assistant of
                       Right value -> checked (owned (Store.finishExecution access fresh.revision value)) >> pure RotateExecution
-                      Left _ | not (repairLimitReached fresh.repairs snapshot.policy.outputRepairs) -> admitModel access snapshot fresh ModelRepair
+                      Left _ | not (repairLimitReached fresh.repairs snapshot.policy.outputRepairs) -> admitModel access snapshot fresh (Just (formatRepair ref))
                       _ -> throwError ExecutionOutputInvalid
                     _ -> throwError ExecutionOutputInvalid
-                NeedModel -> admitModel access snapshot fresh ModelTurn
+                NeedModel -> admitModel access snapshot fresh Nothing
                 NeedTool ref position -> do
                   outcome <- checked (owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" ref))
                   assistant <- case outcome of ModelReturned value _ -> pure value; _ -> throwError CorruptReplay
@@ -276,9 +276,9 @@ decide runtime start wake = do
     permissionAction snapshot operation = case operation.permission of
       Just permission -> pure (ReviewTool snapshot.sessionId operation.specification.name permission)
       Nothing -> throwError OperationConflict
-    admitModel access snapshot state kind = do
+    admitModel access snapshot state repair = do
       (source, predecessor, summary) <- checked (owned (Store.loadModelReplayWindow access))
-      (acceptedKind, input) <- either throwError pure (prepareModelOperationInput snapshot.policy kind source predecessor summary)
+      (acceptedKind, input) <- either throwError pure (prepareSnapshotInput snapshot repair source predecessor summary)
       let spec = OperationSpec (operationIdFor start.executionId state.cursor) acceptedKind RepeatableObservation (executionCoordinate (if acceptedKind == ModelSummary then "summary" else "model")) (policyDigest snapshot) (executionDigestFor "shikigami.execution-model-scope/1" (toJSON snapshot.selection)) Nothing
       _ <- checked (owned (Store.acceptOperation access state.revision spec (toJSON input)))
       pure RotateExecution
@@ -298,8 +298,9 @@ decide runtime start wake = do
                     pure (Store.toolAttemptRequest attemptId operation.specification.operationId input.binding, Nothing)
                   else do
                     input <- checked (owned (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input))
+                    either throwError pure (checkPinnedBounds (runtime.selectionRuntime snapshot) snapshot.selection snapshot.inputBounds)
                     context <- either throwError pure (modelContext snapshot operation input)
-                    result <- liftIO (preparePinnedExecutionCall (runtime.selectionRuntime snapshot) snapshot.selection operation.specification.operationId attemptId context (policyNumber <$> input.maxOutputTokens))
+                    result <- liftIO (preparePinnedExecutionCall (runtime.selectionRuntime snapshot) snapshot.selection operation.specification.operationId attemptId context (requestedOutput input))
                     (request, prepared) <- either (throwError . ExecutionPolicyRefused) pure result
                     pure (request, Just prepared)
           now <- liftIO getCurrentTime

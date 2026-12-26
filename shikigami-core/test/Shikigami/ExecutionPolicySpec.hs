@@ -6,8 +6,10 @@ import Control.Lens ((%~), (&), (.~))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (isLeft)
 import Data.Generics.Labels ()
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
@@ -87,7 +89,7 @@ tests =
       testCase "historical model input bytes omit the new provenance extension" do
         context <- expectRight (selectContextView defaultHarnessPolicy (ReplayContext LegacyContext Nothing [UserTurn [TextBlock "request"] Nothing]))
         let legacy = Aeson.object ["format" .= (1 :: Int), "view" .= context, "maxOutputTokens" .= (Nothing :: Maybe Int)]
-            input = ModelOperationInput V1 context Nothing Nothing
+            input = ModelOperationInput V1 context Nothing Nothing Nothing
         Aeson.fromJSON legacy @?= Aeson.Success input
         Aeson.toJSON input @?= legacy,
       testCase "an enabled summary refuses a source it cannot faithfully include" do
@@ -127,7 +129,7 @@ tests =
             ref = fixturePayloadRef "payload" ("sha256:" <> Text.replicate 64 "a") 1
             operation = Operation V1 execution (fixtureRevision 0) specification (ExecutionValue.executionDigest "fingerprint") ref (Just ref) (Just NeedModel) NotMarkedUncertain Nothing
         selected <- expectRight (selectContextView policy source)
-        let old = ModelOperationInput V1 selected (Just (fixturePolicy 64)) Nothing
+        let old = ModelOperationInput V1 selected (Just (fixturePolicy 64)) Nothing Nothing
         prepareModelOperationInput policy ModelTurn source Nothing (Just (operation, old, answer "accepted")) @?= Left UnsupportedReplay,
       testCase "declaration can only narrow operator ceilings and cannot enable summaries" do
         let base = defaultHarnessPolicy & #outputRepairs .~ (fixturePolicy 2) & #output .~ JsonFields (map ExecutionValue.executionCoordinate ["accepted"]) & #deniedTools .~ (map ExecutionValue.executionCoordinate ["delete"])
@@ -170,6 +172,44 @@ tests =
         view.context.systemPrompt @?= Just "instructions"
         length source.messages @?= 5
         Aeson.eitherDecode (Aeson.encode view) @?= Right view,
+      testCase "coverage freezes whole exchanges, signatures and the exact escaped summary allowance" do
+        let opaque = ThinkingBlock "signed" (Just "sig") True (Just (ProviderReplay OpenAIResponses (ProviderValue.providerCoordinate "model") [Aeson.String "opaque"]))
+            request = RequestTurn [TextBlock "current request"] Nothing
+            pair = [AssistantTurn (toolReply [("id", "observe", Aeson.object [])]), ToolTurn (ProviderValue.providerCoordinate "id") (ExecutionValue.executionCoordinate "observe") [TextBlock (Text.replicate 1700 "x")] ExecutionValue.ToolSucceeded Nothing]
+            source = ReplayContext RequestContext (Just "fixed") (pair <> [AssistantTurn (answer "signed" & #blocks %~ (opaque :)), UserTurn [TextBlock (Text.replicate 900 "z")] Nothing, request, AssistantTurn (answer "latest")])
+            policy = defaultHarnessPolicy & #contextBytes .~ fixturePolicy 3500 & #keepRecentMessages .~ fixturePolicy 1 & #summaryTokens .~ Just (fixturePolicy 128)
+            bounds = InputBounds V1 Utf8BytePerTokenV1 8192 1024
+            menu = Aeson.toJSON ([] :: [Text])
+            prepare p b m = prepareCoveredInput p b m Nothing source Nothing
+            execution = executionIdentity "summary-fixture"
+            specification = OperationSpec (operationIdFor execution (fixtureRevision 0)) ModelSummary RepeatableObservation (ExecutionValue.executionCoordinate "summary") (ExecutionValue.executionDigest "policy") (ExecutionValue.executionDigest "scope") Nothing
+            ref = fixturePayloadRef "payload" ("sha256:" <> Text.replicate 64 "a") 1
+            operation = Operation V1 execution (fixtureRevision 0) specification (ExecutionValue.executionDigest "fingerprint") ref (Just ref) (Just NeedModel) NotMarkedUncertain Nothing
+        (ModelSummary, input) <- expectRight (prepare policy bounds menu Nothing)
+        Just c <- pure input.coverage
+        map contextPositionNumber c.summarized @?= [0, 1]
+        map contextPositionNumber c.retained @?= [2, 3, 4, 5]
+        c.omitted @?= []
+        sort (map contextPositionNumber (c.retained <> c.summarized)) @?= [0 .. 5]
+        Aeson.eitherDecode (Aeson.encode input) @?= Right input
+        let invalid = input & #coverage .~ Just (c & #omitted .~ c.retained)
+        assertBool "overlapping coverage rejected" (isLeft (Aeson.eitherDecode @ModelOperationInput (Aeson.encode invalid)))
+        let consume text = prepare policy bounds menu (Just (operation, input, answer text))
+            prefix = "猫\n\"\\"
+        (ModelTurn, partial) <- expectRight (consume prefix)
+        let [message] = drop (length c.retained) partial.view.context.messages
+            exact = prefix <> Text.replicate (c.summaryReserve - 1 - fromIntegral (Lazy.length (Aeson.encode message))) "x"
+        (ModelTurn, accepted) <- expectRight (consume exact)
+        accepted.coverage @?= input.coverage
+        accepted.view.kept @?= c.retained
+        consume (exact <> "x") @?= Left (ExecutionPolicyRefused "encoded summary exceeds its reserved bytes")
+        let disabled = policy & #summaryTokens .~ Nothing
+        (ModelTurn, ordinary) <- expectRight (prepare disabled bounds menu Nothing)
+        Just explicit <- pure ordinary.coverage
+        explicit.omitted @?= ordinary.view.omitted
+        explicit.summarized @?= []
+        assertBool "smaller window refuses mandatory input" (isLeft (prepare disabled (bounds & #windowTokens .~ 1400) menu Nothing))
+        assertBool "full menu charged" (isLeft (prepare disabled bounds (Aeson.String (Text.replicate 7000 "x")) Nothing)),
       testCase "version-2 request anchors survive compaction after newer messages" do
         let request = RequestTurn [TextBlock "current request"] Nothing
             source = ReplayContext RequestContext (Just "instructions") [UserTurn [TextBlock (Text.replicate 2000 "old")] Nothing, AssistantTurn (answer "old reply"), request, UserTurn [TextBlock (Text.replicate 2000 "repair")] Nothing, AssistantTurn (answer "latest")]

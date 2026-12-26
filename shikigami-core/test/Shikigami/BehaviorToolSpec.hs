@@ -117,6 +117,40 @@ ephemeralTests =
             accepted.toolCalls @?= 0
           Left err -> assertFailure (show err)
         readIORef calls >>= (@?= 2),
+      testCase "unverifiable bounds and mandatory overflow refuse before a provider call" do
+        calls <- newIORef (0 :: Int)
+        (env, decl) <- ephemeralFixture (mkRegistry []) (\_ _ _ -> modifyIORef' calls (+ 1) >> pure (textResponse "unexpected"))
+        mapM_
+          ( \window -> do
+              result <- runEphemeralBehavior 30 defaultHarnessPolicy (env & #model . #contextWindow .~ window) decl (triggerOnly Aeson.Null)
+              case result of Left HarnessPolicyRefused {} -> pure (); _ -> assertFailure "expected a budget refusal"
+          )
+          [0, 300]
+        readIORef calls >>= (@?= 0),
+      testCase "ephemeral summaries use the repair partition and refuse oversized encoded prose" do
+        mapM_
+          ( \oversize -> do
+              calls <- newIORef (0 :: Int)
+              (env, decl) <- ephemeralFixture (mkRegistry []) \_ _ _ -> do
+                position <- next calls
+                pure
+                  ( textResponse
+                      ( case position of
+                          0 -> Text.replicate 1300 "x"
+                          1 -> Text.replicate 850 "y"
+                          2 -> if oversize then Text.replicate 300 "猫" else "facts"
+                          _ -> "{\"result\":true}"
+                      )
+                  )
+              let policy = defaultHarnessPolicy & #contextBytes .~ fixturePolicy 2600 & #keepRecentMessages .~ fixturePolicy 1 & #summaryTokens .~ Just (fixturePolicy 32) & #output .~ JsonFields [ExecutionValue.executionCoordinate "result"] & #outputRepairs .~ fixturePolicy 2
+              result <- runEphemeralBehavior 30 policy env decl (triggerOnly Aeson.Null)
+              case (oversize, result) of
+                (True, Left HarnessPolicyRefused {}) -> readIORef calls >>= (@?= 3)
+                (False, Right accepted) -> accepted.modelCalls @?= 4
+                (_, Left err) -> assertFailure (show err)
+                _ -> assertFailure "expected encoded size refusal"
+          )
+          [True, False],
       testCase "tool observations reach the next model turn through the same context codec" do
         calls <- newIORef (0 :: Int)
         seen <- newIORef []
@@ -680,6 +714,7 @@ toolModel :: Api -> Model
 toolModel api =
   emptyModel
     & #modelId .~ "behavior-tool-model"
+    & #contextWindow .~ 65536
     & #api .~ api
     & #provider .~ "behavior-tool-provider"
     & #maxOutputTokens .~ 32

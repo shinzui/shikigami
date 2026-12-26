@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 
-module Shikigami.ExecutionTranscriptSpec (tests, withFixture, withFixtureIn, withPermissionFixture, withToolFixtureForRootIn, withNamedToolFixtureForRootIn, withConfiguredFixtureIn, withHistoryFixture, withConfiguredResourceFixture, driverRuntime, pumpDriver, pendingReference, summaryConfiguration, run) where
+module Shikigami.ExecutionTranscriptSpec (tests, withFixture, withFixtureIn, withPermissionFixture, withToolFixtureForRootIn, withNamedToolFixtureForRootIn, withConfiguredFixtureIn, withHistoryFixture, withConfiguredResourceFixture, driverRuntime, pumpDriver, pendingReference, scriptedDriverRuntime, repairConfiguration, summaryConfiguration, run) where
 
 import Baikai.Api (Api (OpenAIResponses))
 import Baikai.Content qualified as Content
@@ -8,7 +8,8 @@ import Baikai.Context qualified as Context
 import Baikai.Message qualified as Message
 import Baikai.Options (emptyOptions)
 import Baikai.Provider.Registry qualified as Provider
-import Baikai.StopReason (StopReason (Stop, ToolUse))
+import Baikai.Response (Response)
+import Baikai.StopReason (StopReason (Length, Stop, ToolUse))
 import Baikai.Stream (liftCompleteToStream)
 import Baikai.Tool qualified as BaikaiTool
 import Control.Concurrent (threadDelay)
@@ -74,7 +75,7 @@ import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Authority (allowAllForTests, denyAll)
 import Shikigami.Behavior.Input (triggerOnly)
 import Shikigami.Behavior.Provider.Coordinate qualified as ProviderValue
-import Shikigami.Behavior.Run (newBehaviorEnv)
+import Shikigami.Behavior.Run (BehaviorEnv (..), newBehaviorEnv)
 import Shikigami.Behavior.Skill (SkillDir (..))
 import Shikigami.Behavior.StubProvider (stubApiProvider, stubModel)
 import Shikigami.Capability.Overlay (emptyResolvedCapabilitySet)
@@ -94,7 +95,7 @@ import Shikigami.Execution.Counter (AttemptCount, AttemptLimit, attemptNumber, p
 import Shikigami.Execution.Driver qualified as Driver
 import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Identity
-import Shikigami.Execution.Policy (ContextProvenance (..), ModelOperationInput (..), SummaryReference (..))
+import Shikigami.Execution.Policy (ContextProvenance (..), ContextView (..), Coverage (..), ModelOperationInput (..), Repair (..), SummaryReference (..), formatRepair, prepareSnapshotInput)
 import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
 import Shikigami.Execution.Policy.Types
 import Shikigami.Execution.Progress (ProgressNumber (..))
@@ -103,7 +104,7 @@ import Shikigami.Execution.Resources qualified as R
 import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Execution.Runner qualified as Runner
 import Shikigami.Execution.Selection
-import Shikigami.Execution.SelectionRuntime (SelectionRuntime (..), selectionTransaction)
+import Shikigami.Execution.SelectionRuntime (SelectionRuntime (..), checkPinnedBounds, selectionTransaction)
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Start qualified as Start
 import Shikigami.Execution.Store qualified as Store
@@ -334,6 +335,84 @@ tests fixture =
           root <- expectRight =<< run env (Roots.inspectRoot rootId)
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 2)
           Map.lookup R.ToolAttempts root.usage.settled @?= Just (fixtureAmount 2),
+      testCase "summary preserves pending format repair across restart and duplicate delivery" $
+        withConfiguredResourceFixture fixture repairConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
+          configureTestCapacity env 3
+          (executor, calls, _) <- scriptedDriverRuntime env False repairScript
+          withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+          let drive = run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId snapshot.executionId) (Driver.executionWorkflow executor (Just (Driver.ExecutionStart snapshot.executionId))))
+              dispatch = do
+                drive >>= (@?= Suspended)
+                reference <- pendingReference env snapshot
+                Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+                pure reference
+          drive >>= (@?= ContinuedAsNew)
+          _ <- dispatch
+          Just (before, _, [regular]) <- inspect env snapshot.executionId
+          Just ref <- pure regular.outcome
+          before.next @?= NeedValidation ref
+          (source, predecessor, prior) <- expectRight =<< run env (Store.loadModelReplayWindow access)
+          (ModelSummary, forged) <- expectRight (prepareSnapshotInput snapshot (Just (formatRepair regular.input)) source predecessor prior)
+          let proposal = spec snapshot 1 & #kind .~ ModelSummary & #name .~ executionCoordinate "summary"
+          run env (Store.acceptOperation access before.revision proposal (toJSON forged)) >>= (@?= Left OperationConflict)
+          drive >>= (@?= ContinuedAsNew)
+          drive >>= (@?= ContinuedAsNew)
+          duplicate <- dispatch
+          Just (paused, _, [_, summary]) <- inspect env snapshot.executionId
+          -- A changed process default must refuse before dispatch. Restoring
+          -- the admitted binding allows the same protected selection to resume.
+          let runtime = executor.selectionRuntime snapshot
+              changed = runtime {baseEnv = runtime.baseEnv & #model . #contextWindow .~ 262144}
+          case checkPinnedBounds changed snapshot.selection snapshot.inputBounds of
+            Left ExecutionPolicyRefused {} -> pure ()
+            _ -> assertFailure "a wider catalog entry changed the repair budget"
+          paused.next @?= NeedValidation ref
+          paused.modelTurns @?= fixtureProgress 2
+          paused.repairs @?= fixtureProgress 0
+          summary.continuation @?= Just (NeedValidation ref)
+          let readInput op = expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" op.input)
+          input <- readInput summary
+          run env (Store.acceptOperation access paused.revision (spec snapshot 2) (toJSON input)) >>= (@?= Left OperationConflict)
+          run env (Store.acceptOperation access paused.revision (spec snapshot 2 & #kind .~ ModelSummary) (toJSON input)) >>= (@?= Left OperationConflict)
+          _ <- Executor.executeAcceptedAttempt executor snapshot.identity duplicate
+          result <- pumpDriver env executor snapshot 12
+          result.phase @?= Succeeded
+          pumpDriver env executor snapshot 2 >>= (@?= result)
+          Just (finished, _, [_, _, repair]) <- inspect env snapshot.executionId
+          finished.modelTurns @?= fixtureProgress 3
+          finished.repairs @?= fixtureProgress 1
+          repair.specification.kind @?= ModelRepair
+          repaired <- readInput repair
+          repaired.coverage @?= input.coverage
+          Just coverage <- pure input.coverage
+          coverage.bounds @?= InputBounds V1 Utf8BytePerTokenV1 131072 8192
+          coverage.repair @?= Just (formatRepair ref)
+          map contextPositionNumber coverage.retained @?= [0, 2]
+          map contextPositionNumber coverage.summarized @?= [1]
+          coverage.omitted @?= []
+          ((repaired.provenance >>= (.summary)) <&> (.outcome)) @?= summary.outcome
+          take 1 (reverse repaired.view.context.messages) @?= [UserTurn [TextBlock (formatRepair ref).correction] Nothing]
+          observed <- calls
+          map (Vector.length . (.tools)) observed @?= [1, 0, 1],
+      testCase "summary cannot start without repair allowance or two model turns" $
+        mapM_
+          ( \configure -> withConfiguredResourceFixture fixture (configure . repairConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
+              (executor, calls, _) <- scriptedDriverRuntime env False repairScript
+              withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+              result <- pumpDriver env executor snapshot 12
+              result.phase @?= Replay.Failed
+              length <$> calls >>= (@?= 1)
+          )
+          [#policy . #maxModelTurns .~ fixturePolicy 2, #policy . #outputRepairs .~ fixturePolicy 0],
+      testCase "a token cutoff remains an accounted summary with no follow-up" $
+        withConfiguredResourceFixture fixture summaryConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
+          (executor, calls, _) <- scriptedDriverRuntime env False (\_ response -> response & #message . #stopReason .~ Length)
+          withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+          result <- pumpDriver env executor snapshot 12
+          result.failure @?= Just ExecutionOutputInvalid
+          length <$> calls >>= (@?= 1)
+          root <- expectRight =<< run env (Roots.inspectRoot rootId)
+          Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 1),
       testCase "recorded context summary survives restart and consumes an ordinary model attempt" $
         withConfiguredResourceFixture fixture summaryConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
           configureTestCapacity env 2
@@ -1107,9 +1186,35 @@ tests fixture =
           run env (Store.loadExecution access) >>= (@?= Left CorruptReplay)
     ]
 
+repairConfiguration :: ExecutionSnapshot -> ExecutionSnapshot
+repairConfiguration snapshot =
+  summaryConfiguration snapshot
+    & #policy
+    . #output
+    .~ JsonFields [executionCoordinate "result"]
+    & #policy
+    . #maxModelTurns
+    .~ fixturePolicy 3
+    & #policy
+    . #outputRepairs
+    .~ fixturePolicy 1
+    & #initialContext
+    . #messages
+    .~ [UserTurn [TextBlock "request"] Nothing, UserTurn [TextBlock (Text.replicate 1350 "x")] Nothing]
+
+repairScript :: Int -> Response -> Response
+repairScript n response = response & #message . #content .~ Vector.singleton (Content.AssistantText (Content.TextContent text))
+  where
+    text = case n of
+      0 -> Text.replicate 800 "y"
+      1 -> "facts"
+      _ -> "{\"result\":true}"
+
 summaryConfiguration :: ExecutionSnapshot -> ExecutionSnapshot
 summaryConfiguration snapshot =
   toolConfiguration snapshot
+    & #inputBounds
+    .~ Just (InputBounds V1 Utf8BytePerTokenV1 131072 8192)
     & #policy
     . #contextBytes
     .~ (fixturePolicy 2300)
@@ -1126,14 +1231,17 @@ summaryConfiguration snapshot =
 -- Every invocation opens fresh app/store effects; only the provider counters
 -- survive in the fixture. Production restarts reconstruct from the same rows.
 driverRuntime :: AppEnv -> Bool -> IO (Executor.ExecutionRuntime, IO [Context.Context], IO Int)
-driverRuntime env toolResponse = do
+driverRuntime env toolResponse = scriptedDriverRuntime env toolResponse (const id)
+
+scriptedDriverRuntime :: AppEnv -> Bool -> (Int -> Response -> Response) -> IO (Executor.ExecutionRuntime, IO [Context.Context], IO Int)
+scriptedDriverRuntime env toolResponse script = do
   observed <- newIORef []
   toolCalls <- newIORef 0
   base <- newBehaviorEnv
   let complete model context options = do
         ordinal <- atomicModifyIORef' observed (\values -> (values <> [context], length values))
         response <- Provider.complete stubApiProvider model context options
-        pure (if toolResponse && ordinal == 0 then response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.fromList [Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])), Content.AssistantToolCall (Content.ToolCall "second" "observe" (object []))] else response)
+        pure (if toolResponse && ordinal == 0 then response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.fromList [Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])), Content.AssistantToolCall (Content.ToolCall "second" "observe" (object []))] else script ordinal response)
       provider = (stubApiProvider & #complete .~ (complete) & #stream .~ (liftCompleteToStream complete))
       tool = mkDynTool "observe" "Observe fixture." (object []) \_ -> do
         unsafeEff_ (modifyIORef' toolCalls (+ 1))
@@ -1606,7 +1714,7 @@ withRootFixtureIn env selectedRoot configure editLimits use = do
   session <- genSessionId
   let limits = editLimits (Map.insert R.Tokens (R.Limited (fixtureAmount 1000)) (Map.fromList [(dimension, R.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]))
       selection = mustRight (resolveExecutionSelection (fixtureAssignment "transcript-assignment") (mustRight (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just selectedRoot) now)
-      snapshot = configure (ExecutionSnapshot V1 (executionIdFor selection.assignmentId) (WorkflowId "transcript-run") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "PRIVATE_REPLAY_MARKER") (ReplayContext LegacyContext (Just "system") [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing)
+      snapshot = configure (ExecutionSnapshot V1 (executionIdFor selection.assignmentId) (WorkflowId "transcript-run") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "PRIVATE_REPLAY_MARKER") (ReplayContext LegacyContext (Just "system") [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing)
   _ <- expectRight =<< run env Catalog.registerProjectionCatalog
   existing <- run env (Roots.inspectRoot selectedRoot)
   case existing of

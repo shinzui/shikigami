@@ -228,13 +228,14 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
                   Just actual -> do
                     let outcome = ModelReturned (captureAssistant actual) (toJSON <$> actual.evidence)
                     responseRef <- either (Exception.throwIO . userError . show) pure (Store.outcomeReference outcome)
-                    let next = if operation.specification.kind == ModelSummary then NeedModel else if not (null (toolInvocations (captureAssistant actual))) && (captureAssistant actual).stopReason == ToolUse then NeedTool responseRef firstToolPosition else NeedValidation responseRef
+                    let next = if operation.specification.kind == ModelSummary then summaryContinuation request else if not (null (toolInvocations (captureAssistant actual))) && (captureAssistant actual).stopReason == ToolUse then NeedTool responseRef firstToolPosition else NeedValidation responseRef
                     commit access lease (Attempt.AttemptResult outcome next (Just accounting)) >>= requireIO
             let selectedRuntime = (env.selectionRuntime snapshot) {SelectionRuntime.authorize = dispatchAuthority access snapshot lease}
             built <- buildPreparedExecutionEnv selectedRuntime snapshot.selection (PreparedSelectionCall receipt terminal)
             case built of
               Left _ -> denied access lease "pinned model binding is unavailable"
-              Right selected -> case narrowOutput selected.options (policyNumber <$> request.maxOutputTokens) of
+              Right _ | Left _ <- checkPinnedBounds selectedRuntime snapshot.selection snapshot.inputBounds -> denied access lease "pinned model limits changed"
+              Right selected -> case narrowOutput selected.options (requestedOutput request) of
                 Left _ -> denied access lease "requested model output is outside the pinned ceiling"
                 Right options | Left _ <- validateResponseRequest selected.model options context -> denied access lease "model request is incompatible with the pinned API"
                 Right options -> completeBehaviorRequest selected selected.model context options >> pure (Right ())
@@ -304,4 +305,7 @@ modelContext snapshot operation input = do
   tools <- case Aeson.fromJSON snapshot.offeredTools of Aeson.Success value -> Right (value :: [Tool.Tool]); _ -> Left UnsupportedReplay
   unless (length tools <= 128 && sort (map (\(tool :: Tool.Tool) -> tool.name) tools) == sort (map (\(binding :: ToolBinding) -> executionCoordinateText binding.name) snapshot.toolBindings) && all (\(tool :: Tool.Tool) -> any (\(binding :: ToolBinding) -> executionCoordinateText binding.name == tool.name && binding.schemaDigest == executionDigestFor "shikigami.tool-schema/1" tool.parameters) snapshot.toolBindings) tools) (Left UnsupportedReplay)
   when (operation.specification.kind == ModelSummary && (isNothing snapshot.policy.summaryTokens || maybe True (\requested -> maybe True (\cap -> requested > cap) snapshot.policy.summaryTokens) input.maxOutputTokens)) (Left (ExecutionPolicyRefused "summary output exceeds the pinned ceiling"))
-  pure (context & #tools .~ if operation.specification.kind == ModelSummary then Vector.empty else Vector.fromList tools)
+  let request = context & #tools .~ if operation.specification.kind == ModelSummary then Vector.empty else Vector.fromList tools
+  unless (snapshot.inputBounds == ((.bounds) <$> input.coverage)) (Left CorruptReplay)
+  forM_ snapshot.inputBounds \bounds -> checkRequestSize snapshot.policy bounds request
+  pure request

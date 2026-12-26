@@ -105,7 +105,7 @@ import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, at
 import Shikigami.Execution.Instance (ExecutorInstance)
 import Shikigami.Execution.Observation
 import Shikigami.Execution.Payload
-import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), validateTerminalOutput, validateToolInvocation)
+import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), formatRepair, prepareSnapshotInput, summaryContinuation, validateTerminalOutput, validateToolInvocation)
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Policy.Types (HarnessPolicy (..), RecoveryClass (..), ToolInvoiceCost (..))
 import Shikigami.Execution.Progress
@@ -500,6 +500,20 @@ checkedOperationInput access binding state snapshot specification input = case s
         _ <- except (validateToolInvocation snapshot.policy snapshot.toolBindings snapshot.toolBindings assistant tool.position)
         unless (take 1 (drop (toolPositionNumber tool.position) (toolInvocations assistant)) == [tool.invocation] && tool.binding `elem` snapshot.toolBindings) (throwE OperationConflict)
       _ -> throwE OperationConflict
+  _ | isJust snapshot.inputBounds -> do
+    repair <- case state.next of
+      NeedModel -> pure Nothing
+      NeedValidation response -> do
+        when (repairLimitReached state.repairs snapshot.policy.outputRepairs) (throwE ExecutionOutputInvalid)
+        outcome <- checkedPayload access binding "operation-outcome" response
+        case outcome of
+          ModelReturned assistant _ | Left ExecutionOutputInvalid <- validateTerminalOutput snapshot.policy assistant -> pure (Just (formatRepair response))
+          _ -> throwE OperationConflict
+      _ -> throwE OperationConflict
+    (source, predecessor, summary) <- lift (modelReplayWindow access binding snapshot)
+    (expectedKind, expected) <- except (prepareSnapshotInput snapshot repair source predecessor summary)
+    unless (expectedKind == specification.kind && input == toJSON expected) (throwE OperationConflict)
+    when (expectedKind == ModelSummary && progressNumber state.modelTurns + 2 > toInteger (policyNumber snapshot.policy.maxModelTurns)) (throwE (ResourceAdmissionRefused "summary requires another model turn"))
   ModelRepair -> case state.next of
     NeedValidation response -> do
       outcome <- checkedPayload access binding "operation-outcome" response
@@ -706,6 +720,12 @@ loadModelReplayWindow access@(ReplayAccess execution _ _) = protected do
   (state, binding) <- getExecution execution
   _ <- checkAccess access binding
   snapshot <- readPayload @ExecutionSnapshot access binding "snapshot" state.snapshot
+  modelReplayWindow access binding snapshot
+
+-- Admission repeats the same selection under the execution lock so a caller
+-- cannot substitute a different response, coverage, correction or summary.
+modelReplayWindow :: ReplayAccess -> ExecutionBinding -> ExecutionSnapshot -> Transaction (ReplayContext, Maybe PayloadRef, Maybe (Operation, ModelOperationInput, ReplayAssistant))
+modelReplayWindow access@(ReplayAccess execution _ _) binding snapshot = do
   lastModel <- readRows execution.value lastAcceptedModelOperation
   (base, after, predecessor) <- case lastModel of
     Nothing -> pure (snapshot.initialContext, -1, Nothing)
@@ -722,6 +742,7 @@ loadModelReplayWindow access@(ReplayAccess execution _ _) = protected do
   where
     append binding byteLimit (context, summary, group) operation = case operation.specification.kind of
       ModelSummary -> do
+        when (isJust snapshot.inputBounds && isJust summary) (abort CorruptReplay)
         input <- readPayload @ModelOperationInput access binding "operation-input" operation.input
         outcome <- maybe (abort CorruptReplay) (readPayload @OperationOutcome access binding "operation-outcome") operation.outcome
         case outcome of ModelReturned assistant _ -> pure (context, Just (operation, input, assistant), group); _ -> abort CorruptReplay
@@ -1083,7 +1104,7 @@ recordSupersededReceipt access@(ReplayAccess execution _ _) expected claim recei
             current <- checkedAttempt claim.reference
             unless (current == previous && claimMatches claim current) (throwE AttemptClaimLost)
             operation <- checkedRows (operationKey current.operationId) lockOperation >>= maybe (throwE OperationMissing) pure
-            checkedAttemptReceipt operation receipt
+            checkedAttemptReceipt access actualBinding operation receipt
             pendingReceipts <- except (either (const (Left AttemptConflict)) Right (previousProgress state.pendingReceipts))
             pure (state, actualBinding, current, pendingReceipts)
         )
@@ -1098,8 +1119,16 @@ recordSupersededReceipt access@(ReplayAccess execution _ _) expected claim recei
   where
     body = envelope "late-attempt-receipt" (toJSON receipt)
 
-checkedAttemptReceipt :: Operation -> Attempt.AttemptResult -> ExecutionCheck ()
-checkedAttemptReceipt operation receipt = do
+checkSummaryNext :: ReplayAccess -> ExecutionBinding -> Operation -> OperationOutcome -> NextWork -> Transaction ()
+checkSummaryNext access binding operation outcome next = case outcome of
+  ModelReturned {} | operation.specification.kind == ModelSummary -> do
+    input <- readPayload @ModelOperationInput access binding "operation-input" operation.input
+    unless (next == summaryContinuation input) (abort OperationConflict)
+  _ -> pure ()
+
+checkedAttemptReceipt :: ReplayAccess -> ExecutionBinding -> Operation -> Attempt.AttemptResult -> ExecutionCheck ()
+checkedAttemptReceipt access binding operation receipt = do
+  lift (checkSummaryNext access binding operation receipt.outcome receipt.next)
   case receipt.outcome of
     DecisionReturned {} -> unless (operation.specification.kind == TypedDecision && isNothing receipt.accounting) (throwE AttemptConflict)
     ModelReturned {} -> unless (operation.specification.kind `elem` [ModelTurn, ModelRepair, ModelSummary] && isJust receipt.accounting) (throwE AttemptConflict)
@@ -1145,7 +1174,7 @@ reconcileExecutionAttempt access@(ReplayAccess execution _ _) expected attemptId
             receipt <- checkedPayload @Attempt.AttemptResult (ReplayAccess execution actualBinding.identity (addUTCTime 60 now)) actualBinding "late-attempt-receipt" late
             operation <- checkedRows (operationKey current.operationId) lockOperation >>= maybe (throwE OperationMissing) pure
             unless (operation.uncertain == MarkedUncertain && operation.outcome == current.uncertainty && isJust current.uncertainty) (throwE OperationConflict)
-            checkedAttemptReceipt operation receipt
+            checkedAttemptReceipt access actualBinding operation receipt
             pure (state, actualBinding, current, receipt, operation)
         )
         \(state, actualBinding, current, receipt, operation) -> do
@@ -1243,6 +1272,7 @@ recordOutcomeAndAdvanceWith access@(ReplayAccess execution _ _) expected operati
                 -- The precondition retains root/execution/operation row locks.
                 -- Reread transaction-local state rather than retaining callback cells.
                 (state, actualBinding) <- getExecution execution
+                checkSummaryNext access actualBinding operation outcome next
                 case outcome of
                   DecisionReturned decision -> do
                     work <- readPayload @DecisionWork access actualBinding "operation-input" operation.input

@@ -33,7 +33,17 @@ summary prose. Only a nonblank plain-text reply with a valid header, normal Stop
 context as labeled data. Its source is retained separately. It grants no tools,
 model settings, root resources or permissions. A summary that requests tools or
 returns an invalid result fails visibly instead of dispatching tools or entering
-an unbounded summary-repair loop. A token cutoff remains an accounted attempt\neven if it returned plausible text. Ordinary answer policies are independent.
+an unbounded summary-repair loop. A token cutoff remains an accounted attempt
+even if it returned plausible text. Ordinary answer policies are independent.
+
+New Skill admissions freeze the model window, output reservation and byte
+estimator. Coverage partitions the original source before the summary call,
+reserving space for the actual encoded label and text. A repair also retains
+the response reference and mandatory correction. The execution store derives
+the same selection under lock and verifies the summary continuation on both
+ordinary and late receipts. A repair summary returns to validation of the
+original response. Only the repair spends a repair slot. Historical snapshots
+omit the marker and keep the original selection rule.
 
 ## Alternatives rejected
 
@@ -46,9 +56,8 @@ prose would discard the evidence needed to reproduce the context decision.
 
 Summaries remain disabled by default. Enabling them spends ordinary model turns
 and actual attempts; a near-exhausted execution may have no allowance for another
-answer after summarization. Protected provenance grows only by references and
-digests, while accepted raw payloads retain their existing lifecycle. Agent and
-operator configuration and parent workflow adoption remain in plan 83.
+answer after summarization. Protected coverage is bounded by the source message limit.
+Accepted raw payloads retain their existing lifecycle.
 
 ## References
 

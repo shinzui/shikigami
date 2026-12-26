@@ -32,6 +32,27 @@ tools. Required context overflow refuses explicitly. Compaction preserves the
 current request, complete tool groups and supported signed continuations; it
 does not reset accounting or grant authority.
 
+New Skill admissions pin the selected model window and reserve the configured
+maximum output (or the model maximum when unset). Missing or changed limits
+refuse dispatch. The first estimator charges one token per encoded UTF-8 byte,
+plus 256 tokens for framing. It includes the frozen tool menu except on summary
+requests. The serialized context also has its own byte ceiling. The worker
+checks the assembled request again before calling the provider.
+
+Protected input coverage records the original positions retained, summarized
+or omitted with summaries disabled. Counts can be inspected without displaying
+message contents. When compaction needs a summary, one quarter of the available
+context bytes, up to 4096 bytes, is reserved for its label and escaped text.
+The entire summary source must fit in a separate request. Oversize results,
+blank text, tool calls and token cutoffs stop the execution after accounting
+for the attempt. Coverage describes which inputs were supplied. It cannot
+guarantee the accuracy of generated prose.
+
+A summary for a repair requires two remaining turns. Its receipt returns to
+validation of the original response. Only the matching repair spends the repair
+allowance. Restart reuses the retained summary and correction. Older snapshots
+keep their original selection rules.
+
 An agent can narrow operator policy with the canonical Dhall schema:
 
 ```dhall

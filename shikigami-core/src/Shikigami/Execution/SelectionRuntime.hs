@@ -3,7 +3,7 @@
 
 -- | Private per-assignment provider registry. Both blocking and streaming calls
 -- pass the same durable admission boundary below any caller retry loop.
-module Shikigami.Execution.SelectionRuntime (reservation, outcomeFor, requestFingerprint, SelectionRuntime (..), buildExecutionEnv, PreparedSelectionCall (..), buildPreparedExecutionEnv, preparePinnedExecutionCall, narrowOutput, assignmentIdFor, conversationAssignmentIdFor, selectionTransaction, currentExecutionAuthority) where
+module Shikigami.Execution.SelectionRuntime (modelInputBounds, pinnedInputBounds, checkPinnedBounds, reservation, outcomeFor, requestFingerprint, SelectionRuntime (..), buildExecutionEnv, PreparedSelectionCall (..), buildPreparedExecutionEnv, preparePinnedExecutionCall, narrowOutput, assignmentIdFor, conversationAssignmentIdFor, selectionTransaction, currentExecutionAuthority) where
 
 import Baikai.Api (Api (..))
 import Baikai.Auth (ApiKeySource (ApiKeyLiteral))
@@ -56,6 +56,8 @@ import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Resources
 import Shikigami.Execution.Selection
 import Shikigami.Execution.SelectionStore qualified as Calls
+import Shikigami.Execution.Transcript (ExecutionError (..), InputBounds (..), InputEstimator (..))
+import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Log.Correlation (RunCorrelationId, callCorrelationId)
 import Shikigami.Prelude hiding ((.=))
 import Streamly.Data.Stream qualified as Stream
@@ -90,6 +92,24 @@ resolvePinnedEnv env selection = do
   selected <- either (const (Left ExecutionOptionsIncompatible)) Right (withModelBinding binding env.baseEnv)
   let effective = (effectiveBindingOptions env.profile binding & #apiKey .~ Options.apiKey selected.options)
   pure (binding, selected & #options .~ effective)
+
+modelInputBounds :: Model.Model -> Options.Options -> Either ExecutionError InputBounds
+modelInputBounds model options = do
+  let window = Model.contextWindow model
+      maximumOutput = Model.maxOutputTokens model
+      output = fromMaybe maximumOutput (Options.maxTokens options)
+  unless (window <= 2147483647 && output > 0 && output <= maximumOutput && output < window) (Left (ExecutionPolicyRefused "model input and output limits are unavailable or incompatible"))
+  pure (InputBounds V1 Utf8BytePerTokenV1 (fromIntegral window) (fromIntegral output))
+
+pinnedInputBounds :: SelectionRuntime -> ExecutionSelection -> Either ExecutionError InputBounds
+pinnedInputBounds runtime selection = do
+  (_, selected) <- first (const (ExecutionPolicyRefused "pinned model binding is unavailable")) (resolvePinnedEnv runtime selection)
+  modelInputBounds selected.model selected.options
+
+checkPinnedBounds :: SelectionRuntime -> ExecutionSelection -> Maybe InputBounds -> Either ExecutionError ()
+checkPinnedBounds runtime selection frozen = forM_ frozen \expected -> do
+  current <- pinnedInputBounds runtime selection
+  unless (current == expected) (Left (ExecutionPolicyRefused "pinned model limits changed"))
 
 requestFingerprint :: ExecutionSelection -> Context.Context -> Options.Options -> ExecutionDigest "input"
 requestFingerprint selection context options = executionDigestFor "shikigami.execution-model-request/1" (object ["assignment" .= selection.assignmentId, "selection" .= selection, "context" .= context, "options" .= (options & #apiKey .~ (Nothing) & #evidence .~ (Nothing) & #metadata .~ (Map.delete "shikigami_call_id" (Options.metadata options)))])

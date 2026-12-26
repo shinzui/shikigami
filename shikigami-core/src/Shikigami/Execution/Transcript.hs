@@ -250,6 +250,27 @@ data PermissionBinding = PermissionBinding
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
+-- One token per encoded UTF-8 byte plus fixed request framing. No catalog
+-- lookup is needed to reconstruct the budget for an accepted operation.
+data InputEstimator = Utf8BytePerTokenV1
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+data InputBounds = InputBounds
+  { format :: !(FormatVersion "context-selection"),
+    estimator :: !InputEstimator,
+    windowTokens :: !Int,
+    outputTokens :: !Int
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON)
+
+instance FromJSON InputBounds where
+  parseJSON value = do
+    bounds <- Aeson.genericParseJSON Aeson.defaultOptions value
+    unless (bounds.outputTokens > 0 && bounds.windowTokens > bounds.outputTokens && bounds.windowTokens <= 2147483647) (fail "invalid model context limits")
+    pure bounds
+
 data ExecutionSnapshot = ExecutionSnapshot
   { format :: !(FormatVersion "execution-snapshot"),
     executionId :: !ExecutionId,
@@ -266,7 +287,8 @@ data ExecutionSnapshot = ExecutionSnapshot
     policy :: !HarnessPolicy,
     toolBindings :: ![ToolBinding],
     workspace :: !(Maybe WorkspaceAdmission),
-    objectiveScope :: !(Maybe ObjectiveScope.ObjectiveScope)
+    objectiveScope :: !(Maybe ObjectiveScope.ObjectiveScope),
+    inputBounds :: !(Maybe InputBounds)
   }
   deriving stock (Eq, Generic)
 
@@ -290,13 +312,14 @@ instance ToJSON ExecutionSnapshot where
           <> ["toolBindings" .= snapshot.toolBindings | not (null snapshot.toolBindings)]
           <> ["workspace" .= value | Just value <- [snapshot.workspace]]
           <> ["objectiveScope" .= value | Just value <- [snapshot.objectiveScope]]
+          <> ["inputBounds" .= value | Just value <- [snapshot.inputBounds]]
       )
 
 instance Show ExecutionSnapshot where show snapshot = "ExecutionSnapshot " <> show snapshot.executionId <> " <protected>"
 
 instance FromJSON ExecutionSnapshot where
   parseJSON = Aeson.withObject "ExecutionSnapshot" \fields -> do
-    snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope"
+    snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope" <*> fields .:? "inputBounds"
     unless (snapshot.format == V1 && snapshot.executionId == executionIdFor snapshot.selection.assignmentId && snapshot.selection.profile == (((.ref) . resolvedProfileView) <$> snapshot.sanctionedProfile)) (fail "unsupported execution snapshot version or identity")
     case snapshot.selection.effectiveOptions of
       Aeson.Object options -> unless (all (\key -> case KeyMap.lookup key options of Nothing -> True; Just Aeson.Null -> True; Just (Aeson.Object fields) -> KeyMap.null fields; _ -> False) ["headers", "metadata", "apiKey"]) (fail "execution snapshot contains unsupported private model options")

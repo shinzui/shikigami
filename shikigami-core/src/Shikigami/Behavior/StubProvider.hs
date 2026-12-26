@@ -58,6 +58,8 @@ stubModel =
   emptyModel
     & #modelId .~ "stub-v1"
     & #name .~ "Stub LLM"
+    & #contextWindow .~ 131072
+    & #maxOutputTokens .~ 8192
     & #api .~ stubApi
     & #provider .~ "stub"
 
