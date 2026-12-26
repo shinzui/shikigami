@@ -956,7 +956,7 @@ completeExecutionAttempt access@(ReplayAccess execution _ _) expected claim resu
         unless (claimMatches claim current && current.phase == Attempt.DispatchStarted && maybe False (now <) current.expiresAt) (abort AttemptClaimLost)
         case result.outcome of OperationUnresolved {} -> abort AttemptConflict; _ -> pure ()
         (_, binding) <- getExecution execution
-        when (isNothing previous.call) (settleWrapperAttempt binding previous (toolSettlement previous.request))
+        when (isNothing previous.call) (settleWrapperAttempt binding previous (toolSettlement result.outcome previous.request))
         actual <- writePayload execution body
         unless (actual == ref) (abort CorruptReplay)
         releaseCapacity current
@@ -1115,7 +1115,7 @@ settleRetainedReceipt binding attempt receipt = do
     (Just call, Just terminal) -> Calls.reconcileSelectionCallTx call terminal >>= either (abort . ResourceAdmissionRefused . Text.pack . show) (const (pure ()))
     (Nothing, Nothing) -> do
       operation <- readRows (operationKey attempt.operationId) lockOperation >>= maybe (abort OperationMissing) pure
-      unless (operation.specification.kind == TypedDecision) $ forM_ binding.rootId \root -> Roots.reconcileSettlementTx root attempt.request.attemptId (toolSettlement attempt.request) >>= either (abort . ResourceAdmissionRefused . Text.pack . show) (const (pure ()))
+      unless (operation.specification.kind == TypedDecision) $ forM_ binding.rootId \root -> Roots.reconcileSettlementTx root attempt.request.attemptId (toolSettlement receipt.outcome attempt.request) >>= either (abort . ResourceAdmissionRefused . Text.pack . show) (const (pure ()))
     _ -> abort AttemptConflict
   releaseCapacity attempt
 
@@ -1507,8 +1507,9 @@ zeroModelBilling = Map.fromList [(Resources.Tokens, zeroAmount), (Resources.Cost
 toolAttemptRequest :: AttemptId -> OperationId -> ToolBinding -> Resources.AttemptRequest
 toolAttemptRequest attempt operation binding = Resources.AttemptRequest attempt operation (Map.fromList ([(Resources.ActiveWork, oneAmount), (Resources.ToolAttempts, oneAmount), (Resources.Tokens, zeroAmount)] <> [(Resources.CostMicroUsd, zeroAmount) | binding.invoiceCost == NoInvoiceCost])) Resources.EnforcedCeiling
 
-toolSettlement :: Resources.AttemptRequest -> Resources.Settlement
-toolSettlement request
+toolSettlement :: OperationOutcome -> Resources.AttemptRequest -> Resources.Settlement
+toolSettlement OperationDenied {} _ = Resources.KnownUsage zeroModelBilling
+toolSettlement _ request
   | Map.member Resources.CostMicroUsd request.quantities = Resources.KnownUsage zeroModelBilling
   | otherwise = Resources.PartialUsage (Map.singleton Resources.Tokens zeroAmount) [Resources.CostMicroUsd] "tool invoice billing is unavailable"
 

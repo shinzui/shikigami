@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-26T21:26:53Z
       mode: "update"
       note: "Cover propagated and recovered guard errors with attempt-scoped denial evidence and controls after body entry."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:32:58Z
+      mode: "implement"
+      note: "Verify final authorization refusals and preserve independent attempt accounting."
 ---
 
 # Record denied tool calls as refused before dispatch
@@ -42,7 +47,7 @@ protect the potentially completed effect.
 
 ## Progress
 
-- [ ] M1. A denied invocation settles once with zero tool calls.
+- [x] M1 (2026-12-26). The tightened revoked-grant case first parked unresolved, then passed with one committed refusal, no send and offline replay.
 - [ ] M2. Recovery preserves unknown effects and prior reservations.
 
 
@@ -50,6 +55,10 @@ protect the potentially completed effect.
 
 The pinned tool interpreter can recover a guard's validation error as an ordinary tool
 failure. The remote fixture exercises only the escaping error path.
+
+The original remote fixture had no resource root. Enrolling a root made it possible
+to check the actual settlement. The generic tool path retained unknown invoice cost
+even for a proven refusal, so both direct and late settlement now distinguish denials.
 
 
 ## Decision Log

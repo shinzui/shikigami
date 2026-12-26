@@ -65,6 +65,14 @@ non-invoiced native factory can declare zero invoice cost. Rich observations kee
 native blocks, structured data and opaque extensions. Cleanup failure cannot
 erase an already committed observation.
 
+A started claim can still prove a non-action. Only the final invocation guard
+can witness a policy denial for its exact tool, operation, actual attempt and
+claim generation. Consume that witness once before interpreting either a thrown
+or recovered tool error. Commit the refusal with no invoice hold and no further
+work. A body failure, lost response or cleanup error supplies no such proof.
+Earlier unknown sends keep their independent reservations under
+[ADR 60](0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md).
+
 Wake tokens remain in protected payloads. Rotation publishes the current
 generation's token separately from the immutable attempt request. Completion
 signals that publication. The one timer dispatcher owns observation deadlines;

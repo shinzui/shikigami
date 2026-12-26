@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-26
+
+* **Update**: FRIC-157 resolved: Verified the semantic hashes and refreshed the three stale current pins.
+
+* **Addition**: FRIC-157 records detour tooling friction with mori://shinzui/shikigami: Current schema fixtures still name the previous published commit
+
 ## 2026-12-23
 
 * **Update**: FRIC-155 accepted: Status set to accepted.

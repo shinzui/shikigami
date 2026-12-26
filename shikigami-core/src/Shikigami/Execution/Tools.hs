@@ -13,11 +13,12 @@ module Shikigami.Execution.Tools
 where
 
 import Data.Aeson (Value)
+import Data.IORef (atomicModifyIORef', newIORef, writeIORef)
 import Data.List (nub)
 import Data.Text qualified as Text
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Agent.Principal (principalScopeText, resolveAgentIdentity)
-import Shikigami.Authority (Authority)
+import Shikigami.Authority (Authority, AuthorityFailure (PolicyDenied), invokeToolAction, observeDecisions)
 import Shikigami.Capability.Catalog (ExecutionMode (Durable))
 import Shikigami.Capability.Overlay
 import Shikigami.Capability.Provider
@@ -88,10 +89,22 @@ withBoundTools logger authorizer providers snapshot context requested tools use 
             if not (validNative allTools)
               then pure (Left (ExecutionPolicyRefused "durable tools collide with the offered menu"))
               else do
-                result <- withCapabilityOverlays logger authorizer providers (scope subject) (mkResolvedCapabilitySet generic) (mkRegistry (map (.tool) allTools)) \registry _ ->
-                  let bound tool = case [binding | BoundTool {binding} <- allTools, executionCoordinateText binding.name == someToolName tool] of
+                -- Only the overlay guard receives this authority. Neither the
+                -- provider nor the tool body can set the invocation witness.
+                refusal <- newIORef Nothing
+                let observe _ action (Left PolicyDenied {}) = writeIORef refusal (Just action)
+                    observe _ _ _ = pure ()
+                    guarded = observeDecisions observe authorizer
+                    bind tool (binding, expected) = case context of
+                      Just dispatch | requested == Just binding.name ->
+                        GuardedTool binding tool do
+                          actual <- atomicModifyIORef' refusal (\value -> (Nothing, value))
+                          pure ((dispatch, binding) <$ guard (actual == Just expected))
+                      _ -> BoundTool binding tool
+                result <- withCapabilityOverlays logger guarded providers (scope subject) (mkResolvedCapabilitySet generic) (mkRegistry (map (.tool) allTools)) \registry _ ->
+                  let bound tool = case [entry.binding | entry <- allTools, executionCoordinateText entry.binding.name == someToolName tool] of
                         [binding] -> Right (BoundTool binding tool)
-                        _ -> (\binding -> BoundTool binding tool) <$> overlayBinding tool
+                        _ -> bind tool <$> overlayBinding tool
                    in case traverse bound (registryTools registry) of
                         Left err -> pure (Left err)
                         Right accepted | length accepted <= 128 -> Right <$> use accepted
@@ -104,8 +117,10 @@ withBoundTools logger authorizer providers snapshot context requested tools use 
     generic = filter (not . durableAdapterInstalled providers) selected
     needed descriptor = maybe True (\name -> any (\tool -> executionCoordinate (overlayToolName descriptor.capability (executionCoordinateText tool.name)) == name) descriptor.tools) requested
     validNative tools = length tools <= 128 && length (nub (map (\bound -> bound.binding.name) tools)) == length tools && all (\bound -> executionCoordinateText bound.binding.name == someToolName bound.tool && bound.binding.schemaDigest == executionDigestFor "shikigami.tool-schema/1" (someToolSchema bound.tool) && not (Text.null (executionCoordinateText bound.binding.revision))) tools
-    overlayBinding tool = case [(descriptor, entry) | descriptor <- selected, entry <- descriptor.tools, overlayToolName descriptor.capability (executionCoordinateText entry.name) == someToolName tool] of
-      [(descriptor, entry)] -> Right (ToolBinding (executionCoordinate (someToolName tool)) (executionCoordinate (capabilityIdText descriptor.capability <> ":" <> capabilityRevisionText descriptor.revision)) (executionDigestFor "shikigami.tool-schema/1" (someToolSchema tool)) (recoveryFor entry.operationClass) UnreportedInvoiceCost)
+    overlayBinding tool = case [(descriptor, entry) | descriptor <- generic, entry <- descriptor.tools, overlayToolName descriptor.capability (executionCoordinateText entry.name) == someToolName tool] of
+      [(descriptor, entry)] -> do
+        action <- either (const (Left (ExecutionPolicyRefused "invalid invocation coordinates"))) Right (invokeToolAction (capabilityIdText descriptor.capability) (capabilityRevisionText descriptor.revision) (executionCoordinateText entry.name))
+        Right (ToolBinding (executionCoordinate (someToolName tool)) (executionCoordinate (capabilityIdText descriptor.capability <> ":" <> capabilityRevisionText descriptor.revision)) (executionDigestFor "shikigami.tool-schema/1" (someToolSchema tool)) (recoveryFor entry.operationClass) UnreportedInvoiceCost, action)
       _ -> Left (ExecutionPolicyRefused "leased tool is outside the admitted descriptor")
     recoveryFor Observation = RepeatableObservation
     recoveryFor IdempotentMutation = IdempotentEffect

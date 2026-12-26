@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-26T21:26:53Z
       mode: "update"
       note: "Assigned the repair codec to EP-3, gated EP-2 M3 on EP-3 M2 and separated campaign acceptance from combined recovery."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:32:58Z
+      mode: "implement"
+      note: "Coordinate denial, repair, completion and restart qualification."
 ---
 
 # Make agent outcomes trustworthy across failures and restarts
@@ -74,7 +79,7 @@ separate qualification.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Record denied tool calls as refused before dispatch | [docs/plans/155-record-denied-tool-calls-as-refused-before-dispatch.md](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) | None | None | Not Started |
+| 1 | Record denied tool calls as refused before dispatch | [docs/plans/155-record-denied-tool-calls-as-refused-before-dispatch.md](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) | None | None | In Progress |
 | 2 | Verify declared outcomes before completing agent runs | [docs/plans/156-verify-declared-outcomes-before-completing-agent-runs.md](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) | M3 requires EP-3 M2 (repair input and replay) | EP-1 | Not Started |
 | 3 | Preserve context coverage and reject incomplete summaries | [docs/plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) | None | None | Not Started |
 | 4 | Exercise gated campaigns at every durable restart boundary | [docs/plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) | EP-2 | None | Not Started |
@@ -140,7 +145,7 @@ ADRs. Apply [workflow versioning](../workflow-versioning.md) to changed workflow
 
 ## Progress
 
-No implementation has started. EP-1, EP-2 M1–M2 and EP-3 can start. EP-2 M3 awaits EP-3 M2.
+EP-1 is in progress. EP-2 M1–M2 and EP-3 can start. EP-2 M3 awaits EP-3 M2.
 EP-4 awaits EP-2 completion. The combined recovery run remains open.
 
 

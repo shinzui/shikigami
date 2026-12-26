@@ -2,20 +2,23 @@
 
 module Shikigami.CapabilityProviderSpec (tests) where
 
+import Baikai.Provider.Registry (newProviderRegistryFrom)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, throwIO)
 import Control.Exception qualified as Exception
-import Data.Aeson (ToJSON)
+import Data.Aeson (ToJSON, object, (.=))
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Effectful (runEff)
+import Effectful.Error.Static (runErrorNoCallStack)
 import GHC.Generics (Generic)
 import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Activity.Coordinate
 import Shikigami.Activity.Coordinate (activityCoordinate)
 import Shikigami.Agent.DeclarationValue
-import Shikigami.Authority (Action (UseCapability), AuthorityFailure (PolicyDenied), CapabilityOperation (ConnectProvider), DecisionSource (DecidedByFixture), actionResource, allowAllForTests, authority)
+import Shikigami.Authority (Action (UseCapability), Authority, AuthorityFailure (PolicyDenied), CapabilityOperation (ConnectProvider, InvokeTool), DecisionSource (DecidedByFixture), actionResource, allowAllForTests, authority)
 import Shikigami.Capability.Catalog (ExecutionMode (Durable))
 import Shikigami.Capability.Overlay
 import Shikigami.Capability.Provider
@@ -23,8 +26,10 @@ import Shikigami.Capability.Tools
 import Shikigami.Execution.Coordinate (executionCoordinate, executionCoordinateText)
 import Shikigami.Log qualified as Log
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikumi.Error (ShikumiError)
+import Shikumi.LLM (runLLMWith)
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
-import Shikumi.Tool (SomeTool (..), ToolRegistry, mkRegistry, mkTool, registryNames)
+import Shikumi.Tool (SomeTool (..), ToolError (..), ToolRegistry, mkRegistry, mkTool, registryLookup, registryNames, runErased)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -215,7 +220,23 @@ isolationTests :: TestTree
 isolationTests =
   testGroup
     "derived registry isolation"
-    [ testCase "overlapping callbacks see only their own tools and leave the base unchanged" do
+    [ testCase "overlapping leases of the same tool retain their own invocation guard" do
+        events <- newIORef []
+        models <- newProviderRegistryFrom []
+        let registry = expectRegistry [successfulProvider events "A" alphaDescriptor (Right ())]
+            acquire :: Authority -> (ToolRegistry -> Set.Set CapabilityId -> IO a) -> IO (Either CapabilityRuntimeError a)
+            acquire auth callback = withCapabilityOverlays Log.silentLogger auth registry testScope (mkResolvedCapabilitySet [alphaDescriptor]) emptyRegistry callback
+            deny = authority DecidedByFixture \principal action -> case action of
+              UseCapability InvokeTool {} _ -> pure (Left (PolicyDenied "revoked"))
+              _ -> allowAllForTests.decide principal action
+            invoke tools = do
+              Just tool <- pure (registryLookup "overlay__alpha__search" tools)
+              runEff . runErrorNoCallStack @ShikumiError . runLLMWith models $ runErased tool (object ["value" .= ("ok" :: Text)])
+        result <- acquire deny \refused _ -> acquire allowAllForTests \allowed _ -> do
+          invoke refused >>= \case Right (Left ToolRunFailed {}) -> pure (); _ -> assertFailure "typed guard did not refuse"
+          invoke allowed >>= \case Right (Right _) -> pure (); _ -> assertFailure "denial leaked across leases"
+        result @?= Right (Right ()),
+      testCase "overlapping callbacks see only their own tools and leave the base unchanged" do
         events <- newIORef []
         entered <- newEmptyMVar
         continue <- newEmptyMVar

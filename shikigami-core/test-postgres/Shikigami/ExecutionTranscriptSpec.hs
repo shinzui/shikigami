@@ -676,6 +676,7 @@ tests fixture =
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 1)
           Map.lookup R.ModelAttempts root.usage.held @?= Just (fixtureAmount 1),
       testGroup "safe uncertainty recovery" [modelRecoveryCase fixture False, modelRecoveryCase fixture True, recoveryCapacityCase fixture, recoveryReceiptCapacityCase fixture, toolRecoveryCase fixture RepeatableObservation, toolRecoveryCase fixture IdempotentEffect, toolRecoveryCase fixture UncertainEffect],
+      testCase "a refused replacement preserves the earlier unknown send until its own receipt" (recoverTool fixture RepeatableObservation True),
       testGroup "native executor billing and cleanup" [nativeExecutorCase fixture NoInvoiceCost, nativeExecutorCase fixture UnreportedInvoiceCost],
       testCase "an unreported tool invoice cannot claim a finite cost ceiling" $
         withConfiguredResourceFixture fixture (\snapshot -> toolConfiguration snapshot & #toolBindings .~ [observationBinding & #invoiceCost .~ UnreportedInvoiceCost]) (Map.insert R.CostMicroUsd (R.Limited (fixtureAmount 100))) \env snapshot access -> do
@@ -1319,7 +1320,10 @@ recoveryCapacityCase fixture = testCase "a refused recovery preserves the unknow
     root.unknown @?= (fixtureCount 1)
 
 toolRecoveryCase :: DatabaseFixture -> RecoveryClass -> TestTree
-toolRecoveryCase fixture recovery = testCase (show recovery <> " retains its logical key through a lost native receipt") $
+toolRecoveryCase fixture recovery = testCase (show recovery <> " retains its logical key through a lost native receipt") (recoverTool fixture recovery False)
+
+recoverTool :: DatabaseFixture -> RecoveryClass -> Bool -> IO ()
+recoverTool fixture recovery refuseReplacement =
   withConfiguredResourceFixture fixture (\snapshot -> toolConfiguration snapshot & #toolBindings .~ [observationBinding & #recovery .~ recovery]) (Map.insert R.ActiveWork (R.Limited (fixtureAmount 2))) \env snapshot access -> do
     configureTestCapacity env 2
     (response, assistant) <- commitToolRequest env snapshot access
@@ -1352,7 +1356,9 @@ toolRecoveryCase fixture recovery = testCase (show recovery <> " retains its log
                       case existing of
                         Nothing -> Exception.throwIO (userError "accepted message response was lost")
                         Just reference -> pure (Right (ToolOutput.textToolOutput reference))
-                Right <$> use [Executor.BoundTool binding tool]
+                if refuseReplacement && context.attemptId == second.attemptId
+                  then pure (Left (ExecutionPolicyRefused "lease refused"))
+                  else Right <$> use [Executor.BoundTool binding tool]
             )
             ((either (error . show) id . parseDuration) (5))
     run env (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (executionWorkflowId snapshot.executionId).unWorkflowId))
@@ -1376,14 +1382,21 @@ toolRecoveryCase fixture recovery = testCase (show recovery <> " retains its log
         Executor.executeAcceptedAttempt executor snapshot.identity second >>= (@?= Right Executor.ExecutorDone)
         Executor.executeAcceptedAttempt executor snapshot.identity second >>= (@?= Right Executor.ExecutorDone)
         actualKeys <- readIORef keys
-        length actualKeys @?= 2
+        length actualKeys @?= if refuseReplacement then 1 else 2
         length (nub actualKeys) @?= 1
         messages <- readIORef acceptedMessages
         Map.size messages @?= 1
         (_, chosen) <- expectRight =<< run env (Store.loadExecution access)
         chosen.cursor @?= (fixtureRevision 2)
         chosen.pendingReceipts @?= (fixtureProgress 1)
+        when refuseReplacement do
+          chosen.next @?= WorkFinished
+          Just held <- expectRight =<< run env (Roots.inspectAttempt rootId first.attemptId)
+          case held.outcome of Just R.UnknownUsage {} -> pure (); _ -> assertFailure "old hold released"
+          Just refused <- expectRight =<< run env (Roots.inspectAttempt rootId second.attemptId)
+          case refused.outcome of Just R.KnownUsage {} -> pure (); _ -> assertFailure "replacement not settled"
         let late = Attempt.AttemptResult (ToolReturned [TextBlock "opaque-accepted-message"] ExecutionValue.ToolSucceeded) (NeedTool response (fixtureToolPosition 1)) Nothing
+        run env (Store.completeExecutionAttempt access chosen.revision former late) >>= (@?= Left AttemptClaimLost)
         run env (Store.recordLateExecutionReceipt access chosen.revision former late) >>= (@?= Right R.Accepted)
         (_, settled) <- expectRight =<< run env (Store.loadExecution access)
         settled.cursor @?= chosen.cursor

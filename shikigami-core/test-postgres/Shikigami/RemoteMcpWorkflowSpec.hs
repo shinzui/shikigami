@@ -1,3 +1,5 @@
+{-# LANGUAGE DeriveAnyClass #-}
+
 -- | A durable Skill calling an approved remote MCP observation (plan 142, M3).
 -- The run goes through the ordinary agent workflow and execution driver: the
 -- remote provider is acquired for the menu and again for the accepted tool
@@ -13,14 +15,20 @@ import Baikai.Provider.Registry qualified as Provider
 import Baikai.StopReason (StopReason (ToolUse))
 import Baikai.Stream (liftCompleteToStream)
 import Control.Lens ((&), (.~))
-import Data.Aeson (Value, object, (.=))
+import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Generics.Labels ()
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (addUTCTime, getCurrentTime)
 import Data.Vector qualified as V
 import Effectful (Eff)
+import Effectful.Dispatch.Static (unsafeEff_)
+import Effectful.Error.Static (throwError)
+import GHC.Generics (Generic)
 import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..))
 import Keiro.Workflow.Child (runChildWorkflow)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
@@ -31,7 +39,7 @@ import Shikigami.Agent.RunJob (RunJob, runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), defaultAgentRunHooks, executionRuntime, runAgentRunWorkflow)
 import Shikigami.AgentWorkflowSpec (capabilityDecl, capabilityJob, isCompleted, overlayIdentity, testDepsWithAgents)
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
-import Shikigami.Authority (Action (UseCapability), Authority, AuthorityFailure (PolicyDenied), CapabilityOperation (..), DecisionSource (DecidedByFixture), allowAllForTests, authority)
+import Shikigami.Authority (Action (UseCapability), Authority, AuthorityFailure (PolicyDenied), CapabilityOperation (..), DecisionSource (DecidedByFixture), allowAllForTests, authority, recorded)
 import Shikigami.Behavior.Run (newBehaviorEnv)
 import Shikigami.Behavior.StubProvider (stubApiProvider)
 import Shikigami.Capability.Catalog qualified as CapabilityCatalog
@@ -40,10 +48,13 @@ import Shikigami.Capability.Mcp.Local (mcpToolProvider)
 import Shikigami.Capability.Mcp.Provider (McpHost (..))
 import Shikigami.Capability.Mcp.Remote (RemoteMcpHost (..), environmentCredentials, remoteMcpToolProvider)
 import Shikigami.Capability.Provider qualified as CapabilityProvider
+import Shikigami.Execution.Admission (enrollRootRun)
 import Shikigami.Execution.Attempt qualified as Attempt
 import Shikigami.Execution.Driver qualified as Driver
 import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Resources (AttemptRequest (..))
+import Shikigami.Execution.Resources qualified as Resources
+import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Execution.SelectionRuntime (assignmentIdFor)
 import Shikigami.Execution.Store qualified as Durable
 import Shikigami.Execution.Transcript qualified as Replay
@@ -52,11 +63,15 @@ import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.McpHttpFixture
 import Shikigami.McpStdioFixture (StdioEra (..), StdioFixture (..), fixtureMessages, messageMethod, withStdioFixture)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
-import Shikigami.Record (memoryRecord, unspecifiedTier)
+import Shikigami.Record (RecordEvent (..), memoryRecord, recordEntry, unspecifiedTier)
 import Shikigami.RemoteMcpSpec (echoBinding, echoServer)
 import Shikigami.RunEvidence.Catalog qualified as ExecutionCatalog
 import Shikigami.Trigger.Enqueue qualified as Enqueue
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
+import Shikumi.Error (ShikumiError (ValidationFailure))
+import Shikumi.Schema (FromModel, ToSchema, Validatable)
+import Shikumi.Tool (DynErrorPolicy (..), SomeTool (..), mkTool)
+import Shikumi.Tool.Output (textToolOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -109,25 +124,31 @@ tests databaseFixture =
             calls <- toolCalls fixture
             assertEqual "the server received no call" [] calls,
       testCase "pending tool work rechecks authority and a revoked grant sends no call" do
-        withRemoteSkill databaseFixture "remote-mcp-revoked" \harness ->
-          withMcpFixture (echoServer Nothing) \fixture -> do
-            denials <- newIORef (0 :: Int)
+        withRemoteSkill databaseFixture "remote-mcp-revoked" \harness -> do
+          denials <- newIORef (0 :: Int)
+          (audit, events) <- memoryRecord
+          let auth = recorded audit unspecifiedTier (denyInvoke denials)
+          result <- withMcpFixture (echoServer Nothing) \fixture -> do
             let binding = echoBinding fixture.url
                 admitted = harness.depsFor allowAllForTests binding
-                revoked = harness.depsFor (denyInvoke denials) binding
+                revoked = harness.depsFor auth binding
             runAgentRunWorkflow admitted harness.job >>= assertEqual "the parent releases its advance" (Right Suspended)
-            (driven, toolSteps) <- driveExecution harness.appEnv (\tool -> executionRuntime (if tool then revoked else admitted)) harness.execution 20
-            -- The overlay guard reports a denial as a thrown tool error, which
-            -- the durable executor records as an uncertain outcome: each
-            -- bounded attempt rechecks authority, then the run parks for its owner.
-            case driven of
-              Stalled Replay.Unresolved -> pure ()
-              other -> assertFailure ("a revoked grant must not complete the tool: " <> show other)
-            denied <- readIORef denials
-            assertEqual "every tool attempt was decided afresh and denied" toolSteps denied
-            assertBool "the accepted tool operation was attempted" (toolSteps >= 1)
-            calls <- toolCalls fixture
-            assertEqual "the server received no call" [] calls,
+            (driven, steps) <- driveExecution harness.appEnv (\tool -> executionRuntime (if tool then revoked else admitted)) harness.execution 20
+            result <- finished driven
+            assertRefusal harness result steps
+            toolCalls fixture >>= assertEqual "the server received no call" []
+            pure result
+          acquired <- readIORef harness.acquisitions
+          let offline = harness.depsFor auth (echoBinding "http://127.0.0.1:9/mcp")
+          replayed <- run harness.appEnv (runChildWorkflow (shikigamiWorkflowRunOptions harness.appEnv) DriverGenerated.workflowName (Replay.executionWorkflowId harness.execution) (Driver.executionWorkflow (executionRuntime offline) Nothing))
+          assertEqual "offline replay preserves refusal" (Completed result) replayed
+          readIORef harness.acquisitions >>= assertEqual "no new lease" acquired
+          readIORef denials >>= assertEqual "one invocation denied" 1
+          entries <- events
+          let denied = [fields | event <- entries, Object fields <- [snd (recordEntry event.entry)], KeyMap.lookup "decision" fields == Just "denied"]
+          assertEqual "one bounded invoke record" [Just "invoke"] (map (KeyMap.lookup "operation") denied)
+          assertBool "no arguments or credentials" (all (\fields -> all (\key -> not (KeyMap.member key fields)) ["arguments", "credentials", "input"]) denied),
+      testGroup "overlay invocation" [invocationCase databaseFixture policy disposition | policy <- [Nothing, Just ObserveRecoverableErrors, Just PropagateErrors], disposition <- [Deny, Allow, BodyError]],
       testCase "a durable Skill calls a stdio observation and replays without starting the server" do
         withRemoteSkill databaseFixture "stdio-mcp-replay" \harness ->
           withStdioFixture ModernStdio False \fixture -> do
@@ -153,6 +174,69 @@ tests databaseFixture =
             readIORef harness.acquisitions >>= assertEqual "replay acquires no provider" acquiredOnline
             readIORef harness.turns >>= assertEqual "replay calls no model" turns
     ]
+
+assertRefusal :: Harness -> Driver.ExecutionDriverResult -> Int -> IO ()
+assertRefusal harness result steps = do
+  assertEqual "refusal is terminal" (Replay.Failed, Just (Replay.ExecutionPolicyRefused "accepted operation refused further execution")) (result.phase, result.failure)
+  assertEqual "no recovery" 1 steps
+  readIORef harness.turns >>= assertEqual "no next turn" 1
+  Just (_, binding, operations) <- expectRight =<< run harness.appEnv (Durable.inspectExecution harness.execution)
+  [op] <- pure [o | o <- operations, o.specification.kind == Replay.ToolOperation]
+  assertEqual "accepted continuation" (Just Replay.WorkFinished) op.continuation
+  assertEqual "fixed refusal detail" (Right op.outcome) (Just <$> Durable.outcomeReference (Replay.OperationDenied "tool invocation refused"))
+  [attempt] <- expectRight =<< run harness.appEnv (Durable.inspectOperationAttempts op.specification.operationId)
+  assertEqual "single committed attempt" Attempt.AttemptCommitted attempt.phase
+  Just root <- pure binding.rootId
+  Just usage <- expectRight =<< run harness.appEnv (Roots.inspectAttempt root attempt.request.attemptId)
+  case usage.outcome of
+    Just Resources.KnownUsage {} -> pure ()
+    other -> assertFailure ("refusal left a hold " <> show other)
+
+data Echo = Echo {text :: !Text}
+  deriving stock (Generic)
+  deriving anyclass (ToSchema, FromModel)
+
+instance Validatable Echo
+
+data Disposition = Deny | Allow | BodyError deriving stock (Eq, Show)
+
+invocationCase :: DatabaseFixture -> Maybe DynErrorPolicy -> Disposition -> TestTree
+invocationCase databaseFixture policy disposition = testCase (show policy <> " " <> show disposition) do
+  withRemoteSkill databaseFixture "guard" \harness -> do
+    denials <- newIORef 0
+    entries <- newIORef (0 :: Int)
+    let enter = modifyIORef' entries (+ 1)
+        tool = case policy of
+          Nothing ->
+            SomeTool
+              ( mkTool "echo" "Echo." \Echo {text} -> do
+                  unsafeEff_ enter
+                  if disposition == BodyError then throwError (ValidationFailure "denied: remote grant revoked") else pure text
+              )
+          Just handling -> DynTool "echo" "Echo." (object []) handling \_ -> do
+            unsafeEff_ enter
+            if disposition == BodyError then throwError (ValidationFailure "denied: remote grant revoked") else pure (Right (textToolOutput "ok"))
+        release = do
+          started <- (> 0) <$> readIORef entries
+          pure (if started then Left (CapabilityProvider.CapabilityReleaseError "cleanup failed") else Right ())
+        provider (shared :: McpHost) =
+          let original = remoteMcpToolProvider RemoteMcpHost {record = shared.record, tier = shared.tier, agent = shared.agent, authority = shared.authority, resolver = environmentCredentials} (echoBinding "https://unused.example/mcp") (either (error . show) id (mkMcpToolName "echo") :| [])
+           in CapabilityProvider.CapabilityProvider original.descriptor (\_ -> pure (Right (CapabilityProvider.CapabilityLease original.descriptor [tool] release)))
+        deps = harness.depsWith (if disposition == Deny then denyInvoke denials else allowAllForTests) provider
+    runAgentRunWorkflow deps harness.job >>= assertEqual "execution started" (Right Suspended)
+    (driven, steps) <- driveExecution harness.appEnv (const (executionRuntime deps)) harness.execution 20
+    let lost = disposition == BodyError && policy == Just PropagateErrors
+    assertEqual "only uncertain observations recover" (if lost then 3 else 1) steps
+    readIORef entries >>= assertEqual "body entries" (if disposition == Deny then 0 else steps)
+    readIORef denials >>= assertEqual "denials" (if disposition == Deny then 1 else 0)
+    case (disposition, policy, driven) of
+      (Deny, _, Finished result) -> assertRefusal harness result steps
+      (BodyError, Just PropagateErrors, Stalled Replay.Unresolved) -> pure ()
+      (_, _, Finished result) | not lost -> do
+        assertEqual "model continuation" Replay.Succeeded result.phase
+        [observation] <- readIORef harness.observations
+        assertEqual "body validation failure visible" (disposition == BodyError) (Text.isInfixOf "remote grant revoked" observation)
+      _ -> assertFailure (show driven)
 
 -- | How many times the fixture server started: each start opens with
 -- @server/discover@ in the modern era.
@@ -211,11 +295,13 @@ withRemoteSkill databaseFixture label body =
              in (testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks [declaration]) {capabilities = runtime, actionAuthority = authorizer}
           depsFor authorizer binding =
             depsWith authorizer \shared -> remoteMcpToolProvider RemoteMcpHost {record = shared.record, tier = shared.tier, agent = shared.agent, authority = shared.authority, resolver = environmentCredentials} binding requested
-          job = capabilityJob agent (label <> ":run")
-          execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
       registered <- runAppIO appEnv ExecutionCatalog.registerProjectionCatalog
       assertBool (show registered) (case registered of Right (Right _) -> True; _ -> False)
       Enqueue.ensureRunQueue store.pool >>= assertEqual "execution queue ready" (Right ())
+      now <- getCurrentTime
+      let envelope = Resources.Envelope (Map.fromList [(d, Resources.ExplicitlyUnbounded) | d <- [minBound .. maxBound]]) (addUTCTime 3600 now)
+      job <- expectRight =<< run appEnv (enrollRootRun envelope (capabilityJob agent (label <> ":run")))
+      let execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
       body Harness {appEnv, job, execution, depsFor, depsWith, acquisitions, turns, observations}
 
 overlayName :: Text

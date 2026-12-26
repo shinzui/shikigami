@@ -25,6 +25,7 @@ import Data.Aeson qualified as Aeson
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Generics.Labels ()
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (find, sort)
 import Data.Time (diffUTCTime)
 import Data.UUID.V4 qualified as UUID
@@ -58,10 +59,13 @@ import Shikumi.LLM (runLLMWith)
 import Shikumi.Tool (SomeTool, renderToolError, runErasedOutput, someToolName, someToolSchema)
 import System.Timeout (timeout)
 
-data BoundTool = BoundTool
-  { binding :: !ToolBinding,
-    tool :: !SomeTool
-  }
+data BoundTool
+  = BoundTool {binding :: !ToolBinding, tool :: !SomeTool}
+  | GuardedTool
+      { binding :: !ToolBinding,
+        tool :: !SomeTool,
+        consumeRefusal :: !(IO (Maybe (Runner.DispatchContext, ToolBinding)))
+      }
 
 data ExecutionRuntime = ExecutionRuntime
   { appEnv :: !AppEnv,
@@ -241,37 +245,43 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
     dispatchTool access snapshot lease operation = do
       let context = Runner.OperationContext snapshot.executionId operation.specification.operationId operation.specification.operationId operation.fingerprint operation.specification.scopeDigest
       let dispatchContext = Runner.DispatchContext context lease.reference.attemptId lease.owner lease.generation
+      -- A lease release error may hide the callback's return value. Once
+      -- entered, preserve even a failed commit or an unresolved dispatch.
+      completed <- newIORef Nothing
       handled <- withTools snapshot dispatchContext (Just operation.specification.name) \tools -> do
-        now <- getCurrentTime
-        prepared <- owned (Runner.prepareAcceptedTool now False Nothing access operation.specification.operationId (map (.binding) tools) (const (dispatchAuthority access snapshot lease)))
-        case prepared of
-          Left _ -> denied access lease "tool preparation or fresh authorization refused"
-          Right Runner.ToolPermissionNeeded -> denied access lease "tool permission is unavailable"
-          Right (Runner.ToolReady request) -> case find (\bound -> bound.binding == request.input.binding) tools of
-            Nothing -> denied access lease "pinned tool binding is unavailable"
-            Just bound | someToolName bound.tool == executionCoordinateText bound.binding.name && executionDigestFor "shikigami.tool-schema/1" (someToolSchema bound.tool) == bound.binding.schemaDigest -> do
-              -- Nested LLM operations cannot escape root admission through the
-              -- process-global provider registry. They require their own work.
-              emptyRegistry <- newProviderRegistryFrom []
-              source <- owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" request.input.response)
-              case source of
-                Right (ModelReturned assistant _) -> do
-                  let next = toolContinuation request.input assistant
-                  result <- runEff . runErrorNoCallStack @ShikumiError . runLLMWith emptyRegistry $ runErasedOutput bound.tool request.input.invocation.arguments
-                  case result of
-                    Left _ -> markUnknown access lease
-                    Right (Left err) -> commit access lease (Attempt.AttemptResult (ToolReturned [TextBlock (renderToolError err)] ToolFailed) next Nothing)
-                    Right (Right output) -> commit access lease (Attempt.AttemptResult (RichToolReturned (captureToolOutput output)) next Nothing)
-                _ -> denied access lease "accepted tool response is unavailable"
-            _ -> denied access lease "live tool schema differs from its immutable binding"
+        result <- invoke dispatchContext access snapshot lease operation tools
+        writeIORef completed (Just result)
+        pure result
       case handled of
         Right result -> pure result
-        -- Release happens after the callback's accepted commit. Preserve that
-        -- result even when a provider reports a cleanup failure.
-        Left _ ->
-          owned (Store.inspectExecutionAttempt reference.attemptId) >>= \case
-            Right (Just current) | current.phase == Attempt.AttemptCommitted -> pure (Right ())
-            _ -> denied access lease "tool lease is unavailable"
+        Left _ -> readIORef completed >>= maybe (denied access lease "tool lease is unavailable") pure
+    invoke dispatchContext access snapshot lease operation tools = do
+      now <- getCurrentTime
+      prepared <- owned (Runner.prepareAcceptedTool now False Nothing access operation.specification.operationId (map (.binding) tools) (const (dispatchAuthority access snapshot lease)))
+      case prepared of
+        Left _ -> denied access lease "tool preparation or fresh authorization refused"
+        Right Runner.ToolPermissionNeeded -> denied access lease "tool permission is unavailable"
+        Right (Runner.ToolReady request) -> case find (\bound -> bound.binding == request.input.binding) tools of
+          Nothing -> denied access lease "pinned tool binding is unavailable"
+          Just bound | someToolName bound.tool == executionCoordinateText bound.binding.name && executionDigestFor "shikigami.tool-schema/1" (someToolSchema bound.tool) == bound.binding.schemaDigest -> do
+            -- Nested LLM operations cannot escape root admission through the
+            -- process-global provider registry. They require their own work.
+            emptyRegistry <- newProviderRegistryFrom []
+            source <- owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" request.input.response)
+            case source of
+              Right (ModelReturned assistant _) -> do
+                let next = toolContinuation request.input assistant
+                result <- runEff . runErrorNoCallStack @ShikumiError . runLLMWith emptyRegistry $ runErasedOutput bound.tool request.input.invocation.arguments
+                refusal <- case bound of
+                  BoundTool {} -> pure Nothing
+                  GuardedTool {consumeRefusal} -> consumeRefusal
+                case result of
+                  _ | refusal == Just (dispatchContext, request.input.binding) -> denied access lease "tool invocation refused"
+                  Left _ -> markUnknown access lease
+                  Right (Left err) -> commit access lease (Attempt.AttemptResult (ToolReturned [TextBlock (renderToolError err)] ToolFailed) next Nothing)
+                  Right (Right output) -> commit access lease (Attempt.AttemptResult (RichToolReturned (captureToolOutput output)) next Nothing)
+              _ -> denied access lease "accepted tool response is unavailable"
+          _ -> denied access lease "live tool schema differs from its immutable binding"
     dispatchAuthority access snapshot lease = do
       authority <- env.authorize snapshot
       case authority of

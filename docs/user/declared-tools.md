@@ -215,11 +215,10 @@ lets Shikigami reach the server; it never authorizes a tool on its own. A call i
 never retried. A call that times out, is cut short, returns too much, breaks its approved
 output schema or cannot finish ends the agent's run. The record shows that it was admitted
 and how it ended. A result the tool itself marks as an error goes back to the model.
-In a durable Skill a denied call is currently recorded as uncertain rather than refused: the
-execution retries it to its attempt limit, asking again and sending nothing each time, and then
-parks it unresolved for its owner
-([plan 142](../plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md)
-leaves this open for every overlay tool).
+When the final invocation check denies a leased tool before its body runs, the durable
+Skill records a refusal and fails without another attempt. Replay uses that decision
+even if the server is offline. A lost response after a send remains uncertain. A later
+refusal leaves the earlier reservation in place until its own receipt arrives.
 
 The revision is `mcp-v2-…`. It digests the endpoint, profile, limits and approved tools, but
 not the credential references. Changing the endpoint or a schema publishes a new revision.
