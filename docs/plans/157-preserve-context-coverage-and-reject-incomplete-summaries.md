@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:20:25Z
+      verdict: "changes-requested"
+      note: "Define coverage for ModelRepair and how replay preserves the pending repair and budget if compaction requires a summary."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:26:53Z
+      mode: "update"
+      note: "Own the protected input codec and prove bounded summary-to-repair replay in M2 before evidence repair consumes it."
 ---
 
 # Preserve context coverage and reject incomplete summaries
@@ -31,11 +43,15 @@ remain disabled by default.
 ## Progress
 
 - [ ] M1. A token-limited summary cannot replace history.
-- [ ] M2. Every source position has a reproducible disposition.
+- [ ] M2. Every source position has a reproducible disposition and a pending repair survives summary restart.
 - [ ] M3. Restart reuses the same selection under the pinned model budget.
 
 
 ## Surprises & Discoveries
+
+`prepareModelOperationInput` currently skips summarization for `ModelRepair`. The store
+admits a summary from `NeedModel` only and the executor always returns a summary to
+`NeedModel`. Removing the selector's special case alone would lose the pending repair.
 
 
 ## Decision Log
@@ -43,6 +59,10 @@ remain disabled by default.
 2026-12-26. Freeze the selection of source messages before summarizing. Reserve space for the summary
 and refuse explicitly if it cannot fit. This keeps the operation replayable and avoids an unbounded
 chain of resampling.
+
+2026-12-26. Keep one protected input codec for ordinary requests, summaries and repairs.
+Resume a summarized repair at its original validation decision so a restart cannot turn
+it into an unrestricted model turn.
 
 
 ## Outcomes & Retrospective
@@ -61,6 +81,8 @@ normal accounting, no tools and an exact source digest.
 original protected operations.
 [ADR 59](../adr/0059-harness-policy-is-frozen-at-admission-and-shared-with-ephemeral-execution.md) keeps
 repository instructions and the current request fixed and shares policy with one-off execution.
+[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
+keeps repair eligibility with the execution store and input representation with context selection.
 
 
 ## Plan of Work
@@ -84,21 +106,60 @@ for the labeled summary before selecting its source. Attach the accepted summary
 selection. Refuse if the full source, mandatory messages or actual encoded result cannot fit. Never use
 a token count as a byte count.
 
-Keep coverage optional and versioned on `ModelOperationInput`. Bind it to the original source digest,
+Own the single encoder and decoder of `ModelOperationInput` in `Policy.hs`. Add an optional
+versioned extension for coverage and, when repairing, a protected repair description.
+Select the new rules explicitly on new `ExecutionSnapshot` values in
+`shikigami-core/src/Shikigami/Execution/Transcript.hs` at admission in
+`shikigami-core/src/Shikigami/Execution/Start.hs`. Omit absent extensions in old encodings.
+Require coverage for new inputs. Bind it to the original source digest,
 policy and summary outcome. Preserve ordering, original indices and complete groups. In
 summaries-disabled mode report omissions explicitly. Test disjoint sets, exact union, Unicode escaping
 and a one-byte overflow. Add a bounded diagnostic of counts and refusal reason without exposing prior
 messages.
 
+Use the same selection for `ModelRepair` as for ordinary turns. The repair description
+identifies the original terminal response, the purpose (format or missing evidence), a
+bounded correction and, for evidence, a reference to the trusted decision. Keep the
+correction mandatory and separate from source positions. Bind the description and frozen
+selection to the summary input and following repair. Never summarize away the correction
+or grant tools through it. Reject unknown versions and mismatched purpose, source or response.
+Use the format correction in both durable and ephemeral execution. Evidence repair is
+durable only and stays disabled until its owner can verify the decision.
+
+In `shikigami-core/src/Shikigami/Execution/Store.hs`, extend `checkedOperationInput`
+to admit a summary from `NeedValidation` only for an eligible repair with allowance left.
+Check the original response, purpose and remaining turns for both calls. In
+`shikigami-core/src/Shikigami/Execution/Executor.hs` commit that summary with a continuation
+back to `NeedValidation` for the same response. Check the continuation at the store boundary,
+including late receipts. Ordinary summaries retain `NeedModel`. In
+`shikigami-core/src/Shikigami/Execution/Driver.hs`, use `loadModelReplayWindow` to recover
+the accepted summary and original repair description. Admit only the matching repair
+after rechecking eligibility. Refuse stale evidence, a second summary for the same decision,
+or a plain model turn that would skip the repair. Each accepted operation advances its
+own cursor and counts as a model turn. Only admitting the repair spends a repair slot.
+
+Prove the handoff in `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs`.
+Force a format repair to need compaction, stop after summary commit and resume twice.
+Require one summary, one repair, one repair debit, identical feedback and full source
+coverage. Reject a substituted response, exhausted allowance or insufficient remaining
+turns before sending. Exercise the same size boundary in the ephemeral loop. Expose
+the fixture for [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md)
+M3 to supply its own evidence decision. This milestone needs no workspace implementation.
+
 ### M3. Restart reuses the same selection under the pinned model budget.
 
-In `shikigami-core/src/Shikigami/Execution/Driver.hs` and
-`shikigami-core/src/Shikigami/Execution/Executor.hs` apply a per-model input allowance with reserved
+At admission resolve the selected binding through
+`shikigami-core/src/Shikigami/Execution/SelectionRuntime.hs` and freeze the context limit,
+output reservation, units and estimator version with the selection. In the driver, executor
+and ephemeral loop apply a per-model input allowance with reserved
 response capacity, narrowed by admitted policy. Use verified model limits and a conservative estimator
 with explicit units where exact counts are unavailable. Keep the serialized byte ceiling independently
 enforced. Store effective bounds with new input versions. Count fixed instructions and reserve space for
 the offered menu through a shared sizing function. A summary has no menu. Prove a smaller model refuses
-or compacts earlier and replay ignores later catalog changes.
+or compacts earlier and replay ignores later catalog changes. Recheck the assembled
+request including the correction and actual menu before dispatch. A missing binding or
+unverifiable bound refuses before sending. Repeat the M2 repair test with a changed
+catalog between summary and repair and assert identical accepted bounds or explicit refusal.
 
 Extend the recorded-summary restart fixture in
 `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` across a stop after summary
@@ -148,7 +209,10 @@ coverage cannot be proved. A restart must not spend another summary call to hide
 
 ## Interfaces and Dependencies
 
-No hard prerequisite. This plan owns the input sizing and source coverage functions.
+No hard prerequisite. M2 supplies the protected repair input and replay contract to
+[Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) M3.
+That plan adds evidence eligibility and feedback without adding a second decoder.
+This plan owns input sizing and source coverage.
 [Plan 161](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) supplies
 serialized menu and guidance sizes to that interface. Until then measure the full frozen menu. Do not
 admit new summaries, tools or budget through the sizing calculation. Follow
@@ -158,3 +222,6 @@ pre-change journal alongside a fresh run. Preserve absent-field encoding and old
 [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
 and [the baseline policy](../architecture/api-baseline.md) to reviewed surface changes. Run the
 compatibility gates on the committed candidate with a clean core tree.
+
+Revision (2026-12-26). Added the repair continuation and replay test to M2 so dependent
+work can reuse a verified codec before the model sizing changes in M3.

@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:20:25Z
+      verdict: "changes-requested"
+      note: "Enforce evidence at store repair and finish admission, define the failed child handoff and legacy discriminator, and qualify immutable validation inputs in the worker."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:26:53Z
+      mode: "update"
+      note: "Require immutable worker inputs, checked store transitions and a failed-child verdict that reaches status under an explicit contract."
 ---
 
 # Verify declared outcomes before completing agent runs
@@ -32,11 +44,16 @@ distinguishable from a passing check.
 ## Progress
 
 - [ ] M1. An operator can distinguish a stopped playbook from an approved exception.
-- [ ] M2. A declared validation requirement binds to the actual commit.
+- [ ] M2. A declared validation requirement binds to the actual commit through a read-only validation fixture.
 - [ ] M3. Bounded repair and all status readers agree after restart.
 
 
 ## Surprises & Discoveries
+
+The driver proposes work, but the store independently checks both repair admission and
+completion. A valid answer currently rules out repair and suffices for success. Also,
+the configured process profile permits writes to the workspace. An isolated checkout
+alone cannot prove that a check consumed unchanged inputs.
 
 
 ## Decision Log
@@ -44,6 +61,9 @@ distinguishable from a passing check.
 2026-12-26. Make stopped results fail for newly admitted playbooks. Keep workspace requirements opt-in.
 Allow a separate bounded opportunity to repair missing evidence while a Skill is still active. A gate
 approval authorizes continuation but cannot manufacture validation evidence.
+
+2026-12-26. Commit the evidence decision with the execution transition. Use a separate
+admission marker so readers can distinguish a missing mandatory verdict from a legacy run.
 
 
 ## Outcomes & Retrospective
@@ -72,6 +92,10 @@ to a finite resource envelope.
 freezes policy at admission.
 [ADR 144](../adr/0144-shikigami-schema-is-published-and-every-binary-answers-its-imports-from-the-embedded-copy.md)
 governs publication of the declaration schema.
+[ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md)
+requires the execution owner to recheck facts inside the command transaction.
+[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
+extends this boundary to evidence decisions and the parent handoff.
 
 
 ## Plan of Work
@@ -84,11 +108,28 @@ Use typed playbook results, including the final expanded step key, work or envir
 of passed and overridden gates. Handle stops before any step with an absent key. Never interpret
 arbitrary Skill JSON as a playbook. Preserve existing learning suppression for environmental stops.
 
-Journal that decision once for new runs and read it through `gatherStoredFacts` in both public and
+Behind a permanent workflow patch, journal the outcome contract version and mode at
+admission, before behavior execution. Use static labels `outcome-contract` and
+`run-outcome`. Mark new playbooks and, when M3 enables them, required workspace
+Skills. Preserve the historical branch and the original unconfigured Skill response.
+Use the recorded patch branch and admission facts to identify legacy runs. Never infer
+legacy from a missing verdict. Journal the bounded outcome once per run and generation
+before delivery or learning. Route a stop to session failure without success outputs.
+`failSession` currently records failure learning under `Always`, so explicitly suppress
+that write for environmental stops as well. Test both `Always` and `OnSuccess`.
+
+Read the admission and outcome through `gatherStoredFacts` in both public and
 admitted-index paths. In `classifyRun` retain cancellation and infrastructure precedence. Return failed
 with an explicit task failure kind on a stop. First demonstrate a declined nested gate through
 `shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs` and the PostgreSQL agent workflow. An approved
-failing gate may finish with a visible exception.
+failing gate may finish with a visible exception. Count an approved gate as overridden
+only if a check failed. Distinguish a completed nonzero probe, which supplies gate facts,
+from a stop. Cover a normal Tool failure, missing helper and timeout. A live run awaiting
+its verdict stays running. On completed history requiring a verdict, absent evidence
+prevents success, malformed or contradictory history returns HTTP 500 and an unavailable
+owner returns 503. Compare a suspended pre-patch journal with a new run missing its verdict.
+Introduce the optional status field and failure kinds in the API and handler in M1 so
+the HTTP test checks the stopping key and cause. M3 extends that same field with evidence.
 
 ### M2. A declared validation requirement binds to the actual commit.
 
@@ -101,34 +142,101 @@ Omission preserves existing workspace behavior. Follow
 project-relative `Agent.dhall` (artifact-level URI pending). Publish the schema change separately before
 updating the gitlink, embedded commit and locked input.
 
+Pass the resolved rule identities and contract version through `SkillAssignment` in
+`shikigami-core/src/Shikigami/Execution/Start.hs` into the protected `ExecutionSnapshot`
+in `shikigami-core/src/Shikigami/Execution/Transcript.hs`. Resume with the retained
+requirement even after a declaration or policy edit. Reject a requirement on a path
+that bypasses durable checking, including a coding-agent host without equivalent receipts.
+
 Use `shikigami-core/src/Shikigami/Workspace/GitStore.hs` and
 `shikigami-core/src/Shikigami/Workspace/ProcessStore.hs` to associate applied commits and successful,
 fully settled named validations with the same run, workspace, base and content tree. Validate a frozen
 candidate in an isolated checkout with no concurrent writes to its inputs. Bind the exact policy rule
 revision and candidate identity to the accepted operation and its receipt. Reject a missing, stale or
-substituted tree, edits after validation, unresolved processes and mismatched parents. A clean-tree
-requirement additionally needs a trusted clean observation at completion. Never infer a tree from output
-text or read a moving worktree on status queries. Persist new associations additively through the
+substituted tree, edits after validation, unresolved processes and mismatched parents.
+If policy also requires a clean tree, retain a trusted clean observation at completion.
+Never infer a tree from output text or read a moving worktree on status queries.
+Persist new associations additively through the
 repository migration process. Prove a real temporary Git commit and one named check before adding
-multiple checks or hosts.
+multiple checks or hosts. Keep the new declaration disabled for production admission
+until M3 enforces it at completion. Test M2 through the isolated worker fixture.
+
+In `shikigami-workers/src/Shikigami/Workspace/Supervisor.hs`, under the workspace lock
+and settled-process barrier, require fresh whole-tree read authority and path checks.
+Reuse `shikigami-workers/physical/Shikigami/Workspace/GitCapture.hs` alongside
+`shikigami-workers/src/Shikigami/Workspace/GitProvider.hs` to freeze parent, tree,
+workspace revision and rule before reserving the launch. Materialize the exact captured
+tree including new files and executable bits in a private, immutable directory outside
+the writable worktree. Bind these coordinates to the process fingerprint, registration
+and receipt.
+Use the same coordinates for duplicate intake and recovery. A prepared commit is
+insufficient until publication is verified. Check the applied tip and latest mutation
+revision at completion so an edit or a later commit invalidates older evidence.
+Track content changes separately from publishing an identical captured tree. Test a
+passing validation followed by the matching commit, then an edit and revert, and a
+newer unvalidated tip. Only the first sequence can reuse that receipt.
+
+Add a distinct qualified profile in `shikigami-workers/physical/Shikigami/Workspace/Systemd.hs`
+and `shikigami-workers/cbits/workspace-systemd-profile.h`. Mount only the candidate
+read-only at the workspace path with fresh writable scratch, no alternate writable
+alias, live checkout or Git metadata. Preserve existing profile identities and recovery
+for older attempts. Refuse unqualified hosts and rules requiring writable source inputs.
+Keep the candidate until settlement, including across a supervisor restart.
+
+Extend `shikigami-workers/test/Shikigami/WorkspaceSupervisorSpec.hs` and
+`shikigami-workers/test/Shikigami/WorkspaceSystemdSpec.hs`. Extend the real workflow
+case in `tests/workspace/run-linux.sh` to attempt overwrite, rename and deletion from
+the validation command, prove scratch works and independently verify the tree. Require
+the original receipt after restart with one launch. Change the live input after a
+passing check and prove that check cannot attest the new tree.
 
 ### M3. Bounded repair and all status readers agree after restart.
 
-At `NeedValidation` in `shikigami-core/src/Shikigami/Execution/Driver.hs` evaluate trusted requirements
-before `finishExecution` for enabled Skills. Feed a bounded list of unmet rules back through an accepted
-repair operation only when policy permits, distinguishing evidence repair from malformed JSON in
-`shikigami-core/src/Shikigami/Execution/Policy.hs`. Retain the same assignment, operation cursor, total
-repair allowance, deadline and resource root. Recheck authority on every effect. A denial, cancellation,
-unresolved effect or expired limit cannot trigger repair. Freeze the final verdict before exposing
-success. For coding-agent steps require the same trusted evidence when a requirement applies and reject
-unsupported combinations at preflight.
+Start after [Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md)
+M2 proves a format repair survives summary restart. In
+`shikigami-core/src/Shikigami/Execution/Driver.hs` propose success, repair or task failure at
+`NeedValidation`. In `shikigami-core/src/Shikigami/Execution/Store.hs` use one checked
+decision for `checkedOperationInput`, `finishExecution` and the task failure transition.
+Under the existing root and execution locks recheck the response reference, frozen
+requirement, workspace revision, applied commit and settled rule receipts. Serialize
+against workspace writes using the workspace owner's transaction. A changed revision
+invalidates the proposal. Never perform Git or process IO inside this transaction.
 
-Extend `shikigami-api/src/Shikigami/AgentRun/Api.hs` and
+Require both valid output and matching evidence for success. For repair, retain the
+existing invalid-format case and admit a valid reply with unmet evidence only against
+the verified decision. Use Plan 157's protected repair description in
+`shikigami-core/src/Shikigami/Execution/Policy.hs` with bounded unmet rule names and
+reason codes. Verify that description at both summary and repair admission. Keep one
+assignment, monotonically advancing cursor, shared repair allowance, deadline and
+resource root. Recheck authority on every effect. Denial, cancellation, unresolved
+effects and expired limits cannot authorize repair. Missing or failed checks with no
+repair remaining yield task failure. Preserve independent holds and infrastructure errors.
+
+Persist the bounded verdict with terminal execution state in one transaction, keyed by
+execution and linked to the retained run and generation. In `Execution/Start.hs` add
+an owner read alongside `readExecutionResult`, which currently returns only an error
+for a failed child. Check the returned child identity, phase and result reference against
+stored metadata on both paths. In `runDurableSkillStep` obtain this typed verdict before
+converting failures to text. Journal it through M1's parent step before selecting the
+failure or success path. Resume after child settlement without rerunning the checks.
+
+In `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` exercise the store
+directly. A well-formed answer with a failed check must refuse finish, accept one
+authorized evidence repair and reject forged feedback, stale evidence and a second
+debit on replay. Name the summary-before-repair case `EvidenceRepairRestart`. Stop
+after summary commit, repair admission and child settlement in separate runs. Compare
+the one-rule result with an uninterrupted control before expanding to multiple rules.
+Prove both successful repair and exhausted failure through the parent and HTTP.
+
+Extend the M1 response in `shikigami-api/src/Shikigami/AgentRun/Api.hs` and
 `shikigami-server/src/Shikigami/AgentRun/Handler.hs` with bounded optional outcome facts. Carry
 repository, base, commit, parent, tree, rule names and exit statuses when known, including on failure.
 Exclude arguments, logs and model text. Update local and operator JSON, typed client tests,
-`docs/api/openapi.json` and [HTTP guide](../user/http-api.md). Record the compatibility decision
-amending [ADR 49](../adr/0049-public-run-status-composes-owner-reads-and-admission-receipts.md).
+`docs/api/openapi.json` and [HTTP guide](../user/http-api.md). On acceptance finalize
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) with the verified
+change to [ADR 49](../adr/0049-public-run-status-composes-owner-reads-and-admission-receipts.md).
+Keep [Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md)'s
+usage field independent when present. Check legacy omission and combined serialization.
 
 
 ## Concrete Steps
@@ -150,6 +258,8 @@ cabal test shikigami-api-test --test-show-details=direct --test-options='--num-t
 cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-client-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-workers-test --test-show-details=direct --test-options='--num-threads=1'
+bash tests/workspace/run-apple.sh --workspace-gates
 just schema-pin-check
 just kernel-fitness
 just keiro-gate api-baseline-v1
@@ -194,7 +304,10 @@ outside this work.
 
 ## Interfaces and Dependencies
 
-No hard prerequisite. This plan owns the outcome fields and verification rules.
+M1 and M2 have no hard prerequisite. M3 requires
+[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md)
+M2's accepted repair codec and replay test. This plan owns outcome fields, evidence
+eligibility and verification rules.
 [Plan 155](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) is a soft dependency for
 the explicit denial case. Preserve independent usage and wait views. Follow
 [workflow versioning](../workflow-versioning.md) for changes under Agent or Flow. Declare a permanent
@@ -204,3 +317,6 @@ pre-change journal alongside a fresh run. Preserve absent-field encoding and old
 and [the baseline policy](../architecture/api-baseline.md) to reviewed surface changes. Run the
 compatibility gates on the committed candidate with a clean core tree. Use
 [the schema guide](../architecture/schema-publication.md) for the separate publication and pin checks.
+
+Revision (2026-12-26). Added immutable worker validation, transactional repair and finish
+checks, and a typed failed-child handoff so replay and status use the same evidence.

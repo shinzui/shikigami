@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:20:25Z
+      verdict: "changes-requested"
+      note: "Check denial evidence before handling both escaped errors and recovered ToolRunFailed results. Exercise typed tools and both dynamic policies through the executor."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:26:53Z
+      mode: "update"
+      note: "Cover propagated and recovered guard errors with attempt-scoped denial evidence and controls after body entry."
 ---
 
 # Record denied tool calls as refused before dispatch
@@ -36,6 +48,9 @@ protect the potentially completed effect.
 
 ## Surprises & Discoveries
 
+The pinned tool interpreter can recover a guard's validation error as an ordinary tool
+failure. The remote fixture exercises only the escaping error path.
+
 
 ## Decision Log
 
@@ -52,7 +67,12 @@ A Skill runs a model and its requested tools. An overlay adds tools supplied by 
 `shikigami-core/src/Shikigami/Capability/Provider.hs`, `guardCapabilityTool` wraps both typed and
 dynamic tools. A denied policy currently throws a validation error. In
 `shikigami-core/src/Shikigami/Execution/Executor.hs`, `dispatchTool` treats errors escaping the tool
-interpreter as unknown. `shikigami-core/src/Shikigami/Execution/Driver.hs` then permits bounded recovery
+interpreter as unknown. In `mori://shinzui/shikumi/packages/shikumi-tools`,
+`runErasedOutput` in package-relative `src/Shikumi/Tool.hs` propagates thrown errors for
+`PropagateErrors`. Typed tools and dynamic tools using `ObserveRecoverableErrors` convert
+`ValidationFailure` into `ToolRunFailed`. The executor currently commits that inner error
+as a model-visible observation and can continue. For an unknown effect,
+`shikigami-core/src/Shikigami/Execution/Driver.hs` permits bounded recovery
 for a repeatable observation. The revoked-grant case in
 `shikigami-core/test-postgres/Shikigami/RemoteMcpWorkflowSpec.hs` currently accepts an unresolved
 execution. See
@@ -77,20 +97,30 @@ decision separately from connection checks. Require one denial, no tools/call re
 state.
 
 Give the durable adapter in `shikigami-core/src/Shikigami/Execution/Tools.hs` a per-invocation typed
-result from the final authorization guard. One implementation is a private single-use witness captured
-by the wrapper for the requested leased tool and read by the executor only on interpreter failure. Bind
-it to the current attempt and tool. Only a definitive policy denial before entering the body can set it.
+result from the final authorization guard. Use a private single-use witness captured by the
+guard for the requested leased tool. Bind it to operation, actual attempt, claim generation
+and tool, and discard it with the callback. Only a definitive policy denial before entering
+the body can set it. Read it immediately after `runErasedOutput`, before classifying either
+an escaping error or a returned tool error. Never infer a denial from the error constructor
+or text. Without the witness preserve both the unknown-effect path for escaping errors and
+the observation path for ordinary returned errors. Propagate asynchronous interruption.
 Preserve the existing failure behavior for callers outside durable execution. Keep the guard immediately
 adjacent to invocation. Route the proven refusal through the existing `denied` commit and `WorkFinished`
 continuation.
 
 ### M2. Recovery preserves unknown effects and prior reservations.
 
-Extend `shikigami-core/test/Shikigami/CapabilityProviderSpec.hs` for both tool representations and
+Drive a typed tool and both dynamic error policies through the real durable executor. Give
+each valid arguments and a denied invocation. Require one refusal, zero body entries, no
+subsequent model turn and no retry for all three. Repeat with an allowed invocation and
+require one body entry. Exercise overlapping calls so a refusal cannot cross attempts.
+Extend `shikigami-core/test/Shikigami/CapabilityProviderSpec.hs` for guard isolation and
 `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` for duplicate deliveries, a stale
-lease and a late receipt. Inject the same error from inside a body after incrementing a send counter.
-Its outcome must stay uncertain. Test a transport that loses its response and a tool returning an
-ordinary model-visible error separately. Keep cleanup failure from overwriting an accepted commit.
+lease and a late receipt. After incrementing a send counter, throw the same validation error
+inside each body. The propagating case stays uncertain and the two recovered errors remain
+model-visible. None can commit a refusal. Separately lose a transport response and verify
+the original hold, then return an ordinary tool error and verify the normal continuation.
+Keep cleanup failure from overwriting an accepted commit or converting uncertainty into denial.
 Update the denial paragraph in [declared tools](../user/declared-tools.md).
 
 
@@ -144,3 +174,6 @@ pre-change journal alongside a fresh run. Preserve absent-field encoding and old
 [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
 and [the baseline policy](../architecture/api-baseline.md) to reviewed surface changes. Run the
 compatibility gates on the committed candidate with a clean core tree.
+
+Revision (2026-12-26). Extended the denial proof to both interpreter error paths so recovered
+errors cannot conceal a refusal or manufacture one after a send.

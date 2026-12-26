@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:20:26Z
+      verdict: "changes-requested"
+      note: "Separate pure gate replay from durable writes, distinguish delivery retries from duplicate effects, and define which cases require Plans 155 and 157."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:26:53Z
+      mode: "update"
+      note: "Test gate replay across actual writes, count logical effects separately and document the combined closure run."
 ---
 
 # Exercise gated campaigns at every durable restart boundary
@@ -31,10 +43,13 @@ whether resuming duplicated a review, commit, charge or output.
 ## Progress
 
 - [ ] M1. The same campaign can be stopped on either side of one committed answer.
-- [ ] M2. The full transition matrix detects duplicate effects and unfinished cleanup.
+- [ ] M2. The standalone campaign matrix detects duplicate effects and unfinished cleanup.
 
 
 ## Surprises & Discoveries
+
+The gate computes its verdict on replay and has no separate write. An inline output
+adapter can be called again if its effect succeeds before the enclosing step commits.
 
 
 ## Decision Log
@@ -42,6 +57,9 @@ whether resuming duplicated a review, commit, charge or output.
 2026-12-26. Use the real PostgreSQL workflow and observable effects. Keep deterministic test barriers in
 fixture adapters and disposable runner processes. A separate in-memory implementation of workflow
 semantics would test the wrong recovery behavior.
+
+2026-12-26. Count adapter calls and logical effects separately. A retried callback can
+recover an existing effect without creating a second output.
 
 
 ## Outcomes & Retrospective
@@ -54,7 +72,9 @@ and `agents/playbooks/gated-review-agent.dhall` supply a two-repository campaign
 [ADR 128](../adr/0128-playbooks-are-the-default-extension-mechanism.md) keys child operations by their
 expanded step path.
 [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md) keeps the
-evidence for gates. [ADR 30](../adr/0030-an-approval-request-is-a-durable-child-workflow.md) gives each
+evidence for gates. In `shikigami-core/src/Shikigami/Playbook/Run.hs`, `evaluateGate`
+reads finished step facts and an asking gate calls `awaitAck`.
+[ADR 30](../adr/0030-an-approval-request-is-a-durable-child-workflow.md) gives each
 review a stable identity separate from its private resolution token.
 [ADR 54](../adr/0054-execution-attempts-own-dispatch-fences-and-generation-wakes.md) and
 [ADR 60](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md) distinguish
@@ -62,7 +82,13 @@ a safely repeatable observation from a mutation with an unknown outcome.
 `shikigami-agent/test/Shikigami/Agent/CampaignSpec.hs` exercises preflight.
 `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs` and
 `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` show native workflow and attempt
-fixtures.
+fixtures. Start from `shikigami-core/test-postgres/Shikigami/PlaybookAdmissionSpec.hs`
+for a pinned bundle and fresh driver. In
+`shikigami-core/src/Shikigami/Agent/Approval/Workflow.hs` follow the child from
+`ingest-approval` through notification, deadline and decision. In
+`shikigami-core/src/Shikigami/Output.hs` inline delivery is idempotent by run and ordinal.
+[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) defines
+the bounded terminal outcome to compare.
 
 
 ## Plan of Work
@@ -72,9 +98,12 @@ fixtures.
 Create `shikigami-core/test-postgres/Shikigami/CampaignRecoverySpec.hs` and a test-only
 `shikigami-core/test-postgres/Shikigami/RecoveryBoundary.hs`. Register a Tasty group named
 CampaignRecovery. Build two scratch repositories, a private state directory and a migrated fixture
-database. Use a deterministic coding-agent stand-in that creates a real README commit, two failed probes
-requiring distinct approvals and a counting local delivery adapter. Record a successful uninterrupted
-run with both reviews approved as the reference.
+database. Substitute a deterministic launcher for the vendor CLI and keep the real
+attempt and settlement paths in `shikigami-core/local-host/Shikigami/CodingAgent/Local.hs`.
+Edit only `README.md` so settlement creates a real commit in each repository. Give the
+branch probe a missing revision. Its completed nonzero exit supplies a failed check
+and causes one ask per repository. Register a counting inline adapter as the default
+output. Record a successful uninterrupted run with both reviews approved as the reference.
 
 Identify a boundary by the owning operation, occurrence and before or after commit. Block on explicit
 Haskell synchronization around the real adapter or transaction return. First interrupt review acceptance
@@ -84,19 +113,34 @@ decision when necessary and check a single resolution. A cut never reached fails
 
 ### M2. The full transition matrix detects duplicate effects and unfinished cleanup.
 
-Enumerate the actual writes in execution order. Cover bundle admission, each keyed tool and coding
+Enumerate the actual writes in execution order. Cover `outcome-contract` at admission,
+bundle admission, each keyed tool and coding
 child, launch intent, external effect before receipt, receipt publication, review notification, answer
-acceptance, wake consumption, gate verdict, second repository, outcome recording, output delivery and
+acceptance, wake consumption, second repository, `run-outcome`, output delivery and
 completion. Distinguish external side effects from database commits. For every durable write exercise
 both sides, using occurrence numbers for repeated labels. If several facts commit atomically, identify
 that single transaction explicitly. Use fixture-owned database barriers or a child runner when an
 adapter callback alone cannot prove the side.
 
+For each gate interrupt around the last input child's result and the approval child's
+creation and resolution. Compare the recomputed check labels, verdicts, expanded step
+key and review identity after restart. Include a passing branch control with no ask.
+List the gate as a derived observation in the report, with links to the surrounding
+commits. Do not inject a synthetic journal step for it.
+
+Persist the fixture's effect ledger outside the interrupted process. Key notifications
+by review identity and outputs by run and ordinal. Record every invocation separately.
+Interrupt after the inline effect becomes visible but before `deliver-outputs` commits.
+A repeat must return the same receipt for the same payload and refuse a conflicting
+payload. Check both the invocation count and the independently observed files. Use
+the same distinction for repeated notification callbacks and visible asks.
+
 Add a second interruption in one resumed run, decline, timeout, revocation and lost mutation receipt
-cases. Exercise a separate resource-backed Skill through the existing transcript fixture for the
-accepted denial and summary restart. Compare actual effects to the uninterrupted case with per-attempt
-accounting. An unresolved unsafe operation must stop without a second launch. Register a short
-deterministic subset in normal CI and a documented full group invocation. Retain the tested transition
+cases. Compare each to its own uninterrupted or deliberately unresolved control. Require
+no second repository after a first-review decline or timeout, no launch after a refusal
+and no second launch for an unresolved unsafe operation. Register a short deterministic
+subset by default. When `SHIKIGAMI_CAMPAIGN_FULL=1` is set, register the complete
+`CampaignRecovery` group including that subset. Retain the tested transition
 list, counts and failures in `docs/evidence/campaign-recovery.md`.
 
 
@@ -114,10 +158,10 @@ nix develop
 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
 ```
 
-For a focused rerun from the same shell use the group name.
+For M2 run the full standalone matrix from the same shell.
 
 ```bash
-cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1 -p CampaignRecovery'
+SHIKIGAMI_CAMPAIGN_FULL=1 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1 -p CampaignRecovery'
 ```
 
 Require a nonzero case count, a before and after result for each listed commit, and no skipped boundary.
@@ -129,8 +173,9 @@ Use a bounded timeout that prints the last acknowledged transition.
 For the approved run observe two distinct asks, one resolution per ask, one applied commit per
 repository, both failed checks still visible, one logical output, identical terminal outcome and no live
 timers or orphaned reservations. Compare normalized identities within each run. Ignore incidental
-timestamps across fresh fixtures. Demonstrate detection by making the fixture count one extra delivery
-and seeing the comparison fail before restoring the normal fixture. An unresolved effect retains exactly
+timestamps across fresh fixtures. Demonstrate detection by creating a second visible
+output for one run and ordinal and seeing the comparison fail. A repeated callback
+returning the original receipt must pass. An unresolved effect retains exactly
 its documented hold. A safe retry counts as a separate actual attempt.
 
 
@@ -146,9 +191,30 @@ journals. Rerun just the failed named Tasty case with its captured seed.
 
 Hard prerequisite is completion of
 [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) for the settled
-campaign verdict. [Plan 155](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) and
-[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) are soft
-dependencies for the reusable harness. Include their final fixtures in the integration run once
-accepted. Follow [workflow versioning](../workflow-versioning.md) if a production defect emerges. Keep
+campaign verdict. M1 and M2 finish on the standalone campaign. Follow
+[workflow versioning](../workflow-versioning.md) if a production defect emerges. Keep
 the test harness outside the public kernel and use exported workflow operations under
 `mori://shinzui/keiro/okf/adrs/concepts/ADR-28`.
+
+
+### MasterPlan closure after all four children are Complete
+
+The coordinator repeats the full matrix above on the integrated tree. In the same
+development shell run the integrated PostgreSQL suite, including the fixtures from
+[Plan 155](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md),
+[Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) and
+[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md).
+
+```bash
+cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
+```
+
+Require the revoked remote invocation, recorded summary restart and
+`EvidenceRepairRestart` cases to run. Compare stored outcomes, effective bounds,
+attempt charges, holds and dispatch counts with their controls. Expect zero denied
+sends, one summary and one repair in the compacted repair case, with a single repair
+debit. Include the two campaign review identities and logical output count in the
+report. A missing or failed case leaves MasterPlan closure open.
+
+Revision (2026-12-26). Scoped M2 to real campaign writes, separated replayed callbacks
+from duplicate effects and moved the combined Skill checks to MasterPlan closure.
