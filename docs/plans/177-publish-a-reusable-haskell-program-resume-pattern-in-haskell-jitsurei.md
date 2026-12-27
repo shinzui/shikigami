@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-27T18:54:23Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:01:27Z
+      verdict: "comments"
+      note: "The vectors and catalog steps agree with their sources. Exercise the child filter and the actual redirected example in isolation."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:04:01Z
+      mode: "update"
+      note: "Check child filtering and compare redirected document output with and without a synthetic token."
 ---
 
 # Publish a reusable Haskell Program Resume pattern in haskell-jitsurei
@@ -125,8 +137,15 @@ For argv containing only `lazygit` and cwd `/home/user/src/project`, in pid, tim
 order with padding, expect `35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1`.
 Self-tests should compare full frame bytes, cover Unicode, empty arguments,
 forbidden controls, invalid paths and limits, and drive intentional exit versus
-terminal loss through an injected sink. Print only `PASS` on success and fail
+terminal loss through an injected sink. Apply the example's actual child
+environment builder to synthetic inputs, including an explicit request for
+the token, and assert the reserved name is absent while an unrelated variable
+survives. Print only `PASS` on success and fail
 with nonzero status on mismatch. Never read a real token in test mode.
+
+Give the ordinary viewer a finite redirected path that prints the document
+and exits at end of input. Compare that path separately from the self-test,
+which bypasses token lookup. Use the same absolute document argument twice.
 
 ### M2. Make the tested example discoverable
 
@@ -162,9 +181,19 @@ For M1 use a temporary Cabal script with its dependency header included in the
 example. Extract the only Haskell fence, then run outside any application project.
 
 ```bash
-trial=$(mktemp -d)
+trial=$(mktemp -d) || exit 1
 awk '/^```haskell$/ {copy=1; next} /^```$/ {copy=0} copy' patterns/cli/program-resume.md > "$trial/Viewer.hs"
-(cd "$trial" && env -u OSC7577_TOKEN cabal run ./Viewer.hs -- --self-test)
+(
+  set -e
+  cd "$trial"
+  unset OSC7577_TOKEN
+  cabal run -v0 ./Viewer.hs -- --self-test
+  printf '%s\n' 'example document' > "sample file"
+  cabal run -v0 ./Viewer.hs -- "$PWD/sample file" </dev/null > plain
+  OSC7577_TOKEN=dummy-token-replace-me cabal run -v0 ./Viewer.hs -- "$PWD/sample file" </dev/null > supported
+  cmp plain supported
+  cmp plain "sample file"
+)
 ```
 
 At M2 use the owning project's validation sequence.
@@ -214,3 +243,6 @@ vectors in `docs/plans/174-implement-osc-7577-reporting-and-protect-the-terminal
 The catalog owns both canonical references. Keep changes in the owning checkout
 separate from Shikigami plan updates and use canonical Mori references for
 cross-repository plan trailers.
+
+Revision 2026-12-27. Check the real redirected viewer separately from its
+self-test and make child token filtering part of the executable evidence.

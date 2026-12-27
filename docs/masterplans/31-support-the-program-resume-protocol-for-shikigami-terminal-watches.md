@@ -10,6 +10,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-27T18:54:12Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:01:27Z
+      verdict: "changes-requested"
+      note: "Assign composed-route qualification and specify when a restored owner can clear before its first publication."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:04:01Z
+      mode: "update"
+      note: "Coordinate initial ownership, independent linked-route checks and proposed ADR 154."
 ---
 
 # Support the Program Resume Protocol for Shikigami terminal watches
@@ -84,15 +96,19 @@ when available. Their integration check is required at closeout in either order.
 
 ## Integration Points
 
-EP-1 owns `Shikigami.App.Cli.ProgramResume` in `shikigami-core:local-host`,
+EP-1 owns [proposed ADR 154](../adr/0154-terminal-resume-reopens-only-a-verified-view.md),
+the reserved token checks in core configuration and delegated processes,
+`Shikigami.App.Cli.ProgramResume` in `shikigami-core:local-host`,
 `shikigami-core/shikigami-core.cabal`, the `resume-test-support` test component
-and the terminal ADR. A checked `ResumeCommand` contains literal arguments and
+and its pseudo-terminal fixture. A checked `ResumeCommand` contains literal arguments and
 optional absolute cwd. A scoped `Reporter` authenticates and serializes updates,
 withdraws invalid targets, reports again on foreground return and clears on
 deliberate exit or confirmed completion. Loss of the terminal, SIGHUP and
-SIGTERM preserve the record. EP-1 proves these cases in a pseudo-terminal
-before either command adopts the adapter. No plan registers from a generic
-router, parser or workflow.
+SIGTERM cause no clear. EP-3 marks a validated guarded reopen when entering
+the reporter so an already completed run can clear its inherited record.
+EP-2 and unguarded EP-3 use `Fresh`. Only a validated EP-3 reopen uses
+`Restored`. EP-1 proves both cases in a pseudo-terminal before either command
+adopts the adapter. No plan registers from a generic router, parser or workflow.
 
 EP-2 owns the server's directory builder and operator guide. EP-3 owns the
 agent's watch-only target check, local guide and the corresponding ADR
@@ -102,14 +118,21 @@ package's Cabal wiring and tests. For each, use EP-1's fixture to verify a
 real report and run its decoded arguments in a fresh process before broadening
 coverage. Treat the terminal's actual restore choice as discretionary.
 
+EP-1 defines how the fixture accepts the absolute path of a freshly built
+`shikigami-examples`. EP-2 checks its linked admin route and owns any admin
+wiring in the distribution entry points. EP-3 checks its native local route
+through the agent's existing front door. Each runs its own linked check
+without depending on the other or adding a pack dependency to a stock suite.
+EP-2 checks unchanged admin help. EP-3 owns any reviewed local help re-pin.
+
 EP-4 owns `mori://shinzui/haskell-jitsurei/docs/cli-program-resume` and
 `mori://shinzui/haskell-jitsurei/okf/patterns/concepts/cli/program-resume`,
 both pending creation. It owns the independent example and catalog checks.
 At closeout compare the two published byte vectors, exit behavior and
 child-token rules between EP-1 and EP-4. The coordinator records evidence
 for both real viewer round trips, negative cases and catalog discovery here.
-Resolve differences against the linked specification. Distill the ownership,
-eligibility and deliberate exclusions into the terminal ADR during implementation.
+Resolve differences against the linked specification. Revisit ADR 154 at
+closeout with evidence from both viewers before marking it accepted.
 
 
 ## Progress
@@ -121,6 +144,10 @@ the runnable catalog example remain open.
 
 ## Surprises & Discoveries
 
+The examples executable is built separately from both stock suites. During
+review a previously built copy handled directory checks but lacked the current
+local watch command. Finding a binary on PATH alone cannot qualify either route.
+
 
 ## Decision Log
 
@@ -131,6 +158,9 @@ also has no stable session identifier to report on the vendor's behalf.
 
 2026-12-27. Keep the Haskell cookbook independently verifiable against the
 published vectors so it remains useful outside the Shikigami release cycle.
+
+Revision 2026-12-27. Assigned each linked route a fresh-process check and made
+restored ownership explicit so the two viewers can qualify independently.
 
 
 ## Outcomes & Retrospective

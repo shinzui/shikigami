@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-27T18:54:22Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:01:27Z
+      verdict: "changes-requested"
+      note: "Move the host dependency to M1 and isolate the linked distribution test from ordinary server builds."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:04:01Z
+      mode: "update"
+      note: "Pin direct and linked routes, preserve file path semantics and stage the test dependencies."
 ---
 
 # Restore file-backed directory watches in the terminal
@@ -56,7 +68,9 @@ The prerequisite `docs/plans/174-implement-osc-7577-reporting-and-protect-the-te
 The [Program Resume Protocol, revision 0.6](https://www.superlogical.com/rex/docs/build/program-resume) lets a terminal optionally start a fresh process with
 the reported arguments, possibly more than once, under changed shell settings.
 
-Use `withReporter` to scope a viewer. It stays inactive without a valid
+Use `withReporter Fresh` to scope a viewer per
+[proposed ADR 154](../adr/0154-terminal-resume-reopens-only-a-verified-view.md).
+It stays inactive without a valid
 `OSC7577_TOKEN` or a foreground terminal shared by input and output. Give
 `publish` a checked `ResumeCommand` with separate arguments. It owns byte
 encoding, size checks, authentication and reissue after SIGCONT. Use `finish`
@@ -86,10 +100,13 @@ prints an observation and enters `watchLoop` only with a refresh interval.
 
 ### M1. Reconstruct only the selected file view
 
+Link `shikigami-core:local-host` in the library stanza of
+`shikigami-server/shikigami-server.cabal` for the checked command type.
 Add a pure builder next to `runDirectoryCheck`. Take the resolved file path,
 refresh interval, optional maximum age and parsed `DirectoryCheckOptions`.
-Resolve a relative path against the launch directory without changing which
-file a later atomic replacement reads. Use the absolute path in the command.
+Supply the launch directory from the IO boundary. Make the file path absolute
+without resolving symlinks or collapsing a symlink followed by `..`. The
+watch must keep following replacements at the original path.
 Decline unrepresentable paths, control characters, durations that cannot round
 trip and unsupported modes. Require `watch` and preserve `--list`, `--principal`
 and `--handle` exactly, including existing precedence when both are supplied.
@@ -104,19 +121,23 @@ tighten an originally unbounded watch. Never copy arbitrary overrides, config
 files, credential paths or snapshot contents. Omit cwd because the path is
 absolute. No shell joins the arguments.
 
-For the stock admin executable, including the legacy route, start directly with
-`directory`. For a verified in-process distribution front door include `admin`
-first. Consult `shikigami-agent/src/Shikigami/Agent/Command/FrontDoor.hs` and
-`packs/examples-distribution/app/front-door/Main.hs` for route semantics,
-without adding a server dependency on the agent package. Pass explicit route
-information if necessary. Skip unknown wrappers. Prove the simple file case
+Put all generated configuration pairs before `directory check`. For the stock
+admin executable after replacement (including legacy invocation) and direct
+`packs/machine-distribution/app/admin/Main.hs`, start with the admin options.
+For linked front doors in `packs/examples-distribution/app/front-door/Main.hs`
+and `packs/kikan-shikigami/app/admin/Main.hs`, prefix those options with
+`admin`, even when entered by a legacy verb. Both direct and linked calls
+reach `runAdminAs`. Thread route information from the known entry points
+through the parser to the check, leaving ambiguous callers silent. Preserve
+the existing entry points for callers without route information. See
+`shikigami-agent/src/Shikigami/Agent/Command/FrontDoor.hs` for routing semantics.
+Keep the server independent of the agent library. Prove the simple file case
 through the real parser and configuration resolver in
 `shikigami-server/test/Shikigami/Server/CommandSpec.hs` before adding variants.
 
 ### M2. Register a live observation and replay the captured command
 
-Link `shikigami-core:local-host` in the server library and the fixture only in
-the test stanza of `shikigami-server/shikigami-server.cabal`. In
+Link the fixture only in the server test stanza. In
 `runDirectoryCheck` wait until startup and first output succeed, flush and
 publish just before entering the refresh loop. Preserve all admission, error
 and change detection logic. A transient refresh failure keeps the same file
@@ -130,8 +151,10 @@ file to paused and start its decoded argv directly with a fresh token, different
 working directory and conflicting source environment. Check that the new process
 reports again and observes the original file as paused. Replace it with an active
 snapshot and wait for the changed decision. Exercise direct and front-door entry,
-legacy spelling and one linked distribution route. Document the eligibility and
-terminal discretion in `docs/operations/operator-cli.md`.
+legacy spelling and the linked examples route. Use the fixture's explicit
+examples path for the linked check. Also replace a symlink to the projection
+and verify that both the running and reopened watches follow the new file.
+Document eligibility and terminal discretion in `docs/operations/operator-cli.md`.
 
 
 ## Concrete Steps
@@ -143,19 +166,23 @@ distribution for the linked route and run the baseline.
 ```bash
 git submodule update --init
 nix develop
-cabal build exe:shikigami-examples
-export PATH="$(dirname "$(cabal list-bin exe:shikigami-examples)"):$PATH"
 cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
+cabal build exe:shikigami-examples
+SHIKIGAMI_TEST_EXAMPLES_BIN="$(cabal list-bin -v0 exe:shikigami-examples)" \
+  cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
 cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding exe:shikigami-migrate
 just cli-bin
 just api-baseline
 ```
 
-For a visible smoke test in a disposable interactive terminal use a synthetic file.
+At M1 run the server suite without `SHIKIGAMI_TEST_EXAMPLES_BIN`. At M2 require
+the linked case by name in the passing output. Ordinary stock tests need no
+distribution build. For a visible smoke test in a disposable interactive
+terminal use a synthetic file.
 Allow the terminal to set its own token. Stop the watch with Ctrl-C.
 
 ```bash
-trial=$(mktemp -d)
+trial=$(mktemp -d) || exit 1
 printf '%s\n' '[{"principal_id":"agent_01h000000000000000heartbeat","handle":"heartbeat","lifecycle":"active"}]' > "$trial/directory.json"
 build/cli-bin/shikigami admin --set directory.mode=file --set "directory.file.path=$trial/directory.json" directory check --handle heartbeat --list --watch
 ```
@@ -193,3 +220,6 @@ principal. Disable the call to publish to roll back without affecting refresh.
 The only hard dependency is `docs/plans/174-implement-osc-7577-reporting-and-protect-the-terminal-token.md`.
 Consume its reporter and fixture without changing their protocol. Admin owns
 the file builder. No new server route, pack setting or stored credential is needed.
+
+Revision 2026-12-27. Wire the checked type when the builder first uses it
+and exercise both admin routes without relying on an installed distribution.

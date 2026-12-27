@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-27T18:54:23Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:01:27Z
+      verdict: "changes-requested"
+      note: "Check ambient PostgreSQL session options before IO, prove refusal and cover the composed local route."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:04:01Z
+      mode: "update"
+      note: "Reject ambiguous libpq defaults and require observable pre-IO refusal, linked replay and first-view completion."
 ---
 
 # Reopen a local run watch against the same store and inbox
@@ -26,7 +38,8 @@ Record friction met while implementing in the friction-log bundle as it occurs (
 Reopen a human-readable run watch after a terminal restart. The operator sees
 a new observation of the same run, with only actions still available to that
 operator. No restored command can resolve an approval, start work or resume a
-parked workflow. A changed database or inbox must stop restoration before any read.
+parked workflow. A change in the selected database or inbox coordinates must
+stop restoration before the first store or inbox read.
 
 
 ## Progress
@@ -57,7 +70,9 @@ The prerequisite `docs/plans/174-implement-osc-7577-reporting-and-protect-the-te
 The [Program Resume Protocol, revision 0.6](https://www.superlogical.com/rex/docs/build/program-resume) lets a terminal optionally start a fresh process with
 the reported arguments, possibly more than once, under changed shell settings.
 
-Use `withReporter` to scope a viewer. It stays inactive without a valid
+Use `withReporter` to scope a viewer per
+[proposed ADR 154](../adr/0154-terminal-resume-reopens-only-a-verified-view.md).
+It stays inactive without a valid
 `OSC7577_TOKEN` or a foreground terminal shared by input and output. Give
 `publish` a checked `ResumeCommand` with separate arguments. It owns byte
 encoding, size checks, authentication and reissue after SIGCONT. Use `finish`
@@ -89,7 +104,8 @@ flushes each view, and ends on a confirmed terminal frame. The separate
 
 ### M1. Pin the watch target without persisting configuration
 
-Add `shikigami-agent/src/Shikigami/Agent/Command/WatchTarget.hs` and a
+Add `shikigami-agent/src/Shikigami/Agent/Command/WatchTarget.hs`, register
+it and its dependencies in `shikigami-agent/shikigami-agent.cabal`, and add a
 watch-only `--resume-target` option accepting a versioned comparison value
 (`v1-` and 64 lowercase hex digits). It grants no permissions. Validate even
 when the new terminal supplies no token. Reject malformed input as usage,
@@ -103,16 +119,27 @@ Unix socket directory encoded in the host for the local fixture. Parse with a
 reviewed URI library, checking its interpretation against the actual PostgreSQL
 client. Reject ambiguous escapes, missing fields, multiple hosts, relative sockets,
 fragments, query options, service-based resolution and ambient host-address
-overrides. Decline any form whose effective destination cannot be proven.
+overrides. At both registration and guarded startup decline nonempty
+`PGHOSTADDR`, `PGSERVICE` and `PGOPTIONS`. The last can change the role or
+schema search path without changing the URI. See the
+[libpq environment defaults](https://www.postgresql.org/docs/current/libpq-envars.html).
+Check the parsed coordinates against the connection settings used by both
+`verifyShikigamiMigrations` in `shikigami-migrations/src/Shikigami/Migrations.hs`
+and `withStore` in [Kiroku](mori://shinzui/kiroku). Both go through
+[Hasql](mori://hasql/hasql), which renders parsed settings for libpq.
+Decline any form whose effective destination cannot be proven.
 Never rewrite the connection used by the existing store. Credential changes
 alone should not alter the public destination.
 
 Compute a stable SHA-256 comparison value over versioned, length-delimited UTF-8
 fields for the non-secret endpoint, port, database, user, absolute normalized
-inbox and exact workflow ID. Exclude passwords, the raw connection string,
-tokens and configuration contents completely. The comparison detects drift
-in the selected coordinates. It cannot detect replacement of a database behind
-the same address. Use the existing configuration resolver on every start. Pass only
+inbox and exact workflow ID. Specify the v1 bytes in a fixed test vector.
+Preserve path semantics across symlinks and parent segments. Resolve the inbox
+path once and use that same path for the comparison and reader.
+Exclude passwords, the raw connection string, tokens and configuration
+contents completely. The comparison detects changes in the selected coordinates.
+It cannot detect a replacement behind the same endpoint or inbox path.
+Use the existing configuration resolver on every start. Pass only
 ordered absolute paths for explicit regular `--config` files, if any. Ignore
 unrelated settings. Suppress registration when named overrides or `--set`
 inputs are present. Never forward those arguments.
@@ -124,29 +151,42 @@ paths and a flag for overrides. Keep the public `RoleInfo` result shape and
 diagnostic ordering intact. Avoid parsing raw arguments again. Build a literal
 vector ending in `runs watch RUN-ID --resume-target VALUE`. Use `local` before
 the plane arguments for a known front door and omit it for `shikigami-local`.
+Derive the route from the choice of `localPlaneRoleInfo` versus `localRoleInfo`
+at the known executable entry points. Both stock and composed front doors
+share the native local route in `shikigami-agent/src/Shikigami/Agent/Command/FrontDoor.hs`.
+Place ordered configuration options after the route and before `runs`.
 Use only IDs that round trip as one positional argument. Absolute paths remove
 the need for cwd. Test through the parser and actual configuration resolver in
 `shikigami-agent/test/Shikigami/Agent/CommandSpec.hs`. A different inbox, role,
 database, host, port or run ID must fail before a connection attempt.
+Put migration verification, store acquisition and inbox reads behind the
+successful comparison. Exercise the action with a counting continuation at
+that boundary. Require zero calls for each mismatch or unsupported ambient
+override, and one for a match even after a password change.
 
 ### M2. Report only after successful observation
 
 Scope the reporter around the entire text watch, outside the resubscription
-loop. Publish once after the first successfully applied, displayed and flushed
-nonterminal view. On a confirmed end call `finish` even if a restored watch
+loop. Use `Restored` only after a supplied guard matches and `Fresh` for
+ordinary watches. Publish once after the first successfully applied,
+displayed and flushed nonterminal view. On a confirmed end call `finish` even if a restored watch
 finds the run already finished. Leave a first unguarded terminal observation
 unregistered. Keep stale and resync behavior, discard old actions, and require
 a fresh snapshot on restoration. A stale frame is no evidence of completion.
 Never serialize the graph, action hints, inbox data or stream coordinates.
 
 Keep `RunsJson` and redirected output outside reporting, even on a terminal
-with a token. In `shikigami-agent/shikigami-agent.cabal` register the new
-module and test component dependencies. Extend
+with a token. Validate any supplied guard regardless of output mode.
+Add the fixture to the agent test stanza. Extend
 `shikigami-agent/test/Shikigami/Agent/FrontDoorSpec.hs` using both executable
 build tools and the prerequisite's pseudo-terminal fixture. For the first
 round trip, verify the captured frame, then run its literal argument vector
 twice in fresh processes with new dummy tokens. Both must begin with a new
-snapshot. Test process exit and changed credentials independently of the
+snapshot. Use a disposable migrated database as in M3 from the first
+process test. Cover the direct and stock routes, then pass a newly built
+`shikigami-examples` to the fixture and require a replay through its own
+`local` route. Keep the distribution outside stock build dependencies.
+Test process exit and changed credentials independently of the
 terminal's willingness to restore.
 
 ### M3. Verify a real parked run and document the boundary
@@ -158,11 +198,18 @@ the run. The new viewer must withdraw the old action immediately. Only the
 operator's explicit resume may advance the work. Confirm the watch clears
 when the run finishes. Compare run IDs, pending decisions and action records
 around repeated opens to exclude duplicate work.
+Replay once more after completion. Expect a terminal observation and exactly
+one clear with the new PID, without a preceding registration. An unguarded
+watch of that same completed run emits neither frame. For a mismatch, replay
+the unchanged arguments with `PG_CONNECTION_STRING` pointing to a private
+test listener. Verify the listener with a control connection first, then
+reset its counter. Repeat the mismatch with and without a terminal token.
+Require a redacted refusal, zero new connections and no report in both cases.
 
 Explain eligibility, the check's limitations, command spelling, unsupported
 connections and the manual fallback in `docs/user/local-operator.md`.
 Maintain its bundle log and index per local conventions. Document the target
-guard in the terminal ADR established by the prerequisite.
+guard evidence in ADR 154.
 
 
 ## Concrete Steps
@@ -174,6 +221,9 @@ shell and run the agent suite at each milestone. At M3 run the remaining checks.
 git submodule update --init
 nix develop
 cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
+cabal build exe:shikigami-examples
+SHIKIGAMI_TEST_EXAMPLES_BIN="$(cabal list-bin -v0 exe:shikigami-examples)" \
+  cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
 cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding exe:shikigami-migrate
 just cli-bin
@@ -181,22 +231,25 @@ just api-baseline
 just user-docs-validate
 ```
 
-For a manual check in a fresh Bash shell as a non-root user, create a disposable
-socket-only database. Use a new temporary directory each time.
+Run the extra examples build and linked test at M2 and M3. Check that the
+linked case ran by name. For a manual check in a fresh Bash shell as a
+non-root user, create a disposable socket-only database. Use a new temporary
+directory each time.
 
 ```bash
 export PATH="$PWD/build/cli-bin:$PATH"
-trial=$(mktemp -d)
+unset PGHOSTADDR PGSERVICE PGOPTIONS
+trial=$(mktemp -d /tmp/shikigami176.XXXXXXXX) || exit 1
 export PGHOST="$trial" PGDATA="$trial/pg" PGDATABASE=postgres
 export XDG_CONFIG_HOME="$trial/config" XDG_STATE_HOME="$trial/state"
 export SHIKIGAMI_TRUST_LOCAL_OPERATOR_STATE_DIR="$trial/state/shikigami"
 export SHIKIGAMI_BEHAVIOR_PROVIDER=stub
 export PG_CONNECTION_STRING="postgresql://$(id -un)@$(jq -rn --arg x "$PGHOST" '$x|@uri'):5432/postgres"
 export DATABASE_URL="host=$PGHOST port=5432 dbname=postgres user=$(id -un)"
-initdb --auth=trust --no-locale --encoding=UTF8
-pg_ctl start -w -l "$trial/postgres.log" -o "-k $trial -p 5432 -c listen_addresses=''"
+initdb --auth=trust --no-locale --encoding=UTF8 || exit 1
+pg_ctl start -w -l "$trial/postgres.log" -o "-k $trial -p 5432 -c listen_addresses=''" || exit 1
 trap 'pg_ctl stop -w -m fast -D "$trial/pg"' EXIT
-shikigami db up
+shikigami db up || exit 1
 shikigami agent run --set trust.tier=local-operator --set approval.require_outputs=local.report \
   --agent agents/proof/portable-note.dhall --payload '{"topic":"terminal watch"}'
 ```
@@ -215,9 +268,10 @@ shikigami local runs explain "$RUN_ID" --json
 Require passing suites, a still-parked run after Ctrl-C, matching fresh views
 and no unexpected baseline changes. Review any intentional additive help delta
 against `api-baseline/surfaces.dhall` before refreshing only its affected golden.
-Test token-bearing JSON, pipes, no token, already ended, unknown and initially
-refused runs, help, completion, `runs explain`, `agent run --wait` and offline
-diagnostics for absence of reports. Include an argument and credential sentinel
+Verify silence for JSON with a token, pipes, missing tokens, unguarded watches
+of completed runs, unknown runs and initial refusals. Also check help,
+completion, `runs explain`, `agent run --wait` and offline diagnostics.
+Include an argument and credential sentinel
 in negative tests and inspect decoded fields as well as raw streams. Verify
 Ctrl-C and completion issue clear after registration. HUP, TERM, resync and
 lost output must not. Test changed shell overrides, absent files and mismatched
@@ -240,3 +294,6 @@ Verify dependency sources with Mori before selecting URI and digest APIs, and
 check published releases and tags before setting bounds. This plan owns the
 guard and local view builder. The database connection remains a secret of the
 existing role. The terminal receives no environment snapshot or new state file.
+
+Revision 2026-12-27. Require observable refusal before store access, account
+for ambient session settings and test composed and already completed reopens.
