@@ -360,6 +360,17 @@ tests fixture =
           observed >>= (@?= [])
           snapshot <- expectRight =<< run app (Roots.inspectRoot root)
           snapshot.usage @?= emptyUsage,
+      testCase "background summary reservation respects assignment concurrency with spare root slots" $
+        withRuntime fixture \app _ _ -> do
+          now <- getCurrentTime
+          root <- seed app now [(ActiveWork, Limited (fixtureAmount 3))]
+          let catalog = mustRight (modelCatalog [])
+              selection = mustRight (resolveExecutionSelection (fixtureAssignment "background-assignment") catalog (defaultBinding stubModel Options.emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
+              limits = Calls.CallLimits Nothing Nothing (Just (fixtureLimit 1)) Nothing Nothing
+              request key = AttemptRequest (fixtureAttemptId key) (fixtureOperationId key) (Map.fromList [(ActiveWork, fixtureAmount 1), (ModelAttempts, fixtureAmount 1)]) AdmittedUnknownUsage
+              reserve key = run app (Calls.reserveSelectionCall selection limits (request key) (ExecutionValue.executionDigest "digest") now)
+          Right (Calls.NewCall _) <- reserve "foreground"
+          reserve "summary" >>= (@?= Left Calls.AssignmentConcurrencyExceeded),
       testCase "root and assignment race has one winner; replay and settlement are atomic" $
         withRuntime fixture \app _ _ -> do
           now <- getCurrentTime

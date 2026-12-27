@@ -3,7 +3,7 @@
 
 -- | Private per-assignment provider registry. Both blocking and streaming calls
 -- pass the same durable admission boundary below any caller retry loop.
-module Shikigami.Execution.SelectionRuntime (resolvePinnedEnv, modelInputBounds, pinnedInputBounds, checkPinnedBounds, reservation, outcomeFor, requestFingerprint, SelectionRuntime (..), buildExecutionEnv, PreparedSelectionCall (..), buildPreparedExecutionEnv, preparePinnedExecutionCall, narrowOutput, assignmentIdFor, conversationAssignmentIdFor, selectionTransaction, currentExecutionAuthority) where
+module Shikigami.Execution.SelectionRuntime (supportsBackground, resolvePinnedEnv, modelInputBounds, pinnedInputBounds, checkPinnedBounds, reservation, outcomeFor, requestFingerprint, SelectionRuntime (..), buildExecutionEnv, PreparedSelectionCall (..), buildPreparedExecutionEnv, buildFencedExecutionEnv, preparePinnedExecutionCall, narrowOutput, assignmentIdFor, conversationAssignmentIdFor, selectionTransaction, currentExecutionAuthority) where
 
 import Baikai.Api (Api (..))
 import Baikai.Auth (ApiKeySource (ApiKeyLiteral))
@@ -79,10 +79,15 @@ data PreparedSelectionCall = PreparedSelectionCall
   }
 
 buildExecutionEnv :: SelectionRuntime -> ExecutionSelection -> IO (Either ExecutionSelectionFailure BehaviorEnv)
-buildExecutionEnv = buildExecutionEnvWith Nothing
+buildExecutionEnv = buildExecutionEnvWith (pure True) Nothing
 
 buildPreparedExecutionEnv :: SelectionRuntime -> ExecutionSelection -> PreparedSelectionCall -> IO (Either ExecutionSelectionFailure BehaviorEnv)
-buildPreparedExecutionEnv env selection prepared = buildExecutionEnvWith (Just prepared) env selection
+buildPreparedExecutionEnv = buildFencedExecutionEnv (pure True)
+
+-- The adapter checks authority twice. Cross a one-shot dispatch fence only
+-- after the last check, with the exact prepared receipt already validated.
+buildFencedExecutionEnv :: IO Bool -> SelectionRuntime -> ExecutionSelection -> PreparedSelectionCall -> IO (Either ExecutionSelectionFailure BehaviorEnv)
+buildFencedExecutionEnv fence env selection prepared = buildExecutionEnvWith fence (Just prepared) env selection
 
 resolvePinnedEnv :: SelectionRuntime -> ExecutionSelection -> Either ExecutionSelectionFailure (ModelBinding, BehaviorEnv)
 resolvePinnedEnv env selection = do
@@ -143,8 +148,8 @@ narrowOutput options (Just wanted) = do
   unless (maybe True (tokens <=) (Options.maxTokens options)) (Left "requested output exceeds the pinned ceiling")
   pure (options & #maxTokens .~ (Just tokens))
 
-buildExecutionEnvWith :: Maybe PreparedSelectionCall -> SelectionRuntime -> ExecutionSelection -> IO (Either ExecutionSelectionFailure BehaviorEnv)
-buildExecutionEnvWith preparedCall env@SelectionRuntime {transact} selection = case resolved of
+buildExecutionEnvWith :: IO Bool -> Maybe PreparedSelectionCall -> SelectionRuntime -> ExecutionSelection -> IO (Either ExecutionSelectionFailure BehaviorEnv)
+buildExecutionEnvWith fence preparedCall env@SelectionRuntime {transact} selection = case resolved of
   Left refusal -> pure (Left refusal)
   Right (binding, selectedEnv, limits) -> do
     handler <- case selection.source of
@@ -275,7 +280,9 @@ buildExecutionEnvWith preparedCall env@SelectionRuntime {transact} selection = c
                                   forM_ finalRoot (\stored -> stored >>= \root -> Resources.checkRoot dispatchTime root.revision root)
                             case guardResult of
                               Left err -> finish receipt (Calls.CallOutcome Calls.CallRefused Map.empty [] Nothing Nothing Nothing) >> refuse (Text.pack (show err))
-                              Right () -> ready receipt (maybe [] pure limits.cutoff <> [root.envelope.cutoff | Just (Right root) <- [finalRoot]])
+                              Right () -> do
+                                dispatched <- fence
+                                if dispatched then ready receipt (maybe [] pure limits.cutoff <> [root.envelope.cutoff | Just (Right root) <- [finalRoot]]) else refuse "DispatchRefused"
       where
         ready receipt deadlines = do
           current <- getCurrentTime
@@ -388,3 +395,10 @@ currentExecutionAuthority identity profile resolve = do
         pure case current of
           Right actual | (resolvedProfileView actual).ref == (resolvedProfileView pinned).ref && (resolvedProfileView pinned).profile.lifecycle == Profile.Active && now >= (resolvedProfileView pinned).profile.validFrom && not (maybe False (now >=) (resolvedProfileView pinned).profile.validUntil) -> Right ()
           _ -> Left "ExecutionProfileAuthorityRefused"
+
+-- The CLI adapters and unknown custom bindings may carry session state.
+-- The built-in deterministic stub has no mutable conversation state.
+supportsBackground :: SelectionRuntime -> ExecutionSelection -> Bool
+supportsBackground runtime selection = case resolvePinnedEnv runtime selection of
+  Right (_, selected) -> Model.api selected.model `elem` [OpenAIChatCompletions, OpenAIResponses, AnthropicMessages, Custom "stub"]
+  Left _ -> False

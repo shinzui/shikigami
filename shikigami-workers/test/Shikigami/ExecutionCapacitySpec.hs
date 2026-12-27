@@ -76,6 +76,22 @@ tests fixture =
         case result of
           Just (((aStart, aEnd), (bStart, bEnd)), ()) -> assertBool "actual execution intervals overlap" (max aStart bStart < min aEnd bEnd)
           Nothing -> assertFailure "both useful operations did not enter before the bounded barrier deadline",
+      testCase "ordinary roots win across replicas and summaries leave one slot free" $ withCapacity fixture \a b -> do
+        configure a 2
+        register a "early" "summary:first"
+        register a "next" "summary:second"
+        register b "later" "ordinary"
+        claim a "summary:first" "first" Nothing >>= (@?= False)
+        claim b "ordinary" "foreground" Nothing >>= (@?= True)
+        claim a "summary:first" "first" Nothing >>= (@?= True)
+        settle b "ordinary" "foreground"
+        claim b "summary:second" "second" Nothing >>= (@?= False)
+        settle a "summary:first" "first"
+        configure b 1
+        claim a "summary:second" "second" Nothing >>= (@?= False)
+        register a "another" "next"
+        claim b "next" "last" Nothing >>= (@?= True)
+        settle b "next" "last",
       testCase "an unrelated ready root advances within one admission round" $ withCapacity fixture \a _ -> do
         register a "large" "large-1"
         register a "large" "large-2"

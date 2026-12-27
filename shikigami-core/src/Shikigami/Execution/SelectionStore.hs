@@ -391,3 +391,23 @@ operationKey = operationIdText
 
 countOperationCalls :: Statement (AssignmentKey, Text) Integer
 countOperationCalls = preparable "SELECT count(*) FROM shikigami.execution_selection_calls WHERE assignment_id=$1 AND operation_id=$2" (contrazip2 assignmentParam textParam) (D.singleRow (toInteger <$> D.column (D.nonNullable D.int8)))
+
+-- Check against the assignment and root *after* reserving the optional
+-- call. The foreground already holds its active slot. Future answer and
+-- repair calls need its full pinned quantities, but can reuse that slot.
+hasAnswerHeadroomTx :: ExecutionSelection -> Int -> AttemptRequest -> Transaction Bool
+hasAnswerHeadroomTx selection remaining foreground = do
+  assignment <- readRows selection.assignmentId lockAssignment
+  root <- traverse Resources.inspectRootTx selection.rootId
+  let future = refineAmounts (Map.map ((toInteger remaining *) . amountUnits) (Map.delete ActiveWork foreground.quantities))
+      fits limits usage quantities = either (const False) (const True) (admit limits usage quantities)
+  pure case (assignment, sequence root, future) of
+    (Right (Just current), Right stored, Right amounts) ->
+      let projected = iterate nextAttempt current.attempts !! remaining
+       in remaining > 0
+            && remaining <= 11
+            && current.selection == selection
+            && not (maybe False (attemptLimitExceeded projected) current.limits.calls)
+            && fits (assignmentLimits current.limits) current.usage amounts
+            && maybe True (\r -> fits r.envelope.limits r.usage amounts) stored
+    _ -> False

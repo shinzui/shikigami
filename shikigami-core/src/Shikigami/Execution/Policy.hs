@@ -11,6 +11,7 @@ module Shikigami.Execution.Policy
     PrefixLink (..),
     PrefixMiss (..),
     planPrefix,
+    earlySummary,
     adoptPrefix,
     prefixScope,
     projectReceipts,
@@ -650,3 +651,17 @@ projectReceipts policy budget base receipts = do
           add [TextBlock (Page.render page)] ToolSucceeded (concatMap replace active)
         OperationDenied reason -> add [TextBlock reason] ToolFailed active
         _ -> Left UnresolvedOperation
+
+earlySummary :: ExecutionSnapshot -> ModelOperationInput -> Either ExecutionError (Maybe ModelOperationInput)
+earlySummary snapshot input = case (snapshot.policy.backgroundSummary, input.coverage, input.provenance) of
+  (Just settings, Just c, Just provenance)
+    | isNothing c.repair && null c.summarized && null c.omitted && isNothing input.prefix && isNothing provenance.summary && isNothing input.maxOutputTokens -> do
+        scope <- prefixScope snapshot input.menu
+        menu <- acceptedMenu snapshot ModelTurn input
+        restored <- restoreContext input.view.context
+        let assembled = restored & #tools .~ Vector.fromList menu.definitions
+            remaining = minimum [prefixLimit scope - fullBytes input.view.context, policyNumber snapshot.policy.contextBytes - encodedBytes restored, scope.bounds.windowTokens - scope.bounds.outputTokens - 256 - encodedBytes assembled]
+        if remaining >= 0 && remaining < settings.leadBytes
+          then planPrefix scope settings.minSavedBytes input.view.context provenance.predecessor
+          else pure Nothing
+  _ -> pure Nothing

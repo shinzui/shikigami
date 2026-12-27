@@ -15,6 +15,7 @@ module Shikigami.Execution.Capacity
     CapacityError (..),
     registerTx,
     admitTx,
+    summaryDispatchAllowedTx,
     releaseTx,
     stoppedTicketsTx,
     reclaimTx,
@@ -131,8 +132,9 @@ admitTx ticket owner previousOwner claimant =
         Just (_, "active", Just _) -> pure (Right False)
         Just (root, "waiting", Nothing) -> do
           active <- Tx.statement () activeCount
+          optional <- if "summary:" `Text.isPrefixOf` ticket then Tx.statement () activeSummaries else pure 0
           chosen <- Tx.statement () nextTicket
-          if active >= fromIntegral (capacityLimit maximum) || chosen /= Just ticket
+          if ("summary:" `Text.isPrefixOf` ticket && optional >= fromIntegral (capacityLimit maximum - 1)) || active >= fromIntegral (capacityLimit maximum) || chosen /= Just ticket
             then pure (Right False)
             else
               if turn == maxBound
@@ -241,7 +243,22 @@ getTicket = preparable "SELECT root_key,phase,owner FROM shikigami.execution_cap
 activeCount :: Statement () Int64
 activeCount = preparable "SELECT count(*) FROM shikigami.execution_capacity_tickets WHERE phase='active'" E.noParams (D.singleRow (D.column (D.nonNullable D.int8)))
 
--- Least recently served root, then the oldest accepted attempt within that
--- root. Admission changes only the chosen root's turn, giving bounded rounds.
+-- A reduction between claim and dispatch must also preserve the last
+-- ordinary slot. A live dispatch drains under its existing owner.
+summaryDispatchAllowedTx :: Transaction (Either CapacityError Bool)
+summaryDispatchAllowedTx =
+  control >>= \case
+    Left err -> pure (Left err)
+    Right (maximum, _, _) -> do
+      occupied <- Tx.statement () activeCount
+      optional <- Tx.statement () activeSummaries
+      let bound = fromIntegral (capacityLimit maximum)
+      pure (Right (occupied <= bound && optional < bound))
+
+activeSummaries :: Statement () Int64
+activeSummaries = preparable "SELECT count(*) FROM shikigami.execution_capacity_tickets WHERE phase='active' AND ticket_key LIKE 'summary:%'" E.noParams (D.singleRow (D.column (D.nonNullable D.int8)))
+
+-- Ordinary work first across roots. Within each class take the oldest
+-- accepted ticket of the least recently served root.
 nextTicket :: Statement () (Maybe Text)
-nextTicket = preparable "SELECT t.ticket_key FROM shikigami.execution_capacity_tickets t JOIN shikigami.execution_capacity_roots r USING(root_key) WHERE t.phase='waiting' ORDER BY r.last_turn,t.sequence LIMIT 1" E.noParams (D.rowMaybe (D.column (D.nonNullable D.text)))
+nextTicket = preparable "SELECT t.ticket_key FROM shikigami.execution_capacity_tickets t JOIN shikigami.execution_capacity_roots r USING(root_key) WHERE t.phase='waiting' ORDER BY (t.ticket_key LIKE 'summary:%'),r.last_turn,t.sequence LIMIT 1" E.noParams (D.rowMaybe (D.column (D.nonNullable D.text)))

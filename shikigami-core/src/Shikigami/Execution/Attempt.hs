@@ -4,6 +4,7 @@
 -- they never allocate an attempt or grant replay/dispatch authority.
 module Shikigami.Execution.Attempt where
 
+import Data.Aeson qualified as Aeson
 import Data.Text qualified as Text
 import Keiro.Workflow.Awakeable (AwakeableId)
 import Shikigami.Execution.Claim
@@ -27,9 +28,57 @@ data JobReference = JobReference
 
 instance FromJSON JobReference where
   parseJSON value = do
-    reference <- genericParseJSON defaultOptions value
+    reference <- genericParseJSON (defaultOptions {Aeson.rejectUnknownFields = True}) value
     unless (reference.format == V1) (fail "unsupported execution job version")
     pure reference
+
+-- A distinct tag and strict readers prevent a candidate being dispatched as
+-- an ordinary operation. Only the observation wake uses the V1 projection.
+data CandidateReference = CandidateReference
+  { summaryFormat :: !(FormatVersion "summary-job"),
+    executionId :: !ExecutionId,
+    operationId :: !OperationId,
+    attemptId :: !AttemptId
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON)
+
+instance FromJSON CandidateReference where
+  parseJSON = genericParseJSON (defaultOptions {Aeson.rejectUnknownFields = True})
+
+notification :: CandidateReference -> JobReference
+notification ref = JobReference V1 ref.executionId ref.operationId ref.attemptId
+
+data CandidateStatus = Pending | Ready | Discarded | Consumed | Uncertain
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+data SummaryWait = SummaryWait
+  { deadline :: !UTCTime,
+    revision :: !(StateRevision "execution"),
+    generation :: !ExecutionGeneration,
+    wake :: !PayloadRef
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+data Candidate = Candidate
+  { source :: !OperationId,
+    input :: !PayloadRef,
+    attempt :: !ExecutionAttempt,
+    frontier :: !Int,
+    status :: !CandidateStatus,
+    reason :: !Text,
+    cutoff :: !UTCTime,
+    deliverAfter :: !UTCTime,
+    wait :: !(Maybe SummaryWait),
+    joined :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+candidateReference :: Candidate -> CandidateReference
+candidateReference c = CandidateReference V1 c.attempt.executionId c.attempt.operationId c.attempt.request.attemptId
 
 data ExecutionWake = ExecutionWake {token :: !AwakeableId, generation :: !ExecutionGeneration}
   deriving stock (Eq, Generic)

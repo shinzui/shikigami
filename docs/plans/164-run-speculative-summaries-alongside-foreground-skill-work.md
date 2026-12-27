@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-27T05:23:33Z
       mode: "update"
       note: "Define post-submission admission, separate candidate fences, bounded recovery, usage joins and migration checks."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:43:20Z
+      mode: "implement"
+      note: "Implement optional summary admission, worker settlement and foreground adoption."
 ---
 
 # Run speculative summaries alongside foreground Skill work
@@ -42,10 +47,17 @@ Operators can distinguish useful work, wasted work and outstanding charges.
 
 ## Progress
 
-- [ ] M1. An eligible worker run accepts one candidate without occupying the foreground slot.
+- [x] M1. An eligible worker run accepts one candidate without occupying the foreground slot.
 - [ ] M2. A real worker settles a tool-free summary while ordinary work can complete independently.
 - [ ] M3. The next turn adopts once or reaches a bounded safe outcome after failure and restart.
 
+
+2026-12-27. Migration 0061 passed schema isolation and both migration suites
+after regenerating the expected schema. The two-replica capacity case passed.
+The migrated execution fixture observed one winner from concurrent proposals.
+A deliberately failing SQL enqueue rolled back the payload, usage, revision and
+ticket. The original reference still executed. The local driver launched no
+candidate. The disabled and one-slot worker controls used blocking compaction.
 
 ## Surprises & Discoveries
 
@@ -57,12 +69,23 @@ The usage query falls back to `ModelTurn` for a selection call without a transcr
 A candidate needs an explicit purpose mapping or a discarded summary looks like an answer.
 
 
+The prepared provider adapter checks authority twice. Crossing the one-use
+dispatch fence on the first check caused the second check to refuse the
+request. The adapter now invokes a separate fence after the final receipt,
+authority, root and cutoff checks.
+
 ## Decision Log
 
 2026-12-26. Add one protected candidate per execution with its own attempt identity. Foreground commits
 advance the only ordinary cursor. Candidate settlement records evidence even if the run has moved on.
 Default the feature off because even unused calls can cost money.
 
+
+2026-12-27. Deploy the storage, policy, capacity and adapter support before
+turning on the worker route. The producer, settlement, recovery and adoption
+paths ship together. Use the existing migrated transcript fixture for the
+barriers so the worker calls, usage reader, wait explanation and replay reader
+all see one execution. The worker suite owns routing and cross-replica capacity.
 
 ## Outcomes & Retrospective
 

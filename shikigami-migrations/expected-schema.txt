@@ -123,6 +123,11 @@ column	execution_selection_calls.ordinal	bigint not null
 column	execution_selection_calls.state	jsonb not null
 column	execution_selections.assignment_id	text not null
 column	execution_selections.state	jsonb not null
+column	execution_summary_candidates.attempt_id	text not null
+column	execution_summary_candidates.execution_id	text not null
+column	execution_summary_candidates.operation_id	text not null
+column	execution_summary_candidates.sequence	bigint not null
+column	execution_summary_candidates.state	jsonb not null
 column	execution_transcript_operations.dispatches	jsonb not null default '{}'::jsonb
 column	execution_transcript_operations.execution_id	text not null
 column	execution_transcript_operations.operation_id	text not null
@@ -742,6 +747,19 @@ constraint	execution_selections.execution_selections_assignment_id_check	CHECK (
 constraint	execution_selections.execution_selections_assignment_id_not_null	NOT NULL assignment_id
 constraint	execution_selections.execution_selections_pkey	PRIMARY KEY (assignment_id)
 constraint	execution_selections.execution_selections_state_not_null	NOT NULL state
+constraint	execution_summary_candidates.execution_summary_candidates_attempt_id_fkey	FOREIGN KEY (attempt_id) REFERENCES shikigami.execution_selection_calls(attempt_id)
+constraint	execution_summary_candidates.execution_summary_candidates_attempt_id_key	UNIQUE (attempt_id)
+constraint	execution_summary_candidates.execution_summary_candidates_attempt_id_not_null	NOT NULL attempt_id
+constraint	execution_summary_candidates.execution_summary_candidates_check	CHECK (((state #>> '{attempt,operationId}'::text[]) = operation_id))
+constraint	execution_summary_candidates.execution_summary_candidates_check1	CHECK (((state #>> '{attempt,executionId}'::text[]) = execution_id))
+constraint	execution_summary_candidates.execution_summary_candidates_check2	CHECK (((state #>> '{attempt,request,attemptId}'::text[]) = attempt_id))
+constraint	execution_summary_candidates.execution_summary_candidates_execution_id_fkey	FOREIGN KEY (execution_id) REFERENCES shikigami.executions(execution_id)
+constraint	execution_summary_candidates.execution_summary_candidates_execution_id_not_null	NOT NULL execution_id
+constraint	execution_summary_candidates.execution_summary_candidates_operation_id_not_null	NOT NULL operation_id
+constraint	execution_summary_candidates.execution_summary_candidates_pkey	PRIMARY KEY (operation_id)
+constraint	execution_summary_candidates.execution_summary_candidates_sequence_not_null	NOT NULL sequence
+constraint	execution_summary_candidates.execution_summary_candidates_state_check	CHECK (((state ->> 'status'::text) = ANY (ARRAY['Pending'::text, 'Ready'::text, 'Consumed'::text, 'Discarded'::text, 'Uncertain'::text])))
+constraint	execution_summary_candidates.execution_summary_candidates_state_not_null	NOT NULL state
 constraint	execution_transcript_operations.execution_transcript_operations_dispatches_check	CHECK ((jsonb_typeof(dispatches) = 'object'::text))
 constraint	execution_transcript_operations.execution_transcript_operations_dispatches_not_null	NOT NULL dispatches
 constraint	execution_transcript_operations.execution_transcript_operations_execution_id_fkey	FOREIGN KEY (execution_id) REFERENCES shikigami.executions(execution_id)
@@ -1357,6 +1375,11 @@ index	execution_selection_calls_assignment_id_ordinal_key	CREATE UNIQUE INDEX ex
 index	execution_selection_calls_operation	CREATE INDEX execution_selection_calls_operation ON shikigami.execution_selection_calls USING btree (assignment_id, operation_id)
 index	execution_selection_calls_pkey	CREATE UNIQUE INDEX execution_selection_calls_pkey ON shikigami.execution_selection_calls USING btree (attempt_id)
 index	execution_selections_pkey	CREATE UNIQUE INDEX execution_selections_pkey ON shikigami.execution_selections USING btree (assignment_id)
+index	execution_summary_candidates_attempt_id_key	CREATE UNIQUE INDEX execution_summary_candidates_attempt_id_key ON shikigami.execution_summary_candidates USING btree (attempt_id)
+index	execution_summary_candidates_pkey	CREATE UNIQUE INDEX execution_summary_candidates_pkey ON shikigami.execution_summary_candidates USING btree (operation_id)
+index	execution_summary_delivery	CREATE INDEX execution_summary_delivery ON shikigami.execution_summary_candidates USING btree (((state ->> 'deliverAfter'::text))) WHERE ((state ->> 'status'::text) = 'Pending'::text)
+index	execution_summary_history	CREATE INDEX execution_summary_history ON shikigami.execution_summary_candidates USING btree (execution_id, sequence DESC)
+index	execution_summary_outstanding	CREATE UNIQUE INDEX execution_summary_outstanding ON shikigami.execution_summary_candidates USING btree (execution_id) WHERE ((state ->> 'status'::text) = ANY (ARRAY['Pending'::text, 'Ready'::text, 'Uncertain'::text]))
 index	execution_transcript_operation_dispatches	CREATE INDEX execution_transcript_operation_dispatches ON shikigami.execution_transcript_operations USING gin (dispatches)
 index	execution_transcript_operations_execution	CREATE INDEX execution_transcript_operations_execution ON shikigami.execution_transcript_operations USING btree (execution_id, "position")
 index	execution_transcript_operations_execution_id_position_key	CREATE UNIQUE INDEX execution_transcript_operations_execution_id_position_key ON shikigami.execution_transcript_operations USING btree (execution_id, "position")
@@ -1526,6 +1549,7 @@ table	execution_root_origins	kind=r
 table	execution_roots	kind=r
 table	execution_selection_calls	kind=r
 table	execution_selections	kind=r
+table	execution_summary_candidates	kind=r
 table	execution_transcript_operations	kind=r
 table	executions	kind=r
 table	initiative_admissions	kind=r

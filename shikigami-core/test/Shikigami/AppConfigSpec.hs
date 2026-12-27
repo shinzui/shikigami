@@ -369,11 +369,14 @@ precedenceTests =
         config.harness.prefixSummaries @?= Nothing
         prefix <- resolveOrFail (optionsWith [] [cliOverride behaviorHarnessKey "{\"prefixSummaries\":true,\"summaryTokens\":128}"]) [] []
         assertBool "prefix mode frozen" (prefix.harness.prefixSummaries /= Nothing)
+        prefix.harness.backgroundSummary @?= Nothing
+        background <- resolveOrFail (optionsWith [] [cliOverride behaviorHarnessKey "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":256,\"minSavedBytes\":64,\"waitSeconds\":3}}"]) [] []
+        background.harness.backgroundSummary @?= Just (Harness.BackgroundSummary 256 64 3)
         opted.harness.discovery @?= Just (Harness.Discovery [] 3)
         assertBool "reader frozen" (opted.harness.resultReader /= Nothing)
         mapM_
           (\invalid -> assertBool "invalid harness configuration refused" ((runWith (optionsWith [] [cliOverride behaviorHarnessKey invalid]) [] []).exitCode /= 0))
-          ["{\"prefixSummaries\":true}", "{\"prefixSummaries\":true,\"summaryTokens\":0}", "{\"toolDiscovery\":{\"initial\":[],\"maxMatches\":9}}", "{\"contextBytes\":10}", "{\"maxModelTurns\":0}", "{\"permissionSeconds\":999999}", "{\"grantTool\":true}"],
+          ["{\"prefixSummaries\":false,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":256,\"minSavedBytes\":1,\"waitSeconds\":1}}", "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":0,\"minSavedBytes\":1,\"waitSeconds\":1}}", "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":256,\"minSavedBytes\":0,\"waitSeconds\":1}}", "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":256,\"minSavedBytes\":1,\"waitSeconds\":0}}", "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":99999999,\"minSavedBytes\":1,\"waitSeconds\":1}}", "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":1,\"minSavedBytes\":99999999,\"waitSeconds\":1}}", "{\"prefixSummaries\":true,\"summaryTokens\":128,\"backgroundSummary\":{\"leadBytes\":1,\"minSavedBytes\":1,\"waitSeconds\":86401}}", "{\"prefixSummaries\":true}", "{\"prefixSummaries\":true,\"summaryTokens\":0}", "{\"toolDiscovery\":{\"initial\":[],\"maxMatches\":9}}", "{\"contextBytes\":10}", "{\"maxModelTurns\":0}", "{\"permissionSeconds\":999999}", "{\"grantTool\":true}"],
       testCase "the environment beats a configuration file" do
         config <-
           resolveOrFail
