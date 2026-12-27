@@ -145,8 +145,9 @@ ADRs. Apply [workflow versioning](../workflow-versioning.md) to changed workflow
 
 ## Progress
 
-All four children are complete. The standalone 180-case campaign matrix
-and 610 PostgreSQL tests passed. The integrated repeat remains open.
+All four children and the combined acceptance run are complete. On
+2026-12-27 UTC the integrated revision passed all 180 campaign cases
+and all 610 PostgreSQL tests. See the [recovery report](../evidence/campaign-recovery.md).
 
 
 ## Surprises & Discoveries
@@ -173,7 +174,6 @@ distinguishable from evidence that an upgrade is safe.
 EP-2 consumes it. Separate campaign acceptance from the combined run so every child can
 finish once its declared prerequisites are met.
 
-
 2026-12-27. Qualify the campaign independently, then repeat it with the
 full PostgreSQL suite. Compare actual sends, reservations and the protected
 summary and repair inputs in the same source revision. Preserve the
@@ -181,6 +181,40 @@ future usage field as an independent extension of the status reader.
 
 ## Outcomes & Retrospective
 
+A witnessed denial now ends the attempt without a tool send or an
+invoice hold. Uncertain earlier sends keep their own reservations. A
+stopped playbook fails, and an approved exception keeps its failed
+checks. For opted-in Skills on the supervised central workspace, only
+the required checks against the exact committed workspace tree can
+satisfy the commit requirement. Source-ref publication remains outside
+the contract.
+
+The integrated run at `f70630d4` reproduced both public review ids, one
+commit per repository and one logical output. A compacted repair kept
+its response, purpose, feedback and budget. Both repair fixtures used
+three model attempts including one summary and one repair, with one
+repair debit. The missing commit still failed. The [report](../evidence/campaign-recovery.md)
+names the controls, all interrupted transitions and the surviving holds.
+
+The schema pin, 983 core tests, 38 API tests, 11 kernel checks, Keiro
+conformance and 24 API baselines passed. [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md)
+records the migration, HTTP, worker, CLI, client, dependent pack and
+27-case Linux qualification. The status reader tolerates the independent
+usage extension. Plan 160 owns producing that data.
+
+[ADR 54](../adr/0054-execution-attempts-own-dispatch-fences-and-generation-wakes.md)
+records denial evidence. [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md)
+and [ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
+record coverage, repair and completion ownership. [ADR 49](../adr/0049-public-run-status-composes-owner-reads-and-admission-receipts.md)
+sets reader precedence. [ADR 30](../adr/0030-an-approval-request-is-a-durable-child-workflow.md)
+and [ADR 64](../adr/0064-memory-lifecycle-preserves-session-and-retention-ownership.md)
+record the approval and learning recovery rules.
+
+FRIC-157 and FRIC-158 were resolved in the schema and CLI fixtures.
+FRIC-159 recurred after FRIC-143 on the translated Linux controller.
+FRIC-160 recurred after FRIC-149 under parallel fixture load. Both
+were accepted with their original verification checks and deadlines
+intact. Use serial suites and retain evidence of the tested Linux host.
 
 Revision (2026-12-26). Applied the review to clarify store ownership, order the repair
 handoff and separate the campaign matrix from initiative acceptance.

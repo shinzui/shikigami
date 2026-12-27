@@ -116,6 +116,11 @@ reader receiving an opaque usage extension with and without an outcome.
 The schema pin, 11 kernel checks, workflow conformance and all 24 API
 surfaces passed.
 
+At MasterPlan closure the integrated run at `f70630d4` passed all 180
+campaign and 610 PostgreSQL cases again. The [report](../evidence/campaign-recovery.md)
+compares refused dispatch, recorded summary, both kinds of repair,
+retained capacity and the two stable reviews.
+
 ## Context and Orientation
 
 [Plan 154](../plans/154-run-multi-repository-playbook-campaigns-with-declared-gates-preflight-and-kept-artifacts.md)

@@ -61,9 +61,9 @@ messages under the same relative pressure exercise the intended restart while
 leaving both requests feasible. The new binding check also preserves the
 existing refusal wording. Both targeted PostgreSQL reruns passed.
 
-`prepareModelOperationInput` currently skips summarization for `ModelRepair`. The store
-admits a summary from `NeedModel` only and the executor always returns a summary to
-`NeedModel`. Removing the selector's special case alone would lose the pending repair.
+Previously `prepareModelOperationInput` skipped summarization for `ModelRepair`.
+The store admitted a summary only from `NeedModel` and the executor always
+returned to `NeedModel`. Changing the selector alone would have lost the repair.
 
 
 ## Decision Log
@@ -100,17 +100,18 @@ The shared fixture exports the configuration and scripted provider for Plan 156.
 ## Context and Orientation
 
 `shikigami-core/src/Shikigami/Execution/Policy.hs` selects groups of messages with `selectContextView`.
-A group keeps a tool request and its observations together. `prepareModelOperationInput` summarizes
-omitted positions, adds the resulting text and currently selects again. That second selection may
-displace another group. The ordinary reply validator also allows the model's `Length` stop reason. Both
-are source findings to reproduce.
+A group keeps a tool request and its observations together. The former `prepareModelOperationInput`
+summarized omitted positions and selected again after adding the text.
+That second selection could displace another group. The ordinary reply
+validator also allows the model's `Length` stop reason, which is unsafe
+for a replacement summary.
 [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) gives summaries
 normal accounting, no tools and an exact source digest.
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) preserves
 original protected operations.
 [ADR 59](../adr/0059-harness-policy-is-frozen-at-admission-and-shared-with-ephemeral-execution.md) keeps
 repository instructions and the current request fixed and shares policy with one-off execution.
-[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md)
 keeps repair eligibility with the execution store and input representation with context selection.
 
 

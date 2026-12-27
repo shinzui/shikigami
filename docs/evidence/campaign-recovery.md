@@ -114,8 +114,39 @@ unused allocation and reuse the session's automatic learning id.
 
 ## Standalone results on 2026-12-27 UTC
 
-The final standalone matrix passed 180 of 180 at the campaign code in
+The final standalone matrix passed 180 of 180 with the campaign code in
 `6bf0b0a4`. All 84 pairs ran, with zero failed or skipped cases. This
 repeat included the learning count, Git id comparison and unchanged
 terminal journal checks. The ordinary PostgreSQL suite with the added
 repair accounting assertions at `cdba0815` passed 610 of 610.
+
+## Integrated repeat on 2026-12-27 UTC
+
+At `f70630d4` the same commands passed 180 of 180 campaign cases and
+610 of 610 PostgreSQL cases. The full log contains 84 distinct matched
+pairs. The approved run retained both review ids above, two overrides
+and one logical output. No case was skipped. The normal suite ran the
+following independent controls in the same development shell.
+
+| PostgreSQL case | Observed comparison |
+| --- | --- |
+| Revoked pending remote invocation | One model turn, one committed denial, known usage and zero sends. Offline replay acquired no new lease. |
+| Recorded summary restart | One summary capped at 128 output tokens and one subsequent request. Both attempts settled. The second input retained the first outcome. |
+| Summary before format repair | Success. Positions 0 and 2 retained, 1 summarized, none omitted. The tool counts were 1, 0 and 1. A changed window was refused. |
+| EvidenceRepairRestart | Failure with no commit and no passing `validate` result despite valid JSON. Forged feedback and stale revisions were refused. |
+| Refused recovery | The original uncertain attempt still held its one active slot. No replacement attempt was admitted. |
+| Safe replacement of an expired transport | A fresh attempt for the same operation settled one model attempt. The prior attempt retained one pending receipt and one model attempt hold. |
+
+Both repair cases resumed the original validation decision with the
+same protected coverage, feedback, UTF-8 byte estimator, 131,072-token
+window and 8,192-token output reservation. Each consumed three actual
+calls, including one summary and one repair. There was no repair debit
+at summary commit and exactly one after repair. Each ended with three
+settled model attempts, no model attempt hold and no active work.
+Redelivery preserved the terminal result.
+
+See [remote invocation](../../shikigami-core/test-postgres/Shikigami/RemoteMcpWorkflowSpec.hs)
+and [execution transcripts](../../shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs)
+for the dispatch, replay and resource assertions. The campaign uses
+deterministic external adapters. Live vendor delivery and long-running
+process isolation are outside this fixture.
