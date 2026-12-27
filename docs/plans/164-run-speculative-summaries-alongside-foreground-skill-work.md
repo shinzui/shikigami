@@ -49,7 +49,7 @@ Operators can distinguish useful work, wasted work and outstanding charges.
 
 - [x] M1. An eligible worker run accepts one candidate without occupying the foreground slot.
 - [x] M2. A real worker settles a tool-free summary while ordinary work can complete independently.
-- [ ] M3. The next turn adopts once or reaches a bounded safe outcome after failure and restart.
+- [x] M3. The next turn adopts once or reaches a bounded safe outcome after failure and restart.
 
 
 2026-12-27. Migration 0061 passed schema isolation and both migration suites
@@ -59,7 +59,7 @@ A deliberately failing SQL enqueue rolled back the payload, usage, revision and
 ticket. The original reference still executed. The local driver launched no
 candidate. The disabled and one-slot worker controls used blocking compaction.
 
-2026-12-27. All 13 focused PostgreSQL cases passed. Provider barriers showed
+2026-12-27. All 14 focused PostgreSQL cases passed. Provider barriers showed
 both calls in flight, a foreground receipt and a committed tool operation
 before summary release. The summary had no tools. The opposite settlement
 order also passed. Duplicate and wrong-owner deliveries caused no extra
@@ -77,8 +77,10 @@ two sent calls before adoption, the same report after adoption and three
 sends after the final answer. Only one was a summary. A held call exposed
 the matching wait in the run explanation. Wake replacement preserved the
 deadline. A real timer stopped an unresolved foreground request and its
-stale redelivery did nothing. Cancellation cleared the wait. Final suite
-and compatibility checks are in progress.
+stale redelivery did nothing. Cancellation cleared the wait. Replaying
+an old foreground delivery left the summary wake pending. The discovery
+fixture prepared the summary before search and consumed it after a page
+read, with the advanced cursor and the current menu.
 
 ## Surprises & Discoveries
 
@@ -120,6 +122,31 @@ but cannot create waits for an unrelated context.
 
 ## Outcomes & Retrospective
 
+Completed 2026-12-27. The two-slot script sent one foreground call,
+one tool-free summary and one final answer. Its accepted transcript held
+two ordinary model operations and a tool operation. The disabled and
+single-slot controls also sent three calls, with a blocking summary
+between the tool and answer. The improvement is the removal of that
+blocking call when the prepared result fits. There is no guaranteed
+latency or cost reduction. All provider tests used controlled adapters.
+
+Migration schema isolation and both migration suites passed. The
+qualification runs passed 988 core tests, 314 worker tests and 640
+PostgreSQL tests. A separate run with the full campaign matrix enabled
+passed 807 tests before the final wake guard and extra paging case.
+One coding-effect restart had failed on the first serial campaign pass.
+It passed in isolation and in the full rerun. The final guard also passed
+the 14 serial summary cases and 27 worker routing, inspection and
+capacity checks. A direct core rerun stalled in the CLI idle-session
+fixture. Running the complete suite through Cabal passed.
+
+On the committed implementation, kernel fitness, the workflow gate
+and all 24 enforcing API surfaces passed without baseline changes.
+The declared observation await still carries the V1 three-identity
+reference. The existing advance step records the new wait action.
+No durable step name, order or await payload changed in either workflow.
+No workflow patch is needed. The friction review found no open entries.
+
 
 ## Context and Orientation
 
@@ -131,8 +158,8 @@ in place of the blocking result. In `shikigami-core/src/Shikigami/Execution/Stor
 operation owns the execution's active slot and its id derives from the cursor. A candidate is
 separate accepted summary work with its own identity and protected payload. A claim authorizes
 one worker generation to execute that work. Settlement records what happened. Adoption consumes
-its result in a later ordinary input, as proposed in
-[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
+its result in a later ordinary input under
+[ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
 
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) and
 [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) require protected,
@@ -322,7 +349,7 @@ changed retained group, malformed reply, new search menu and advanced page curso
 [Plan 158](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) as the
 regression control for ordinary effects and cleanup. Document controls and recovery in
 [durable execution](../operations/durable-execution.md) and add evidence to
-[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
+[ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
 before changing its status.
 
 

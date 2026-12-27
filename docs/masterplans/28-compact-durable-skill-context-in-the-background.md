@@ -61,7 +61,7 @@ this work. A prefix covers the oldest consecutive replaceable groups while prese
 request. The frontier is the first group left verbatim. Adoption means committing the verified
 summary and the entire remaining history in a new foreground input. Settlement records the result
 and cost of an attempt. These can happen at different times, as described in
-[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
+[ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
 
 [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) makes a
 summary an accepted model operation.
@@ -88,13 +88,13 @@ governs wait and usage reporting.
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 1 | Bind reusable summaries to a verified prefix of Skill history | [docs/plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) | [Plan 157 M3](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) (accepted) | None | Complete |
-| 2 | Run speculative summaries alongside foreground Skill work | [docs/plans/164-run-speculative-summaries-alongside-foreground-skill-work.md](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) | EP-1 | None | In Progress |
+| 2 | Run speculative summaries alongside foreground Skill work | [docs/plans/164-run-speculative-summaries-alongside-foreground-skill-work.md](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) | EP-1 | None | Complete |
 
 
 ## Dependency Graph
 
 [Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3 is complete.
-The protected coverage, repair continuation and pinned limits are in the tree. Start EP-1 now.
+The protected coverage, repair continuation and pinned limits are in the tree.
 EP-2 requires all of EP-1, including the stored-result check against a longer history in M3.
 The live graph work can proceed independently.
 
@@ -128,17 +128,16 @@ demonstrate overlap itself.
 
 EP-1 documents synchronous activation and compatibility in
 [durable execution](../operations/durable-execution.md). EP-2 extends it with rollout, wait and
-settlement behavior. Record each child's evidence in
-[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
-Keep it proposed until both contracts pass, reconciling any changes to ADRs 53, 56 and 109 before
-enabling background dispatch.
+settlement behavior. [ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
+records the evidence for both contracts and the extensions to ADRs 53, 56 and 109.
 
 
 ## Progress
 
-EP-1 passed synchronous replay and append verification. EP-2 is In Progress. Final acceptance requires a held
-summary concurrent with a committed foreground receipt, restart and one adoption without another
-summary call. With one slot the same script must retain synchronous behavior.
+Complete on 2026-12-27. Both child plans passed. A migrated worker run
+committed a tool receipt while a summary was held, then reopened and
+adopted the result once. With one execution slot the same script used
+blocking compaction. All compatibility gates passed.
 
 
 ## Surprises & Discoveries
@@ -147,6 +146,11 @@ A settled ordinary turn supplies the next replay base. Its predecessor and full 
 a valid append. A new page notice can also replace the old one. EP-1 must prove continuity of
 the underlying groups before EP-2 can safely reuse a result.
 
+
+A provider authority check can happen more than once for one actual call.
+Only the final dispatch fence may spend the accepted attempt. At the other
+end of the call, the current wake may belong to a new dependency. The
+journal writer must check which operation owns that wait.
 
 ## Decision Log
 
@@ -159,7 +163,22 @@ Only a worker can demonstrate that a paid result remains accounted when foregrou
 a race or the run ends.
 
 
+2026-12-27. Keep background spending disabled by default. Use the same
+protected prefix verifier for blocking and concurrent production, with
+a separate worker ticket and a single foreground adoption transaction.
+
 ## Outcomes & Retrospective
+
+The verified result preserved the same messages as synchronous compaction
+at the same frontier. The worker needed no additional summary on the
+critical path. The campaign regression matrix passed on rerun. A paid
+summary may still be discarded or remain unresolved after cancellation.
+Run usage tracks that call independently of adoption.
+
+Deploy migration 0061 and compatible readers and workers before enabling
+the [operator settings](../operations/durable-execution.md#optional-background-summaries).
+The repository defaults remain unchanged. No initiative-level friction
+remained open.
 
 Revision (2026-12-27). Cleared the stale prerequisite and assigned the integration checks against
 the completed execution, operator and tool changes in MasterPlans 25–27.

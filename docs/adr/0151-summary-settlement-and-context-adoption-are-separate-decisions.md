@@ -2,7 +2,7 @@
 
 Date: 2026-12-27
 
-Status: Proposed under [MasterPlan 28](../masterplans/28-compact-durable-skill-context-in-the-background.md).
+Status: accepted under [MasterPlan 28](../masterplans/28-compact-durable-skill-context-in-the-background.md).
 The synchronous rules in [ADR 56](0056-context-summaries-are-accepted-accounted-model-operations.md)
 remain in effect.
 
