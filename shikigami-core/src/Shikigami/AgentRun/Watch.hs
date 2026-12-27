@@ -33,6 +33,7 @@ import Control.Exception
 import Control.Monad (forM_, forever, join, unless, when)
 import Data.Aeson (encode)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Map.Strict ((!))
 import Data.Map.Strict qualified as M
 import Data.Maybe (isJust)
 import Data.Time
@@ -59,10 +60,10 @@ localQueue = QueueLimits 16 262144 524288
 
 data Source = Source
   { policy :: !G.Policy,
-    observe :: WorkflowId -> IO (Either E.Failure E.Explanation),
-    clock :: IO UTCTime,
-    wake :: IO Wake.WakeSignal,
-    beforeSample :: IO ()
+    observe :: !(WorkflowId -> IO (Either E.Failure E.Explanation)),
+    clock :: !(IO UTCTime),
+    wake :: !(IO Wake.WakeSignal),
+    beforeSample :: !(IO ())
   }
 
 storeSource :: KirokuStore -> Maybe E.LocalEvidence -> Source
@@ -85,7 +86,7 @@ data Event = Deliver !G.Frame !Bool !(Maybe UTCTime) | Stale | Refused !E.Failur
 
 -- Preparation runs inside admission. The returned transaction must never
 -- wait for space. False asks the producer to detach this viewer.
-data Sink = Sink {prepare :: Event -> IO (STM Bool), invalidate :: Event -> STM ()}
+data Sink = Sink {prepare :: !(Event -> IO (STM Bool)), invalidate :: !(Event -> STM ())}
 
 data Phase = Pending | Live | Invalid deriving stock (Eq)
 
@@ -248,7 +249,7 @@ produce r wid members = do
             kept <-
               M.traverseMaybeWithKey
                 ( \i (_, s) -> do
-                    ok <- offers M.! i
+                    ok <- offers ! i
                     pure (if ok && not end then Just (Live, s) else Nothing)
                 )
                 present

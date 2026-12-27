@@ -15,6 +15,7 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isAlphaNum, isAscii)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
+import Data.Sequence (ViewL ((:<)), (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -36,7 +37,13 @@ import Shikigami.AgentRun.Watch qualified as W
 import Shikigami.Inspection.Settings
 
 -- Qualification can pause a real sample or write, never replace owner facts.
-data GraphHooks = GraphHooks {beforeSample :: IO (), beforeRead :: IO (), beforeSend :: Text -> IO (), clock :: IO UTCTime, notifications :: Bool}
+data GraphHooks = GraphHooks
+  { beforeSample :: !(IO ()),
+    beforeRead :: !(IO ()),
+    beforeSend :: !(Text -> IO ()),
+    clock :: !(IO UTCTime),
+    notifications :: !Bool
+  }
 
 defaultGraphHooks :: GraphHooks
 defaultGraphHooks = GraphHooks (pure ()) (pure ()) (const (pure ())) getCurrentTime True
@@ -233,7 +240,7 @@ offer box packet = do
     then pure False
     else do
       charge box 1 (sizeOf packet)
-      writeTVar box.queue q {pending = q.pending Seq.|> packet}
+      writeTVar box.queue q {pending = q.pending |> packet}
       pure True
 
 offerControl :: Outbox -> Packet -> STM ()
@@ -247,7 +254,7 @@ takePacket handle box = do
     then pure Nothing
     else case Seq.viewl q.pending of
       Seq.EmptyL -> retry
-      packet Seq.:< rest -> do
+      packet :< rest -> do
         writeTVar box.queue q {pending = rest, flying = Just packet}
         pure (Just packet)
 

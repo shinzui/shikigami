@@ -57,7 +57,7 @@ import Shikigami.Log qualified as Log
 data InspectionRuntime = InspectionRuntime
   { port :: !Int,
     feeds :: !Ops.FeedHandle,
-    graphStats :: IO GraphStats,
+    graphStats :: !(IO GraphStats),
     metricsConnections :: !(STM Int)
   }
 

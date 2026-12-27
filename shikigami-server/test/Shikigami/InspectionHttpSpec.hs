@@ -331,7 +331,7 @@ withGraphsFixture fixture settings hooks action = withShikigamiFreshDatabase fix
       Nothing -> fail "missing server inspection"
       Just runtime -> bracket (Http.newManager Http.defaultManagerSettings) Http.closeManager \manager -> action runtime store manager connection
 
-data Parked = Parked {runId :: Text, review :: Text, resolve :: IO (), resume :: IO ()}
+data Parked = Parked {runId :: !Text, review :: !Text, resolve :: !(IO ()), resume :: !(IO ())}
 
 graphPath :: Parked -> String
 graphPath parked = "/shikigami/runs/" <> Text.unpack parked.runId <> "/graph"

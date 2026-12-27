@@ -12,6 +12,7 @@ where
 
 import Control.Exception (IOException, try)
 import Control.Monad (when)
+import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy.Char8 qualified as LazyChar8
@@ -94,7 +95,7 @@ runLocalRuns (WatchRun wid format) config = do
         RunsJson -> LazyChar8.putStrLn (Aeson.encode json)
         RunsText -> TextIO.putStr text
       hFlush stdout
-    notice kind = emit (Aeson.object ["version" Aeson..= (1 :: Int), "type" Aeson..= kind]) (kind <> " - discard prior actions and await a fresh snapshot\n")
+    notice kind = emit (Aeson.object ["version" .= (1 :: Int), "type" .= kind]) (kind <> " - discard prior actions and await a fresh snapshot\n")
     consume viewer previous =
       Watch.next viewer >>= \case
         Just (Watch.Deliver frame end _) -> case Graph.apply previous frame of
