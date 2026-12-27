@@ -209,9 +209,17 @@ Fully set-based workflow reads remain
 open under [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
 EP-5 has a tested root and receipt transaction, including claim recovery.
 Both hosts expose independently authorized receipt and audit reads.
-No command submission is mounted. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
+Worker recovery now checks the reviewed transfer through the existing
+authority path. No command submission is mounted. EP-3 and EP-4 require
+the verified batch owner read in EP-2 M1. EP-6 requires EP-5 M1 to
+reconstruct complete root membership and check authority at commit. EP-7
 requires all six children, including proof of generation-safe cancellation,
 handoff recovery and one winning approval decision. Neither release is ready.
+
+The current [client contract](../../contracts/operations/v1/README.md)
+covers the mounted reads. The full compatibility check passed across
+27 surfaces, and the workflow gate passed against `api-baseline-v1`.
+No live gateway or production deployment was exercised.
 
 ## Surprises & Discoveries
 
@@ -220,6 +228,13 @@ It omits non-HTTP work and some status reads can reconcile dead letters. The fle
 needs an explicitly read-only admission path. The [watchdog](../capabilities/active-work-watchdog.md)
 ships with a distribution. Its absence must remain distinguishable from an empty inbox.
 
+The locked resource root records its revision and reservations. Its
+origin identifies the first workflow. A reservation alone cannot prove
+every admitted descendant and current generation. EP-5 therefore needs
+an owner-supplied membership proof synchronized with new admissions. A
+file grant checked at request entry also cannot establish authorization
+inside an independently committing database transaction. Keep the
+receipt reader independent while these checks are missing.
 
 ## Decision Log
 

@@ -93,6 +93,21 @@ workspace for the replacement. The complete workflow gate against
 the scaffold comparison. Keep reconciliation disabled until end-to-end
 command, publication-race and recovery qualification.
 
+The remaining M1 boundary is the production impact and authority
+provider. Bind all affected members, including hidden descendants, to
+the same root lock used for new admissions. A root origin, child
+reservation or a visible fleet page is insufficient. The file-backed
+operator snapshot supplies no transaction-level revocation guard. Keep
+the write handler absent until these facts can be checked at commitment.
+
+2026-12-27. The full worker and server runs passed 314 and 120 tests.
+All 11 kernel boundary checks passed. The final contract run passed all
+three scenarios with 16 Hurl requests per host. The full API comparison
+passed across 27 surfaces. The broader PostgreSQL suite passed 644 tests
+before the guarded recovery addition. The focused 23-case owner run
+covers that addition. The Haskell style command still reports 31 findings
+in unchanged files.
+
 ## Surprises & Discoveries
 
 `setRootControl` refuses a transition back from `StopWork`. The pinned workflow
