@@ -19,6 +19,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (withShikigamiMigratedSuite)
 import Shikigami.Objective.HandlerSpec qualified as ObjectiveSpec
 import Shikigami.Objective.TrackerHandlerSpec qualified as TrackerHandlerSpec
+import Shikigami.OperationsFixture qualified as OperationsFixture
 import Shikigami.Server.AgentsSpec qualified as AgentsSpec
 import Shikigami.Server.App (shikigamiApplication)
 import Shikigami.Server.Boot (newServerEnvWith)
@@ -35,6 +36,7 @@ main = withShikigamiMigratedSuite \databaseFixture ->
     ( testGroup
         "shikigami-server"
         [ probeContractTests "health probes" mkTestApplication,
+          OperationsFixture.tests databaseFixture,
           InspectionSpec.tests databaseFixture,
           InspectionHttpSpec.tests databaseFixture,
           InspectionSocketSpec.tests databaseFixture,

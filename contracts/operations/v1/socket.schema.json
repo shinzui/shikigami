@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shikigami operations v1 live messages",
+  "$defs": {
+    "key": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "owner",
+        "identifier",
+        "generation"
+      ]
+    },
+    "node": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "state": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "deadline": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "state",
+        "reason",
+        "deadline"
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "waiting": {
+          "$ref": "#/$defs/key"
+        },
+        "dependency": {
+          "$ref": "#/$defs/key"
+        }
+      },
+      "required": [
+        "waiting",
+        "dependency"
+      ]
+    },
+    "graph": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/key"
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lifecycle": {
+          "type": "string"
+        },
+        "coverage": {
+          "enum": [
+            "Complete",
+            "Partial"
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          }
+        }
+      },
+      "required": [
+        "root",
+        "observedAt",
+        "lifecycle",
+        "coverage",
+        "nodes",
+        "edges"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "subscribe"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        },
+        "run": {
+          "type": "string",
+          "pattern": "^run_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id",
+        "run"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "unsubscribe"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "ping"
+        }
+      },
+      "required": [
+        "version",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "pong"
+        }
+      },
+      "required": [
+        "version",
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "ack"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "unsubscribed"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "resync"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "stale"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "error"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "code"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "snapshot"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        },
+        "stream": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "graph": {
+          "$ref": "#/$defs/graph"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id",
+        "stream",
+        "sequence",
+        "graph"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "update"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        },
+        "stream": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "base": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lifecycle": {
+          "type": "string"
+        },
+        "coverage": {
+          "enum": [
+            "Complete",
+            "Partial"
+          ]
+        },
+        "removeNodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          }
+        },
+        "upsertNodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "removeEdges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          }
+        },
+        "upsertEdges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id",
+        "stream",
+        "sequence",
+        "base",
+        "observedAt",
+        "lifecycle",
+        "coverage",
+        "removeNodes",
+        "upsertNodes",
+        "removeEdges",
+        "upsertEdges"
+      ]
+    }
+  ]
+}

@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+* **Update**: FRIC-164 accepted: Recorded the release-specific lookup for the pinned workflow owner API.
+
+
+* **Addition**: FRIC-164 records detour tooling friction with mori://shinzui/keiro/packages/keiro: Local workflow instance fields differ from the released cohort
+
+
 * **Update**: FRIC-163 promoted: Promoted the recurring idle cleanup stall across both children of MasterPlan 29 to IR-33.
 
 

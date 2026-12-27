@@ -26,6 +26,12 @@ module Shikigami.Flow.Pack
     -- * Packs
     FlowPack (..),
     PackService (..),
+    ObservationProvider (..),
+    PackObservation (..),
+    ObservationKind (..),
+    ObservationResult (..),
+    packObservations,
+    observeAuthorized,
     PackFlow (..),
     kernelCapabilityFlow,
     repositoryEvidenceFlow,
@@ -220,6 +226,40 @@ data FlowPack
 data PackService
   = WorkspaceSiteService !WorkspaceSiteRegistration
   | DirectoryService !DirectorySourceRegistration
+  | ObservationService !ObservationProvider
+
+-- | Packs supply owner facts for one admitted run. The host owns access
+-- checks and presentation. No arbitrary payloads or command grants cross
+-- this boundary.
+data ObservationKind = MachineWait | WatchdogFinding | PendingReview | CommandOutcome
+  deriving stock (Eq, Show)
+
+data PackObservation = PackObservation
+  { runId :: !WorkflowId,
+    kind :: !ObservationKind,
+    observedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
+data ObservationResult = SourceUnavailable | Observed ![PackObservation]
+  deriving stock (Eq, Show)
+
+newtype ObservationProvider = ObservationProvider
+  {observe :: WorkflowId -> IO ObservationResult}
+
+packObservations :: [FlowPack] -> [ObservationProvider]
+packObservations packs =
+  [provider | FlowPackWithServices {services} <- packs, ObservationService provider <- services]
+
+-- An empty list means no registrations. Keep each provider's failure
+-- distinct from a successful observation with no visible findings.
+observeAuthorized :: [ObservationProvider] -> (ObservationKind -> WorkflowId -> Bool) -> WorkflowId -> IO [ObservationResult]
+observeAuthorized providers visible wid = traverse sample providers
+  where
+    sample provider =
+      provider.observe wid >>= \case
+        SourceUnavailable -> pure SourceUnavailable
+        Observed rows -> pure (Observed [row | row <- rows, row.runId == wid, visible row.kind wid])
 
 -- | A v1 pack contributes no additional services. These projections keep
 -- existing dot reads total, even in a mixed distribution.

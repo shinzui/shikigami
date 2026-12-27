@@ -1,0 +1,273 @@
+module Shikigami.OperationsFixture (tests) where
+
+import Control.Concurrent.MVar
+import Control.Exception (try)
+import Control.Monad (forM_, when)
+import Data.Aeson
+import Data.Aeson.KeyMap qualified as Keys
+import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as Lazy
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as Text
+import Data.Time
+import Data.UUID qualified as UUID
+import Data.UUID.V4 qualified as UUID
+import Keiro.Ops.Http qualified as Ops
+import Keiro.Workflow (WorkflowId (..))
+import Kiroku.Store.Connection (defaultConnectionSettings)
+import Network.HTTP.Client qualified as Http
+import Network.HTTP.Types
+import Network.Wai.Handler.Warp (testWithApplication)
+import Network.WebSockets qualified as WS
+import OperationsClient qualified as Client
+import Shikigami.Agent.Catalog (emptyCatalog)
+import Shikigami.App (noopTracer)
+import Shikigami.Directory (disabledDirectoryHandle)
+import Shikigami.Inspection.Operations qualified as Operations
+import Shikigami.Inspection.Operations.Reference qualified as Ref
+import Shikigami.Inspection.Runtime (GraphHooks (..), InspectionRuntime (..), ServerInputs (..), defaultGraphHooks, inspectionFeedConfig, inspectionHttpConfig, withServerOperations)
+import Shikigami.Inspection.Settings
+import Shikigami.Inspection.Store (withObservedStore)
+import Shikigami.InspectionHttpSpec (Parked (..), profile, readCredential, withParked)
+import Shikigami.Log qualified as Log
+import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Runtime (registerRuntimeCatalog)
+import System.Directory (doesFileExist, renameFile)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (callProcess)
+import System.Timeout (timeout)
+import Test.Tasty
+import Test.Tasty.HUnit
+
+data Host = Loopback | Mounted deriving stock (Eq, Show)
+
+tests :: DatabaseFixture -> TestTree
+tests fixture =
+  testGroup
+    "operations"
+    [ testCase "standalone examples and sequence gaps" do
+        root <- doesFileExist "contracts/operations/v1/openapi.json"
+        let path = (if root then "" else "../") <> "contracts/operations/v1/"
+        Just (_ :: Client.Capabilities) <- decodeFileStrict (path <> "capabilities.json")
+        Just (Object examples) <- decodeFileStrict (path <> "socket.json")
+        Just (Success [subscribe, _, snapshot, update, _, _]) <- pure (fromJSON <$> Keys.lookup "observe" examples)
+        subscribe @?= Client.subscribe "panel" "run_52e32ba0-0d67-48c9-8824-6d44b5758044"
+        Just pos@(Client.Position stream _) <- pure (Client.advance Nothing snapshot)
+        Client.advance (Just pos) update @?= Just (Client.Position stream 2)
+        Client.advance (Just (Client.Position stream 3)) update @?= Nothing
+        Client.advance Nothing update @?= Nothing,
+      testCase "scoped capabilities on loopback" (scenario fixture Loopback),
+      testCase "scoped capabilities on inspection" (scenario fixture Mounted)
+    ]
+
+scenario :: DatabaseFixture -> Host -> Assertion
+scenario fixture host = withSystemTempDirectory "operator" \dir -> do
+  let native = profile False
+      path = dir <> "/grants"
+      settings = OperationsSettings "test" path True False native.allowedOrigins
+      config = native {operations = Just settings}
+  first <- UUID.toASCIIBytes <$> UUID.nextRandom
+  second <- UUID.toASCIIBytes <$> UUID.nextRandom
+  reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
+  now <- getCurrentTime
+  let entry subject token seconds permissions =
+        object
+          [ "subject" .= (subject :: Text),
+            "token" .= Text.decodeUtf8 token,
+            "expires" .= addUTCTime seconds now,
+            "operations" .= (permissions :: [Text]),
+            "restrictions" .= object ["agent" .= String "portable-note", "repository" .= Null, "objective" .= Null, "run" .= Null]
+          ]
+      alice = entry "alice" first 300 ["graph.read"]
+      bob = entry "bob" second 300 ["commands.submit"]
+      publish deployment revision operators = do
+        encodeFile (path <> ".new") (object ["deployment" .= (deployment :: Text), "revision" .= (revision :: Int), "operators" .= operators])
+        renameFile (path <> ".new") path
+  publish "test" 1 [alice, bob, entry "reviewer" reviewer 300 ["graph.read", "reviews.read", "evidence.read"]]
+  refs <- Ref.newReferences
+  verify <- Operations.fileVerifier config settings
+  withShikigamiFreshDatabase fixture \connection -> do
+    tracer <- noopTracer
+    withObservedStore tracer (defaultConnectionSettings connection) \store metrics -> do
+      registerRuntimeCatalog store
+      blocked <- newEmptyMVar
+      release <- newEmptyMVar
+      let hooks = defaultGraphHooks {beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
+          providers = Operations.Providers emptyCatalog disabledDirectoryHandle [] (Just (Operations.graphRead refs store)) Nothing
+          inputs = ServerInputs emptyCatalog disabledDirectoryHandle [] refs
+          serve use = case host of
+            Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
+              Nothing -> assertFailure "inspection did not start"
+              Just runtime -> use runtime.port
+            Loopback -> do
+              Ops.withFeedHandle (inspectionHttpConfig config) (inspectionFeedConfig config) store \handle -> do
+                let testHost config' providers' = testWithApplication (Operations.operationsApplication config' handle verify hooks providers')
+                testHost native providers \port -> do
+                  manager <- Http.newManager Http.defaultManagerSettings
+                  disabled <- Client.fetch manager port methodGet "/v1/shikigami/ops/capabilities" [(hAuthorization, "Bearer " <> first)]
+                  Http.responseStatus disabled @?= status404
+                testHost config providers {Operations.graphs = Nothing} \port -> do
+                  manager <- Http.newManager Http.defaultManagerSettings
+                  caps <- Client.discover manager port first
+                  caps.disabled @?= [("graph.read", "unavailable")]
+                  caps.feeds @?= []
+                testHost config providers use
+      serve \port -> do
+        manager <- Http.newManager Http.defaultManagerSettings
+        let url = "/v1/shikigami/ops/capabilities"
+            auth = (hAuthorization, "Bearer " <> first)
+            fetch = Client.fetch manager port methodGet url
+            expect status headers = do
+              response <- fetch headers
+              Http.responseStatus response @?= status
+              let bytes = Lazy.toStrict (Http.responseBody response)
+              assertBool "no secret in response" (not (any (`BS.isInfixOf` bytes) [first, second]))
+              assertBool "request id" (any ((== "X-Request-Id") . fst) (Http.responseHeaders response))
+              lookup hContentType (Http.responseHeaders response) @?= Just "application/problem+json"
+              Just (Object fields) <- pure (decode (Http.responseBody response))
+              Keys.lookup "status" fields @?= Just (toJSON (statusCode status))
+        a <- Client.discover manager port first
+        b <- Client.discover manager port second
+        a.deployment @?= "test"
+        a.feeds @?= ["graph"]
+        a.disabled @?= []
+        b.disabled @?= [("commands.submit", "unavailable")]
+        forM_ [[], [auth, auth], [(hAuthorization, readCredential)]] (expect status401)
+        expect status403 [auth, ("Origin", "https://foreign.invalid")]
+        expect status400 [auth, ("X-Operator", "bob")]
+        when (host == Mounted) do
+          forM_ ["/shikigami/ops/capabilities", "/shikigami/ops/v1/capabilities", "/v2/shikigami/ops/capabilities"] \alias ->
+            forM_ [auth, (hAuthorization, readCredential)] \credential -> do
+              bad <- Client.fetch manager port methodGet alias [credential]
+              Http.responseStatus bad @?= status404
+          nativeResponse <- Client.fetch manager port methodGet "/keiro/health" [auth]
+          Http.responseStatus nativeResponse @?= status401
+        response <- fetch [auth]
+        Just (Object fields) <- pure (decode (Http.responseBody response))
+        fromJSON @Client.Capabilities (Object (Keys.insert "added" Null fields)) @?= fromJSON (Object fields)
+        forM_ [Keys.delete "limits" fields, Keys.insert "major" (Number 2) fields] \bad ->
+          case fromJSON @Client.Capabilities (Object bad) of
+            Error _ -> pure ()
+            Success _ -> assertFailure "incompatible capabilities decoded"
+        root <- doesFileExist "tests/operations/run.sh"
+        BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\n")
+        callProcess "bash" [(if root then "" else "../") <> "tests/operations/run.sh", "http://127.0.0.1:" <> show port, dir <> "/secrets"]
+        Right aliceScope <- verify (snd auth)
+        Right bobScope <- verify ("Bearer " <> second)
+        withParked connection \parked -> do
+          let wid = WorkflowId parked.runId
+          Right ref <- Ref.issueRun refs store aliceScope Operations.ReadGraph wid
+          let raw = Ref.referenceText ref
+          assertBool "round trip" (Ref.parseReference raw == Just ref)
+          assertBool "reserved segment" (Ref.parseReference "batch" == Nothing)
+          let resolve scope = Ref.resolveRun refs store scope Operations.ReadGraph ref
+          Right owner <- resolve aliceScope
+          Ref.ownerId owner @?= wid
+          Operations.commandTargets settings providers aliceScope owner >>= (@?= [])
+          resolve bobScope >>= \case
+            Left Operations.Missing -> pure ()
+            _ -> assertFailure "another credential used the run handle"
+          let graphPath = "/v1/shikigami/ops/runs/" <> T.unpack raw <> "/graph"
+              poll headers = Client.fetch manager port methodGet graphPath headers
+              visible = Keys.delete "observedAt"
+          result <- poll [auth]
+          Http.responseStatus result @?= status200
+          Just (Object graph) <- pure (decode (Http.responseBody result))
+          denied <- poll [(hAuthorization, "Bearer " <> second)]
+          Http.responseStatus denied @?= status404
+          hidden <- Client.fetch manager port methodGet "/v1/shikigami/ops/runs/run_00000000-0000-0000-0000-000000000000/graph" [auth]
+          Http.responseStatus hidden @?= status404
+          Http.responseBody hidden @?= Http.responseBody denied
+          forM_ [(methodPut, [auth, (hOrigin, "https://ops.example")], status405), (methodGet, [auth, (hAccept, "text/html")], status406)] \(method, headers, expected) -> do
+            rejected <- Client.fetch manager port method graphPath headers
+            Http.responseStatus rejected @?= expected
+            Http.responseBody rejected @?= ""
+          let connect credential = WS.runClientWith "127.0.0.1" port "/v1/shikigami/ops/ws" WS.defaultConnectionOptions [credential, (hOrigin, "https://ops.example")]
+              socket = connect auth
+              decodeFrame secrets conn = do
+                Just bytes <- timeout 3000000 (WS.receiveData conn :: IO Lazy.ByteString)
+                let rawFrame = Text.decodeUtf8 (Lazy.toStrict bytes)
+                forM_ (secrets <> [parked.runId, parked.review, "PRIVATE_GRAPH", "inspectReview"]) \secret ->
+                  assertBool "private graph identifier" (not (T.isInfixOf secret rawFrame))
+                either fail pure (eitherDecode @Value bytes)
+              readFrame = decodeFrame ["shikigami.approval"]
+              frameType conn kind = do
+                Object frame <- readFrame conn
+                Keys.lookup "type" frame @?= Just (String kind)
+              watch conn = do
+                WS.sendTextData conn (encode (Client.subscribe "panel" raw))
+                frameType conn "ack"
+                initial <- readFrame conn
+                Object frame <- pure initial
+                Just (Object view) <- pure (Keys.lookup "graph" frame)
+                visible view @?= visible graph
+                Just position <- pure (Client.advance Nothing initial)
+                pure position
+          socket \peer -> do
+            firstPosition <- watch peer
+            WS.sendTextData peer (encode (Client.subscribe "panel" raw))
+            frameType peer "error"
+            socket \other -> do
+              watch other >>= (@?= firstPosition)
+              WS.sendTextData other (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "panel"]))
+              frameType other "unsubscribed"
+            let reviewAuth = (hAuthorization, "Bearer " <> reviewer)
+                readReview = decodeFrame []
+                reviewPoll = do
+                  response' <- poll [reviewAuth]
+                  Http.responseStatus response' @?= status200
+                  Just (Object graph') <- pure (decode (Http.responseBody response'))
+                  pure (visible graph')
+                follow conn = do
+                  WS.sendTextData conn (encode (Client.subscribe "panel" raw))
+                  frameType conn "ack"
+                  initial <- readReview conn
+                  Object fields' <- pure initial
+                  Just (Object view) <- pure (Keys.lookup "graph" fields')
+                  reviewPoll >>= (@?= visible view)
+                  Just position <- pure (Client.advance Nothing initial)
+                  pure position
+            connect reviewAuth \observer -> do
+              prior@(Client.Position stream _) <- follow observer
+              assertBool "distinct scoped streams" (prior /= firstPosition)
+              parked.resolve
+              dropped <- readReview observer
+              Just next <- pure (Client.advance (Just prior) dropped)
+              assertBool "review state advanced" (next /= prior)
+              connect reviewAuth \fresh -> do
+                restored@(Client.Position currentStream _) <- follow fresh
+                currentStream @?= stream
+                restored @?= next
+              unchanged <- poll [auth]
+              Just (Object following) <- pure (decode (Http.responseBody unchanged))
+              visible following @?= visible graph
+              WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "ping"]))
+              frameType peer "pong"
+            socket \held -> do
+              WS.sendTextData held (encode (Client.subscribe "held" raw))
+              frameType held "ack"
+              Just () <- timeout 3000000 (takeMVar blocked)
+              published <- getCurrentTime
+              publish "test" 2 []
+              putMVar release ()
+              forM_ [held, peer] \conn -> do
+                closed <- timeout 2000000 (try @WS.ConnectionException (WS.receiveDataMessage conn))
+                case closed of
+                  Just (Left _) -> pure ()
+                  _ -> assertFailure "revoked subscription delivered data or remained active"
+              elapsed <- diffUTCTime <$> getCurrentTime <*> pure published
+              assertBool "revocation bound" (elapsed < 2)
+        expect status401 [auth]
+        publish "test" 3 [entry "other" first 300 ["graph.read"]]
+        expect status503 [auth]
+        publish "test" 1 [alice]
+        expect status503 [auth]
+        publish "other" 3 [alice]
+        expect status503 [auth]
+        publish "test" 3 [alice, entry "native" (BS.drop 7 readCredential) 300 []]
+        expect status503 [auth]
+        publish "test" 3 [entry "alice" first (-1) []]
+        expect status401 [auth]
+        BS.writeFile path "{"
+        expect status503 [auth]

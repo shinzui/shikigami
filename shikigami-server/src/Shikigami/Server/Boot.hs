@@ -47,7 +47,7 @@ import Shikigami.App.Config (AppConfig (..), HttpAuthSettings (..), Role (Server
 import Shikigami.App.Config.Load (requireDatabaseUrl, runAppConfigWith)
 import Shikigami.Directory qualified as Directory
 import Shikigami.Flow.Builtin (builtinPack)
-import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, packDirectorySources)
+import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, packDirectorySources, packObservations)
 import Shikigami.Health.Handler (mkHealthChecks)
 import Shikigami.Inspection.Server (withServerInspection)
 import Shikigami.Inspection.Store (withObservedStore)
@@ -166,7 +166,7 @@ runServerWith packs config = do
             "port" .= (.port) serverConfig,
             "probes" .= (["/health/live", "/health/ready"] :: [Text.Text])
           ]
-        withServerInspection config logger settings st storeMetrics do
+        withServerInspection catalog directoryRuntime.handle (packObservations (builtinPack : packs)) config logger settings st storeMetrics do
           case directoryRuntime.refresher of
             Nothing -> Warp.runSettings (warpSettings serverConfig) application
             Just refresh -> withAsync refresh \thread -> do

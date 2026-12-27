@@ -1,0 +1,14 @@
+{
+  "deployment": "test",
+  "major": 1,
+  "serverTime": "2026-12-27T18:00:00Z",
+  "operations": ["capabilities"],
+  "feeds": [],
+  "limits": {
+    "requestBytes": 16384,
+    "responseBytes": 1048576,
+    "subscriptions": 16,
+    "frameBytes": 262144
+  },
+  "disabled": [{"operation": "graph.read", "reason": "unavailable"}]
+}

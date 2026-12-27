@@ -476,6 +476,32 @@ in  [ { name = "agent-declaration"
       , freeze = S.Freeze.Kernel
       , enforcement = S.Enforcement.Enforce
       }
+    , { name = "operations-socket"
+      , owner =
+          "docs/plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md"
+      , stability = S.Stability.Provisional
+      , rule = "Keep each named operations socket sequence compatible."
+      , check =
+          S.Check.JsonExamples
+            { current = "contracts/operations/v1/socket.json"
+            , frozen = "api-baseline/goldens/operations-socket.json"
+            }
+      , freeze = S.Freeze.Kernel
+      , enforcement = S.Enforcement.Enforce
+      }
+    , { name = "operations-http"
+      , owner =
+          "docs/plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md"
+      , stability = S.Stability.Provisional
+      , rule = "Keep the versioned HTTP operations, responses and resource shapes compatible."
+      , check =
+          S.Check.OperationsOpenApi
+            { current = "contracts/operations/v1/openapi.json"
+            , frozen = "api-baseline/goldens/operations-http.json"
+            }
+      , freeze = S.Freeze.Kernel
+      , enforcement = S.Enforcement.Enforce
+      }
     , { name = "inspection-run-graphs"
       , owner =
           "docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md"

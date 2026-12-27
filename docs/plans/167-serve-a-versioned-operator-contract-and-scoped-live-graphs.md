@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Supply the shared host and provider fixtures early and isolate operations schema checks."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T18:29:05Z
+      mode: "implement"
+      note: "Start the scoped operations host and independent contract checks in Plan 167 M1."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -47,11 +52,26 @@ Prove that another operator cannot inherit this view.
 
 ## Progress
 
-- [ ] M1. An independent client discovers its own permissions and validates the contract.
+- [x] 2026-12-27. M1. An independent client discovers its own permissions and validates the contract.
 - [ ] M2. A real server streams only authorized graphs and revocation stops delivery.
 
+The [independent contract](../../contracts/operations/v1/README.md) and
+`just operations-contract` passed on loopback and the production listener.
+Both hosts rejected reassignment of an unexpired bearer, dropped a pending
+snapshot on revocation and closed the idle socket within two seconds. A
+reviewer recovered a dropped change on reconnect while the restricted
+observer's graph stayed unchanged. Seven focused core cases, twelve PostgreSQL
+index cases, 120 server cases, 38 public API cases and 50 comparator cases
+passed. The full worker and compatibility checks are running for M2.
+The first growing list and batch will exercise the shared HTTP rules in
+[Plan 168](168-discover-agents-and-follow-authorized-runs-across-the-deployment.md).
 
 ## Surprises & Discoveries
+
+The admission entry carries the run key. The original journaled job supplies
+the repository and objective. Check its key, agent and principal before using
+either. The registered dependency checkout includes fields unavailable in the
+selected release ([FRIC-164](../friction-log/164-local-workflow-instance-fields-differ-from-the-released-cohort.md)).
 
 The existing host accepts a read or write bearer for metadata. Neither identifies the
 person behind a gateway. HTTP Origin response headers alone cannot reject an unsafe request.
@@ -64,6 +84,13 @@ Registering ordinary extra surfaces puts them behind native authentication.
 2026-12-27. Serve the application contract under a dedicated verifier and exact prefix.
 Keep shared listener resources and preserve the older native protocols.
 
+
+2026-12-27. Use random reference handles with a fifteen minute lifetime and
+a maximum of 4096 entries per host. A restart requires rediscovery. Compare
+the original admission and instance creation time on resolution. This agent
+workflow has no verified generation transfer, so reject any nonzero generation.
+Reuse the inspection graph writer and byte accounting with separate registries
+per operator scope. Revalidate after any writer delay.
 
 ## Outcomes & Retrospective
 

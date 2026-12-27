@@ -3,10 +3,15 @@ module Shikigami.Inspection.Server (withServerInspection) where
 
 import Kiroku.Metrics (KirokuMetrics)
 import Kiroku.Store.Connection (ConnectionSettings, KirokuStore)
+import Shikigami.Agent.Catalog (AgentCatalog)
 import Shikigami.App.Config (AppConfig (..))
-import Shikigami.Inspection.Runtime (withServerRuntime)
+import Shikigami.Directory (DirectoryHandle)
+import Shikigami.Flow.Pack (ObservationProvider)
+import Shikigami.Inspection.Operations.Reference (newReferences)
+import Shikigami.Inspection.Runtime (ServerInputs (..), defaultGraphHooks, withServerOperations)
 import Shikigami.Log qualified as Log
 
-withServerInspection :: AppConfig -> Log.Logger -> ConnectionSettings -> KirokuStore -> KirokuMetrics -> IO a -> IO a
-withServerInspection config logger settings store metrics action =
-  withServerRuntime config.inspection logger settings store metrics (const action)
+withServerInspection :: AgentCatalog -> DirectoryHandle -> [ObservationProvider] -> AppConfig -> Log.Logger -> ConnectionSettings -> KirokuStore -> KirokuMetrics -> IO a -> IO a
+withServerInspection catalog directory observations config logger settings store metrics action = do
+  references <- newReferences
+  withServerOperations ServerInputs {catalog, directory, observations, references} defaultGraphHooks config.inspection logger settings store metrics (const action)

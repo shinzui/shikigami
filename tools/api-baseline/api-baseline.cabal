@@ -57,6 +57,7 @@ library
     process,
     shikigami-api,
     shikigami-core,
+    shikigami-core:inspection,
     text,
 
 executable api-baseline
@@ -85,4 +86,5 @@ test-suite api-baseline-test
     filepath,
     tasty,
     tasty-hunit,
+    temporary,
     text,

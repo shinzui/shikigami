@@ -889,15 +889,21 @@ library inspection
   autogen-modules: Paths_shikigami_core
   other-modules:
     Paths_shikigami_core
+    Shikigami.Inspection.Operations.Authority
+    Shikigami.Inspection.Operations.Contract
+    Shikigami.Inspection.Operations.Live
     Shikigami.Inspection.TaskGraph
 
   exposed-modules:
     Shikigami.Inspection.Catalog
+    Shikigami.Inspection.Operations
+    Shikigami.Inspection.Operations.Reference
     Shikigami.Inspection.Runtime
     Shikigami.Inspection.Store
 
   build-depends:
     aeson,
+    aeson-pretty,
     async,
     base,
     bytestring,
@@ -906,6 +912,7 @@ library inspection
     hasql,
     hasql-pool,
     hs-opentelemetry-api,
+    http-media,
     http-types,
     keiro,
     keiro-ops ==0.26.0.0,
@@ -913,10 +920,20 @@ library inspection
     kiroku-metrics ==0.4.0.1,
     kiroku-otel ==0.3.0.1,
     kiroku-store,
+    lens,
     memory,
+    mtl,
+    openapi-hs,
     pgmq-inspect ==0.7.0.0,
     postgresql-connection-string,
+    relay-pagination,
+    relay-pagination-hasql,
+    relay-pagination-servant,
+    servant,
+    servant-openapi-hs,
+    servant-server,
     shikigami-core:internal,
+    sop-core,
     stm,
     text,
     time,
@@ -924,6 +941,15 @@ library inspection
     wai,
     wai-websockets,
     websockets,
+
+executable shikigami-operations-openapi
+  import: common
+  hs-source-dirs: app/operations-openapi
+  main-is: Main.hs
+  build-depends:
+    base,
+    bytestring,
+    shikigami-core:inspection,
 
 -- The flow SDK: everything a flow body and a pack value may import
 -- (docs/adr/0129). A pack's `bodies` sublibrary depends on this component

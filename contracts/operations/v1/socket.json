@@ -1,0 +1,81 @@
+{
+  "observe": [
+    {
+      "version": 1,
+      "type": "subscribe",
+      "id": "panel",
+      "run": "run_52e32ba0-0d67-48c9-8824-6d44b5758044"
+    },
+    {
+      "version": 1,
+      "type": "ack",
+      "id": "panel"
+    },
+    {
+      "version": 1,
+      "type": "snapshot",
+      "id": "panel",
+      "stream": "aa5916ee-89c8-4677-b564-23222783742e",
+      "sequence": 1,
+      "graph": {
+        "root": {
+          "owner": "shikigami.agent-run",
+          "identifier": "run_52e32ba0-0d67-48c9-8824-6d44b5758044",
+          "generation": 0
+        },
+        "observedAt": "2026-12-27T18:00:00Z",
+        "coverage": "Partial",
+        "lifecycle": "running",
+        "nodes": [
+          {
+            "key": {
+              "owner": "shikigami.agent-run",
+              "identifier": "run_52e32ba0-0d67-48c9-8824-6d44b5758044",
+              "generation": 0
+            },
+            "state": "awaiting",
+            "reason": "unknown",
+            "deadline": null
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "version": 1,
+      "type": "update",
+      "id": "panel",
+      "stream": "aa5916ee-89c8-4677-b564-23222783742e",
+      "sequence": 2,
+      "base": 1,
+      "observedAt": "2026-12-27T18:00:01Z",
+      "coverage": "Complete",
+      "lifecycle": "running",
+      "removeNodes": [],
+      "upsertNodes": [
+        {
+          "key": {
+            "owner": "shikigami.agent-run",
+            "identifier": "run_52e32ba0-0d67-48c9-8824-6d44b5758044",
+            "generation": 0
+          },
+          "state": "running",
+          "reason": "running",
+          "deadline": null
+        }
+      ],
+      "removeEdges": [],
+      "upsertEdges": []
+    },
+    {
+      "version": 1,
+      "type": "unsubscribe",
+      "id": "panel"
+    },
+    {
+      "version": 1,
+      "type": "unsubscribed",
+      "id": "panel"
+    }
+  ]
+}

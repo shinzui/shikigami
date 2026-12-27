@@ -54,6 +54,7 @@ data Check
     ExportList {component :: !Text, modules :: ![Text], pinned :: !Text}
   | -- | The HTTP API description against a frozen copy.
     OpenApi {current :: !Text, frozen :: !Text}
+  | OperationsOpenApi {current :: !Text, frozen :: !Text}
   | JsonExamples {current :: !Text, frozen :: !Text}
   | -- | The @--help@ text of the listed verbs of one executable.
     CliHelp {executable :: !Text, verbs :: ![[Text]], goldens :: !Text}

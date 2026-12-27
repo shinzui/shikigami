@@ -11,9 +11,10 @@ import ApiBaseline.Check.KeiroGate (keiroGateFindings)
 import ApiBaseline.Check.KernelLabels (PackLabelInSpec (..), packLabels, packLabelsInSpecs, specLabels)
 import ApiBaseline.Check.OpenApi (OpenApiChange (..), openApiChanges)
 import ApiBaseline.Exposure (Exposure (..), exposureCounts, importedModules, parseExposedModules, parseStanzaModules)
-import ApiBaseline.Run (exampleFindings, pinSurface)
+import ApiBaseline.Run (checkSurface, exampleFindings, pinSurface)
 import ApiBaseline.Types
 import Data.Aeson (Value, object, (.=))
+import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
@@ -23,6 +24,7 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -346,7 +348,31 @@ pinTests :: TestTree
 pinTests =
   testGroup
     "pin"
-    [ testCase "an empty pinned hash is refused and leaves the inventory intact" do
+    [ testCase "operations pins and checks are independent and losing a response breaks clients" do
+        withSystemTempDirectory "ops-pin" \scratch -> do
+          let path name = Text.pack (scratch </> name)
+              surface = Surface "operations" "fixture" Provisional "fixture" (OperationsOpenApi (path "candidate") (path "pin")) Kernel Enforce
+              examples = surface {check = JsonExamples (path "messages") (path "socket")}
+              pin = pinSurface (scratch </> "inventory")
+          pin surface >>= (@?= Right [scratch </> "pin"])
+          Just doc <- Aeson.decodeFileStrict (scratch </> "pin")
+          let adjust key f (Aeson.Object fields) = Aeson.Object (maybe fields (\value -> KeyMap.insert key (f value) fields) (KeyMap.lookup key fields))
+              adjust _ _ other = other
+              omit = adjust "paths" (adjust "/v1/shikigami/ops/capabilities" (adjust "get" (adjust "responses" remove)))
+              remove (Aeson.Object fields) = Aeson.Object (KeyMap.delete "401" fields)
+              remove other = other
+          contents <- TextIO.readFile (scratch </> "pin")
+          TextIO.writeFile (scratch </> "candidate") contents
+          checkSurface surface >>= (@?= Right [])
+          openApiChanges doc (omit doc) @?= [ResponseStatusRemoved "/v1/shikigami/ops/capabilities" "get" "401"]
+          TextIO.writeFile (scratch </> "messages") "{\"observe\":[1]}"
+          pin examples >>= (@?= Right [scratch </> "socket"])
+          checkSurface examples >>= (@?= Right [])
+          TextIO.writeFile (scratch </> "messages") "{\"observe\":[]}"
+          Right changes <- checkSurface examples
+          severities changes @?= [Breaking]
+          checkSurface surface >>= (@?= Right []),
+      testCase "an empty pinned hash is refused and leaves the inventory intact" do
         -- Relative, as every inventory path is.
         let scratch = "api-baseline-pin-test.scratch"
         createDirectoryIfMissing True scratch

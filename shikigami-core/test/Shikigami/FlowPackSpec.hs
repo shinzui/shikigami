@@ -6,6 +6,8 @@ import Data.Aeson (Value (Null))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (getCurrentTime)
+import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinate, declarationCoordinateText)
 import Shikigami.Flow (DecisionMode (..), FlowDef (..), LifecycleDiagram (..))
 import Shikigami.Flow.Builtin (builtinFlowRegistry, builtinPack)
@@ -48,6 +50,33 @@ tests =
         refusals [withSetting (probePack "first" []), withSetting (probePack "second" [])]
           @?= [DuplicateSettingKey "probe.parity" (packName "first") (packName "second")]
         length (refusals [builtinPack, (probePack "probe" ["adaptive-delivery"]) {decisionPrograms = builtinPack.decisionPrograms, retainedCodecs = builtinPack.retainedCodecs}]) @?= 3,
+      testCase "optional observations preserve registration order and exact visibility" do
+        now <- getCurrentTime
+        let wid = WorkflowId "visible"
+            allowed = PackObservation wid MachineWait now
+            hidden = PackObservation (WorkflowId "hidden") MachineWait now
+            denied = PackObservation wid PendingReview now
+            provider result = ObservationService (ObservationProvider (const (pure result)))
+            pack =
+              FlowPackWithServices
+                (packName "observe")
+                []
+                []
+                []
+                []
+                []
+                noTriggerHooks
+                []
+                []
+                []
+                []
+                []
+                []
+                []
+                [provider (Observed [hidden, allowed, denied]), provider SourceUnavailable, provider (Observed [])]
+            readPacks packs = observeAuthorized (packObservations packs) (\kind run -> kind == MachineWait && run == wid) wid
+        readPacks [probePack "legacy" []] >>= (@?= [])
+        readPacks [probePack "legacy" [], withSetting pack] >>= (@?= [Observed [allowed], SourceUnavailable, Observed []]),
       testCase "flow names keep composition order" do
         registry <- either (assertFailure . show) pure (composeFlowRegistry [probePack "probe" ["one", "two"]])
         registeredFlowNames registry @?= [declarationCoordinate "one", declarationCoordinate "two"]

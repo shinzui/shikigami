@@ -19,6 +19,8 @@ module Shikigami.AgentRun.Index
     runIndexFailureText,
     readRunIndex,
     lookupAdmission,
+    FirstAdmission (..),
+    lookupFirstAdmission,
   )
 where
 
@@ -322,16 +324,38 @@ indexStatement =
 -- | The original admission is authoritative even if a duplicate was appended
 -- under another principal. Never filter the owner before choosing the row.
 lookupAdmission :: KirokuStore -> WorkflowId -> IO (Either RunIndexFailure (Maybe (AgentName, Text)))
-lookupAdmission store runId = do
+lookupAdmission store runId =
+  fmap (fmap (fmap (\row -> (row.agent, row.principal)))) (lookupFirstAdmission store runId)
+
+-- | Durable identity for links. Always choose the first row before any
+-- authorization filter, even if a later duplicate has better metadata.
+data FirstAdmission = FirstAdmission
+  { sequenceNumber :: !Int64,
+    admittedAt :: !UTCTime,
+    agent :: !AgentName,
+    principal :: !Text,
+    idempotencyKey :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show)
+
+lookupFirstAdmission :: KirokuStore -> WorkflowId -> IO (Either RunIndexFailure (Maybe FirstAdmission))
+lookupFirstAdmission store runId = do
   result <- Pool.use store.pool (Session.statement runId.unWorkflowId statement)
   pure do
     row <- first (const RunIndexStoreUnavailable) result
-    forM row \(name, principal) -> case name >>= either (const Nothing) Just . mkAgentName of
-      Just agent | not (Text.null (Text.strip principal)) -> Right (agent, principal)
+    forM row \(number, timestamp, name, principal, key) -> case name >>= either (const Nothing) Just . mkAgentName of
+      Just agent | not (Text.null (Text.strip principal)) -> Right (FirstAdmission number timestamp agent principal key)
       _ -> Left (RunIndexRecordInvalid runId.unWorkflowId)
   where
     statement =
       preparable
-        "SELECT agent, principal FROM shikigami.action_record WHERE kind='run.admitted' AND run_id=$1 ORDER BY seq LIMIT 1"
+        """
+        SELECT seq, at, agent, principal,
+               CASE WHEN jsonb_typeof(payload->'idempotencyKey') = 'string' THEN payload->>'idempotencyKey' END
+          FROM shikigami.action_record
+         WHERE kind='run.admitted' AND run_id=$1 ORDER BY seq LIMIT 1
+        """
         (Encoders.param (Encoders.nonNullable Encoders.text))
-        (Decoders.rowMaybe ((,) <$> Decoders.column (Decoders.nullable Decoders.text) <*> Decoders.column (Decoders.nonNullable Decoders.text)))
+        (Decoders.rowMaybe ((,,,,) <$> column Decoders.int8 <*> column Decoders.timestamptz <*> optionalText <*> column Decoders.text <*> optionalText))
+    column = Decoders.column . Decoders.nonNullable
+    optionalText = Decoders.column (Decoders.nullable Decoders.text)

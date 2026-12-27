@@ -15,6 +15,7 @@ let Check =
       < DhallSchema : { schema : Text, hash : Text, corpus : Text }
       | ExportList : { component : Text, modules : List Text, pinned : Text }
       | JsonExamples : { current : Text, frozen : Text }
+      | OperationsOpenApi : { current : Text, frozen : Text }
       | OpenApi : { current : Text, frozen : Text }
       | CliHelp :
           { executable : Text, verbs : List (List Text), goldens : Text }

@@ -1,6 +1,6 @@
 -- | Administrative graphs are only ever built with the dedicated inspection
 -- store. No credentials or inbox reader enter this module.
-module Shikigami.Inspection.TaskGraph (withGraphs, GraphHooks (..), defaultGraphHooks, GraphStats (..)) where
+module Shikigami.Inspection.TaskGraph (withGraphs, SocketProtocol (..), connectionLoop, GraphHooks (..), defaultGraphHooks, GraphStats (..)) where
 
 import Control.Concurrent.Async (race_)
 import Control.Concurrent.MVar
@@ -25,7 +25,7 @@ import Keiro.Ops.Http.Budget qualified as Budget
 import Keiro.Ops.Http.Cors qualified as Cors
 import Keiro.Ops.Http.Feed qualified as Feed
 import Keiro.Wake qualified as Wake
-import Keiro.Workflow.Types (WorkflowId, mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Network.HTTP.Types
 import Network.Wai
@@ -171,7 +171,7 @@ upgrade settings handle hooks stats registry pending = do
   slot <- Feed.withFeedConnection handle do
     checked <- safe (Budget.withInspectionBudget (Feed.handleBudget handle) (inspectionLimitInt settings.readDeadlineSeconds) (Feed.checkFeedSchema handle))
     case checked of
-      Just (Right Feed.FeedSchemaMatches) -> deliver (WS.acceptRequest pending) >>= connectionLoop settings handle hooks stats registry
+      Just (Right Feed.FeedSchemaMatches) -> deliver (WS.acceptRequest pending) >>= connectionLoop Native settings handle hooks stats registry
       Just (Right Feed.FeedSchemaDrift) -> reject 409 "schema_drift"
       Just (Left Budget.InspectionTimedOut) -> reject 504 "timeout"
       _ -> reject 503 "unavailable"
@@ -266,8 +266,13 @@ finish box (Just p) = do
 
 -- On overflow erase only this subscription. Its resync notice takes the
 -- released space or the whole connection closes. No producer waits on IO.
-sinkFor :: Outbox -> Text -> Token -> W.Sink
-sinkFor box name token = W.Sink prepare invalidate
+
+-- | Both protocols keep the same byte accounting and cancellation path.
+-- The operations registry is separately scoped and resolves opaque handles.
+data SocketProtocol = Native | Operations !(Text -> Bool)
+
+sinkFor :: SocketProtocol -> Outbox -> Text -> Token -> W.Sink
+sinkFor protocol box name token = W.Sink prepare invalidate
   where
     packet end value = Packet name (Just token) end (Lazy.toStrict (encode (tag name value)))
     invalidate event = do
@@ -276,7 +281,13 @@ sinkFor box name token = W.Sink prepare invalidate
         purge box token
         let body = case event of
               W.Stale -> control "stale"
-              W.Refused why -> problem (reason why)
+              W.Refused why ->
+                problem
+                  ( case protocol of
+                      Native -> reason why
+                      Operations _ | why == E.Unavailable -> "unavailable"
+                      Operations _ -> "not_found"
+                  )
               W.TooLarge -> problem "frame_too_large"
               _ -> control "resync"
         offerControl box (packet (event /= W.Stale) body)
@@ -297,8 +308,8 @@ sinkFor box name token = W.Sink prepare invalidate
                 pure accepted
     prepare event = pure (invalidate event >> pure False)
 
-connectionLoop :: InspectionSettings -> Feed.FeedHandle -> GraphHooks -> TVar GraphStats -> W.Registry -> WS.Connection -> IO ()
-connectionLoop settings handle hooks stats registry connection = do
+connectionLoop :: SocketProtocol -> InspectionSettings -> Feed.FeedHandle -> GraphHooks -> TVar GraphStats -> W.Registry -> WS.Connection -> IO ()
+connectionLoop protocol settings handle hooks stats registry connection = do
   box <-
     Outbox
       <$> newTVarIO emptyQueue
@@ -322,7 +333,12 @@ connectionLoop settings handle hooks stats registry connection = do
           then send (tag name (problem "subscription_limit")) >> pure current
           else do
             token <- newTVarIO True
-            W.attach registry wid (sinkFor box name token) >>= \case
+            -- Acknowledge id reservation before sampling. A provider can
+            -- still reject the selection or fail to produce the first view.
+            case protocol of
+              Native -> pure ()
+              Operations _ -> send (tag name (control "ack"))
+            W.attach registry wid (sinkFor protocol box name token) >>= \case
               Nothing -> send (tag name (problem "view_limit")) >> pure current
               Just sub -> pure (Map.insert name (token, sub) current)
       reader = forever do
@@ -334,7 +350,9 @@ connectionLoop settings handle hooks stats registry connection = do
           Nothing -> send (problem "invalid_request")
           Just Ping -> send (control "pong")
           Just (Unsubscribe name) -> remove name Nothing >> send (tag name (control "unsubscribed"))
-          Just (Subscribe name wid) -> subscribe name wid
+          Just (Subscribe name wid) -> case protocol of
+            Operations valid | not (valid wid.unWorkflowId) -> send (tag name (problem "invalid_request"))
+            _ -> subscribe name wid
       writer = do
         again <- bracket (atomically (takePacket handle box)) (atomically . finish box) \case
           Nothing -> safe (deliver (WS.sendClose connection ("resync" :: Text))) >> pure False

@@ -1,0 +1,115 @@
+# Shikigami operations v1
+
+This preview describes the server and loopback contract for the operations client. A gateway
+terminates browser sessions. It must remove caller-supplied identity and authorization
+headers and cookies before attaching exactly one operator bearer upstream. Keep
+upstream credentials on the server. Browser upgrades require an explicitly configured
+Origin. This version exposes reads only.
+
+## Discover and observe
+
+Start with `GET /v1/shikigami/ops/capabilities`. Check the deployment and major
+before using the response. Ignore additional response fields. Reject missing required
+fields, unsupported versions and an unexpected deployment. Drop local state on a
+change of target. [Capabilities](capabilities.json) shows an operator whose graph
+provider is unavailable. Enabled operations are the intersection of the deployed
+providers and that operator's current grants.
+
+When the server supplies a run reference, call
+`GET /v1/shikigami/ops/runs/{run}/graph`. The first client fixture obtains the
+reference directly from the admission owner. Discovery will supply these links in
+the fleet API. A reference is opaque, carries no permission, and currently lives
+for 15 minutes or until host restart. The host holds at most 4096 references.
+Refresh discovery if the link is lost. The server verifies the first admission,
+journaled identity and workflow generation on each lookup. It refuses an unproven
+successor. Child aliases only identify nodes within that view.
+
+Open `/v1/shikigami/ops/ws` on the same gateway. Send the first message in the
+[example sequence](socket.json). An ack reserves the local subscription id.
+Wait for a snapshot before rendering. Apply an update only when the stream matches,
+the base equals the current sequence, and the next sequence is exactly one greater.
+Remove edges and nodes before upserting nodes and edges. Replace the view on a new
+snapshot. On a gap, stale notice, resync, error or disconnect, invalidate the view
+and resubscribe for a fresh snapshot. Unsubscribe when the panel closes. The
+[socket schema](socket.schema.json) defines messages independently of HTTP.
+
+Each socket uses one writer and shares the inspection connection and read budgets.
+Pending and in-flight frames count toward the same byte and frame caps. The server
+checks authority before sampling and sending and polls idle sessions every 250 ms.
+The verifier has a 500 ms socket deadline. Expiry shortens the idle interval.
+Lost authority ends the connection and discards pending work. The loopback test
+requires disconnect within two seconds, including a writer held before delivery.
+
+## Wire conventions
+
+[OpenAPI](openapi.json) describes both HTTP reads. Times are UTC. Graph coverage
+is Complete or Partial for a usable view. A missing dependency or deadline in a
+partial view cannot establish completion. Money and unbounded exact quantities
+use decimal strings. Treat future pagination cursors as opaque exclusive boundaries
+bound to the deployment, subject, grant revision, filters and selection.
+
+Errors use [problem details](unauthorized.json) and a server-generated
+`X-Request-Id`. Missing and invisible resources both return `not_found` (404).
+Resolve `unauthorized` (401) by authenticating again. Do not retry under a stronger
+credential. Check the request for `invalid_request` (400), `forbidden` (403)
+and `too_large` (413). Refresh after `conflict` (409). Back off on `busy` (429)
+and `unavailable` (503). Report `internal_error` (500) with the request id.
+Framework method and negotiation errors can have empty 405, 406 or 415 bodies.
+
+## Check the contract
+
+From the repository root in the development shell, run the following command.
+It compares the generated document byte for byte, validates examples, and starts
+a migrated test host with temporary credentials for the independent client and Hurl.
+
+```bash
+just operations-contract
+```
+
+Use `bash tests/operations/run.sh "$FIXTURE_URL" "$SECRETS_FILE"` to rerun the
+read-only Hurl cases. Supply an absolute path to a private Hurl secrets file
+containing the disposable variable `operator`. Never commit the file.
+
+## Server configuration
+
+Only the server role mounts this prefix. Put an optional `operations` object
+inside the secret inspection setting. Use an absolute `grantsFile` path and
+a private file owned by the administrator. With no block or with reads off,
+there is no usable operations route. Keep mutations off. Separate native
+inspection credentials still control the existing administrative protocols.
+
+```json
+{
+  "operations": {
+    "deployment": "test",
+    "reads": true,
+    "mutations": false,
+    "origins": ["https://ops.example"],
+    "grantsFile": "/run/secrets/shikigami-operators.json"
+  }
+}
+```
+
+The grants file is a JSON object containing the same `deployment`, a positive
+integer `revision`, and an `operators` array. Each entry requires a unique
+`subject`, a unique opaque `token` of 32 to 4096 printable non-space ASCII
+characters excluding commas, UTC `expires`, an array of `operations`, and a
+`restrictions` object. Generate independent random credentials and never reuse
+a credential across subjects, deployments or grant versions. Keep `agent`,
+`repository`, `objective` and `run` explicit in every restrictions object.
+Use an exact string for a required match and JSON null for unrestricted.
+The host rejects unknown fields, malformed snapshots, duplicate credentials
+and native-token overlap. The maximum file size is 1 MiB with 1024 operators.
+
+Grant `graph.read` for the scoped run root. The graph also requires
+`evidence.read` for an execution dependency and `reviews.read` for a review
+dependency. An invisible dependency cuts off its entire path. A review grant
+does not enable a decision. Other permissions have no active handler yet.
+
+Replace the whole file atomically, increasing its revision on every change.
+The verifier reopens it for each check. A missing or invalid source fails
+closed. Rotate every active token when publishing a new revision. Each process
+remembers up to 8192 unexpired retired tokens and refuses a rotation that would
+exceed this limit or reactivate one of them. The revision high-water mark and
+retired token set are process-local, so keep the latest file
+across restart and never roll it back during an application rollback.

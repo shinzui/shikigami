@@ -51,6 +51,19 @@ Use the original resolver only for proven legacy waits. A missing or unreadable 
 for a new wait must fail closed.
 A stopped resource root can still have outstanding effects under [ADR 82](0082-root-control-decisions-and-execution-termination-have-distinct-types.md).
 
+Use separate live registries for each verified grant snapshot. Reuse the
+bounded transport and inspection admission budget from
+[ADR 152](0152-live-run-graphs-share-only-authorized-observations.md). Substitute
+the opaque navigation reference for the root and remove inaccessible dependencies
+before projection or comparison. A child alias never becomes a navigation handle.
+Revalidate at refresh, before delivery and during idle periods. Revoking a binding
+must retire queued work even if the view has stopped changing.
+
+Resolve navigation through the first admission and the journaled ingestion job.
+Require matching agent, principal, run key and workflow identity. A repository
+or objective restriction needs an exact admitted binding. Refuse an unverified
+generation transition. Expired host-local handles require rediscovery.
+
 ## Alternatives rejected
 
 Adding application logic to a generic console would couple the release and permission models

@@ -28,7 +28,7 @@ import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), defaultAgentRunHooks, runAgentRunWorkflow)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
-import Shikigami.AgentRun.Index
+import Shikigami.AgentRun.Index hiding (FirstAdmission (..))
 import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.RequestKey (parseRequestKey)
 import Shikigami.AgentRun.Status qualified as Status
@@ -52,9 +52,11 @@ tests fixture =
     "RunIndex"
     [ testCase "pages first admissions across a busy record and duplicate boundary" $ withFixture fixture \store -> do
         admit store older (Just alpha)
+        firstOwner <- right =<< lookupFirstAdmission store older
         admit store middle (Just beta)
         admit store newer (Just alpha)
         admit store older (Just beta)
+        lookupFirstAdmission store older >>= (@?= Right firstOwner)
         original <- right =<< lookupAdmission store older
         fmap fst original @?= Just alpha
         history <- right =<< Usage.readRunUsage store older 0

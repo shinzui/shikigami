@@ -367,3 +367,7 @@ domain-value-types:
 keiro-upgrade-audit:
     python3 tools/qualification/keiro_022_audit.py
     python3 -m unittest discover -s tools/qualification -p 'test_*.py' -v
+
+# Compare the served types with the standalone contract and exercise a migrated host.
+operations-contract:
+    bash tests/operations/check.sh

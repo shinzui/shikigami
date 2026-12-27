@@ -32,6 +32,7 @@ import Data.Text.IO qualified as TextIO
 import Shikigami.Agent.Decl (AgentDecl)
 import Shikigami.Agent.Loader (LoadError (..), loadAgentPinned)
 import Shikigami.Api.OpenApi (renderOpenApi, shikigamiOpenApi)
+import Shikigami.Inspection.Operations (renderContract)
 import Shikigami.Schema.Load (Loaded (..), refuseNetwork)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, renameFile)
 import System.Exit (ExitCode (..))
@@ -65,13 +66,12 @@ checkSurface surface = case surface.check of
     candidate <- examples current
     pinned <- examples frozen
     pure (exampleFindings <$> pinned <*> candidate)
-  OpenApi {frozen} ->
-    readOptional (Text.unpack frozen) >>= \case
-      Nothing -> pure (Right [Finding Changed ("no frozen copy at " <> frozen)])
-      Just bytes -> pure case (Aeson.eitherDecodeStrict bytes, Aeson.eitherDecode currentOpenApi) of
-        (Right frozenDocument, Right currentDocument) -> Right (openApiFindings frozenDocument currentDocument)
-        (Left problem, _) -> Left ("the frozen copy " <> frozen <> " is not JSON: " <> Text.pack problem)
-        (_, Left problem) -> Left ("the current API description is not JSON: " <> Text.pack problem)
+  OpenApi {frozen} -> compareApi frozen currentOpenApi
+  OperationsOpenApi {current, frozen} -> do
+    published <- readOptional (Text.unpack current)
+    if published == Just (LazyByteString.toStrict renderContract)
+      then compareApi frozen renderContract
+      else pure (Left ("regenerate the operations document at " <> current))
   CliHelp {executable, verbs, goldens} ->
     binaryOf executable >>= \case
       Left problem -> pure (Left problem)
@@ -136,6 +136,7 @@ pinSurface inventory surface = case surface.check of
     examples current >>= \case
       Left message -> pure (Left message)
       Right _ -> Right . pure <$> (ByteString.readFile (Text.unpack current) >>= writeBytes (Text.unpack frozen))
+  OperationsOpenApi {frozen} -> Right . pure <$> writeBytes (Text.unpack frozen) (LazyByteString.toStrict renderContract)
   OpenApi {frozen} -> Right . pure <$> writeBytes (Text.unpack frozen) (LazyByteString.toStrict currentOpenApi)
   CliHelp {executable, verbs, goldens} ->
     binaryOf executable >>= \case
@@ -167,6 +168,15 @@ exampleFindings :: Aeson.Object -> Aeson.Object -> [Finding]
 exampleFindings pinned current =
   [Finding Breaking ("missing or changed example " <> Key.toText name) | (name, value) <- KeyMap.toList pinned, KeyMap.lookup name current /= Just value]
     <> [Finding Changed ("added example " <> Key.toText name) | name <- KeyMap.keys current, not (KeyMap.member name pinned)]
+
+compareApi :: Text -> LazyByteString.ByteString -> IO (Either Text [Finding])
+compareApi frozen candidate =
+  readOptional (Text.unpack frozen) >>= \case
+    Nothing -> pure (Right [Finding Changed ("no frozen copy at " <> frozen)])
+    Just bytes -> pure case (Aeson.eitherDecodeStrict bytes, Aeson.eitherDecode candidate) of
+      (Right frozenDocument, Right currentDocument) -> Right (openApiFindings frozenDocument currentDocument)
+      (Left problem, _) -> Left ("the frozen copy " <> frozen <> " is not JSON: " <> Text.pack problem)
+      (_, Left problem) -> Left ("the current API description is not JSON: " <> Text.pack problem)
 
 currentOpenApi :: LazyByteString.ByteString
 currentOpenApi = renderOpenApi shikigamiOpenApi

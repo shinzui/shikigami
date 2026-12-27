@@ -142,6 +142,7 @@ test-suite shikigami-server-test
   main-is: Main.hs
   hs-source-dirs: test
   other-modules:
+    OperationsClient
     Shikigami.Agent.HandlerSpec
     Shikigami.AgentRun.HandlerSpec
     Shikigami.Caller.VerifierSpec
@@ -150,6 +151,7 @@ test-suite shikigami-server-test
     Shikigami.InspectionSpec
     Shikigami.Objective.HandlerSpec
     Shikigami.Objective.TrackerHandlerSpec
+    Shikigami.OperationsFixture
     Shikigami.Server.AgentsSpec
     Shikigami.Server.CommandSpec
     Shikigami.Server.DispatchSpec
@@ -225,6 +227,7 @@ test-suite shikigami-server-test
     text,
     time,
     unordered-containers,
+    uuid,
     vector,
     wai,
     warp,

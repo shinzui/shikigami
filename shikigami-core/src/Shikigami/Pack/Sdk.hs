@@ -15,6 +15,10 @@ module Shikigami.Pack.Sdk
     RunModel (..),
     PackMetrics (..),
     PackGauge (..),
+    PackObservation (..),
+    ObservationKind (..),
+    ObservationProvider (..),
+    ObservationResult (..),
 
     -- * Admin verbs
     AdminVerb (..),
@@ -112,7 +116,7 @@ import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
 import Shikigami.Execution.Selection (ExecutionSelection (..))
 import Shikigami.Execution.Start (SkillAssignment (..))
 import Shikigami.Execution.Transcript (ExecutionError (..), ExecutionSnapshot)
-import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowRunContext (..), PackGauge (..), PackMetrics (..), PackSetting (..), PackSettings, RunModel (..), ScheduleCandidate (..), ScheduleHook (..), ScheduledAllowance (..), SettingDefault (..), SettingShape (..), StreamCandidate (..), StreamDisposition (..), StreamEvaluation (..), StreamHook (..), StreamSkip (..), packSettingText, packSettingValue)
+import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowRunContext (..), ObservationKind (..), ObservationProvider (..), ObservationResult (..), PackGauge (..), PackMetrics (..), PackObservation (..), PackSetting (..), PackSettings, RunModel (..), ScheduleCandidate (..), ScheduleHook (..), ScheduledAllowance (..), SettingDefault (..), SettingShape (..), StreamCandidate (..), StreamDisposition (..), StreamEvaluation (..), StreamHook (..), StreamSkip (..), packSettingText, packSettingValue)
 import Shikigami.Log (Logger, logDebug, logError, logInfo, logWarn)
 import Shikigami.Pack.Setting (PackSecret, packSettingSecret, revealPackSecret)
 import Shikigami.Record (ActionRecord (..), RecordEntry, RecordEvent (..), TierLabel, mkRecordEntry, mkRecordKind, mkTierLabel)

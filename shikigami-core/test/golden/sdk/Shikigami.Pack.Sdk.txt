@@ -18,9 +18,13 @@ ExecutionSnapshot
 FlowRunContext (..)
 IOE
 Logger
+ObservationKind (..)
+ObservationProvider (..)
+ObservationResult (..)
 OperationContext (..)
 PackGauge (..)
 PackMetrics (..)
+PackObservation (..)
 PackSecret
 PackSetting (..)
 PackSettings

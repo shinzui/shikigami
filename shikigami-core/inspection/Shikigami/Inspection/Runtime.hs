@@ -4,6 +4,8 @@ module Shikigami.Inspection.Runtime
     withInspectionRuntime,
     withServerRuntime,
     withServerRuntimeUsing,
+    withServerOperations,
+    ServerInputs (..),
     GraphHooks (..),
     defaultGraphHooks,
     GraphStats (..),
@@ -48,7 +50,12 @@ import Pgmq.Inspect.Config qualified as Pgmq
 import Pgmq.Inspect.Env qualified as Pgmq
 import Pgmq.Inspect.Server qualified as Pgmq
 import PostgresqlConnectionString qualified as ConnectionString
+import Shikigami.Agent.Catalog (AgentCatalog)
+import Shikigami.Directory (DirectoryHandle)
+import Shikigami.Flow.Pack (ObservationProvider)
 import Shikigami.Inspection.Catalog (loadInspectionHooks)
+import Shikigami.Inspection.Operations qualified as Operations
+import Shikigami.Inspection.Operations.Reference (References)
 import Shikigami.Inspection.Settings (InspectionSettings (..), MutationAccess (..), inspectionHostText, inspectionLimitInt, inspectionOriginText, inspectionPortInt, revealInspectionCredential)
 import Shikigami.Inspection.TaskGraph (GraphHooks (..), GraphStats (..), defaultGraphHooks, withGraphs)
 import Shikigami.Log qualified as Log
@@ -103,9 +110,22 @@ withServerRuntime :: Maybe InspectionSettings -> Log.Logger -> ConnectionSetting
 withServerRuntime = withServerRuntimeUsing defaultGraphHooks
 
 withServerRuntimeUsing :: GraphHooks -> Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> (Maybe InspectionRuntime -> IO a) -> IO a
-withServerRuntimeUsing hooks settings logger connection store metrics = withSurfaces (Just hooks) settings logger connection store metrics []
+withServerRuntimeUsing hooks settings logger connection store metrics = withSurfaces (Just (hooks, Nothing)) settings logger connection store metrics []
 
-withSurfaces :: Maybe GraphHooks -> Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> [Ops.MountedSurface] -> (Maybe InspectionRuntime -> IO a) -> IO a
+-- | Only the server boot path supplies application providers and references.
+-- The service constructs graph readers after substituting the isolated pool.
+data ServerInputs = ServerInputs
+  { catalog :: !AgentCatalog,
+    directory :: !DirectoryHandle,
+    observations :: ![ObservationProvider],
+    references :: !References
+  }
+
+withServerOperations :: ServerInputs -> GraphHooks -> Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> (Maybe InspectionRuntime -> IO a) -> IO a
+withServerOperations inputs hooks settings logger connection store metrics =
+  withSurfaces (Just (hooks, Just inputs)) settings logger connection store metrics []
+
+withSurfaces :: Maybe (GraphHooks, Maybe ServerInputs) -> Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> [Ops.MountedSurface] -> (Maybe InspectionRuntime -> IO a) -> IO a
 withSurfaces _ Nothing _ _ _ _ _ action = action Nothing
 withSurfaces graphs (Just settings) logger connection store metrics extras action = do
   hooks <- loadInspectionHooks
@@ -143,18 +163,29 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
     Pgmq.withInspectRuntime pgmqConfig (Pgmq.poolEnv pool Nothing) \pgmq ->
       Ops.withFeedHandle http feeds inspectionStore \handle -> do
         keiro <- Ops.opsApplicationWithFeeds http handle hooks inspectionStore
+        operations <- case (graphs, settings.operations) of
+          (Just (graphHooks, Just inputs), Just config) -> do
+            verify <- Operations.fileVerifier settings config
+            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations (Just (Operations.graphRead inputs.references inspectionStore)) Nothing
+            Just <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
+          _ -> pure Nothing
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras
             boundedCompanions = map (\surface -> surface {Ops.application = boundedCompanion settings companionBudget surface.application}) companions
         let serve mounted stats = do
               router <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.composeSurfaces (Ops.ComposeConfig (map inspectionOriginText settings.allowedOrigins)) (Ops.MountedSurface Ops.keiroPrefix keiro : mounted <> boundedCompanions))
-              let application = authorizeFor (isJust graphs) settings logger router
+              let native = authorizeFor (isJust graphs) settings logger router
+                  application req respond = case pathInfo req of
+                    "v1" : "shikigami" : "ops" : _ | Just mountedOps <- operations -> mountedOps req respond
+                    _ : "shikigami" : "ops" : _ -> respond (failure status404 "not_found")
+                    "shikigami" : "ops" : _ -> respond (failure status404 "not_found")
+                    _ -> native req respond
               Ops.withOpsHttpServer server application \listener -> do
                 Log.logInfo logger "inspection.listening" ["host" .= (inspectionHostText settings.host), "port" .= listener.serverPort, "scope" .= ("this-process" :: Text)]
                 result <- race (wait listener.serverThread >> fail "inspection listener stopped unexpectedly") (action (Just (InspectionRuntime listener.serverPort handle stats (readTVar metricsState.connectionCount))))
                 either pure pure result
         case graphs of
           Nothing -> serve [] (pure (GraphStats 0 0 0 0 0 0))
-          Just graphHooks -> do
+          Just (graphHooks, _) -> do
             prefix <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.mkSurfacePrefix "shikigami")
             withGraphs graphHooks settings handle inspectionStore (\app -> serve [Ops.MountedSurface prefix app])
 

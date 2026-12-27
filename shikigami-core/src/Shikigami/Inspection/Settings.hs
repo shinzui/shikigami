@@ -3,7 +3,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 
 -- | Secret, explicitly enabled operational configuration. Settei owns its source.
-module Shikigami.Inspection.Settings (InspectionSettings (..), InspectionCredential, revealInspectionCredential, InspectionLimit, parseInspectionLimit, inspectionLimitInt, InspectionHost, inspectionHostText, InspectionPort, inspectionPortInt, InspectionOrigin, inspectionOriginText, MutationAccess (..)) where
+module Shikigami.Inspection.Settings (OperationsSettings (..), InspectionSettings (..), InspectionCredential, revealInspectionCredential, InspectionLimit, parseInspectionLimit, inspectionLimitInt, InspectionHost, inspectionHostText, InspectionPort, inspectionPortInt, InspectionOrigin, inspectionOriginText, MutationAccess (..)) where
 
 import Control.Monad (unless)
 import Data.Aeson (FromJSON (..), withObject, withText, (.!=), (.:), (.:?))
@@ -49,7 +49,8 @@ data InspectionSettings = InspectionSettings
     maxFrameBytes :: !(InspectionLimit "maxFrameBytes"),
     maxQueuedBytes :: !(InspectionLimit "maxQueuedBytes"),
     maxQueuedFrames :: !(InspectionLimit "maxQueuedFrames"),
-    refreshMillis :: !(InspectionLimit "refreshMillis")
+    refreshMillis :: !(InspectionLimit "refreshMillis"),
+    operations :: !(Maybe OperationsSettings)
   }
   deriving stock (Generic, Eq)
 
@@ -77,12 +78,13 @@ instance FromJSON InspectionSettings where
         <*> fields .:? "maxQueuedBytes" .!= (InspectionLimit 524288)
         <*> fields .:? "maxQueuedFrames" .!= (InspectionLimit 16)
         <*> fields .:? "refreshMillis" .!= (InspectionLimit 1000)
+        <*> fields .:? "operations"
     unless (maybe True ((/= revealInspectionCredential settings.readToken) . revealInspectionCredential) settings.writeToken) (fail "inspection credentials require distinct tokens of 32..4096 characters")
     unless (settings.mutationsEnabled == InspectionReadOnly || maybe False (const True) settings.writeToken) (fail "inspection mutations require a separate writeToken")
     unless ((inspectionLimitInt settings.maxFrameBytes) >= 256 && (inspectionLimitInt settings.maxQueuedBytes) >= (inspectionLimitInt settings.maxFrameBytes) && (inspectionLimitInt settings.maxQueuedFrames) >= 2 && (inspectionLimitInt settings.maxResponseBytes) >= (inspectionLimitInt settings.maxFrameBytes) && all (<= 300) [(inspectionLimitInt settings.readDeadlineSeconds), (inspectionLimitInt settings.mutationDeadlineSeconds), (inspectionLimitInt settings.deliveryDeadlineSeconds)] && (inspectionLimitInt settings.statementTimeoutMillis) <= (inspectionLimitInt settings.readDeadlineSeconds) * 1000) (fail "inspection byte or deadline limits are inconsistent")
     pure settings
     where
-      accepted = ["host", "port", "readToken", "writeToken", "mutationsEnabled", "allowedOrigins", "maxConcurrentReads", "readDeadlineSeconds", "mutationDeadlineSeconds", "deliveryDeadlineSeconds", "statementTimeoutMillis", "maxResponseBytes", "maxRequestBytes", "maxConnections", "maxViews", "maxFrameBytes", "maxQueuedBytes", "maxQueuedFrames", "refreshMillis"]
+      accepted = ["host", "port", "readToken", "writeToken", "mutationsEnabled", "allowedOrigins", "maxConcurrentReads", "readDeadlineSeconds", "mutationDeadlineSeconds", "deliveryDeadlineSeconds", "statementTimeoutMillis", "maxResponseBytes", "maxRequestBytes", "maxConnections", "maxViews", "maxFrameBytes", "maxQueuedBytes", "maxQueuedFrames", "refreshMillis", "operations"]
 
 validOrigin :: Text -> Bool
 validOrigin value = case parseURI (Text.unpack value) of
@@ -149,3 +151,22 @@ data MutationAccess = InspectionReadOnly | InspectionMutable
 
 instance FromJSON MutationAccess where
   parseJSON value = (\allowed -> if allowed then InspectionMutable else InspectionReadOnly) <$> parseJSON @Bool value
+
+-- | An absent block never registers the operator mount. The grants file
+-- belongs to the gateway administrator and is replaced by atomic rename.
+data OperationsSettings = OperationsSettings
+  { deployment :: !Text,
+    grantsFile :: !FilePath,
+    reads :: !Bool,
+    mutations :: !Bool,
+    origins :: ![InspectionOrigin]
+  }
+  deriving stock (Eq)
+
+instance FromJSON OperationsSettings where
+  parseJSON = withObject "operations" \fields -> do
+    unless (all (`elem` ["deployment", "grantsFile", "reads", "mutations", "origins"]) (KeyMap.keys fields)) (fail "unknown operations setting")
+    settings <- OperationsSettings <$> fields .: "deployment" <*> fields .: "grantsFile" <*> fields .:? "reads" .!= False <*> fields .:? "mutations" .!= False <*> fields .:? "origins" .!= []
+    unless (Text.length settings.deployment <= 128 && not (Text.null (Text.strip settings.deployment)) && take 1 settings.grantsFile == "/") (fail "invalid operations deployment or grant source")
+    unless (not settings.mutations || (settings.reads && not (null settings.origins))) (fail "operations mutations require reads and explicit origins")
+    pure settings
