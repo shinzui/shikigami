@@ -29,7 +29,7 @@ import Keiro.Workflow.Awakeable.Schema qualified as Wake
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema qualified as Child
 import Keiro.Workflow.Inspection qualified as I
-import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance)
+import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, lookupTraceAwaitedStep)
 import Keiro.Workflow.Schema (stepExists)
 import Kiroku.Store.Connection (KirokuStore)
 import Kiroku.Store.Effect (Store, runStoreIO)
@@ -45,7 +45,7 @@ import Shikigami.Execution.Observation qualified as E
 import Shikigami.Execution.Transcript qualified as T
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as Driver
 
-data Key = Key {owner :: Text, identifier :: Text, generation :: Int}
+data Key = Key {owner :: !Text, identifier :: !Text, generation :: !Int}
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (ToJSON)
 
@@ -54,11 +54,11 @@ data Action = InspectReview ReviewRequestId deriving stock (Eq, Show)
 instance ToJSON Action where
   toJSON (InspectReview review) = object ["inspectReview" .= review]
 
-data Node = Node {key :: Key, state :: Text, reason :: Text, deadline :: Maybe UTCTime, action :: Maybe Action}
+data Node = Node {key :: !Key, state :: !Text, reason :: !Text, deadline :: !(Maybe UTCTime), action :: !(Maybe Action)}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
-data Edge = Edge {waiting :: Key, dependency :: Key}
+data Edge = Edge {waiting :: !Key, dependency :: !Key}
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (ToJSON)
 
@@ -67,12 +67,12 @@ data Coverage = Complete | Partial | Stale
   deriving anyclass (ToJSON)
 
 data Explanation = Explanation
-  { lifecycle :: Status.RunLifecycle,
-    root :: Key,
-    observedAt :: UTCTime,
-    coverage :: Coverage,
-    nodes :: [Node],
-    edges :: [Edge]
+  { lifecycle :: !Status.RunLifecycle,
+    root :: !Key,
+    observedAt :: !UTCTime,
+    coverage :: !Coverage,
+    nodes :: ![Node],
+    edges :: ![Edge]
   }
   deriving stock (Eq, Show)
 
@@ -193,7 +193,8 @@ traceWait runId clock local row execution budget
           let recorded = stepExists name wid base.key.generation
           spawned <- recorded (childSpawnStepName child)
           finished <- recorded (childResultStepName child)
-          pure (spawned && not finished)
+          awaited <- lookupTraceAwaitedStep name wid base.key.generation
+          pure (spawned && not finished && maybe True (== link.awaitStep) awaited)
       | otherwise = pure False
       where
         child = WorkflowId link.childId

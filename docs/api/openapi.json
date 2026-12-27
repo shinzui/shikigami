@@ -220,6 +220,9 @@
           },
           "trigger": {
             "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/RunUsageSummary"
           }
         },
         "required": [
@@ -410,6 +413,42 @@
         ],
         "type": "object"
       },
+      "CostGroup": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "unit",
+          "basis",
+          "revision",
+          "reasons",
+          "amount"
+        ],
+        "type": "object"
+      },
       "CriterionView": {
         "properties": {
           "description": {
@@ -551,6 +590,24 @@
           "receipt",
           "actor",
           "command"
+        ],
+        "type": "object"
+      },
+      "Measurement": {
+        "properties": {
+          "eligible": {
+            "type": "integer"
+          },
+          "known": {
+            "type": "integer"
+          },
+          "observed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observed",
+          "eligible"
         ],
         "type": "object"
       },
@@ -2291,6 +2348,74 @@
           "acceptedAt",
           "requestedBy",
           "disposition"
+        ],
+        "type": "object"
+      },
+      "RunUsageSummary": {
+        "properties": {
+          "cacheRead": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "cacheWrite": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "costObserved": {
+            "type": "integer"
+          },
+          "costs": {
+            "items": {
+              "$ref": "#/components/schemas/CostGroup"
+            },
+            "type": "array"
+          },
+          "groupsTruncated": {
+            "type": "boolean"
+          },
+          "input": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "inventoryComplete": {
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "output": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "reasoning": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "refused": {
+            "type": "integer"
+          },
+          "sent": {
+            "type": "integer"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Measurement"
+          },
+          "uncertain": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inventoryComplete",
+          "uncertain",
+          "refused",
+          "input",
+          "output",
+          "cacheRead",
+          "cacheWrite",
+          "reasoning",
+          "total",
+          "costs",
+          "costObserved",
+          "models",
+          "groupsTruncated"
         ],
         "type": "object"
       },

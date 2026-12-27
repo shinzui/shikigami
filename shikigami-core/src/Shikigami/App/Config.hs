@@ -405,6 +405,7 @@ data AppConfig = AppConfig
     -- default so existing deployments retain their pre-directory behavior.
     directorySettings :: !DirectorySettings,
     httpAuth :: !HttpAuthSettings,
+    usageGrants :: !(Set (Text, Text)),
     inspection :: !(Maybe InspectionSettings),
     -- | Root-run-wide maximum number of distinct descendant workflows when an
     -- agent declaration does not choose its own limit.
@@ -525,6 +526,9 @@ kernelAppConfig =
     <*> withDefault agentsStrictSetting (constant "lenient-agents" "Report a manifest that fails to load, but start anyway" LenientManifests)
     <*> directorySettingsConfig
     <*> httpAuthConfig
+    <*> withDefault
+      (secretSetting (stableKey "http.usage_grants") "Caller and agent pairs permitted to inspect model usage for their own requests" jsonDecoder)
+      (constant "usage-denied" "Run usage requires an explicit grant" Set.empty)
     <*> optional (secretSetting inspectionKey "Isolated administrative listener, distinct read/write credentials and bounded inspection profile" jsonDecoder)
     <*> withDefault delegationBudgetSetting (constant "delegation-budget" "Bound the complete descendant tree of a root run" defaultDelegationBudget)
     <*> withDefault schedulerCatchUpSetting (constant "skip-missed" "Waking late arms the next future tick instead of replaying every missed minute" SkipMissed)
@@ -1566,6 +1570,7 @@ kernelEnvironmentBindings =
     binding (EnvName "SHIKIGAMI_KAFKA_EVENTS_GROUP") kafkaEventsGroupKey,
     binding (EnvName "SHIKIGAMI_KAFKA_INCLUDE_AGENT_ACTORS") kafkaIncludeAgentActorsKey,
     binding (EnvName "SHIKIGAMI_KAFKA_DEAD_LETTER_QUEUE") kafkaDeadLetterQueueKey,
+    binding (EnvName "SHIKIGAMI_HTTP_USAGE_GRANTS") (stableKey "http.usage_grants"),
     binding (EnvName "SHIKIGAMI_HTTP_AUTH_MODE") httpAuthModeKey,
     binding (EnvName "SHIKIGAMI_HTTP_AUTH_CALLER") httpAuthCallerKey,
     binding (EnvName "SHIKIGAMI_API_TOKEN") httpAuthTokenKey,

@@ -42,6 +42,7 @@ import Servant.Health (ProbeCheck)
 import Shikigami.Agent.Catalog (AgentCatalog (..), catalogFromReport)
 import Shikigami.Agent.Loader (loadAgentsLoud)
 import Shikigami.AgentRun.Status (RunStatusFailure (..), deriveRunStatus)
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App.Config (AppConfig (..), HttpAuthSettings (..), Role (ServerRole), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl, runAppConfigWith)
 import Shikigami.Directory qualified as Directory
@@ -90,7 +91,7 @@ newServerEnv :: Tracer -> StoreConnection.KirokuStore -> AppConfig -> Log.Logger
 newServerEnv tracer store config logger catalog directory = do
   let pool = StoreConnection.pool store
   (livenessCheck, readinessCheck) <- mkHealthChecks pool
-  pure (newServerEnvWith tracer config pool logger catalog directory livenessCheck readinessCheck & #readRunStatus .~ deriveRunStatus store & #store .~ Just store)
+  pure (newServerEnvWith tracer config pool logger catalog directory livenessCheck readinessCheck & #readRunStatus .~ deriveRunStatus store & #readRunUsage .~ Usage.readAuthorizedUsage store config.usageGrants & #store .~ Just store)
 
 -- | Build the environment with probe checks supplied by the caller.
 --
@@ -107,6 +108,7 @@ newServerEnvWith tracer config pool logger catalog directory livenessCheck readi
       tracer,
       pool,
       store = Nothing,
+      readRunUsage = \_ _ _ -> pure (Right Nothing),
       readRunStatus = \_ _ -> pure (Left RunStatusStoreUnavailable),
       logger,
       catalog,

@@ -32,6 +32,7 @@ import Shikigami.AgentRun.Index
 import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.RequestKey (parseRequestKey)
 import Shikigami.AgentRun.Status qualified as Status
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.AgentWorkflowSpec (decl, isCompleted, job, missingTaskDecl, permanentFailureJob, testDepsWithAgents)
 import Shikigami.App (AppEnv (..), noopTracer)
 import Shikigami.Authority (allowAllForTests, recordedIn)
@@ -56,6 +57,8 @@ tests fixture =
         admit store older (Just beta)
         original <- right =<< lookupAdmission store older
         fmap fst original @?= Just alpha
+        history <- right =<< Usage.readRunUsage store older 0
+        history.summary @?= Usage.aggregate False []
         Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.NotRetained)
         replicateM_ 1000 (append store newer (Just alpha) "authority.decided" (object ["decision" .= ("allowed" :: Text)]))
         append store newer (Just alpha) "authority.decided" (object [])

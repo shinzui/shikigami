@@ -6,6 +6,7 @@ import Data.Aeson qualified as Aeson
 import Data.ByteString.Builder (toLazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Generics.Labels ()
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Keiro.Workflow.Types (WorkflowId (..))
@@ -23,6 +24,7 @@ import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.RequestKey (requestKeyText)
 import Shikigami.AgentRun.Status qualified as Status
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.Api.Problem
 import Shikigami.App.Config (AppConfig (..), HttpAuthSettings (..))
 import Shikigami.Caller.Api
@@ -45,7 +47,16 @@ agentRunServer env caller agent = AgentRunApi {request = requestRun, show = show
             Left Status.RunStatusStoreUnavailable -> pure (RunShowUnavailable unavailable)
             Left Status.RunStatusHistoryInvalid -> pure (RunShowInternal (problem Internal "The stored run history cannot be interpreted."))
             Right Nothing -> pure (RunMissing missingRun)
-            Right (Just view) -> pure (RunFound (statusView view))
+            Right (Just view) -> do
+              let config = env.appConfig
+              case config.httpAuth of
+                AuthBearer {}
+                  | caller.callerId /= "anonymous" && Set.member (caller.callerId, agentNameText agent) config.usageGrants ->
+                      liftIO (env.readRunUsage caller.callerId agent (WorkflowId runId)) >>= \case
+                        Right usage -> pure (RunFound ((statusView view) {usage}))
+                        Left Usage.Unavailable -> pure (RunShowUnavailable unavailable)
+                        Left _ -> pure (RunShowInternal (problem Internal "The stored usage cannot be interpreted."))
+                _ -> pure (RunFound (statusView view))
     listRuns page
       | isNothing (Catalog.lookupAgent env.catalog agent) = pure (RunListAgentMissing missingAgent)
       | page.pageSize == 0 = pure (RunPageInvalid (invalidPage page))
@@ -98,6 +109,7 @@ statusView view =
     (fmap (\failure -> RunFailureView (Status.failureKindText failure.kind) failure.reason) view.failure)
     (RepositoryEvidenceView <$> view.repositoryEvidence)
     (renderOutcome <$> view.outcome)
+    Nothing
   where
     renderOutcome (value :: Outcome.RunOutcome) = RunOutcomeView 1 (maybe "playbook" (const "validated_commit") value.workspace) (Outcome.stopCauseText <$> value.stoppedBy) value.stoppingStep value.passedGates value.overriddenGates (value.workspace <&> \decision -> ValidationView decision.repository decision.base (workspaceCoordinateText <$> decision.commit) (workspaceCoordinateText <$> decision.parent) (workspaceCoordinateText <$> decision.tree) [ValidationCheckView check.rule check.exitCode check.passed | check <- decision.checks])
 

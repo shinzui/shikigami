@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+* **Update**: FRIC-161 accepted: Confirmed both affected files are unchanged from the start of Plan 160.
+
+
+* **Addition**: FRIC-161 records nuisance tooling friction with mori://shinzui/shikigami: The conventions check reports seven unrelated findings on the operator candidate
+
+
 * **Update**: FRIC-160 accepted: Use serial qualification while fixtures contend for local execution time.
 
 * **Addition**: FRIC-160 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-core: Parallel decision fixtures time out during campaign recovery testing

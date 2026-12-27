@@ -56,6 +56,7 @@ library
     Shikigami.Agent.Command.RunBehavior
     Shikigami.Agent.Command.Schema
     Shikigami.Agent.Command.Up
+    Shikigami.Agent.Command.Usage
     Shikigami.Agent.Preflight
     Shikigami.Agent.Trust
 
@@ -171,7 +172,10 @@ test-suite shikigami-agent-test
     effectful,
     filepath,
     generic-lens,
+    hasql-transaction,
     keiro,
+    kioku-api,
+    kioku-core,
     kiroku-store,
     lens,
     optparse-applicative,
@@ -182,6 +186,7 @@ test-suite shikigami-agent-test
     shikigami-agent,
     shikigami-core,
     shikigami-core:local-host,
+    shikigami-migrations:test-support,
     shikumi,
     shikumi-tools,
     tasty,

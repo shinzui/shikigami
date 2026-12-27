@@ -167,6 +167,7 @@ import Shikigami.Execution.SelectionRuntime qualified as SelectionRuntime
 import Shikigami.Execution.Start qualified as ExecutionStart
 import Shikigami.Execution.Tools qualified as ExecutionTools
 import Shikigami.Execution.Transcript qualified as Execution
+import Shikigami.Execution.Usage qualified as Reporting
 import Shikigami.Flow qualified as Flow
 import Shikigami.Flow.Acknowledgement
   ( ApprovalAcknowledgementFailed (..),
@@ -407,7 +408,30 @@ runAdmittedAgent deps job = do
       case admitted of
         Left refusal -> pure (Left (PermanentAgentRunFailure (Evidence.refusalCode refusal)))
         Right reader -> do
-          runStep scoped (StepName "record-admission") (liftIO (recordAdmission scoped job decl))
+          runStep scoped (StepName "record-admission") do
+            liftIO (recordAdmission scoped job decl)
+            generation <- Workflow.currentRunGeneration
+            let wid = (runJobWorkflowId job).unWorkflowId
+                covered = case decl.behavior of
+                  CodingAgent {} -> False
+                  _ -> True
+            runTransaction
+              ( Reporting.recordMember
+                  ( Reporting.Member
+                      (SelectionRuntime.assignmentIdFor wid)
+                      wid
+                      (agentNameText job.agentName)
+                      (either (const "") id (identityText job.identity))
+                      (Just (jobIdempotencyKey job))
+                      (fmap (.unWorkflowId) job.parentRunWorkflowId)
+                      Nothing
+                      Nothing
+                      generation
+                      Nothing
+                      Nothing
+                      covered
+                  )
+              )
           result <- runResolvedAgent scoped reader job decl
           runStep scoped (StepName "record-finish") (liftIO (recordFinish scoped job result))
           pure result
@@ -841,7 +865,9 @@ runSessionedAgent ::
   SessionId ->
   Eff (Workflow : AppEffects) (Either AgentRunFailure AgentRunResult)
 runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl@AgentDecl {memory = MemoryPolicy {recallLimit = declaredRecallLimit}} sid = do
-  prior <- runStep deps (StepName "recall") (liftIO (recallAgentLearnings ((.appEnv) deps) ((.deliveryPool) deps) declaredRecallLimit recordedIdentity (recallQuery decl (behaviorKindText ((.behavior) decl)) ((.triggerPayload) job))))
+  prior <- runStep deps (StepName "recall") do
+    runTransaction (Reporting.bindSession (SelectionRuntime.assignmentIdFor (runJobWorkflowId job).unWorkflowId) (idText sid))
+    (liftIO (recallAgentLearnings ((.appEnv) deps) ((.deliveryPool) deps) declaredRecallLimit recordedIdentity (recallQuery decl (behaviorKindText ((.behavior) decl)) ((.triggerPayload) job))))
   behaviorE <-
     withSpan' "behavior" (spanArgs Internal) \traceSpan -> do
       addAttribute traceSpan "agent.name" (agentDeclName decl)

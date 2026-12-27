@@ -55,6 +55,7 @@ import Shikigami.Agent.Command.Routine (NewRoutine (..), RunRoutine (..), runNew
 import Shikigami.Agent.Command.RunBehavior (runRunBehavior)
 import Shikigami.Agent.Command.Schema (SchemaCommand (..), runSchema)
 import Shikigami.Agent.Command.Up (UpOptions (..), runUp)
+import Shikigami.Agent.Command.Usage qualified as Usage
 import Shikigami.Agent.Payload (payloadArgument)
 import Shikigami.AgentRun.Index (defaultRunIndexLimit, maxRunIndexLimit, runIndexLimitInt)
 import Shikigami.App.Config (AppConfig, Role (..))
@@ -178,7 +179,7 @@ localRole commands =
 localOperatorCommands :: Parser (AppConfig -> IO ())
 localOperatorCommands =
   hsubparser (commandGroup "Routine agents" <> runRoutineCommand <> newRoutine <> up <> doctor)
-    <|> hsubparser (commandGroup "Runs and record" <> hidden <> runsCommand <> local "ledger" "Print the action record, oldest first" ledgerParser)
+    <|> hsubparser (commandGroup "Runs and record" <> hidden <> runsCommand <> conversationsCommand <> local "ledger" "Print the action record, oldest first" ledgerParser)
     <|> hsubparser
       ( commandGroup "Authority"
           <> hidden
@@ -276,6 +277,7 @@ localOperatorCommands =
             )
             (progDesc "Check every prerequisite of routine agents; each failure names its fix")
         )
+    conversationsCommand = command "conversations" (info (hsubparser (command "usage" (info (Usage.runUsage <$> (Usage.Conversation <$> strArgument (metavar "CONVERSATION-ID")) <*> usageJson <*> usageOffset) (progDesc "Report usage across conversation turns")))) (progDesc "Inspect a conversation"))
     runsCommand = command "runs" (info (runLocalRuns <$> runsParser) (progDesc "List recent runs with outcome, decisions and report (list), or show one run (show)"))
 
 -- | What other programs call by @shikigami-local@'s path: Claude Code's
@@ -367,6 +369,12 @@ mcpParser =
 playbookParser :: Parser LocalCommand
 playbookParser = hsubparser (command "validate" (info (ValidatePlaybook <$> strArgument (metavar "BUNDLE.dhall" <> completer declarationFileCompleter)) (progDesc "Load and check a playbook bundle and print its step tree")))
 
+usageJson :: Parser Bool
+usageJson = switch (long "json" <> help "Print usage as JSON")
+
+usageOffset :: Parser Int
+usageOffset = option auto (long "offset" <> value 0 <> metavar "N" <> help "Skip N attempts in detail, keeping full totals")
+
 -- | @runs@: @list@ and @show@, and the earlier @runs [RUN-ID]@, which a run
 -- id (a UUID) can never confuse with either word.
 runsParser :: Parser RunsQuery
@@ -374,6 +382,7 @@ runsParser =
   hsubparser
     ( command "list" (info listing (progDesc "List recent runs with outcome, decisions and report, newest first"))
         <> command "explain" (info (ExplainRun <$> strArgument (metavar "RUN-ID") <*> format) (progDesc "Explain a run’s current dependencies"))
+        <> command "usage" (info (RunUsage <$> strArgument (metavar "RUN-ID") <*> usageJson <*> usageOffset) (progDesc "Report model attempts, tokens and cost"))
         <> command "show" (info showing (progDesc "Show one run's record and outputs"))
     )
     <|> (RunsQuery <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs")) <*> limitOption <*> agentOption <*> afterOption <*> format <*> artifactsOption)

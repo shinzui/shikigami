@@ -39,12 +39,14 @@ import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.Run (AgentRunResult (..))
 import Shikigami.Agent.RunJob (RunJob (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow qualified as Agent
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Attestation.Compliance (ComplianceDecision (..), ComplianceRollUp (..))
 import Shikigami.Attestation.PolicyValue qualified as PV
 import Shikigami.Attestation.Profile (ProfileId (..), ProfileVersion (..))
 import Shikigami.Attestation.Profile qualified as Profile
 import Shikigami.Attestation.Resolve (ResolvedProfile, resolvedProfileFor)
+import Shikigami.Authority (allowAllForTests, recordedIn)
 import Shikigami.Behavior.Provider.Coordinate qualified as Coordinate
 import Shikigami.Behavior.Run (BehaviorEnv (..), newBehaviorEnv)
 import Shikigami.Behavior.StubProvider (stubModel)
@@ -63,6 +65,7 @@ import Shikigami.Flow.Pack (PackFlow (..), RegisteredFlow (..))
 import Shikigami.Flow.Pack qualified as FlowPack
 import Shikigami.Flow.Routing qualified as Routing
 import Shikigami.FormatVersion (FormatVersion (V1))
+import Shikigami.Log qualified as Log
 import Shikigami.Log.Correlation (runCorrelationId)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Output (OutputDecl)
@@ -119,7 +122,8 @@ withRuntime fixture use = withShikigamiFreshDatabase fixture \connection ->
 deps :: AppEnv -> KirokuStore -> BehaviorEnv -> ApiProvider -> Decision.DecisionServices -> Agent.AgentRunDeps
 deps app store behavior handler services =
   (Fixture.routerDeps app behavior (Routing.RoutingRuntime (\_ -> pure Fixture.catalog) (\_ _ _ -> error "router evaluator must not run")) [declaration, Fixture.successSpecialist "first"])
-    { Agent.decisions = (services & #providers .~ ([handler])),
+    { Agent.actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests,
+      Agent.decisions = (services & #providers .~ ([handler])),
       Agent.flows = exampleFlowRegistry,
       Agent.deliveryPool = Just store.pool
     }
@@ -154,6 +158,9 @@ tests fixture =
           _ <- assertCompleted =<< Agent.runAgentRunWorkflow runtime request
           observed >>= (@?= ["stub-triage", "stub-investigate", "stub-investigate"])
           evidence <- report store "decision-three-calls"
+          usage <- expectRight =<< Usage.readRunUsage store (runJobWorkflowId request) 0
+          usage.summary.sent @?= Just 3
+          map (.purpose) usage.attempts @?= replicate 3 "decision"
           length evidence.calls @?= 3
           evidence.complete @?= True
           length evidence.invocations @?= 2

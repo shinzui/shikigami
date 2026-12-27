@@ -120,6 +120,7 @@ import Shikigami.Execution.SelectionRuntime qualified as SelectionRuntime
 import Shikigami.Execution.Start qualified as ExecutionStart
 import Shikigami.Execution.Tools qualified as ExecutionTools
 import Shikigami.Execution.Transcript qualified as Execution
+import Shikigami.Execution.Usage qualified as Reporting
 import Shikigami.Flow.Decision qualified as FlowDecision
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Log qualified as Log
@@ -922,7 +923,29 @@ processSelectedTurn :: ConversationEnv -> ConversationExecution -> ResolvedAgent
 processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessage {conversationId = msgConversationId, messageId = msgMessageId, content = msgContent} = do
   sid <- step (StepName "resolve-session") (liftIO (requireRight =<< resolveSession env recordedIdentity decl (declarationCoordinateText msgConversationId)))
   userTurn <-
-    step (StepName "record-user") $
+    step (StepName "record-user") do
+      (_, workflow) <- currentWorkflow
+      generation <- currentRunGeneration
+      let message = declarationCoordinateText msgMessageId
+          assignment = SelectionRuntime.conversationAssignmentIdFor workflow.unWorkflowId message
+          covered = case decl.behavior of Agent.Skill {} -> True; _ -> False
+      runTransaction
+        ( Reporting.recordMember
+            ( Reporting.Member
+                assignment
+                workflow.unWorkflowId
+                (agentNameText decl.name)
+                (resolvedIdentityText recordedIdentity)
+                Nothing
+                Nothing
+                (Just (declarationCoordinateText msgConversationId))
+                (Just (conversationEpochOfWorkflowId workflow))
+                generation
+                (Just message)
+                (Just (idText sid))
+                covered
+            )
+        )
       liftIO do
         turns <- loadTurns env sid
         recordTurnOnce env recordedIdentity sid ("conversation:user:" <> declarationCoordinateText msgMessageId) Nothing "user" msgContent turns

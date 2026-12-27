@@ -1,0 +1,8 @@
+Usage: shikigami-local conversations usage CONVERSATION-ID [--json] [--offset N]
+
+  Report usage across conversation turns
+
+Available options:
+  --json                   Print usage as JSON
+  --offset N               Skip N attempts in detail, keeping full totals
+  -h,--help                Show this help text

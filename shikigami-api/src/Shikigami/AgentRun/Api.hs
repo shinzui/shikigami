@@ -36,6 +36,7 @@ import Relay.Pagination.Servant (RelayPage, RelayPageError)
 import Servant.API
 import Servant.API.MultiVerb
 import Shikigami.AgentRun.RequestKey
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.Api.Problem
 import Shikigami.Objective.Reference (ObjectiveAssociation)
 import Shikigami.Prelude hiding ((.=))
@@ -151,14 +152,15 @@ data AgentRunStatus = AgentRunStatus
     summary :: !(Maybe Text),
     failure :: !(Maybe RunFailureView),
     repositoryEvidence :: !(Maybe RepositoryEvidenceView),
-    outcome :: !(Maybe RunOutcomeView)
+    outcome :: !(Maybe RunOutcomeView),
+    usage :: !(Maybe Usage.Summary)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON)
 
 instance ToJSON AgentRunStatus where
   toJSON view = case Aeson.genericToJSON Aeson.defaultOptions view of
-    Aeson.Object fields -> Aeson.Object (foldr Keys.delete fields (["repositoryEvidence" | isNothing view.repositoryEvidence] <> ["outcome" | isNothing view.outcome]))
+    Aeson.Object fields -> Aeson.Object (foldr Keys.delete fields (["repositoryEvidence" | isNothing view.repositoryEvidence] <> ["outcome" | isNothing view.outcome] <> ["usage" | isNothing view.usage]))
     value -> value
 
 data RunOutcomeView = RunOutcomeView
@@ -322,6 +324,17 @@ data RunRequestView = RunRequestView
 
 instance ToSchema RunRequestView where
   declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions defaultOptions)
+
+instance ToSchema Usage.Measurement where
+  declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions defaultOptions)
+
+instance ToSchema Usage.CostGroup where
+  declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions defaultOptions)
+
+instance ToSchema Usage.Summary where
+  declareNamedSchema proxy = do
+    O.NamedSchema _ schema <- genericDeclareNamedSchema (fromAesonOptions defaultOptions) proxy
+    pure (O.NamedSchema (Just "RunUsageSummary") schema)
 
 instance ToSchema AgentRunStatus where
   declareNamedSchema proxy = do

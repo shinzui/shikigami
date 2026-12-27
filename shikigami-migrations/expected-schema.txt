@@ -408,6 +408,22 @@ column	sink_grants.revoked_at	timestamp with time zone
 column	sink_grants.revoked_by	text
 column	sink_grants.sink_kind	text not null
 column	sink_grants.updated_at	timestamp with time zone not null default now()
+column	usage_members.agent	text not null
+column	usage_members.assignment_id	text not null
+column	usage_members.conversation_id	text
+column	usage_members.covered	boolean not null
+column	usage_members.epoch	bigint
+column	usage_members.generation	bigint not null
+column	usage_members.message_id	text
+column	usage_members.parent_id	text
+column	usage_members.principal	text not null
+column	usage_members.run_key	text
+column	usage_members.session_id	text
+column	usage_members.workflow_id	text not null
+column	usage_observations.attempt_id	text not null
+column	usage_observations.facts	jsonb not null
+column	usage_observations.namespace	text not null
+column	usage_observations.owner_id	text not null
 column	watchdog_claims.active_sweep	text
 column	watchdog_claims.claim_key	text not null
 column	watchdog_claims.principal	jsonb not null
@@ -1086,6 +1102,22 @@ constraint	sink_grants.sink_grants_granted_not_null	NOT NULL granted
 constraint	sink_grants.sink_grants_output_kind_check	CHECK (((sink_kind ~ '^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$'::text) AND (length(sink_kind) <= 64)))
 constraint	sink_grants.sink_grants_sink_kind_not_null	NOT NULL sink_kind
 constraint	sink_grants.sink_grants_updated_at_not_null	NOT NULL updated_at
+constraint	usage_members.usage_members_agent_not_null	NOT NULL agent
+constraint	usage_members.usage_members_assignment_id_not_null	NOT NULL assignment_id
+constraint	usage_members.usage_members_check	CHECK ((((conversation_id IS NULL) AND (run_key IS NOT NULL) AND (message_id IS NULL) AND (epoch IS NULL)) OR ((conversation_id IS NOT NULL) AND (message_id IS NOT NULL) AND (epoch >= 0) AND (session_id IS NOT NULL) AND (run_key IS NULL))))
+constraint	usage_members.usage_members_covered_not_null	NOT NULL covered
+constraint	usage_members.usage_members_generation_check	CHECK ((generation >= 0))
+constraint	usage_members.usage_members_generation_not_null	NOT NULL generation
+constraint	usage_members.usage_members_pkey	PRIMARY KEY (assignment_id)
+constraint	usage_members.usage_members_principal_not_null	NOT NULL principal
+constraint	usage_members.usage_members_workflow_id_not_null	NOT NULL workflow_id
+constraint	usage_observations.usage_observations_attempt_id_not_null	NOT NULL attempt_id
+constraint	usage_observations.usage_observations_facts_check	CHECK (((facts ->> 'revision'::text) = '1'::text))
+constraint	usage_observations.usage_observations_facts_not_null	NOT NULL facts
+constraint	usage_observations.usage_observations_namespace_check	CHECK ((namespace = ANY (ARRAY['selection'::text, 'decision'::text])))
+constraint	usage_observations.usage_observations_namespace_not_null	NOT NULL namespace
+constraint	usage_observations.usage_observations_owner_id_not_null	NOT NULL owner_id
+constraint	usage_observations.usage_observations_pkey	PRIMARY KEY (namespace, attempt_id)
 constraint	watchdog_claims.watchdog_claims_claim_key_not_null	NOT NULL claim_key
 constraint	watchdog_claims.watchdog_claims_pkey	PRIMARY KEY (claim_key)
 constraint	watchdog_claims.watchdog_claims_principal_not_null	NOT NULL principal
@@ -1411,6 +1443,14 @@ index	sink_deliveries_run_id_idx	CREATE INDEX sink_deliveries_run_id_idx ON shik
 index	sink_grants_agent_name_idx	CREATE INDEX sink_grants_agent_name_idx ON shikigami.sink_grants USING btree (agent_name, sink_kind)
 index	sink_grants_compatibility_identity_key	CREATE UNIQUE INDEX sink_grants_compatibility_identity_key ON shikigami.sink_grants USING btree (agent_name, sink_kind) WHERE (principal_id IS NULL)
 index	sink_grants_verified_identity_key	CREATE UNIQUE INDEX sink_grants_verified_identity_key ON shikigami.sink_grants USING btree (principal_id, sink_kind) WHERE (principal_id IS NOT NULL)
+index	usage_children	CREATE INDEX usage_children ON shikigami.usage_members USING btree (parent_id)
+index	usage_decision_attempt	CREATE INDEX usage_decision_attempt ON shikigami.decision_resource_calls USING btree (((receipt #>> '{request,attemptId}'::text[])))
+index	usage_members_pkey	CREATE UNIQUE INDEX usage_members_pkey ON shikigami.usage_members USING btree (assignment_id)
+index	usage_observation_owner	CREATE INDEX usage_observation_owner ON shikigami.usage_observations USING btree (owner_id, namespace, attempt_id)
+index	usage_observations_pkey	CREATE UNIQUE INDEX usage_observations_pkey ON shikigami.usage_observations USING btree (namespace, attempt_id)
+index	usage_run	CREATE UNIQUE INDEX usage_run ON shikigami.usage_members USING btree (workflow_id) WHERE (conversation_id IS NULL)
+index	usage_sessions	CREATE INDEX usage_sessions ON shikigami.usage_members USING btree (session_id)
+index	usage_turns	CREATE INDEX usage_turns ON shikigami.usage_members USING btree (conversation_id, epoch, generation)
 index	watchdog_claim_attempts	CREATE INDEX watchdog_claim_attempts ON shikigami.watchdog_sweeps USING btree (claim_key, opened_at DESC, sweep_id DESC)
 index	watchdog_claim_completed_sweeps	CREATE INDEX watchdog_claim_completed_sweeps ON shikigami.watchdog_sweeps USING btree (claim_key, completed_at DESC, sweep_id DESC) WHERE (completed_at IS NOT NULL)
 index	watchdog_claims_pkey	CREATE UNIQUE INDEX watchdog_claims_pkey ON shikigami.watchdog_claims USING btree (claim_key)
@@ -1529,6 +1569,8 @@ table	run_skips	kind=r
 table	sanctioned_execution_profiles	kind=r
 table	sink_deliveries	kind=r
 table	sink_grants	kind=r
+table	usage_members	kind=r
+table	usage_observations	kind=r
 table	watchdog_claims	kind=r
 table	watchdog_coverage	kind=r
 table	watchdog_drift_checks	kind=r

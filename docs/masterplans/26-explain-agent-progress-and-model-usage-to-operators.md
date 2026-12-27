@@ -151,8 +151,9 @@ billing and the production provider trial in
 
 ## Progress
 
-Plan 159 passed the local approval trial and awaits the combined checks. Plan 160 is in progress. The shared approval and usage fixture, combined
-command checks and HTTP compatibility checks remain open.
+The shared PostgreSQL fixture passed across store reopen, approval resolution, resume and
+replay. A declared gate before dispatch had a complete empty inventory. The CLI and typed
+HTTP client checks passed. The committed compatibility gates and final suite rerun remain.
 
 
 ## Surprises & Discoveries

@@ -42,8 +42,9 @@ import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Keiro.Workflow.Child.Schema (ChildRow (..), ChildStatus (..), lookupChildrenOfParent)
 import Keiro.Workflow.Gc qualified as Gc
-import Keiro.Workflow.Instance (lookupInstance)
+import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, upsertInstanceTx)
 import Keiro.Workflow.Resume (ResumeSummary (..), defaultWorkflowResumeOptions, resumeWorkflowsOnce)
+import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
 import Keiro.Workflow.Types (continueSeedStepName)
 import Kioku.Api.Types (Confidence (MediumConfidence), MemoryRecord (..), MemoryType (MemoryPattern))
@@ -56,6 +57,7 @@ import Kioku.Session qualified as Session
 import Kioku.Session.Domain (StartSessionData (..))
 import Kioku.Session.ReadModel (TurnRow (..))
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
+import Kiroku.Store.Transaction (runTransaction)
 import Network.HTTP.Types (hContentType, status200, status204, status400, status404)
 import Network.Wai (Application, pathInfo, requestMethod, responseLBS, strictRequestBody)
 import Shikigami.Agent.Approval (ApprovalDecision (..), ApprovalEnv (..), ApprovalPolicySnapshot (..), ApprovalRequest (..), ApprovalRequirement (..), approvalTimeoutFireAction, autoApprovePolicy, configuredApprovalChannel, defaultApprovalEnv, mkApprovalChannel, resolveApproval, reviewRequestIdText)
@@ -78,6 +80,7 @@ import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), AgentR
 import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.Status qualified as RunStatus
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Approval.Channel (composeApprovalNotifier)
 import Shikigami.Attestation.Envelope (profileDigest)
@@ -188,7 +191,7 @@ playbookOutcomeCases databaseFixture =
               campaign = withRecordPolicy policy (decl & #outputs .~ [] & #behavior .~ Playbook "fixture" Coding.ClaudeCode Coding.ReadOnly Nothing Nothing)
               runners _ = pure (Right (Tool.DeclaredToolRunner (\_ -> pure (Left observed)) (\_ -> error "unexpected launch") (\_ _ -> error "unexpected settlement")))
               hooks = defaultAgentRunHooks {loadPlaybook = \_ _ -> pure (Right pinned)}
-              deps = (testDepsWithApproval env behaviorEnv hooks (approvalEnv token)) {agents = [campaign], declaredTools = runners}
+              deps = (testDepsWithApproval env behaviorEnv hooks (approvalEnv token)) {agents = [campaign], declaredTools = runners, actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests}
               runId = runJobWorkflowId job
               drive = runAgentRunWorkflow deps job
               status = RunStatus.deriveRunStatus store job.agentName runId
@@ -201,6 +204,10 @@ playbookOutcomeCases databaseFixture =
           forM_ decision \answer -> do
             drive >>= assertEqual "review pending" (Right Suspended)
             driveApprovalChildToPark env deps
+            explain <- either (assertFailure . show) pure =<< Explain.explainRun store runId getCurrentTime Nothing
+            assertBool "declared review before model work" (any ((== "approval pending") . (.reason)) explain.nodes)
+            usage <- either (assertFailure . show) pure =<< Usage.readRunUsage store runId 0
+            assertEqual "complete empty inventory" (Usage.aggregate True []) usage.summary
             aid <- readCapturedAwakeable token
             resolveApproval env aid answer >>= assertBool "decision accepted"
             void (resumeApprovalToCompletion env deps)
@@ -1793,6 +1800,33 @@ tests databaseFixture =
                   finalOutbox <- runAppIO appEnv (listOutbox "shinzui/shikigami")
                   assertEqual "replayed job emits no second intent" (Right 1) (length <$> finalOutbox)
                   completeScenarioEvidence connStr (runCorrelationId (runJobWorkflowId approvalJob).unWorkflowId) approvalJob.idempotencyKey,
+          testCase "a replacement generation during the local lookup invalidates the entire path" $
+            withShikigamiFreshDatabase databaseFixture \connStr ->
+              withStore (defaultConnectionSettings connStr) \store -> do
+                tracer <- noopTracer
+                behaviorEnv <- newBehaviorEnv
+                aidRef <- newIORef Nothing
+                let app = AppEnv (defaultConnectionSettings connStr) tracer Nothing Nothing
+                    deps = (testDepsWithApproval app behaviorEnv defaultAgentRunHooks (approvalEnv aidRef)) {actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests}
+                    wid = runJobWorkflowId approvalJob
+                    rotate _ _ = do
+                      now <- getCurrentTime
+                      Right () <-
+                        runAppIO
+                          app
+                          ( runTransaction do
+                              upsertInstanceTx wid.unWorkflowId agentRunWorkflowName.unWorkflowName 1 WfSuspended Nothing
+                              recordStepTx (WorkflowStepRow wid.unWorkflowId agentRunWorkflowName.unWorkflowName 1 "ingest-job" (toJSON approvalJob) now)
+                          )
+                      pure True
+                Right Suspended <- runAgentRunWorkflow deps approvalJob
+                driveApprovalChildToPark app deps
+                Right stale <- Explain.explainRun store wid getCurrentTime (Just rotate)
+                assertEqual "changed generation" Explain.Stale stale.coverage
+                assertEqual "no stale action" [Nothing] (map (.action) stale.nodes)
+                Right next <- Explain.explainRun store wid getCurrentTime (Just rotate)
+                assertEqual "new root" 1 next.root.generation
+                assertEqual "no inherited action" [Nothing] (map (.action) next.nodes),
           testCase "approved answer resumes and dispatches sink once" do
             (withShikigamiFreshDatabase databaseFixture) \connStr ->
               withStore (defaultConnectionSettings connStr) \kirokuStore -> do

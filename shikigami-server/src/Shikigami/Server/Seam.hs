@@ -39,6 +39,7 @@ import Servant.Server (Handler, ServerError (..))
 import Shikigami.Agent.Catalog (AgentCatalog)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.AgentRun.Status (RunStatusFailure, RunStatusView)
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.Api.Problem (ProblemCode, problem, problemStatus, problemTitle)
 import Shikigami.App.Config (AppConfig)
 import Shikigami.Directory (DirectoryHandle)
@@ -61,6 +62,7 @@ data ServerEnv = ServerEnv
     liveness :: !ProbeCheck,
     pool :: !Pool,
     store :: !(Maybe KirokuStore),
+    readRunUsage :: !(Text -> AgentName -> WorkflowId -> IO (Either Usage.Failure (Maybe Usage.Summary))),
     readRunStatus :: !(AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunStatusView))),
     logger :: !Log.Logger,
     catalog :: !AgentCatalog,

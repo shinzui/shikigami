@@ -57,6 +57,7 @@ import Shikigami.App (AppEffects)
 import Shikigami.Capability.Declared (ToolDecl)
 import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgentStep.Generated.WorkflowRuntime qualified as Generated
+import Shikigami.Execution.Usage (markOpaque)
 import Shikigami.Process.Attempt (AttemptResult)
 
 -- | What a parent asks one child to do. Journaled as the child's first step.
@@ -190,7 +191,7 @@ runCodingAgentChild agent identity key requested payload repository tools = do
   admitted <-
     runTransaction
       ( appendTx >>= \case
-          JournalAppended {} -> pure (Right ())
+          JournalAppended {} -> markOpaque parentId.unWorkflowId >> pure (Right ())
           JournalAlreadyPresent _ -> pure (Right ())
           other -> Tx.condemn >> pure (Left (show other))
       )

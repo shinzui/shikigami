@@ -236,6 +236,35 @@ The ledger is the action record: one `authority.granted` event per confirmation 
 `authority.decided` event per decision, refusals included, each with the run, the principal,
 the action and who decided.
 
+## Inspect model usage
+
+Run either command against the same migrated database as the worker.
+
+```bash
+shikigami local runs usage RUN-ID
+shikigami local conversations usage CONVERSATION-ID --json
+```
+
+Both commands accept `--json` and `--offset N`. The summary covers all attributable calls.
+The first 100 attempts follow it. Pass the returned `next` offset to retrieve another page.
+Pages reflect the database at the time of each read, so start again if calls settle between reads.
+A conversation includes accepted turns across session changes. Use its conversation ID.
+A session ID can span multiple assignments.
+
+`Tokens  140 (2/3 measured)` means two of three sent attempts reported 140 tokens between
+them. Input, output, cache reads and cache writes are disjoint. Reasoning is part of output.
+Retries and discarded summaries count when sent. Replaying a receipt adds nothing.
+Uncertain dispatches and refusals have separate counts. A complete inventory can show zero
+attempts before a first call. A missing historical inventory or an opaque provider leaves
+coverage incomplete. An unknown measurement appears as `null` in JSON. A measured zero has
+a positive `observed` count.
+
+Costs use millionths of a US dollar, rounded up per call. Read the `reported`, `standard-rate`
+and `resolved-rate` groups separately. The latter two are estimates. Check the evidence
+revision, estimation reasons and coverage before comparing costs. `groupsTruncated` flags a
+limit of 100 model names or cost groups. You can still inspect each attempt. A later receipt
+can fill a gap after the run finishes. These observations cannot establish an invoice.
+
 ## The explicit approvals file
 
 Instead of confirming in a terminal you may write the grant. An entry for an agent and a

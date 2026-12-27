@@ -7,16 +7,51 @@
 module Shikigami.Agent.FrontDoorSpec (tests) where
 
 import Control.Exception (bracket)
+import Control.Monad (replicateM_)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy.Char8 qualified as LazyChar8
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isPrefixOf, sort)
+import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text qualified as Text
+import Data.Time (getCurrentTime)
+import Hasql.Transaction qualified as Tx
+import Keiro.Workflow (WorkflowId (..))
+import Kioku.Id (genSessionId, idText)
+import Kioku.Session qualified as Session
+import Kioku.Session.Domain (StartSessionData (..))
+import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
+import Kiroku.Store.Effect (runStoreIO)
+import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Command.FrontDoor (Distribution (..), distributionFrontDoor, stockFrontDoor, stockLegacyVerbs)
+import Shikigami.Agent.Name (mkAgentName)
+import Shikigami.Agent.Principal (compatibilityIdentity, resolveAgentIdentity, resolvedIdentityText)
+import Shikigami.Agent.RunJob (RunRouteKind (..))
+import Shikigami.AgentRun.Ledger qualified as Ledger
+import Shikigami.AgentRun.RequestKey (parseRequestKey)
+import Shikigami.AgentRun.Usage qualified as Usage
+import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.App.Cli (executableNameString, mkProgramName, programNameString)
 import Shikigami.App.Cli.FrontDoor (FrontDoor, Resolution (..), commandWordText, frontDoorRoutes, mkCommandWord, resolve)
+import Shikigami.Behavior.Run (BehaviorEnv (..), newBehaviorEnv)
+import Shikigami.Decision.ModelCatalog (modelCatalog)
+import Shikigami.Execution.AssignmentKey (assignmentIdFor, conversationAssignmentIdFor)
+import Shikigami.Execution.Coordinate (executionDigest)
+import Shikigami.Execution.Identity qualified as Identity
+import Shikigami.Execution.Quantity (parseResourceAmount)
+import Shikigami.Execution.Resources qualified as R
+import Shikigami.Execution.Selection qualified as Selection
+import Shikigami.Execution.SelectionStore qualified as Calls
+import Shikigami.Execution.Usage qualified as Facts
+import Shikigami.Memory.Access (agentActor, shikigamiMemorySpace, shikigamiWriteContext)
+import Shikigami.Memory.Scope (agentScope)
+import Shikigami.Migrations.TestSupport (withShikigamiMigratedDatabase)
+import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
+import Shikigami.RunEvidence.Catalog qualified as Catalog
+import Shikigami.Trigger.Enqueue (addressedRunJob, ensureRunQueue)
 import System.Directory (findExecutable, getTemporaryDirectory, removePathForcibly)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -98,6 +133,121 @@ tests =
                 "arg=--bash-completion-word",
                 "arg=sh"
               ],
+      testCase "usage completes offline on both owner routes" $ withFakes \run ->
+        mapM_
+          ( \owner -> do
+              (exit, out, _) <- run [] (completion 3 ["shikigami", "local", owner, "us"])
+              exit @?= ExitSuccess
+              words out `sameSet` ["usage"]
+          )
+          ["runs", "conversations"],
+      testCase "usage agrees across local processes, original HTTP ownership, rotation and epochs" $ withFakes \run ->
+        withShikigamiMigratedDatabase \connection -> withStore (defaultConnectionSettings connection) \store -> do
+          now <- getCurrentTime
+          tracer <- noopTracer
+          let app = AppEnv (defaultConnectionSettings connection) tracer Nothing Nothing
+              readReport owner key report = do
+                let invoke flags = run [("PG_CONNECTION_STRING", Text.unpack connection)] (["local", owner, "usage", Text.unpack key] <> flags)
+                (exit, out, err) <- invoke ["--json"]
+                assertBool err (exit == ExitSuccess)
+                Aeson.eitherDecode (LazyChar8.pack out) @?= Right (Aeson.toJSON report)
+                (code, body, _) <- invoke []
+                code @?= ExitSuccess
+                assertBool body ("Tokens  140 (2/" `isInfixOf` body)
+          _ <- right =<< right =<< runAppIO app Catalog.registerProjectionCatalog
+          agent <- right (mkAgentName "heartbeat")
+          identity <- right (resolveAgentIdentity (compatibilityIdentity agent))
+          let principal = resolvedIdentityText identity
+          _ <- right =<< ensureRunQueue store.pool
+          key <- right (parseRequestKey "usage")
+          let job = addressedRunJob now (compatibilityIdentity agent) agent AgentWorkflowRoute (Aeson.object []) (Ledger.httpRunKey agent key)
+          Ledger.Accepted accepted <- right =<< Ledger.acceptRunRequest store.pool job key (Ledger.callerAttribution "owner")
+          let wid = accepted.runId
+              rid = wid.unWorkflowId
+              assignment = assignmentIdFor rid
+          kind <- right (mkRecordKind "run.admitted")
+          entry <- right (mkRecordEntry kind (Aeson.object []))
+          _ <- right =<< (postgresRecord store.pool).append (RecordEvent now (Just wid) principal unspecifiedTier (Just agent) entry)
+          base <- newBehaviorEnv
+          catalog <- right (modelCatalog [])
+          operation <- right (Identity.parseOperationId "turn")
+          one <- right (parseResourceAmount 1)
+          let register member = right =<< runStoreIO store (runTransaction (Facts.recordMember member))
+              reserve owner = do
+                selection <- right (Selection.resolveExecutionSelection owner catalog (Selection.defaultBinding base.model base.options) Nothing Nothing Nothing Nothing Nothing now)
+                attempt <- Identity.newAttemptId
+                let request = R.AttemptRequest attempt operation (Map.fromList [(R.ActiveWork, one), (R.ModelAttempts, one)]) R.AdmittedUnknownUsage
+                Calls.NewCall receipt <- right =<< right =<< runStoreIO store (Calls.reserveSelectionCall selection (Calls.CallLimits Nothing Nothing Nothing Nothing Nothing) request (executionDigest "model") now)
+                pure receipt
+              outcome count =
+                Calls.RecordedOutcome
+                  Calls.CallTerminal
+                  Map.empty
+                  [R.Tokens, R.CostMicroUsd]
+                  Nothing
+                  Nothing
+                  Nothing
+                  (fmap (\n -> Facts.Observation 1 (Just n) (Just 0) (Just 0) (Just 0) Nothing (Just n) Nothing Nothing) count)
+              finish receipt count = do
+                R.Accepted <- right =<< right =<< runStoreIO store (Calls.finishSelectionCall receipt (outcome count))
+                pure ()
+          register (Facts.Member assignment rid "heartbeat" principal (Just rid) Nothing Nothing Nothing 0 Nothing Nothing True)
+          first <- reserve assignment
+          R.Accepted <- right =<< right =<< runStoreIO store (runTransaction (Calls.finishSelectionCallTx first (outcome (Just 999)) <* Tx.condemn))
+          rolledBack <- right =<< Usage.readRunUsage store wid 0
+          rolledBack.summary.uncertain @?= 1
+          finish first (Just 100)
+          reserve assignment >>= \r -> finish r (Just 40)
+          reserve assignment >>= \r -> finish r Nothing
+          report <- right =<< Usage.readRunUsage store wid 0
+          report.summary.total @?= Usage.Measurement (Just 140) 2 3
+          allowed <- right =<< Usage.readAuthorizedUsage store (Set.singleton ("owner", "heartbeat")) "owner" agent wid
+          allowed @?= Just report.summary
+          readReport "runs" rid report
+          replicateM_ 98 (reserve assignment >>= \r -> finish r Nothing)
+          page <- right =<< Usage.readRunUsage store wid 0
+          page.next @?= Just 100
+          length page.attempts @?= 100
+          lastPage <- right =<< Usage.readRunUsage store wid 100
+          lastPage.next @?= Nothing
+          lastPage.summary @?= page.summary
+          page.summary.total @?= Usage.Measurement (Just 140) 2 101
+          Set.size (Set.fromList (map (.attempt) (page.attempts <> lastPage.attempts))) @?= 101
+          (exit, output, err) <- run [("PG_CONNECTION_STRING", Text.unpack connection)] ["local", "runs", "usage", Text.unpack rid, "--offset", "100", "--json"]
+          assertBool err (exit == ExitSuccess)
+          Aeson.eitherDecode (LazyChar8.pack output) @?= Right (Aeson.toJSON lastPage)
+          let turn previous epoch workflow message tokens = do
+                sid <- genSessionId
+                let start = StartSessionData {sessionId = sid, memorySpaceId = shikigamiMemorySpace, actorPrincipal = agentActor identity, ownerPrincipal = Nothing, agentId = principal, focus = "conversation", scope = agentScope identity, subjectRef = Just "conv", previousSessionId = previous, parentSessionId = Nothing, delegationDepth = 0, startedAt = now}
+                    owner = conversationAssignmentIdFor workflow message
+                _ <- right =<< right =<< runAppIO app (Session.startWithContext (shikigamiWriteContext identity) start)
+                register (Facts.Member owner workflow "heartbeat" principal Nothing Nothing (Just "conv") (Just epoch) 0 (Just message) (Just (idText sid)) True)
+                reserve owner >>= \r -> finish r (Just tokens)
+                pure sid
+          sid <- turn Nothing 0 "original" "first" 100
+          _ <- turn (Just sid) 1 "reopened" "second" 40
+          conversation <- right =<< Usage.readConversationUsage store "conv" 0
+          conversation.summary.inventoryComplete @?= True
+          conversation.summary.total @?= Usage.Measurement (Just 140) 2 2
+          readReport "conversations" "conv" conversation
+          -- Two turns refer to the same parent workflow. A shared child is visited once.
+          let gap = conversationAssignmentIdFor "original" "after-gap"
+              child = assignmentIdFor "delegate"
+          register (Facts.Member gap "original" "heartbeat" principal Nothing Nothing (Just "conv") (Just 0) 2 (Just "after-gap") (Just (idText sid)) True)
+          register (Facts.Member child "delegate" "heartbeat" principal (Just "delegate") (Just "original") Nothing Nothing 0 Nothing Nothing True)
+          reserve child >>= \r -> finish r (Just 1)
+          partial <- right =<< Usage.readConversationUsage store "conv" 0
+          partial.summary.inventoryComplete @?= False
+          partial.summary.total @?= Usage.Measurement (Just 141) 3 3,
+      testCase "the standalone local executable also completes each inspection verb offline" do
+        binary <- findExecutable "shikigami-local" >>= maybe (fail "missing shikigami-local") pure
+        mapM_
+          ( \(owner, verb) -> do
+              (exit, out, err) <- readCreateProcessWithExitCode (proc binary (completion 2 ["shikigami-local", owner, take 2 verb])) {env = Just []} ""
+              assertBool err (exit == ExitSuccess)
+              words out `sameSet` [verb]
+          )
+          [("runs", "explain"), ("runs", "usage"), ("conversations", "usage")],
       testCase "run explanations complete offline" $ withFakes \run -> do
         (exit, out, _) <- run [] (completion 3 ["shikigami", "local", "runs", "ex"])
         exit @?= ExitSuccess
@@ -253,3 +403,6 @@ describe = \case
   ReportVersions _ -> "versions"
   PrintCompletions _ -> "completions"
   _ -> "other"
+
+right :: (Show e) => Either e a -> IO a
+right = either (assertFailure . show) pure

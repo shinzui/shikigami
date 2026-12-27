@@ -210,6 +210,7 @@ test-suite shikigami-server-test
     settei-env,
     settei-optparse-applicative,
     shikigami-api,
+    shikigami-client,
     shikigami-core,
     shikigami-core:inspection,
     shikigami-migrations:test-support,

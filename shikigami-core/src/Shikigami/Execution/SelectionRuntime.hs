@@ -57,6 +57,7 @@ import Shikigami.Execution.ResourcesStore qualified as Resources
 import Shikigami.Execution.Selection
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Transcript (ExecutionError (..), InputBounds (..), InputEstimator (..))
+import Shikigami.Execution.Usage qualified as Reporting
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Log.Correlation (RunCorrelationId, callCorrelationId)
 import Shikigami.Prelude hiding ((.=))
@@ -360,7 +361,7 @@ outcomeFor _failed evidence =
       -- ceiling; they never become zero usage or a refunded reservation.
       known = Map.mapMaybe (either (const Nothing) Just . parseResourceAmount) (Map.fromList (maybe [] (\n -> [(Resources.Tokens, n)]) knownTokens <> maybe [] (\n -> [(Resources.CostMicroUsd, n)]) knownCost))
       missing = [dimension | dimension <- [Resources.Tokens, Resources.CostMicroUsd], Map.notMember dimension known]
-   in Calls.CallOutcome Calls.CallTerminal known missing (providerCoordinate . Text.take 256 <$> (evidence >>= (Evidence.observedValue . (.observedModel)))) (providerCoordinate . Text.take 256 . (.callId) <$> evidence) Nothing
+   in Calls.RecordedOutcome Calls.CallTerminal known missing (providerCoordinate . Text.take 256 <$> (evidence >>= (Evidence.observedValue . (.observedModel)))) (providerCoordinate . Text.take 256 . (.callId) <$> evidence) Nothing (Reporting.observe <$> evidence)
 
 unknownOutcome :: Maybe Evidence.ModelCallEvidence -> Calls.CallOutcome
 unknownOutcome evidence = Calls.CallOutcome Calls.CallTransportUnknown Map.empty [Resources.Tokens, Resources.CostMicroUsd] (providerCoordinate . Text.take 256 <$> (evidence >>= (Evidence.observedValue . (.observedModel)))) (providerCoordinate . Text.take 256 . (.callId) <$> evidence) Nothing

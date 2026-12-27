@@ -9,6 +9,7 @@ module Shikigami.Decision.Evidence
     decisionCallHooksWithAccounting,
     DecisionEvidenceReport (..),
     StoredDecisionCall (..),
+    InvocationBinding,
     readDecisionReport,
     readDecisionReportTx,
     finalizeDecisionReport,
@@ -45,6 +46,7 @@ import Shikigami.Attestation.Profile qualified as Profile
 import Shikigami.Attestation.Resolve (ResolvedProfile, ResolvedProfileView (..), resolvedProfileView)
 import Shikigami.Behavior.Provider.Coordinate (providerCoordinate, providerCoordinateText)
 import Shikigami.Decision.Contract
+import Shikigami.Execution.Usage qualified as Reporting
 import Shikigami.Log.Correlation (CallCorrelationId, RunCorrelationId, callCorrelationId, renderCallCorrelationId, renderRunCorrelationId, runCorrelationId)
 
 newtype DecisionEvidenceStore = DecisionEvidenceStore Pool
@@ -259,6 +261,9 @@ decisionCallHooksWithAccounting store profile allocate settle = DecisionCallHook
               Just previous | previous /= payload -> pure (refuse EvidenceFailure "decision terminal conflicts with stored evidence")
               Just _ -> pure (Right ())
               Nothing -> do
+                case evidence of
+                  Just ev -> Reporting.publish "decision" raw.callId raw.runId (Reporting.observe ev)
+                  Nothing -> pure ()
                 Tx.statement (object ["callId" .= attemptId token, "payload" .= payload]) updateTerminal
                 pure (Right ())
 

@@ -1,5 +1,10 @@
 # Bundle Update Log
 
+## 2026-12-27
+
+* DOC-21 covers run explanations, local review hints and usage by run or conversation. DOC-14 explains the optional run usage summary and bearer grants ([MasterPlan 26](../masterplans/26-explain-agent-progress-and-model-usage-to-operators.md)).
+* Checked the built commands against PostgreSQL, the local approval trial, the authenticated typed client and the generated API contract.
+
 ## 2026-12-19
 
 * **Update**: DOC-13's "Distributions" explains that `kikan-shikigami` and `shikigami-examples` are the `shikigami` front door under their own names, with `agent run` and the administration plane composed with their packs and their packs' verbs still accepted at the top level. DOC-6 shows the distribution's front-door `main` and `shikigami-examples agent run`; DOC-11 and DOC-15 run the examples flows with `shikigami-examples agent run` ([ExecPlan 153](../plans/153-give-each-distribution-the-same-front-door.md)).

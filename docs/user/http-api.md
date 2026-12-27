@@ -180,6 +180,28 @@ scheduled, stream, or delegated runs, and disposition is not the workflow's curr
 status. Use each row's run ID for lifecycle details. Pagination has the same
 50-default/200-maximum bounds as the catalog.
 
+## Read usage on a run
+
+In bearer mode the server can add an optional `usage` summary to
+`GET /agents/{agentName}/runs/{runId}`. The setting `http.usage_grants` defaults to an
+empty list. For example, to permit the verified caller `owner` to inspect its own requests
+for the agent `heartbeat`, start the server with this environment setting.
+
+```bash
+export SHIKIGAMI_HTTP_USAGE_GRANTS='[["owner","heartbeat"]]'
+```
+
+The original HTTP request must name that caller in `requestedBy`. Replaying someone
+else's request key does not transfer ownership. Anonymous requests, disabled authentication,
+missing grants and runs without original ownership omit the entire field. Each child run
+must qualify independently. All counts and coverage describe only the visible runs.
+
+For example, `usage.total` of `{"known":140,"observed":2,"eligible":3}` means that one of
+three sent attempts lacks a measured token total. A null `sent` count means the inventory
+cannot establish a count. Compare `inventoryComplete`, `uncertain`, `refused` and the
+separate cost groups before interpreting totals. See [local usage](local-operator.md#inspect-model-usage)
+for units and coverage. Only local operators can page through the attempt records.
+
 ## Recover a pre-workflow dead letter
 
 A job can exhaust retries before a workflow exists. A status read reconciles a

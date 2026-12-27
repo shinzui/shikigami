@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | Assignment-local actual call facts. Root reservations and these facts
 -- share one transaction; neither store claims to be the execution transcript.
@@ -6,6 +7,7 @@ module Shikigami.Execution.SelectionStore where
 
 import Contravariant.Extras (contrazip2, contrazip5)
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as Keys
 import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
 import Data.Int (Int64)
@@ -32,6 +34,7 @@ import Shikigami.Execution.Quantity
 import Shikigami.Execution.Resources
 import Shikigami.Execution.ResourcesStore qualified as Resources
 import Shikigami.Execution.Selection (ExecutionSelection (..))
+import Shikigami.Execution.Usage qualified as Reporting
 import Shikigami.Prelude
 
 data CallLimits = CallLimits
@@ -88,16 +91,30 @@ data CallPhase = CallTerminal | CallTransportUnknown | CallRefused
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
-data CallOutcome = CallOutcome
+data CallOutcome = RecordedOutcome
   { phase :: !CallPhase,
     known :: !Quantities,
     missing :: ![Dimension],
     reportedModel :: !(Maybe (ProviderCoordinate "provider-model-id")),
     providerCallId :: !(Maybe (ProviderCoordinate "provider-call-id")),
-    compliance :: !(Maybe CallComplianceFacts)
+    compliance :: !(Maybe CallComplianceFacts),
+    observation :: !(Maybe Reporting.Observation)
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
+  deriving anyclass (FromJSON)
+
+-- Keep legacy constructors and absent-field bytes for protected replay.
+pattern CallOutcome :: CallPhase -> Quantities -> [Dimension] -> Maybe (ProviderCoordinate "provider-model-id") -> Maybe (ProviderCoordinate "provider-call-id") -> Maybe CallComplianceFacts -> CallOutcome
+pattern CallOutcome phase known missing reportedModel providerCallId compliance <- RecordedOutcome phase known missing reportedModel providerCallId compliance _
+  where
+    CallOutcome phase known missing reportedModel providerCallId compliance = RecordedOutcome phase known missing reportedModel providerCallId compliance Nothing
+
+{-# COMPLETE CallOutcome #-}
+
+instance ToJSON CallOutcome where
+  toJSON value = case Aeson.genericToJSON Aeson.defaultOptions value of
+    Aeson.Object fields | isNothing value.observation -> Aeson.Object (Keys.delete "observation" fields)
+    other -> other
 
 data SelectionCall = SelectionCall
   { receipt :: !CallReceipt,
@@ -261,7 +278,7 @@ reconcileSelectionCallTx receipt outcome = do
               case (assignment, stored) of
                 (Just current, Just call)
                   | call.receipt /= receipt -> pure (Left CallIdentityConflict)
-                  | call.outcome == Just outcome -> pure (Right AlreadyAccepted)
+                  | Just previous <- call.outcome, previous == retainObservation previous -> pure (Right AlreadyAccepted)
                   | Just previous <- call.outcome -> case reconcileUsage current previous of
                       Left err -> pure (Left err)
                       Right (usage, active, unknown, settlement) -> do
@@ -270,10 +287,15 @@ reconcileSelectionCallTx receipt outcome = do
                           Left err -> Tx.condemn >> pure (Left (CallResourcesRefused err))
                           Right _ -> do
                             Tx.statement (receipt.assignmentId, current & #usage .~ usage & #active .~ active & #unknown .~ unknown) updateAssignment
-                            writeCall (SelectionCall receipt (Just outcome))
+                            writeCall (SelectionCall receipt (Just (retainObservation previous)))
                             pure (Right Accepted)
                 _ -> pure (Left CallMissing)
   where
+    -- A budget-only reconciliation can lack the original observation.
+    -- Preserve it in both the stored receipt and the replay comparison.
+    retainObservation previous = case outcome.observation of
+      Nothing -> outcome {observation = previous.observation}
+      Just _ -> outcome
     reconcileUsage assignment previous = do
       let fromUnknown = previous.phase == CallTransportUnknown
           refused = outcome.phase == CallRefused
@@ -354,7 +376,9 @@ getCall :: Statement Text (Maybe (Either () SelectionCall))
 getCall = preparable "SELECT state FROM shikigami.execution_selection_calls WHERE attempt_id=$1 FOR UPDATE" textParam (D.rowMaybe jsonRow)
 
 writeCall :: SelectionCall -> Transaction ()
-writeCall call = Tx.statement (call.receipt.assignmentId, attemptIdText call.receipt.request.attemptId, operationKey call.receipt.request.operationId, callOrdinalInt64 call.receipt.ordinal, call) putCall
+writeCall call = do
+  forM_ (call.outcome >>= (.observation)) (Reporting.publish "selection" (attemptIdText call.receipt.request.attemptId) (assignmentKeyText call.receipt.assignmentId))
+  Tx.statement (call.receipt.assignmentId, attemptIdText call.receipt.request.attemptId, operationKey call.receipt.request.operationId, callOrdinalInt64 call.receipt.ordinal, call) putCall
 
 putCall :: Statement (AssignmentKey, Text, Text, Int64, SelectionCall) ()
 putCall = preparable "INSERT INTO shikigami.execution_selection_calls (assignment_id,attempt_id,operation_id,ordinal,state) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (attempt_id) DO UPDATE SET state=EXCLUDED.state" (contrazip5 assignmentParam textParam textParam (E.param (E.nonNullable E.int8)) jsonParam) D.noResult

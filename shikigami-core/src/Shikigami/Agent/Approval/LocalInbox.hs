@@ -41,7 +41,7 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory,
 import System.FilePath ((</>))
 import System.IO (IOMode (ReadMode), withBinaryFile)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (setFileMode)
+import System.Posix.Files (getSymbolicLinkStatus, isRegularFile, setFileMode)
 
 data PendingApproval = PendingApproval
   { reviewId :: !Text,
@@ -151,7 +151,11 @@ matchesPendingApproval inbox review aid = do
   let identifier = reviewRequestIdText review
       path = inbox </> Text.unpack identifier <> ".json"
       limit = 2 * 1024 * 1024
-  result <- try @IOException (withBinaryFile path ReadMode (\handle -> ByteString.hGet handle (limit + 1)))
+  result <- try @IOException do
+    status <- getSymbolicLinkStatus path
+    if isRegularFile status
+      then withBinaryFile path ReadMode (\handle -> ByteString.hGet handle (limit + 1))
+      else pure ByteString.empty
   pure case result of
     Right bytes
       | ByteString.length bytes <= limit,

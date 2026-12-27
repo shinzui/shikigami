@@ -51,7 +51,7 @@ it. Existing status and list output stay compatible.
 - [ ] M2. The local command and a reader without inbox access agree on confirmed waits, retries and unresolved effects.
 
 
-The real Approval workflow test verifies a fixed-clock metadata read, mismatched and expired asks and resolution before resume. All ten RunIndex tests passed, including a cycle and an oversized page. The isolated stub trial reached success after the hint disappeared. The shared nested review fixture and combined compatibility checks remain open.
+The real Approval workflow test verifies a fixed-clock metadata read, mismatched and expired asks and resolution before resume. All ten RunIndex tests passed, including a cycle and an oversized page. The isolated stub trial reached success after the hint disappeared. The paired Skill fixture verified a single nested review after reopening the store and no action after resolution before resume. Combined compatibility checks remain.
 
 ## Surprises & Discoveries
 
@@ -66,6 +66,12 @@ after a decision and its timestamp cannot establish the actual timeout.
 consumers. Keep public approval resolution and live subscriptions separate. A missing link means the
 cause is unknown.
 
+
+2026-12-27. Restrict traversal to the foreground paths the owners can prove, from a run
+to a review directly or through an execution. At most three nodes and two edges fit this
+grammar. Scan at most 100 child rows in total, check the generation-qualified awaited
+step when present and recheck each link, instance, permission and timer after local IO.
+A partial or changing observation cannot supply a hint.
 
 ## Outcomes & Retrospective
 

@@ -1,15 +1,20 @@
 module Shikigami.ExecutionSelectionWorkflowSpec (tests, driveExecutionChild) where
 
 import Baikai.Api (Api (Custom, OpenAIResponses))
+import Baikai.Content qualified as Content
 import Baikai.Context (systemUser)
+import Baikai.Cost qualified as Cost
 import Baikai.Evidence qualified as Evidence
 import Baikai.Model qualified as Model
 import Baikai.Models.Generated (allModels)
 import Baikai.Options qualified as Options
 import Baikai.Response (Response (..), responseError)
+import Baikai.StopReason (StopReason (ToolUse))
 import Baikai.ThinkingLevel (ThinkingLevel (ThinkingHigh, ThinkingLow, ThinkingMedium))
+import Baikai.Usage qualified as Tokens
 import Contravariant.Extras (contrazip2)
 import Control.Concurrent.Async (concurrently)
+import Control.Exception (bracket_)
 import Control.Monad (when)
 import Data.Aeson (Value, eitherDecode, encode, object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
@@ -28,6 +33,8 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
 import Data.Time (UTCTime, addUTCTime, getCurrentTime)
 import Data.UUID qualified as UUID
+import Data.UUID.V4 qualified as UUID4
+import Data.Vector qualified as Vector
 import Effectful (Eff)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
@@ -45,6 +52,9 @@ import Kiroku.Store.Transaction (runTransaction)
 import Network.HTTP.Types (status200, status500)
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp (testWithApplication)
+import Shikigami.Agent.Approval (ApprovalDecision (..), approvalWorkflowId, resolveApproval)
+import Shikigami.Agent.Approval.LocalInbox qualified as Inbox
+import Shikigami.Agent.Approval.Workflow qualified as Approval
 import Shikigami.Agent.Conversation qualified as Conversation
 import Shikigami.Agent.Conversation.Channel (InboundMessage (..))
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
@@ -54,7 +64,10 @@ import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.RunJob (runJobWorkflowId)
 import Shikigami.Agent.Workflow qualified as Agent
+import Shikigami.AgentRun.Explanation qualified as Explain
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
+import Shikigami.Authority (allowAllForTests, recordedIn)
 import Shikigami.Behavior.Provider.Coordinate qualified as Coordinate
 import Shikigami.Behavior.Run (BehaviorEnv (..), completeBehaviorRequest, newBehaviorEnv)
 import Shikigami.Behavior.StubProvider (stubModel)
@@ -84,7 +97,9 @@ import Shikigami.Execution.SelectionRuntime
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Store qualified as Durable
 import Shikigami.Execution.Transcript qualified as Replay
+import Shikigami.Execution.Usage qualified as Facts
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as DriverGenerated
+import Shikigami.ExecutionTranscriptSpec qualified as Transcript
 import Shikigami.Fixture.Conversation (fixtureChannels, fixtureEventType)
 import Shikigami.Fixture.ExamplePack (exampleFlowRegistry, fixtureDecisionServices)
 import Shikigami.Fixture.ExecutionIdentity (fixtureAttemptId, fixtureOperationId, fixtureRootId)
@@ -93,6 +108,7 @@ import Shikigami.Fixture.RawOutput (danwaConversationKind)
 import Shikigami.Flow.Decision qualified as Decision
 import Shikigami.Flow.Routing qualified as Routing
 import Shikigami.FormatVersion (FormatVersion (V1))
+import Shikigami.Log qualified as Log
 import Shikigami.Log.Correlation (runCorrelationId)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Prelude ((&), (.~))
@@ -102,6 +118,9 @@ import Shikigami.Sink.GrantStore (GrantSource (StaticGrants))
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
+import Shikumi.Tool (mkDynTool, mkRegistry)
+import Shikumi.Tool.Output qualified as ToolOutput
+import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -109,7 +128,31 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "ExecutionSelectionWorkflow"
-    [ testCase "malformed selection assignment is an owning refusal with coupled rollback" (malformedSelectionRow fixture AssignmentRow),
+    [ testCase "only measured categories and explicit cost sources contribute to usage" do
+        let available = Tokens.UsageAvailability Set.empty False Set.empty
+            free = Cost.zeroCost {Cost.basis = Cost.providerReportedBasis}
+            observed = Tokens.zeroUsage {Tokens.availability = Just available, Tokens.cost = free}
+            measured =
+              observed
+                { Tokens.inputTokens = 5,
+                  Tokens.outputTokens = 4,
+                  Tokens.reasoningTokens = Just 2,
+                  Tokens.cacheReadTokens = 3,
+                  Tokens.cacheWriteTokens = 1,
+                  Tokens.totalTokens = 13
+                }
+            inspect u = Facts.measure u Nothing
+        (inspect Tokens.zeroUsage).total @?= Nothing
+        (inspect Tokens.zeroUsage).charge @?= Nothing
+        (inspect observed).total @?= Just 0
+        (inspect observed).charge @?= Just (Facts.Charge "reported" 0 [])
+        inspect measured @?= Facts.Observation 1 (Just 5) (Just 4) (Just 3) (Just 1) (Just 2) (Just 13) (Just (Facts.Charge "reported" 0 [])) Nothing
+        (inspect measured {Tokens.availability = Just available {Tokens.inconsistent = True}}).total @?= Nothing
+        let partial = inspect measured {Tokens.availability = Just available {Tokens.missingCategories = Set.singleton Tokens.CacheWriteUsage}}
+        partial.total @?= Nothing
+        partial.input @?= Just 5
+        (inspect measured {Tokens.cost = free {Cost.usd = 1 / 3000000, Cost.basis = Cost.standardCostBasis}}).charge @?= Just (Facts.Charge "standard-rate" 1 []),
+      testCase "malformed selection assignment is an owning refusal with coupled rollback" (malformedSelectionRow fixture AssignmentRow),
       testCase "malformed selection call refuses the whole bounded facts set with coupled rollback" (malformedSelectionRow fixture CallRow),
       testCase "three admitted aliases reach HTTP with distinct model and thinking tuples" $
         withRuntime fixture \app store base -> withHttp \bindings observed -> do
@@ -266,6 +309,18 @@ tests fixture =
           Just (assignment, [call]) <- expectRight =<< run app (Calls.inspectSelection selection.assignmentId)
           assignment.active @?= (fixtureCount 0)
           case call.outcome of Just outcome -> outcome.phase @?= Calls.CallTerminal; _ -> assertFailure "missing terminal call facts",
+      testCase "an interrupted response stream never creates a measured zero" $
+        withRuntime fixture \app store base -> withHttpFrames False Nothing True \bindings observed -> do
+          now <- getCurrentTime
+          root <- seed app now []
+          let catalog = mustRight (modelCatalog bindings)
+              selection = select now root catalog "coordinator"
+          selected <- expectRight =<< buildExecutionEnv (runtime app store base catalog) selection
+          _ <- completeBehaviorRequest selected selected.model (systemUser "system" "marker") selected.options
+          length <$> observed >>= (@?= 1)
+          Just (_, [call]) <- expectRight =<< run app (Calls.inspectSelection selection.assignmentId)
+          (call.outcome >>= (.observation) >>= (.total)) @?= Nothing
+          (call.outcome >>= (.observation) >>= (.charge)) @?= Nothing,
       testCase "fresh authority refusal after reservation sends no request" $
         withRuntime fixture \app store base -> withHttp \bindings observed -> do
           now <- getCurrentTime
@@ -351,6 +406,64 @@ tests fixture =
         refusedAssignmentSettlement fixture False,
       testCase "assignment unknown-count underflow refuses before coupled root reconciliation" $
         refusedAssignmentSettlement fixture True,
+      testCase "a gated Skill explains only the live review and accounts both model turns once" $
+        withRuntime fixture \app store base -> do
+          _ <- expectRight =<< run app Catalog.registerProjectionCatalog
+          ensureRunQueue store.pool >>= expectRight
+          let request = Fixture.routerJob "gated-usage"
+              wid = runJobWorkflowId request
+              declaration = workerDecl & #execution .~ Nothing
+              tool = mkDynTool "observe" "Observe fixture." (object []) (\_ -> pure (Right (ToolOutput.textToolOutput "observed")))
+              deps =
+                workflowDeps app store (base & #tools .~ mkRegistry [tool]) (mustRight (modelCatalog [])) declaration
+                  & #harness
+                  . #humanTools
+                  .~ [ExecutionValue.executionCoordinate "observe"]
+              execution = Replay.executionIdFor (assignmentIdFor wid.unWorkflowId)
+              script n response
+                | n == 0 = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])))
+                | otherwise = response
+          (scripted, calls, _) <- Transcript.scriptedDriverRuntime app False script
+          let executor = (Agent.executionRuntime deps) {Executor.selectionRuntime = scripted.selectionRuntime}
+              drive = expectRight =<< driveExecutionForeground executor (Driver.ExecutionStart execution) 24
+          Agent.runAgentRunWorkflow deps request >>= (@?= Right Suspended)
+          drive >>= (@?= Nothing)
+          Just (state, _, ops) <- expectRight =<< run app (Durable.inspectExecution execution)
+          state.phase @?= Replay.Parked
+          [permission] <- pure [p | op <- ops, Just p <- [op.permission]]
+          let review = permission.reviewRequestId
+          tmp <- getTemporaryDirectory
+          unique <- UUID.toString <$> UUID4.nextRandom
+          let inbox = tmp <> "/usage-" <> unique
+              child = run app (runChildWorkflow (shikigamiWorkflowRunOptions app) Approval.approvalWorkflowName (approvalWorkflowId review) (Approval.approvalWorkflow (Approval.ApprovalWorkflowEnv (Inbox.localInboxNotifier inbox)) Nothing))
+              inspect db = expectRight =<< Explain.explainRun db wid getCurrentTime (Just (Inbox.matchesPendingApproval inbox))
+              actions db = do
+                view <- inspect db
+                pure [a | n <- view.nodes, Just a <- [n.action]]
+              usage db = expectRight =<< Usage.readRunUsage db wid 0
+          bracket_ (createDirectory inbox) (removeDirectoryRecursive inbox) do
+            child >>= (@?= Suspended)
+            actions store >>= (@?= [Explain.InspectReview review])
+            expired <- expectRight =<< Explain.explainRun store wid (pure permission.expiresAt) (Just (Inbox.matchesPendingApproval inbox))
+            [a | n <- expired.nodes, Just a <- [n.action]] @?= []
+            before <- usage store
+            before.summary.sent @?= Just 1
+            withStore app.connectionSettings \reopened -> do
+              actions reopened >>= (@?= [Explain.InspectReview review])
+              usage reopened >>= (@?= before)
+              [ask] <- Inbox.listPendingApprovals inbox
+              Just token <- pure (Inbox.pendingToken ask)
+              resolveApproval app token (Approved (object [])) >>= (@?= True)
+              actions reopened >>= (@?= [])
+              child >>= (@?= Completed (Approval.ApprovalResolved (Approved (object []))))
+              Just done <- drive
+              done.phase @?= Replay.Succeeded
+              assertCompleted =<< Agent.runAgentRunWorkflow deps request
+              after <- usage reopened
+              after.summary.sent @?= Just 2
+              assertCompleted =<< Agent.runAgentRunWorkflow deps request
+              usage reopened >>= (@?= after)
+              length <$> calls >>= (@?= 2),
       testCase "new Skill parent awaits the driver and completes after its provider binding is retired" $
         withRuntime fixture \app store base -> withHttp \bindings observed -> do
           _ <- expectRight =<< run app Catalog.registerProjectionCatalog
@@ -359,6 +472,10 @@ tests fixture =
               dependencies = workflowDeps app store base (mustRight (modelCatalog bindings)) workerDecl
               execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId request).unWorkflowId)
           Agent.runAgentRunWorkflow dependencies request >>= (@?= Right Suspended)
+          let readUsage = expectRight =<< Usage.readRunUsage store (runJobWorkflowId request) 0
+          before <- readUsage
+          before.summary.sent @?= Just 0
+          before.summary.total @?= Usage.Measurement Nothing 0 0
           let retained = mustRight (retainModelBindings (mustRight (modelCatalog [])) bindings)
               replacement = workflowDeps app store (base & #model . #modelId .~ "changed-process-default") retained workerDecl
           Just completed <- expectRight =<< driveExecutionForeground (Agent.executionRuntime replacement) (Driver.ExecutionStart execution) 20
@@ -366,8 +483,14 @@ tests fixture =
           observed >>= (\values -> length values @?= 1)
           let retired = workflowDeps app store (base & #model . #modelId .~ "changed-default") (mustRight (modelCatalog [])) workerDecl
           assertCompleted =<< Agent.runAgentRunWorkflow retired request
+          after <- readUsage
+          after.summary.sent @?= Just 1
+          length after.attempts @?= 1
           assertCompleted =<< Agent.runAgentRunWorkflow retired request
           observed >>= (\values -> length values @?= 1)
+          readUsage >>= (@?= after)
+          view <- expectRight =<< Explain.explainRun store (runJobWorkflowId request) getCurrentTime Nothing
+          view.edges @?= []
           index <- run app (loadStepIndex Agent.agentRunWorkflowName (runJobWorkflowId request) 0)
           assertBool "new admission journaled" (Map.member "admit-skill-execution" index)
           assertBool "coarse behavior branch unused" (Map.notMember "run-behavior-v2" index),
@@ -445,6 +568,10 @@ tests fixture =
           _ <- driveExecutionChild app (Agent.executionRuntime dependencies) (execution secondMessage) 20
           second <- expectRight =<< Conversation.runConversationTurn env declaration secondMessage
           Conversation.runConversationTurn env declaration firstMessage >>= (@?= Right first)
+          usage <- expectRight =<< Usage.readConversationUsage store "conv_selection" 0
+          usage.summary.sent @?= Just 2
+          usage.summary.inventoryComplete @?= True
+          length usage.attempts @?= 2
           replies <- run app (listOutbox "shinzui/shikigami")
           length replies @?= 2
           first.sessionId @?= second.sessionId
@@ -469,7 +596,8 @@ workerDecl = Fixture.routerDecl & #behavior .~ Skill (declarationCoordinate ("..
 workflowDeps :: AppEnv -> KirokuStore -> BehaviorEnv -> ModelCatalog -> AgentDecl -> Agent.AgentRunDeps
 workflowDeps app store base catalog declaration =
   (Fixture.routerDeps app base (Routing.RoutingRuntime (\_ -> pure Fixture.catalog) (\_ _ _ -> error "unused router")) [declaration])
-    { Agent.decisions = fixtureDecisionServices catalog,
+    { Agent.actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests,
+      Agent.decisions = fixtureDecisionServices catalog,
       Agent.flows = exampleFlowRegistry,
       Agent.deliveryPool = Just store.pool
     }
@@ -503,7 +631,10 @@ withHttpWithTokens :: Integer -> ([ModelBinding] -> IO [Value] -> IO a) -> IO a
 withHttpWithTokens tokens = withHttpUsage False (Just tokens)
 
 withHttpUsage :: Bool -> Maybe Integer -> ([ModelBinding] -> IO [Value] -> IO a) -> IO a
-withHttpUsage failResponse reportedTokens use = do
+withHttpUsage failed reported = withHttpFrames failed reported False
+
+withHttpFrames :: Bool -> Maybe Integer -> Bool -> ([ModelBinding] -> IO [Value] -> IO a) -> IO a
+withHttpFrames failResponse reportedTokens interrupted use = do
   requests <- newIORef []
   let application request respond = do
         body <- Wai.strictRequestBody request
@@ -517,6 +648,7 @@ withHttpUsage failResponse reportedTokens use = do
     use bindings (readIORef requests)
   where
     frames :: Lazy.ByteString
+    frames | interrupted = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"stopped\"}}\n\n"
     frames = case reportedTokens of
       Nothing -> defaultFrames
       Just tokens ->

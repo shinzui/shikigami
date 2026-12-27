@@ -34,6 +34,7 @@ Routine agents
 Runs and record
   runs                     List recent runs with outcome, decisions and report
                            (list), or show one run (show)
+  conversations            Inspect a conversation
   ledger                   Print the action record, oldest first
 
 Authority

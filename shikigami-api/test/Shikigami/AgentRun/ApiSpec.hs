@@ -8,6 +8,7 @@ import Data.OpenApi (validateToJSON)
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
 import Shikigami.AgentRun.Api
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.Objective.Reference (ObjectiveAssociation (..))
 import Shikigami.Objective.Types (parseObjectiveAssignmentId, parseObjectiveId)
 import Test.Tasty
@@ -59,16 +60,23 @@ tests =
                 Nothing
                 (Just (RepositoryEvidenceView metadata))
                 (Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repos.0.gate") 1 0 Nothing))
+                Nothing
         Aeson.eitherDecode (encode view) @?= Right view
-        validateToJSON view @?= [],
+        mapM_
+          ( \v -> do
+              Aeson.eitherDecode (encode v) @?= Right v
+              validateToJSON v @?= []
+          )
+          [view {outcome = o, usage = u} | o <- [Nothing, view.outcome], u <- [Nothing, Just (Usage.aggregate True [])]],
       testCase "an independent usage extension does not change the decoded outcome" do
-        let status outcome = AgentRunStatus "run" "heartbeat" "succeeded" Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing outcome
+        let status outcome = AgentRunStatus "run" "heartbeat" "succeeded" Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing outcome Nothing
             check view = do
               Aeson.Object fields <- pure (Aeson.toJSON view)
               Aeson.eitherDecode (encode view) @?= Right view
-              -- Treat the later producer's payload as opaque on this reader.
-              let extended = Aeson.Object (Keys.insert "usage" (object []) fields)
-              Aeson.eitherDecode (encode extended) @?= Right view
+              Keys.member "usage" fields @?= False
+              let extended = view {usage = Just (Usage.aggregate True [])}
+              Aeson.eitherDecode (encode extended) @?= Right extended
+              validateToJSON extended @?= []
         check (status Nothing)
         check (status (Just (RunOutcomeView 1 "playbook" Nothing Nothing 1 0 Nothing))),
       testCase "workspace facts are bounded even on failed tasks" do
@@ -97,7 +105,7 @@ statusTests = testGroup "lifecycle bytes and schema" [testCase label (check (Tex
   where
     check status literal = do
       let failure = if status == "failed" then Just (RunFailureView "behavior_failed" "failed") else Nothing
-          view = AgentRunStatus "run" "heartbeat" status Nothing Nothing Nothing Nothing Nothing Nothing failure Nothing Nothing
+          view = AgentRunStatus "run" "heartbeat" status Nothing Nothing Nothing Nothing Nothing Nothing failure Nothing Nothing Nothing
       encode view @?= literal
       validateToJSON view @?= []
     vectors =

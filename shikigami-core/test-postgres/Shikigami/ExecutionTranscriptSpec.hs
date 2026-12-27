@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 
-module Shikigami.ExecutionTranscriptSpec (tests, withFixture, withFixtureIn, withPermissionFixture, withToolFixtureForRootIn, withNamedToolFixtureForRootIn, withConfiguredFixtureIn, withHistoryFixture, withConfiguredResourceFixture, driverRuntime, pumpDriver, pendingReference, scriptedDriverRuntime, repairConfiguration, summaryConfiguration, run) where
+module Shikigami.ExecutionTranscriptSpec (tests, usageOwner, recordUsageOwner, withFixture, withFixtureIn, withPermissionFixture, withToolFixtureForRootIn, withNamedToolFixtureForRootIn, withConfiguredFixtureIn, withHistoryFixture, withConfiguredResourceFixture, driverRuntime, pumpDriver, pendingReference, scriptedDriverRuntime, repairConfiguration, summaryConfiguration, run) where
 
 import Baikai.Api (Api (OpenAIResponses))
 import Baikai.Content qualified as Content
@@ -54,7 +54,10 @@ import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (.
 import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdText, awakeableNamed)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), countPendingAwakeables, lookupAwakeable, registerAwakeableTx)
 import Keiro.Workflow.Awakeable.Schema qualified as Awakeable
-import Keiro.Workflow.Child (runChildWorkflow)
+import Keiro.Workflow.Child (childResultStepName, childSpawnStepName, runChildWorkflow)
+import Keiro.Workflow.Child.Schema (registerChildTx)
+import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
+import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Kioku.Id (genSessionId, idText)
 import Kioku.Session qualified as Memory
 import Kioku.Session.Domain (RecordTurnData (..), StartSessionData (..))
@@ -72,6 +75,9 @@ import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (VerifiedIdentity), compatibilityIdentity, identityText, mkAgentPrincipal, resolveAgentIdentity)
 import Shikigami.Agent.Run.Key (RunKey, parseRunKey)
 import Shikigami.Agent.RunJob (RunRouteKind (..))
+import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Explanation qualified as Explain
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Authority (allowAllForTests, denyAll)
 import Shikigami.Behavior.Input (triggerOnly)
@@ -86,7 +92,7 @@ import Shikigami.Capability.Provider qualified as Capability
 import Shikigami.Capability.Tools (overlayToolName)
 import Shikigami.Decision.ModelCatalog (modelCatalog)
 import Shikigami.Duration
-import Shikigami.Execution.AssignmentKey (AssignmentKey, conversationAssignmentIdFor, parseAssignmentKey)
+import Shikigami.Execution.AssignmentKey (AssignmentKey, assignmentIdFor, conversationAssignmentIdFor, parseAssignmentKey)
 import Shikigami.Execution.Attempt qualified as Attempt
 import Shikigami.Execution.Capacity qualified as Capacity
 import Shikigami.Execution.Catalog qualified as ExecutionCatalog
@@ -114,6 +120,7 @@ import Shikigami.Execution.ToolPosition (ToolPosition, parseToolPosition)
 import Shikigami.Execution.Tools qualified as Tools
 import Shikigami.Execution.Transcript
 import Shikigami.Execution.Transcript qualified as Replay
+import Shikigami.Execution.Usage qualified as Facts
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as DriverGenerated
 import Shikigami.ExecutionLifecycle.Generated.Domain qualified as Lifecycle
 import Shikigami.ExecutionLifecycle.Generated.EventStream (executionLifecycleCategory, executionLifecycleEventStream, executionLifecycleEventStreamDef)
@@ -129,6 +136,7 @@ import Shikigami.Objective.Capability qualified as Objective
 import Shikigami.Objective.Origin qualified as Origin
 import Shikigami.Objective.Types qualified as Objective
 import Shikigami.Prelude ((&), (.~))
+import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
 import Shikigami.Repository (repositoryId)
 import Shikigami.RunEvidence.Catalog qualified as Catalog
 import Shikigami.StateRevision (StateRevision, parseRevision)
@@ -487,16 +495,19 @@ tests fixture =
           )
           [#policy . #maxModelTurns .~ fixturePolicy 2, #policy . #outputRepairs .~ fixturePolicy 0],
       testCase "a token cutoff remains an accounted summary with no follow-up" $
-        withConfiguredResourceFixture fixture summaryConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
+        withConfiguredResourceFixture fixture (usageOwner . summaryConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
           (executor, calls, _) <- scriptedDriverRuntime env False (\_ response -> response & #message . #stopReason .~ Length)
           withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
           result <- pumpDriver env executor snapshot 12
           result.failure @?= Just ExecutionOutputInvalid
           length <$> calls >>= (@?= 1)
+          report <- recordUsageOwner env snapshot >>= id
+          report.summary.sent @?= Just 1
+          map (.purpose) report.attempts @?= ["ModelSummary"]
           root <- expectRight =<< run env (Roots.inspectRoot rootId)
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 1),
       testCase "recorded context summary survives restart and consumes an ordinary model attempt" $
-        withConfiguredResourceFixture fixture summaryConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
+        withConfiguredResourceFixture fixture (usageOwner . summaryConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
           configureTestCapacity env 2
           (executor, calls, _) <- driverRuntime env False
           withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
@@ -505,11 +516,15 @@ tests fixture =
           drive >>= (@?= Suspended)
           reference <- pendingReference env snapshot
           Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+          usage <- recordUsageOwner env snapshot
+          accepted <- usage
+          map (.purpose) accepted.attempts @?= ["ModelSummary"]
           -- The process stops after accepting the summary. Its successor must
           -- reuse that result rather than spend another summary attempt.
           drive >>= (@?= ContinuedAsNew)
           drive >>= (@?= ContinuedAsNew)
           calls >>= (\values -> length values @?= 1)
+          usage >>= (@?= accepted)
           result <- pumpDriver env executor snapshot 12
           result.phase @?= Succeeded
           observed <- calls
@@ -1442,21 +1457,58 @@ nativeExecutorCase fixture billing = testCase (show billing <> " preserves rich 
     root.unknown @?= fixtureCount (if billing == NoInvoiceCost then 1 else 2)
     when (billing == UnreportedInvoiceCost) (assertBool "unknown invoice was never turned into zero" (Map.notMember R.CostMicroUsd root.known))
 
+usageOwner :: ExecutionSnapshot -> ExecutionSnapshot
+usageOwner snapshot =
+  let owner = assignmentIdFor snapshot.runId.unWorkflowId
+   in snapshot & #executionId .~ executionIdFor owner & #selection . #assignmentId .~ owner
+
+recordUsageOwner :: AppEnv -> ExecutionSnapshot -> IO (IO Usage.Report)
+recordUsageOwner env snapshot = withStore env.connectionSettings \store -> do
+  now <- getCurrentTime
+  let wid = snapshot.runId
+      principal = mustRight (identityText snapshot.identity)
+      entry = mustRight (mkRecordEntry (mustRight (mkRecordKind "run.admitted")) (object []))
+  _ <- expectRight =<< (postgresRecord store.pool).append (RecordEvent now (Just wid) principal unspecifiedTier (Just (fixtureAgentName "worker")) entry)
+  run env (runTransaction (Facts.recordMember (Facts.Member (assignmentIdFor wid.unWorkflowId) wid.unWorkflowId "worker" principal (Just wid.unWorkflowId) Nothing Nothing Nothing 0 Nothing Nothing True)))
+  pure (withStore env.connectionSettings \reopened -> expectRight =<< Usage.readRunUsage reopened wid 0)
+
 modelRecoveryCase :: DatabaseFixture -> Bool -> TestTree
 modelRecoveryCase fixture afterCompletion = testCase (if afterCompletion then "a late superseded model receipt settles after success without replacing output" else "a late superseded model receipt settles during active progress") $
-  withConfiguredResourceFixture fixture id (Map.insert R.ActiveWork (R.Limited (fixtureAmount 2))) \env snapshot access -> do
+  withConfiguredResourceFixture fixture usageOwner (Map.insert R.ActiveWork (R.Limited (fixtureAmount 2))) \env snapshot access -> do
+    usage <- recordUsageOwner env snapshot
     configureTestCapacity env 2
     (_, operation) <- expectRight =<< run env (Store.acceptOperation access (fixtureRevision 0) (spec snapshot 0) secretInput)
     let first = concurrentModelSubmission operation
         old = Attempt.JobReference V1 snapshot.executionId operation.specification.operationId first.request.attemptId
         second = first & #request . #attemptId .~ fixtureAttemptId "recovery-model-attempt"
         next = old & #attemptId .~ second.request.attemptId
-        actual = terminalAttempt & #accounting .~ Just (terminal & #known .~ Map.fromList [(R.Tokens, (fixtureAmount 3)), (R.CostMicroUsd, (fixtureAmount 0))] & #missing .~ [])
+        measured = Facts.Observation 1 (Just 3) (Just 0) (Just 0) (Just 0) Nothing (Just 3) Nothing (Just "served-model")
+        actual = terminalAttempt & #accounting .~ Just (terminal & #observation .~ Just measured & #known .~ Map.fromList [(R.Tokens, (fixtureAmount 3)), (R.CostMicroUsd, (fixtureAmount 0))] & #missing .~ [])
     _ <- expectRight =<< run env (Store.submitExecutionAttemptWith access (fixtureRevision 1) first (\_ -> pure ()))
     former <- expectClaim =<< run env (Store.claimExecutionAttempt access (fixtureRevision 2) old (fixtureOwner "former-owner") 1)
     run env (Store.startExecutionAttempt access (fixtureRevision 3) former) >>= (@?= Right R.Accepted)
     threadDelay 1100000
     run env (Store.markExecutionAttemptUncertain access (fixtureRevision 4) former) >>= (@?= Right R.Accepted)
+    -- Install the waiting foreground link around the real uncertain execution.
+    withStore env.connectionSettings \store -> do
+      now <- getCurrentTime
+      let parent = snapshot.runId.unWorkflowId
+          name = agentRunWorkflowName.unWorkflowName
+          child = executionWorkflowId snapshot.executionId
+          driver = DriverGenerated.workflowName.unWorkflowName
+          job = addressedRunJob now snapshot.identity (fixtureAgentName "worker") AgentWorkflowRoute (object []) (fixtureRunKey "usage-owner")
+      run
+        env
+        ( runTransaction do
+            upsertInstanceTx parent name 0 WfSuspended Nothing
+            upsertInstanceTx child.unWorkflowId driver 0 WfSuspended Nothing
+            recordStepTx (WorkflowStepRow parent name 0 "ingest-job" (toJSON job) now)
+            recordStepTx (WorkflowStepRow parent name 0 (childSpawnStepName child) (object []) now)
+            registerChildTx child.unWorkflowId driver parent name (childResultStepName child)
+        )
+      explanation <- expectRight =<< Explain.explainRun store snapshot.runId (pure now) Nothing
+      assertBool "unresolved effect, no timer retry" (any ((== "unresolved effect") . (.reason)) explanation.nodes)
+      map (.action) explanation.nodes @?= [Nothing, Nothing]
     _ <- expectRight =<< run env (Store.recoverExecutionAttemptWith access (fixtureRevision 5) old.attemptId second (\_ -> pure ()))
     -- Identical admission observes the same accepted replacement, even with a
     -- stale revision. It cannot enqueue or reserve another actual attempt.
@@ -1475,12 +1527,19 @@ modelRecoveryCase fixture afterCompletion = testCase (if afterCompletion then "a
     run env (Store.startExecutionAttempt access (fixtureRevision 7) replacement) >>= (@?= Right R.Accepted)
     run env (Store.completeExecutionAttempt access (fixtureRevision 8) replacement actual) >>= (@?= Right R.Accepted)
     when afterCompletion (run env (Store.finishExecution access (fixtureRevision 9) (object ["reply" .= ("accepted reply" :: Text)])) >>= (@?= Right R.Accepted))
+    pending <- usage
+    pending.summary.uncertain @?= 1
+    pending.summary.total @?= Usage.Measurement (Just 3) 1 1
     (_, before) <- expectRight =<< run env (Store.loadExecution access)
     let different = actual & #outcome .~ ModelReturned (ReplayAssistant LegacyAssistant [TextBlock "late former reply"] Stop Nothing Nothing (object []) Nothing) Nothing
     run env (Store.completeExecutionAttempt access before.revision former different) >>= (@?= Left AttemptClaimLost)
     run env (Store.recordLateExecutionReceipt access before.revision former different) >>= (@?= Right R.Accepted)
     run env (Store.recordLateExecutionReceipt access before.revision former different) >>= (@?= Right R.AlreadyAccepted)
     run env (Store.reconcileExecutionControlAttempt snapshot.identity snapshot.executionId before.revision old.attemptId) >>= (@?= Right R.AlreadyAccepted)
+    settled <- usage
+    settled.summary.total @?= Usage.Measurement (Just 6) 2 2
+    settled.summary.uncertain @?= 0
+    usage >>= (@?= settled)
     (_, after) <- expectRight =<< run env (Store.loadExecution access)
     after.phase @?= before.phase
     after.cursor @?= before.cursor

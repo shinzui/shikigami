@@ -16,6 +16,7 @@ import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import Keiro.Timer qualified as Timer
 import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), runWorkflow, step)
@@ -23,11 +24,12 @@ import Keiro.Workflow.Child (runChildWorkflow)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Decl (AgentDecl (..))
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEnv (..))
 import Shikigami.Attestation.PolicyValue (mkCeiling)
 import Shikigami.Behavior.Run (BehaviorEnv (..))
 import Shikigami.Behavior.StubProvider (stubModel)
-import Shikigami.Decision.Accounting (boundDecisionTimeout)
+import Shikigami.Decision.Accounting (boundDecisionTimeout, rootAccountedDecisionHooks)
 import Shikigami.Decision.Contract
 import Shikigami.Decision.Evidence
 import Shikigami.Decision.Execution
@@ -50,7 +52,7 @@ import Shikigami.Execution.Store qualified as Store
 import Shikigami.Execution.Timer (observationFireAction)
 import Shikigami.Execution.Transcript
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as Generated
-import Shikigami.ExecutionTranscriptSpec (driverRuntime, pendingReference, pumpDriver, run, withConfiguredResourceFixture)
+import Shikigami.ExecutionTranscriptSpec (driverRuntime, pendingReference, pumpDriver, recordUsageOwner, run, withConfiguredResourceFixture)
 import Shikigami.Fixture.DecisionExamples
 import Shikigami.Fixture.ExamplePack (fixtureDecisionServices, investigationDecisionSlot)
 import Shikigami.Flow.Decision qualified as Decision
@@ -102,9 +104,20 @@ tests fixture =
           root <- right =<< run env (Roots.inspectRoot (maybe (error "root") id snapshot.selection.rootId))
           Shikigami.Execution.Counter.attemptNumber root.active @?= 1
           Shikigami.Execution.Counter.attemptNumber root.unknown @?= 1,
+      testCase "root-only receipts retain the identity of each internal decision dispatch" $
+        withDecision fixture id $ \env snapshot _ runtime evidence prepared _ _ _ -> do
+          usage <- recordUsageOwner env snapshot
+          Just root <- pure snapshot.selection.rootId
+          (outcome, _) <- runDecisionProgramWithAccounting (rootAccountedDecisionHooks evidence Nothing root) runtime prepared (programRef investigationProgram) (InvestigationInput "build" "finding" "bounded catalog")
+          _ <- right outcome
+          report <- usage
+          report.summary.sent @?= Just 2
+          map (.assignment) report.attempts @?= [Nothing, Nothing]
+          assertBool "root identity" (all (Text.isPrefixOf "root:" . (.attempt)) report.attempts),
       testCase "two internal calls settle the shared root; restart reuses accepted work and committed result" $
         withDecision fixture id $ \env snapshot executor runtime evidence prepared load count _ -> do
           start <- right =<< admitDecisionExecution executor snapshot.identity prepared load
+          usage <- recordUsageOwner env snapshot
           -- A crash after acceptance must not consult live registration/catalog.
           admitDecisionExecution executor snapshot.identity prepared (assertFailure "accepted work invoked its live loader") >>= (@?= Right start)
           prepare env executor start
@@ -120,6 +133,9 @@ tests fixture =
           Executor.executeAcceptedAttemptWithDecision (\_ _ _ -> assertFailure "committed decision ran again") executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
           root <- right =<< run env (Roots.inspectRoot (maybe (error "root") id snapshot.selection.rootId))
           fmap amountUnits (Map.lookup R.ModelAttempts root.usage.settled) @?= Just 2
+          measured <- usage
+          measured.summary.sent @?= Just 2
+          map (.assignment) measured.attempts @?= replicate 2 (Just snapshot.selection.assignmentId)
           report <- right =<< readDecisionReport evidence prepared.runId
           maybe (assertFailure "evidence missing") (\retained -> length retained.calls @?= 2) report,
       testCase "a real typed Flow slot suspends; held decision and worker share capacity while timers and unrelated advances progress" $

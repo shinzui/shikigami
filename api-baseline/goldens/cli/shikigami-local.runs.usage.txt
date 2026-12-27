@@ -1,0 +1,8 @@
+Usage: shikigami-local runs usage RUN-ID [--json] [--offset N]
+
+  Report model attempts, tokens and cost
+
+Available options:
+  --json                   Print usage as JSON
+  --offset N               Skip N attempts in detail, keeping full totals
+  -h,--help                Show this help text

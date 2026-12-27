@@ -29,6 +29,7 @@ import Shikigami.Agent.Approval (reviewRequestIdText)
 import Shikigami.Agent.Approval.LocalInbox (matchesPendingApproval)
 import Shikigami.Agent.Command.Artifacts (ArtifactScope (WholeRun), ArtifactSelection, ExportedMessage (..), exportMessages, renderArtifact, runArtifacts)
 import Shikigami.Agent.Command.Local (approvalInboxDirectory, readLocalPendingApprovals)
+import Shikigami.Agent.Command.Usage qualified as Usage
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
@@ -57,6 +58,7 @@ data RunsQuery
         artifacts :: !(Maybe ArtifactsQuery)
       }
   | ExplainRun Text RunsFormat
+  | RunUsage Text Bool Int
   deriving stock (Eq, Show)
 
 -- | Which kept files to list, and where to copy the coding agents' answers.
@@ -70,6 +72,7 @@ data RunsFormat = RunsText | RunsJson
   deriving stock (Eq, Show)
 
 runLocalRuns :: RunsQuery -> AppConfig -> IO ()
+runLocalRuns (RunUsage identifier json offset) config = Usage.runUsage (Usage.Run identifier) json offset config
 runLocalRuns (ExplainRun identifier format) config = do
   connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local runs explain" config
   inbox <- approvalInboxDirectory config

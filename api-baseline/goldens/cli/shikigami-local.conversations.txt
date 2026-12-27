@@ -1,0 +1,9 @@
+Usage: shikigami-local conversations COMMAND
+
+  Inspect a conversation
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  usage                    Report usage across conversation turns

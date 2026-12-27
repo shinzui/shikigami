@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-26T21:29:34Z
       mode: "update"
       note: "Specify transaction-safe attempt attribution, scoped totals and authorization, legacy compatibility and end-to-end checks."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T02:15:38Z
+      mode: "implement"
+      note: "Capture usage in accepting transactions and expose scoped run and turn totals."
 ---
 
 # Report model usage and cost by run and conversation
@@ -42,17 +47,25 @@ run must learn nothing about its spend.
 
 ## Progress
 
-- [ ] M1. One ordinary model attempt yields an attributable, repeatable observation.
-- [ ] M2. Run and conversation totals reconcile across retries and child work.
+- [x] 2026-12-27 UTC. M1. One ordinary model attempt yields an attributable, repeatable observation.
+- [x] 2026-12-27 UTC. M2. Run and conversation totals reconcile across retries and child work.
 - [ ] M3. Authorized users can inspect totals without reading a transcript.
 
+
+PostgreSQL fixtures verified direct and prepared dispatch, rollback, re-delivery, late
+superseded receipts before and after success, and summary reuse and discard. The typed
+decision tests counted two root calls and two mapped calls in their separate fixtures.
+The front door and the authorized reader agreed on 140 tokens observed across two of
+three calls. Both CLI entry points complete offline. Combined compatibility gates remain.
 
 ## Surprises & Discoveries
 
 The ordinary provider wrapper can commit directly or hand its result to an execution attempt.
 An uncertain attempt can retain a late response before reconciliation accepts it. Decision
 accounting can also run without a selection assignment. Reading only selection rows loses work,
-and summing both ledgers counts some work twice.
+and summing both ledgers counts some work twice. A typed decision may also have a
+different assignment from its parent. The retained preparation and resource receipt identify
+that selection. An ordinary assignment lookup alone would miss it.
 
 
 ## Decision Log
@@ -60,6 +73,13 @@ and summing both ledgers counts some work twice.
 2026-12-26. Keep reporting separate from budget settlement. A partial subtotal always carries its
 coverage. Neither estimated rates nor missing observations establish a paid invoice.
 
+
+2026-12-27. Store membership in the existing admission, recall and record-user step bodies.
+These writes are idempotent and neither step names nor journal result shapes change.
+A replay that has already passed admission cannot certify historical coverage. Preserve the
+original outcome encoding in the absence of an observation. Use a repeatable-read transaction
+for authorization, membership and bounded pages of attempt facts. Verify recorded sessions
+through the memory owner. Keep coverage loss for opaque coding-agent work monotonic.
 
 ## Outcomes & Retrospective
 
