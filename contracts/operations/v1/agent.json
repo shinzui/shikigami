@@ -6,5 +6,6 @@
   "behavior": "skill",
   "lifecycle": "paused",
   "admissionAvailable": false,
+  "recentRuns": "/v1/shikigami/ops/runs?agent=portable-note",
   "directory": "current"
 }

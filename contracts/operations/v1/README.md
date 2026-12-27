@@ -45,6 +45,23 @@ up to 20 first admissions and 20 pending receipts, retaining at most 256
 visible rows per window. Up to 16 scopes retain scan progress for two
 minutes. A partial window cannot establish a total or absence.
 
+Follow `recentRuns` from [agent detail](agent.json) when present.
+The run list and `GET /v1/shikigami/ops/overview` support exact `agent`
+(name), `objective`, `trigger` (operator, delegation, schedule, event or
+stream), `lifecycle` (accepted, running, succeeded, failed or cancelled)
+and `activity` (executing or waiting). Supply UTC timestamps for inclusive
+`from` and exclusive `until` against admission or pending acceptance.
+A missing binding cannot match an exact filter. Invalid selections return
+a 422 problem. Start a new page sequence when a filter changes.
+
+The [overview](overview.json) requires `runs.list` and `overview.read`.
+Totals cover the authorized selection independently of page length. Count
+running work as active, including waiting work. Terminal includes failed,
+cancelled and successful runs. Pending receipts and unclassified rows
+are separate. Treat all counts as provisional under `partial` coverage.
+When `agents.list` is available, visible and available agent counts apply
+only the agent filter to the directory. Otherwise both fields are null.
+
 With `runs.read`, use `GET /v1/shikigami/ops/runs/{run}` for
 [detail](run.json). `POST /v1/shikigami/ops/runs/batch` takes a JSON
 object with an `ids` array of 1–100 run references before deduplication.
@@ -105,7 +122,7 @@ just operations-contract
 
 Use `bash tests/operations/run.sh "$FIXTURE_URL" "$SECRETS_FILE"` to rerun the
 read-only Hurl cases. Supply an absolute path to a private Hurl secrets file
-containing the disposable variable `operator`. Seed at least one visible run and grant `agents.list`, `agents.read`, `runs.list` and `runs.read` for that agent. Never commit the file.
+containing the disposable variable `operator`. Seed at least one visible run and grant `agents.list`, `agents.read`, `overview.read`, `runs.list` and `runs.read` for that agent. Never commit the file.
 
 ## Server configuration
 

@@ -159,10 +159,17 @@ checkRequest native settings request = do
   let batch = batchPath path && requestMethod request == methodPost
       query = queryString request
       keys = map fst query
+      filters = ["agent", "trigger", "objective", "lifecycle", "activity", "from", "until"]
+      pages = ["first", "last", "after", "before"]
+      allowed = case path of
+        ["v1", "shikigami", "ops", "agents"] -> pages
+        ["v1", "shikigami", "ops", "overview"] -> filters
+        ["v1", "shikigami", "ops", "runs"] -> pages <> filters
+        _ -> []
       paging =
-        path `elem` [["v1", "shikigami", "ops", domain] | domain <- ["agents", "runs"]]
+        not (null allowed)
           && requestMethod request == methodGet
-          && all (\(key, value) -> key `elem` ["first", "last", "after", "before"] && isJust value) query
+          && all (\(key, value) -> key `elem` allowed && isJust value) query
           && length keys == Set.size (Set.fromList keys)
   unless (batch || case requestBodyLength request of KnownLength 0 -> True; _ -> False) (Left Invalid)
   unless (rawPathInfo request == T.encodeUtf8 ("/" <> T.intercalate "/" path) && all (`notElem` ["", ".", ".."]) path && (BS.null (rawQueryString request) || paging)) (Left Invalid)
@@ -185,10 +192,11 @@ routes native settings providers catalog inventory scope request =
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
           pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) ["graph" | ReadGraph <- enabled] limits disabled)),
-        catalog = Agents.handlers catalog,
+        catalog = Agents.handlers (isJust inventory) catalog,
+        overview = Fleet.overview inventory catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),
         graph = \ref current -> case providers.graphs of
           Just sample | granted current ReadGraph -> do

@@ -84,7 +84,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             "operations" .= (permissions :: [Text]),
             "restrictions" .= object ["agent" .= String "portable-note", "repository" .= Null, "objective" .= Null, "run" .= Null]
           ]
-      alice = entry "alice" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read"]
+      alice = entry "alice" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read", "overview.read"]
       bob = entry "bob" second 300 ["commands.submit", "runs.list"]
       publish deployment revision operators = do
         encodeFile (path <> ".new") (object ["deployment" .= (deployment :: Text), "revision" .= (revision :: Int), "operators" .= operators])
@@ -170,6 +170,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
               Just (Success [Object edge]) <- pure (fromJSON <$> Keys.lookup "edges" body)
               Just (Object item) <- pure (Keys.lookup "node" edge)
               Keys.lookup "name" item @?= Just (String "portable-note")
+              Keys.lookup "recentRuns" item @?= Just (String "/v1/shikigami/ops/runs?agent=portable-note")
               Keys.lookup "directory" item @?= Just (String expected)
               Keys.lookup "admissionAvailable" item @?= Just (Bool available)
               Just (String key) <- pure (Keys.lookup "id" item)
@@ -296,7 +297,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
               elapsed <- diffUTCTime <$> getCurrentTime <*> pure published
               assertBool "revocation bound" (elapsed < 2)
         expect status401 [auth]
-        publish "test" 3 [entry "other" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read"]]
+        publish "test" 3 [entry "other" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read", "overview.read"]]
         expect status503 [auth]
         publish "test" 1 [alice]
         expect status503 [auth]

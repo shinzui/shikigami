@@ -83,4 +83,32 @@ discoverRun store manager port auth other raw = do
   Http.responseStatus stolen @?= status400
   Just (Object problem) <- pure (decode (Http.responseBody stolen))
   Keys.lookup "code" problem @?= Just (String "invalid_cursor")
+  wrong <- fetch auth ("?activity=waiting&first=1&after=" <> T.unpack (cursorToText cursor))
+  Http.responseStatus wrong @?= status400
+  let overview credential suffix = Client.fetch manager port methodGet ("/v1/shikigami/ops/overview" <> suffix) [credential]
+      check suffix total waiting coverage = do
+        response <- overview auth suffix
+        Http.responseStatus response @?= status200
+        Just (Object summary) <- pure (decode (Http.responseBody response))
+        Keys.lookup "total" summary @?= Just (Number total)
+        Keys.lookup "active" summary @?= Just (Number waiting)
+        Keys.lookup "waiting" summary @?= Just (Number waiting)
+        Keys.lookup "coverage" summary @?= Just (String coverage)
+      complete = "admissions-and-own-receipts"
+  overview other "" >>= \response -> Http.responseStatus response @?= status404
+  check "" 8 1 complete
+  check "?until=2024-01-01T00:00:00Z" 0 0 complete
+  check "?from=2024-01-01T00:00:00Z&until=2024-01-01T00:00:01Z" 7 0 complete
+  check "?agent=hidden-agent" 0 0 complete
+  check "?objective=unknown" 0 0 complete
+  check "?agent=portable-note&activity=waiting&lifecycle=running" 1 1 complete
+  forM_ ["?activity=missing", "?trigger=private", "?lifecycle=none", "?from=x", "?until=2024-01-01T00:00:00Z&from=2024-01-01T00:00:00Z"] \query -> do
+    response <- fetch auth query
+    Http.responseStatus response @?= status422
+    lookup hContentType (Http.responseHeaders response) @?= Just "application/problem+json"
+    Just (Object issue) <- pure (decode (Http.responseBody response))
+    Keys.lookup "code" issue @?= Just (String "invalid_filter")
+  forM_ [9 .. 23 :: Int] (seed "portable-note")
+  check "?activity=waiting" 0 0 "partial"
+  check "?activity=waiting" 1 1 complete
   pure ref

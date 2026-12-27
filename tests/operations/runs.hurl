@@ -30,3 +30,17 @@ Authorization: Bearer {{operator}}
 HTTP 400
 [Asserts]
 jsonpath "$.retryable" == false
+
+GET {{url}}/v1/shikigami/ops/overview?activity=waiting
+Authorization: Bearer {{operator}}
+HTTP 200
+[Asserts]
+jsonpath "$.coverage" isString
+jsonpath "$.active" isInteger
+jsonpath "$.waiting" isInteger
+
+GET {{url}}/v1/shikigami/ops/runs?activity=unsupported
+Authorization: Bearer {{operator}}
+HTTP 422
+[Asserts]
+jsonpath "$.code" == "invalid_filter"

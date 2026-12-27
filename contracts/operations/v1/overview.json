@@ -1,0 +1,13 @@
+{
+  "observedAt": "2026-12-27T18:55:01Z",
+  "coverage": "admissions-and-own-receipts",
+  "total": 1,
+  "active": 1,
+  "waiting": 1,
+  "failed": 0,
+  "terminal": 0,
+  "pending": 0,
+  "unknown": 0,
+  "visibleAgents": 1,
+  "availableAgents": 0
+}

@@ -256,8 +256,44 @@ data RunBatch = RunBatch {runs :: ![RunDetail], missing :: ![RunReference]}
   deriving stock (Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
+type FilterParams api =
+  QueryParam "agent" Text
+    :> QueryParam "trigger" Text
+    :> QueryParam "objective" Text
+    :> QueryParam "lifecycle" Text
+    :> QueryParam "activity" Text
+    :> QueryParam "from" Text
+    :> QueryParam "until" Text
+    :> api
+
+type FilterResponses responses = RespondAs ProblemJSON 422 "Invalid selection" Problem ': responses
+
+data FilterResult a = BadFilter !Problem | Selected !a
+
+instance (AsUnion responses a) => AsUnion (RespondAs ProblemJSON 422 "Invalid selection" Problem ': responses) (FilterResult a) where
+  toUnion (BadFilter value) = Z (I value)
+  toUnion (Selected value) = S (toUnion @responses value)
+  fromUnion (Z (I value)) = BadFilter value
+  fromUnion (S values) = Selected (fromUnion @responses values)
+
+data Overview = Overview
+  { observedAt :: !UTCTime,
+    coverage :: !Text,
+    total :: !Int,
+    active :: !Int,
+    waiting :: !Int,
+    failed :: !Int,
+    terminal :: !Int,
+    pending :: !Int,
+    unknown :: !Int,
+    visibleAgents :: !(Maybe Int),
+    availableAgents :: !(Maybe Int)
+  }
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
 data FleetRoutes mode = FleetRoutes
-  { listRuns :: mode :- Operator :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses RunSummary) (PageResult RunSummary),
+  { listRuns :: mode :- Operator :> FilterParams (RelayPage 20 100 :> MultiVerb 'GET '[JSON] (FilterResponses (PageResponses RunSummary)) (FilterResult (PageResult RunSummary))),
     batchGetRuns :: mode :- "batch" :> Operator :> Description "Read only and retry safe. Partitions distinct visible and missing references." :> ReqBody '[JSON] RunIds :> MultiVerb 'POST '[JSON] (Responses RunBatch) (Result RunBatch),
     getRun :: mode :- Capture "run" RunReference :> Operator :> MultiVerb 'GET '[JSON] (Responses RunDetail) (Result RunDetail)
   }
@@ -292,6 +328,7 @@ data AgentDetail = AgentDetail
     behavior :: !Text,
     lifecycle :: !Text,
     admissionAvailable :: !Bool,
+    recentRuns :: !(Maybe Text),
     directory :: !Text
   }
   deriving stock (Generic)
@@ -323,6 +360,7 @@ data AgentRoutes mode = AgentRoutes
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
+    overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
     graph :: mode :- "runs" :> Capture "run" RunReference :> "graph" :> Operator :> Description "Operator-only live observation of one run. Exempt from entity batch lookup because this is a fresh graph snapshot." :> MultiVerb 'GET '[JSON] (Responses RunGraph) (Result RunGraph)
   }
@@ -339,6 +377,8 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.info . O.version .~ "1.0.0"
         & nullable "PageInfo" ["startCursor", "endCursor"]
         & nullable "RelayPageError" ["parameter"]
+        & nullable "Overview" ["visibleAgents", "availableAgents"]
+        & nullable "AgentDetail" ["recentRuns"]
         & nullable "VisibleNode" ["deadline"]
         & nullable "RunSummary" ["disposition", "lifecycle", "trigger", "activity"]
         & O.paths %~ Map.mapWithKey assign
@@ -361,6 +401,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.get
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/overview" -> "getOverview"
                 "/v1/shikigami/ops/agents" -> "listAgents"
                 "/v1/shikigami/ops/agents/{agent}" -> "getAgent"
                 "/v1/shikigami/ops/runs" -> "listRuns"

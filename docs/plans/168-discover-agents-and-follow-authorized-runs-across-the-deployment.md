@@ -72,6 +72,14 @@ unavailable, active and paused directory snapshots. It checks hidden
 membership, withheld detail and duplicate references. Overview,
 filters, navigation and live replacements remain open.
 
+2026-12-27. All 120 server tests passed for directory discovery. The
+overview and filtered list now pass eleven Hurl requests and the mounted
+and loopback scenarios. Both find an older waiting workflow on a second
+bounded scan after a partial zero, exclude a hidden first admission, reject
+cross-filter cursor reuse and distinguish a malformed interval from a
+pagination error. The newer fixtures are retained admissions without
+instances. Measuring completed-run churn and live delivery remains open.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
@@ -105,6 +113,14 @@ The native graph and public HTTP contracts are unchanged.
 reads use one directory snapshot and the same principal lookup as
 admission. Refresh the provisional HTTP pin for the compatible agent
 routes. The four HTTP and socket comparisons passed after the refresh.
+
+2026-12-27. Count the whole authorized window before slicing a page.
+Refresh prior owner facts before aggregating and keep incomplete scans
+explicit. Grant overview separately, requiring run list access and omitting
+directory counts unless agent listing is also permitted. Use 422 for
+filter errors so the Relay 400 remains unambiguous. The contract comparator
+classified the new queries, response and operation as compatible. Refresh
+the operations HTTP pin with the examples.
 
 ## Outcomes & Retrospective
 
