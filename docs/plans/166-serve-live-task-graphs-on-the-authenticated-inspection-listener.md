@@ -68,6 +68,12 @@ The pinned release of `mori://shinzui/keiro/packages/keiro-ops-http` accepts
 the origin list, security flag and headers. The development checkout also takes a
 host list. The release tag matches the application’s dependency.
 
+A client can arrive during the observation that confirms completion. Only the
+sampled viewers receive that verdict. The registry retains later arrivals for
+the next read, so even a terminal snapshot is current for the new viewer.
+A deterministic core test holds the first read, attaches a second viewer and
+requires the second observation time.
+
 ## Decision Log
 
 2026-12-26. Mount a Shikigami-specific application on the shared listener. The existing Keiro protocol

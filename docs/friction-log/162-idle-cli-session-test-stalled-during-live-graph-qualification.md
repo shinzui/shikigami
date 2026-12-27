@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.3-astra"
   at: "2026-12-27T16:13:12Z"
 frictionId: FRIC-162
-status: "accepted"
+status: "promoted"
 impact: detour
 kind: tooling
 origin: "mori://shinzui/shikigami"
@@ -18,6 +18,10 @@ amended:
   - by: "codex-cli/gpt-6.3-astra"
     at: "2026-12-27T16:15:10Z"
     change: "Accepted the existing CLI fixture flake after the serial retry passed the idle check."
+  - by: "codex-cli/gpt-6.3-astra"
+    at: "2026-12-27T16:39:58Z"
+    change: "Promoted the recurring idle cleanup stall across both children of MasterPlan 29 to IR-33."
+promotedTo: "mori://shinzui/shikigami/okf/improvement-requests/concepts/IR-33"
 ---
 # Idle CLI session test stalled during live graph qualification
 

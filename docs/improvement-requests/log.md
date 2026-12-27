@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+* IR-33 requests bounded idle CLI session cleanup following FRIC-162 and FRIC-163.
+
 * IR-32 completed under [Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md). Run and conversation reports retain partial coverage. HTTP readers need both a grant and original ownership.
 
 ## 2026-12-26

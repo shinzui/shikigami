@@ -136,6 +136,10 @@ lookups. A metadata-only read skips the inbox but still includes child identifie
 directly. Both node keys and edge endpoints need the restricted projection.
 
 
+The idle CLI case stalled in both acceptance runs (FRIC-162 and FRIC-163 in
+`docs/friction-log/`). [IR-33](../improvement-requests/bound-idle-cli-session-cleanup.md)
+tracks bounded cleanup and reliable observation of the final event.
+
 ## Decision Log
 
 2026-12-26. Use Streamly inside the shared producer and keep delivery concerns at the edges. Polling

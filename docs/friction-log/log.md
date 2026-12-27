@@ -2,6 +2,15 @@
 
 ## 2026-12-27
 
+* **Update**: FRIC-163 promoted: Promoted the recurring idle cleanup stall across both children of MasterPlan 29 to IR-33.
+
+
+* **Update**: FRIC-162 promoted: Promoted the recurring idle cleanup stall across both children of MasterPlan 29 to IR-33.
+
+
+* **Addition**: FRIC-163 records detour tooling friction with mori://shinzui/shikigami: Idle CLI cleanup stalled the inspection acceptance suite
+
+
 * **Update**: FRIC-162 accepted: Accepted the existing CLI fixture flake after the serial retry passed the idle check.
 
 

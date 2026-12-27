@@ -55,7 +55,8 @@ network adapter can use the same subscription without importing the CLI.
 The projection, registry and local executable are in place. Focused PostgreSQL checks
 passed for the parked approval, nested Skill deadline and summary Join. The manual trial
 observed a full pending snapshot, an action-free partial update before resume, then
-a stale notice during resume and a successful replacement. Both serial PostgreSQL runs passed 640 cases each. The final core and agent
+a stale notice during resume and a successful replacement. Both serial PostgreSQL runs passed 640 cases each.
+The final core and agent
 runs passed 999 and 127 tests. User docs, kernel fitness, Keiro against `api-baseline-v1`
 and all 24 API baseline surfaces passed with the additive pins in 75331717.
 
@@ -86,7 +87,8 @@ queue checks the last displayed action deadline even while waiting on the next r
 The command and standalone executable recovered the same live wait and final lifecycle.
 Stopping a viewer preserved the pending action. A missing run produced a diagnostic and
 no JSON. The inspection host can now supply a single queue and read budget to this registry.
-FRIC-162 in `docs/friction-log/` was accepted after the unrelated idle CLI fixture passed on retry.
+The idle CLI fixture passed on retry. When it stalled under Plan 166 as well,
+FRIC-162 in `docs/friction-log/` was promoted to [IR-33](../improvement-requests/bound-idle-cli-session-cleanup.md).
 
 
 ## Context and Orientation

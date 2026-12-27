@@ -1,0 +1,40 @@
+---
+type: Improvement Request
+title: "Bound idle CLI session cleanup in the core suite"
+description: "Make the idle session test reliably observe cleanup or fail within a deadline so unattended verification can finish."
+status: proposed
+origin: mori://shinzui/shikigami
+timestamp: "2026-12-27T16:38:58Z"
+requestId: IR-33
+generated:
+  by: codex-cli/gpt-6.3-astra
+  at: "2026-12-27T16:38:58Z"
+acceptanceCriteria:
+  - id: AC-1
+    statement: "The idle case observes one idle end event, reaped child and removed session directory before it passes."
+    verification: "Repeat the CLI session group with varied scheduling, then run the serial core suite. Every run must finish without manual process cleanup."
+  - id: AC-2
+    statement: "A stalled cleanup reports a bounded failure with the pending step identified."
+    verification: "Hold cleanup at a test barrier and verify that the harness reports a timeout, releases its child and continues to the next case."
+reviews: []
+links:
+  - mori://shinzui/shikigami/okf/friction-log/concepts/FRIC-156
+  - mori://shinzui/shikigami/okf/friction-log/concepts/FRIC-162
+  - mori://shinzui/shikigami/okf/friction-log/concepts/FRIC-163
+---
+# Bound idle CLI session cleanup in the core suite
+
+During both children of [MasterPlan 29](../masterplans/29-subscribe-to-live-agent-task-graphs.md)
+the serial core suite stalled at the idle case in
+`shikigami-core/test/Shikigami/CliSessionSpec.hs`. A defunct child remained under
+the test executable. The same case can pass on retry. FRIC-156 reports an earlier
+occurrence and possible ordering issues.
+
+```bash
+cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
+```
+
+Determine which cleanup steps can still be pending when the session leaves the
+live set. Make the test wait for the events and resource release it asserts, keep
+cancellation effective and bound the wait. Preserve the idle deadline and all
+cleanup assertions.
