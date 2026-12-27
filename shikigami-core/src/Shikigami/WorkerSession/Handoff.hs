@@ -2,11 +2,10 @@
 
 -- | Durable handoff orchestration. The real owners must supply fencing,
 -- reconciliation and versioned checkpoint effects; absence is explicit.
-module Shikigami.WorkerSession.Handoff (TransferServices (..), TransferOutcome (..), requestHandoff, resumeHandoff) where
+module Shikigami.WorkerSession.Handoff (TransferServices (..), TransferOutcome (..), requestHandoff, resumeHandoff, HandoffReview (..), resumeReviewedHandoff) where
 
 import Data.Aeson qualified as Aeson
 import Data.List (find)
-import Data.List.NonEmpty (NonEmpty (..))
 import Effectful (Eff)
 import Effectful.Exception (trySync)
 import Shikigami.Agent.Decl (AgentDecl (..), IdentityDecl (..))
@@ -18,6 +17,7 @@ import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Directory qualified as Directory
 import Shikigami.Execution.Identity (OperationId, operationIdWithPrefix)
 import Shikigami.Execution.Progress (noPendingReceipts)
+import Shikigami.Execution.Resources (Admission (..))
 import Shikigami.Execution.Store qualified as Execution
 import Shikigami.Execution.Transcript qualified as Execution
 import Shikigami.Prelude
@@ -67,55 +67,92 @@ requestHandoff services session revision epoch operation workspace target =
       _ -> pure (Left (SessionInputRefused "workspace and objective ownership providers are unavailable"))
 
 resumeHandoff :: TransferServices -> WorkerSessionId -> Eff AppEffects (Either SessionError TransferOutcome)
-resumeHandoff services session = do
+resumeHandoff services session = resume services session Nothing
+
+data HandoffReview = HandoffReview
+  { sessionId :: !WorkerSessionId,
+    revision :: !(StateRevision "worker-session"),
+    epoch :: !(StateRevision "worker-owner"),
+    transfer :: !OperationId
+  }
+  deriving stock (Eq, Generic)
+  deriving anyclass (ToJSON)
+
+resumeReviewedHandoff :: TransferServices -> HandoffReview -> Eff AppEffects (Either SessionError TransferOutcome)
+resumeReviewedHandoff services reviewed = resume services reviewed.sessionId (Just reviewed)
+
+resume :: TransferServices -> WorkerSessionId -> Maybe HandoffReview -> Eff AppEffects (Either SessionError TransferOutcome)
+resume services session reviewed = do
   sessionAccess services.sessions session >>= \case
     Left err -> pure (Left err)
     Right access ->
       Store.inspectSession session >>= \case
+        Right (Just (state, _))
+          | Just expected <- reviewed,
+            state.revision /= expected.revision || state.epoch /= expected.epoch || fmap (.operationId) state.handoff /= Just expected.transfer || state.phase /= Transferring ->
+              pure (Left SessionRevisionConflict)
         Right (Just (state, _)) -> case state.handoff of
           Just progress | progress.stage == TransferEstablished -> pure (Right (HandoffEstablished state.owner state.epoch))
           Just _ -> case (services.workspaces, services.ownership) of
             (Just workspace, Just checkpoint) ->
               Store.readTransferIntent access >>= \case
                 Left err -> pure (Left err)
+                Right intent | Just expected <- reviewed, intent.sessionId /= session || intent.operationId /= expected.transfer || intent.oldEpoch /= expected.epoch -> pure (Left SessionBindingConflict)
                 Right intent -> reconcile access state intent workspace checkpoint
             _ -> pure (Right HandoffUnavailable)
           _ -> pure (Left AssignmentMissing)
         Right Nothing -> pure (Left SessionMissing)
         Left err -> pure (Left err)
   where
+    -- Only a newly committed transition advances the reviewed revision.
+    -- Existing unreviewed workflows retain their normal recovery behavior.
+    after revision Accepted = advanceRevision revision
+    after revision AlreadyAccepted = revision
+    check :: Store.SessionAccess -> StateRevision "worker-session" -> TransferIntent -> Maybe HandoffProof -> Eff AppEffects (Either SessionError a) -> Eff AppEffects (Either SessionError a)
+    check access revision intent proof action = case reviewed of
+      Nothing -> action
+      Just _ ->
+        Store.verifyReviewedTransfer access revision intent proof >>= \case
+          Left err -> pure (Left err)
+          Right () -> action
+    coordinate :: a -> a -> a
+    coordinate revision actual = if isJust reviewed then revision else actual
     reconcile access state intent workspace checkpoint = do
       saved <- Store.readTransferFence access
       fenced <- case saved of
         Left err -> pure (Left err)
-        Right (Just proof) -> pure (Right (Just proof))
-        Right Nothing -> do
+        Right (Just proof) -> pure (Right (Just (state.revision, proof)))
+        Right Nothing -> check access state.revision intent Nothing do
           marking <- Store.markTransferReconciling access state.revision state.epoch (key intent "reconciling" Aeson.Null) intent.operationId
           case marking of
             Left err -> pure (Left err)
-            Right _ -> do
-              observed <- trySync (liftIO (workspace.reconcile intent))
-              let outcome = either (const FenceUnresolved) id observed
-              refreshed <- Store.inspectSession session
-              case refreshed of
-                Right (Just (latest, _)) -> do
-                  retained <- Store.retainTransferFence access latest.revision latest.epoch (key intent "fence" (toJSON outcome)) intent.operationId outcome
-                  pure case retained of
-                    Left err -> Left err
-                    Right _ -> case outcome of
-                      FencedAndSettled proof -> Right (Just (SettledHandoff proof))
-                      FenceUnresolved -> Right Nothing
-                      FenceConflict -> Right Nothing
-                      FenceUnavailable -> Right Nothing
-                      -- A partition supersedes the workspace without settling
-                      -- it; the successor works in a new one.
-                      SupersededAcrossPartition proof -> Right (Just (RelocatedHandoff proof))
-                Right Nothing -> pure (Left SessionMissing)
-                Left err -> pure (Left err)
+            Right (marked, _) -> do
+              let revision = after state.revision marked
+              check access revision intent Nothing do
+                observed <- trySync (liftIO (workspace.reconcile intent))
+                let outcome = either (const FenceUnresolved) id observed
+                refreshed <- Store.inspectSession session
+                case refreshed of
+                  Right (Just (latest, _)) -> do
+                    let prior = coordinate revision latest.revision
+                    retained <- Store.retainTransferFence access prior (coordinate intent.oldEpoch latest.epoch) (key intent "fence" (toJSON outcome)) intent.operationId outcome
+                    pure case retained of
+                      Left err -> Left err
+                      Right (accepted, _) ->
+                        Right
+                          ( (after prior accepted,) <$> case outcome of
+                              FencedAndSettled proof -> Just (SettledHandoff proof)
+                              SupersededAcrossPartition proof -> Just (RelocatedHandoff proof)
+                              FenceUnresolved -> Nothing
+                              FenceConflict -> Nothing
+                              FenceUnavailable -> Nothing
+                          )
+                  Right Nothing -> pure (Left SessionMissing)
+                  Left err -> pure (Left err)
       case fenced of
         Left err -> pure (Left err)
         Right Nothing -> pure (Right HandoffPending)
-        Right (Just proof) -> do
+        Right (Just (revision, proof)) -> do
           metadata <- Store.inspectSession session
           case metadata of
             Right (Just (latest, _)) | isNothing latest.activeAssignment && isNothing latest.checkpointIntent -> do
@@ -134,14 +171,14 @@ resumeHandoff services session = do
               case settled of
                 Left err -> pure (Left err)
                 Right False -> pure (Right HandoffPending)
-                Right True -> do
+                Right True -> check access revision intent (Just proof) do
                   changed <- trySync (liftIO (checkpoint.transfer intent proof))
                   case changed of
                     Right (OwnershipAccepted receipt) -> do
                       fresh <- sessionAccess services.sessions session
                       current <- Store.inspectSession session
                       case (fresh, current) of
-                        (Right permit, Right (Just (actual, _))) -> fmap (\(_, established) -> HandoffEstablished established.owner established.epoch) <$> Store.establishOwner permit actual.revision actual.epoch (key intent "establish" (toJSON receipt)) intent.operationId proof receipt
+                        (Right permit, Right (Just (actual, _))) -> fmap (\(_, established) -> HandoffEstablished established.owner established.epoch) <$> Store.establishOwner permit (coordinate revision actual.revision) (coordinate intent.oldEpoch actual.epoch) (key intent "establish" (toJSON receipt)) intent.operationId proof receipt
                         (Left err, _) -> pure (Left err)
                         (_, Left err) -> pure (Left err)
                         _ -> pure (Left SessionMissing)

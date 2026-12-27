@@ -80,7 +80,7 @@ import Shikigami.StateRevision (StateRevision, initialRevision, parseRevision)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
 import Shikigami.Trigger.Schedule (parseCron)
 import Shikigami.WorkerSession.Capability
-import Shikigami.WorkerSession.Handoff (TransferServices (..))
+import Shikigami.WorkerSession.Handoff (HandoffReview (HandoffReview), TransferServices (..))
 import Shikigami.WorkerSession.Identity (sessionWorkflowId, sessionWorkflowName)
 import Shikigami.WorkerSession.Input (InstructionText, SessionLimit (..), parseInstructionText)
 import Shikigami.WorkerSession.Input qualified as WorkerInput
@@ -124,7 +124,11 @@ tests fixture =
           case replay of MessageAcceptedReply AlreadyAccepted _ -> pure (); _ -> assertFailure (show replay)
           run env (executeCommand host authorizer grant (fixtureOperationId "send") (SendWorker session (fixtureRevision 0) (fixtureRevision 0) (draft "changed"))) >>= (@?= Left Session.MessageConflict)
           run env (executeCommand host authorizer grant (fixtureOperationId "stale") (SendWorker session (fixtureRevision 1) (fixtureRevision 0) (draft "stale" & #objectiveRevision .~ (fixtureRevision 99)))) >>= (@?= Left Session.SessionOwnerRefused)
+          let reviewed = HandoffReview session (fixtureRevision 1) (fixtureRevision 0) (fixtureOperationId "transfer")
+              recover = run env (executeReviewedHandoff host authorizer grant (fixtureOperationId "guarded") reviewed)
+          recover >>= (@?= Left Session.SessionRevisionConflict)
           writeIORef revoked True
+          recover >>= (@?= Left Session.SessionOwnerRefused)
           run env (executeCommand host authorizer grant (fixtureOperationId "revoked") (SendWorker session (fixtureRevision 1) (fixtureRevision 0) (draft "no"))) >>= (@?= Left Session.SessionOwnerRefused)
           Just (state, _) <- expectRight =<< run env (Store.inspectSession session)
           state.nextSequence @?= (fixtureRevision 1),

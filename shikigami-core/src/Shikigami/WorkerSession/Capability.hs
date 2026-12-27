@@ -17,6 +17,7 @@ module Shikigami.WorkerSession.Capability
     scopeCatalog,
     resolveGrant,
     executeCommand,
+    executeReviewedHandoff,
     grantFingerprint,
     grantSupportsSkill,
     subscribeCommand,
@@ -55,7 +56,7 @@ import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Checkpoint (CheckpointProvider (..), CheckpointRevalidation, ObjectiveVersion (..))
-import Shikigami.WorkerSession.Handoff (TransferOutcome, TransferServices (..), requestHandoff, resumeHandoff)
+import Shikigami.WorkerSession.Handoff (HandoffReview (..), TransferOutcome, TransferServices (..), requestHandoff, resumeHandoff, resumeReviewedHandoff)
 import Shikigami.WorkerSession.Input
 import Shikigami.WorkerSession.Integration (IntegrationOutcome, integrateEvents, reconcileEvents)
 import Shikigami.WorkerSession.Position
@@ -250,7 +251,7 @@ resolveGrant host authorizer run pinned = do
 
 executeCommand :: CoordinationHost -> Authority -> CoordinationGrant -> OperationId -> WorkerCommand -> Eff AppEffects (Either SessionError WorkerReply)
 executeCommand host authorizer grant@(CoordinationGrant scope) operation command = do
-  result <- executeAdmittedCommand host authorizer grant operation command
+  result <- executeAdmittedCommand Nothing host authorizer grant operation command
   case result of
     Right reply
       | Just session <- driverSession reply ->
@@ -264,13 +265,23 @@ executeCommand host authorizer grant@(CoordinationGrant scope) operation command
       MessageAcceptedReply _ receipt -> Just receipt.sessionId
       _ -> Nothing
 
-executeAdmittedCommand :: CoordinationHost -> Authority -> CoordinationGrant -> OperationId -> WorkerCommand -> Eff AppEffects (Either SessionError WorkerReply)
-executeAdmittedCommand host authorizer (CoordinationGrant scope) operation command = do
+-- | Operator recovery uses the normal exact authority decision, including
+-- the reviewed coordinates in the commitment without changing the wire
+-- format of existing journaled worker commands.
+executeReviewedHandoff :: CoordinationHost -> Authority -> CoordinationGrant -> OperationId -> HandoffReview -> Eff AppEffects (Either SessionError WorkerReply)
+executeReviewedHandoff host authorizer grant operation reviewed =
+  executeAdmittedCommand (Just reviewed) host authorizer grant operation (ReconcileWorker reviewed.sessionId)
+
+executeAdmittedCommand :: Maybe HandoffReview -> CoordinationHost -> Authority -> CoordinationGrant -> OperationId -> WorkerCommand -> Eff AppEffects (Either SessionError WorkerReply)
+executeAdmittedCommand reviewed host authorizer (CoordinationGrant scope) operation command = do
+  let evidence = case reviewed of
+        Nothing -> toJSON (operation, command)
+        Just expected -> toJSON (operation, command, expected)
   fresh <- liftIO (host.services.sessions.authorize scope.run.identity)
   case fresh of
     Left _ -> pure (Left SessionOwnerRefused)
     Right () ->
-      authorizeExact authorizer scope (commandTag command) (toJSON (operation, command)) >>= \case
+      authorizeExact authorizer scope (commandTag command) evidence >>= \case
         Left err -> pure (Left err)
         Right () -> case command of
           FindWorker key -> case find ((== key) . (.workerKey)) scope.workers of
@@ -307,7 +318,10 @@ executeAdmittedCommand host authorizer (CoordinationGrant scope) operation comma
       ReadWorkerResult {assignmentId} -> fmap (WorkerResult . fmap (\(receipt, result) -> (receipt, if Lazy.length (Aeson.encode result) <= 16384 then Just result else Nothing))) <$> Store.readResult access assignmentId
       CancelWorker {expectedRevision, epoch} -> fmap (WorkerClosed . snd) <$> Store.closeSession access expectedRevision epoch operation AssignmentCancelled
       TransferWorker {expectedRevision, epoch, workspace, target} -> fmap TransferAccepted <$> requestHandoff host.services session expectedRevision epoch operation workspace target
-      ReconcileWorker {} -> fmap TransferObserved <$> resumeHandoff host.services session
+      ReconcileWorker {} ->
+        fmap TransferObserved <$> case reviewed of
+          Nothing -> resumeHandoff host.services session
+          Just expected -> resumeReviewedHandoff host.services expected
       IntegrateWorkerEvents {} -> fmap EventsIntegratedReply <$> integrateEvents host.services.sessions session operation
       ReconcileWorkerCheckpoint {expectedRevision, epoch, previousOperation, revalidation} -> fmap CheckpointReconciledReply <$> reconcileEvents host.services.sessions session expectedRevision epoch operation previousOperation revalidation
       FindWorker {} -> pure (Left SessionCommandRefused)

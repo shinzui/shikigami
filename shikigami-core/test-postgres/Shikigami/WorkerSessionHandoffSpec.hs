@@ -49,7 +49,38 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "WorkerSessionHandoff"
-    [ testCase "unknown old effects and lost ownership acknowledgements never admit simultaneous writers" $
+    [ testCase "a reviewed recovery cannot follow a successor or reuse its fencing authority" $
+        withTransferFixture fixture False \env admission _ owner -> do
+          intent <- expectRight =<< request env admission owner
+          requested <- current env admission
+          calls <- newIORef ([] :: [OperationId])
+          let inspection = Handoff.HandoffReview intent.sessionId requested.revision requested.epoch intent.operationId
+              workspace =
+                owner.workspace
+                  { reconcile = \candidate -> do
+                      modifyIORef' calls (candidate.operationId :)
+                      owner.workspace.reconcile candidate
+                  }
+              services = owner.services {Handoff.workspaces = Just workspace}
+              recover binding = run env (Handoff.resumeReviewedHandoff services binding)
+          recover inspection {Handoff.epoch = advanceRevision requested.epoch} >>= assertLeft
+          recover inspection {Handoff.revision = advanceRevision requested.revision} >>= assertLeft
+          recover inspection {Handoff.transfer = fixtureOperationId "other-transfer"} >>= assertLeft
+          readIORef calls >>= (@?= [])
+          writeIORef owner.inFlight False
+          recover inspection >>= (@?= Right (Handoff.HandoffEstablished successor (fixtureRevision 1)))
+          recover inspection >>= assertLeft
+          established <- current env admission
+          next <- expectRight =<< run env (Handoff.requestHandoff services intent.sessionId established.revision established.epoch (fixtureOperationId "replacement") workspaceRef (fixtureAgentName "worker"))
+          pending <- current env admission
+          recover inspection >>= assertLeft
+          recover inspection {Handoff.epoch = pending.epoch, Handoff.revision = pending.revision} >>= assertLeft
+          unchanged <- current env admission
+          unchanged.revision @?= pending.revision
+          ((.operationId) <$> unchanged.handoff) @?= Just next.operationId
+          readIORef calls >>= (@?= [intent.operationId])
+          readIORef owner.ownershipUpdates >>= (@?= 1),
+      testCase "unknown old effects and lost ownership acknowledgements never admit simultaneous writers" $
         withTransferFixture fixture True \env admission access owner -> do
           old <- expectRight =<< run env (Store.authorizeSession (sessionIdFor admission) admission.identity (pure (Right ())))
           intent <- expectRight =<< request env admission owner

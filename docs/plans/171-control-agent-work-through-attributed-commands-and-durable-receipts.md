@@ -81,6 +81,18 @@ another subject and deployment, duplicate and invisible references,
 missing audit permission and redaction. These tests do not qualify live
 submission, a retention job or recovery from a lost HTTP confirmation.
 
+2026-12-27. M3 owner work progressed independently. The new guarded
+entry includes the reviewed session, revision, epoch and original transfer
+in exact command authorization. It checks the current intent and proof
+under the session lock before fencing and publication. Only newly accepted
+transitions advance the expected revision. All 23 handoff and capability
+PostgreSQL cases passed, including stale coordinates, revocation, duplicate
+execution and a replaced transfer. The old review did not invoke the
+workspace for the replacement. The complete workflow gate against
+`api-baseline-v1` passed after staging the hand-written changes before
+the scaffold comparison. Keep reconciliation disabled until end-to-end
+command, publication-race and recovery qualification.
+
 ## Surprises & Discoveries
 
 `setRootControl` refuses a transition back from `StopWork`. The pinned workflow
@@ -108,6 +120,11 @@ then. Freeze at most 1,024 keys per time interval and recheck retained
 membership on each page. The comparator classified the new history
 operations as compatible. Refresh the HTTP pin with the new examples.
 All four HTTP and socket comparisons passed.
+
+2026-12-27. Keep the existing journaled worker command shape unchanged.
+The reviewed owner entry passes its evidence through the same capability
+and authority boundary. Revalidate the intent even on owner receipt
+replay because a duplicate mutation can return before locking the session.
 
 ## Outcomes & Retrospective
 

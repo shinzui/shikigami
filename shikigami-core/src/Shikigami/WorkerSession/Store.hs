@@ -46,6 +46,7 @@ module Shikigami.WorkerSession.Store
     readTransferIntent,
     readTransferOperation,
     readTransferFence,
+    verifyReviewedTransfer,
     verifyTransferSourceTx,
     transferProofTx,
     markTransferReconciling,
@@ -815,6 +816,32 @@ readTransferFence access@(SessionAccess session _ _) = protected do
   checkAccess access state binding
   progress <- maybe (abort AssignmentMissing) pure state.handoff
   traverse (\ref -> readHandoffProofChecked session ref >>= require) progress.fence
+
+-- | The caller cannot substitute a session's newer transfer after review.
+-- Recheck the original evidence even if a mutation replay returned an old
+-- receipt without taking the session lock.
+verifyReviewedTransfer :: (SessionReadEffects es) => SessionAccess -> StateRevision "worker-session" -> TransferIntent -> Maybe HandoffProof -> Eff es (Either SessionError ())
+verifyReviewedTransfer access@(SessionAccess session _ _) revision intent proof = protected do
+  (state, binding) <- getSession session
+  checkAccess access state binding
+  unless (state.revision == revision) (abort SessionRevisionConflict)
+  progress <- transferProgress state intent.operationId
+  original <- readPayload session "transfer-intent" progress.intent
+  retained <- traverse (\ref -> readHandoffProofChecked session ref >>= require) progress.fence
+  unless
+    ( session == intent.sessionId
+        && state.epoch == intent.oldEpoch
+        && state.owner == intent.oldOwner
+        && binding.parentIdentity == intent.actor
+        && binding.rootId == intent.rootId
+        && binding.objective == intent.objective
+        && original == intent
+        && retained == proof
+    )
+    (abort SessionBindingConflict)
+  case proof of
+    Nothing -> unless (progress.stage `elem` [TransferRequested, TransferReconciling, TransferUnresolved]) (abort AssignmentConflict)
+    Just fact -> unless (matchesHandoff intent fact && progress.stage == retainedStage fact && isNothing state.activeAssignment && isNothing state.checkpointIntent) (abort AssignmentConflict)
 
 -- | A handoff's fence reference names a @transfer-fence@ payload or, after a
 -- partition, a @transfer-partition@ one.
