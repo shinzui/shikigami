@@ -476,6 +476,20 @@ in  [ { name = "agent-declaration"
       , freeze = S.Freeze.Kernel
       , enforcement = S.Enforcement.Enforce
       }
+    , { name = "inspection-run-graphs"
+      , owner =
+          "docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md"
+      , stability = S.Stability.Provisional
+      , rule =
+          "Version 1 retains the normalized poll, snapshot, update, resync and error examples."
+      , check =
+          S.Check.JsonExamples
+            { current = "api-baseline/corpus/inspection-graphs.json"
+            , frozen = "api-baseline/goldens/inspection-graphs.json"
+            }
+      , freeze = S.Freeze.Kernel
+      , enforcement = S.Enforcement.Report
+      }
     , { name = "core-exposed-modules"
       , owner = baselinePlan
       , -- Provisional at the kernel baseline: the stable promise is the SDK and the

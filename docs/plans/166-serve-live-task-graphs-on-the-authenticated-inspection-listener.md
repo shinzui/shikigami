@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-27T15:28:34Z
       mode: "update"
       note: "Specify server-only mounting, explicit Origin checks, shared admission, bounded delivery and recovery with a live peer."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T16:24:53Z
+      mode: "implement"
+      note: "Mount authenticated graph reads and bounded subscriptions and qualify recovery on the listener."
 ---
 
 # Serve live task graphs on the authenticated inspection listener
@@ -42,10 +47,14 @@ reader is slow, and workers keep their existing inspection routes.
 
 ## Progress
 
-- [ ] M1. A server-only HTTP read returns the same safe graph as the administrative projection.
-- [ ] M2. Two authenticated sockets share one producer and recover a missed change from a fresh snapshot.
+- [x] 2026-12-27 UTC. M1. A server-only HTTP read returns the same safe graph as the administrative projection.
+- [x] 2026-12-27 UTC. M2. Two authenticated sockets share one producer and recover a missed change from a fresh snapshot.
 - [ ] M3. Backpressure, denial and shutdown release resources without blocking ordinary runs.
 
+
+M1 passed 108 server and 314 worker tests. M2 passed 109 server tests. All 11
+focused graph cases passed with delivery, admission and shutdown limits. The final
+integration suites and clean candidate checks remain in progress.
 
 ## Surprises & Discoveries
 
@@ -54,6 +63,10 @@ server-only graph factory would be absent from that path. The composed CORS midd
 adds browser response headers but lets a disallowed Origin reach the application. Check
 the Origin explicitly before either graph operation.
 
+
+The pinned release of `mori://shinzui/keiro/packages/keiro-ops-http` accepts
+the origin list, security flag and headers. The development checkout also takes a
+host list. The release tag matches the application’s dependency.
 
 ## Decision Log
 
@@ -66,6 +79,13 @@ database limits.
 views separately because the native registry owns only its own drivers. Exercise both
 protocols together at capacity.
 
+
+2026-12-27. Run the built local front door against the test database with a stub
+provider and temporary inbox. This produces a suspended admission and lets the test
+resolve and resume it through its owner without duplicating workflow construction.
+Pause actual reads and sends in the listener fixture. The production wrapper uses
+the same mount with no pauses. Compare normalized listener JSON in the baseline
+because this administrative protocol sits outside the public OpenAPI document.
 
 ## Outcomes & Retrospective
 

@@ -2,6 +2,11 @@
 module Shikigami.Inspection.Runtime
   ( InspectionRuntime (..),
     withInspectionRuntime,
+    withServerRuntime,
+    withServerRuntimeUsing,
+    GraphHooks (..),
+    defaultGraphHooks,
+    GraphStats (..),
     inspectionHttpConfig,
     inspectionFeedConfig,
     inspectionConnectionSettings,
@@ -22,6 +27,7 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
@@ -44,12 +50,14 @@ import Pgmq.Inspect.Server qualified as Pgmq
 import PostgresqlConnectionString qualified as ConnectionString
 import Shikigami.Inspection.Catalog (loadInspectionHooks)
 import Shikigami.Inspection.Settings (InspectionSettings (..), MutationAccess (..), inspectionHostText, inspectionLimitInt, inspectionOriginText, inspectionPortInt, revealInspectionCredential)
+import Shikigami.Inspection.TaskGraph (GraphHooks (..), GraphStats (..), defaultGraphHooks, withGraphs)
 import Shikigami.Log qualified as Log
 
 -- Exposed observations are useful for qualification; callers do not own cleanup.
 data InspectionRuntime = InspectionRuntime
   { port :: !Int,
     feeds :: !Ops.FeedHandle,
+    graphStats :: IO GraphStats,
     metricsConnections :: !(STM Int)
   }
 
@@ -89,8 +97,17 @@ inspectionConnectionSettings settings = do
 -- The writer owns the store and collector; inspection substitutes only a pool.
 -- Stop/join accepted sockets, then feed drivers and PGMQ refreshes, then the pool.
 withInspectionRuntime :: Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> [Ops.MountedSurface] -> (Maybe InspectionRuntime -> IO a) -> IO a
-withInspectionRuntime Nothing _ _ _ _ _ action = action Nothing
-withInspectionRuntime (Just settings) logger connection store metrics extras action = do
+withInspectionRuntime = withSurfaces Nothing
+
+withServerRuntime :: Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> (Maybe InspectionRuntime -> IO a) -> IO a
+withServerRuntime = withServerRuntimeUsing defaultGraphHooks
+
+withServerRuntimeUsing :: GraphHooks -> Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> (Maybe InspectionRuntime -> IO a) -> IO a
+withServerRuntimeUsing hooks settings logger connection store metrics = withSurfaces (Just hooks) settings logger connection store metrics []
+
+withSurfaces :: Maybe GraphHooks -> Maybe InspectionSettings -> Log.Logger -> ConnectionSettings -> KirokuStore -> Metrics.KirokuMetrics -> [Ops.MountedSurface] -> (Maybe InspectionRuntime -> IO a) -> IO a
+withSurfaces _ Nothing _ _ _ _ _ action = action Nothing
+withSurfaces graphs (Just settings) logger connection store metrics extras action = do
   hooks <- loadInspectionHooks
   bounded <- either (fail . Text.unpack) pure (inspectionConnectionSettings connection)
   origins <- either (const (fail "invalid inspection Origin policy")) pure (traverse Metrics.allowedOrigin (map inspectionOriginText settings.allowedOrigins))
@@ -128,37 +145,51 @@ withInspectionRuntime (Just settings) logger connection store metrics extras act
         keiro <- Ops.opsApplicationWithFeeds http handle hooks inspectionStore
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras
             boundedCompanions = map (\surface -> surface {Ops.application = boundedCompanion settings companionBudget surface.application}) companions
-        router <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.composeSurfaces (Ops.ComposeConfig (map inspectionOriginText settings.allowedOrigins)) (Ops.MountedSurface Ops.keiroPrefix keiro : boundedCompanions))
-        let application = authorizeInspection settings logger router
-        Ops.withOpsHttpServer server application \listener -> do
-          Log.logInfo logger "inspection.listening" ["host" .= (inspectionHostText settings.host), "port" .= listener.serverPort, "scope" .= ("this-process" :: Text)]
-          result <- race (wait listener.serverThread >> fail "inspection listener stopped unexpectedly") (action (Just (InspectionRuntime listener.serverPort handle (readTVar metricsState.connectionCount))))
-          either pure pure result
+        let serve mounted stats = do
+              router <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.composeSurfaces (Ops.ComposeConfig (map inspectionOriginText settings.allowedOrigins)) (Ops.MountedSurface Ops.keiroPrefix keiro : mounted <> boundedCompanions))
+              let application = authorizeFor (isJust graphs) settings logger router
+              Ops.withOpsHttpServer server application \listener -> do
+                Log.logInfo logger "inspection.listening" ["host" .= (inspectionHostText settings.host), "port" .= listener.serverPort, "scope" .= ("this-process" :: Text)]
+                result <- race (wait listener.serverThread >> fail "inspection listener stopped unexpectedly") (action (Just (InspectionRuntime listener.serverPort handle stats (readTVar metricsState.connectionCount))))
+                either pure pure result
+        case graphs of
+          Nothing -> serve [] (pure (GraphStats 0 0 0 0 0 0))
+          Just graphHooks -> do
+            prefix <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.mkSurfacePrefix "shikigami")
+            withGraphs graphHooks settings handle inspectionStore (\app -> serve [Ops.MountedSurface prefix app])
 
 -- Origin checks stay with each native surface. Authentication is independent.
 -- Preflight performs no operation and needs no credential; the actual request does.
 authorizeInspection :: InspectionSettings -> Log.Logger -> Middleware
-authorizeInspection settings logger application request respond
+authorizeInspection = authorizeFor False
+
+authorizeFor :: Bool -> InspectionSettings -> Log.Logger -> Middleware
+authorizeFor graphs settings logger application request respond
   | requestMethod request == methodOptions = application request respond
   | otherwise = case [value | (name, value) <- requestHeaders request, name == hAuthorization] of
       [value]
         | credential settings.readToken value || maybe False (`credential` value) settings.writeToken ->
-            if requestMethod request `elem` [methodGet, methodHead]
-              then if metadataRead (pathInfo request) then application request respond else respond (failure status403 "display_authority_required")
-              else
-                if requiresErasureAuthority (pathInfo request)
-                  then respond (failure status403 "erasure_authority_required")
-                  else
-                    if settings.mutationsEnabled == InspectionMutable && maybe False (`credential` value) settings.writeToken
-                      then do
-                        invocation <- UUID.toText <$> UUID.nextRandom
-                        Log.logInfo logger "operator.inspection.invoked" ["invocation" .= invocation, "method" .= Text.decodeUtf8 (requestMethod request), "path" .= Text.decodeUtf8With (\_ _ -> Just '?') (Bytes.take 512 (rawPathInfo request))]
-                        application request \response -> do
-                          Log.logInfo logger "operator.inspection.finished" ["invocation" .= invocation, "status" .= statusCode (responseStatus response)]
-                          respond response
-                      else respond (failure status403 "mutation_authority_required")
+            authorized value
       _ -> respond (mapResponseHeaders ((hWWWAuthenticate, "Bearer") :) (failure status401 "administrative_credential_required"))
   where
+    authorized value
+      -- Keep graph paths out of mutation routing and its raw-path audit.
+      | graphs,
+        "shikigami" : _ <- pathInfo request =
+          case pathInfo request of
+            ["shikigami", "ws"] | isWebSocketsReq request -> application request respond
+            ["shikigami", "runs", _, "graph"] -> application request respond
+            _ -> respond (failure status403 "display_authority_required")
+      | requestMethod request `elem` [methodGet, methodHead] =
+          if metadataRead (pathInfo request) then application request respond else respond (failure status403 "display_authority_required")
+      | requiresErasureAuthority (pathInfo request) = respond (failure status403 "erasure_authority_required")
+      | settings.mutationsEnabled == InspectionMutable && maybe False (`credential` value) settings.writeToken = do
+          invocation <- UUID.toText <$> UUID.nextRandom
+          Log.logInfo logger "operator.inspection.invoked" ["invocation" .= invocation, "method" .= Text.decodeUtf8 (requestMethod request), "path" .= Text.decodeUtf8With (\_ _ -> Just '?') (Bytes.take 512 (rawPathInfo request))]
+          application request \response -> do
+            Log.logInfo logger "operator.inspection.finished" ["invocation" .= invocation, "status" .= statusCode (responseStatus response)]
+            respond response
+      | otherwise = respond (failure status403 "mutation_authority_required")
     credential expected actual = constEq (Text.encodeUtf8 ("Bearer " <> revealInspectionCredential expected)) actual
 
 -- A generic administrative credential cannot supply the application erasure

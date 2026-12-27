@@ -1,4 +1,4 @@
-module Shikigami.InspectionHttpSpec (tests, withFixture, profile, inspectionLimit, readCredential, request, Result (..), field) where
+module Shikigami.InspectionHttpSpec (tests, withGraphsFixture, Parked (..), withParked, graphPath, withFixture, profile, inspectionLimit, readCredential, request, Result (..), field) where
 
 import Control.Concurrent.Async qualified as Async
 import Control.Concurrent.MVar
@@ -17,6 +17,7 @@ import Data.IORef
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
+import Data.Time (getCurrentTime)
 import Data.Vector qualified as Vector
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
@@ -25,6 +26,7 @@ import Keiro.Ops.Http (MountedSurface (..), shibuyaPrefix)
 import Keiro.PGMQ qualified
 import Keiro.Stream qualified as Stream
 import Keiro.Telemetry (newKeiroMetrics)
+import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Metrics qualified as Metrics
 import Kiroku.Otel.Subscription (spanCatchup)
 import Kiroku.Otel.TraceContext (extractTraceContext)
@@ -44,11 +46,13 @@ import OpenTelemetry.Resource (emptyMaterializedResources)
 import OpenTelemetry.Trace qualified as Trace
 import OpenTelemetry.Trace.Core qualified as TraceCore
 import Pgmq qualified
+import Shikigami.AgentRun.Explanation qualified as E
+import Shikigami.AgentRun.TaskGraph qualified as G
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Execution.Transcript (ExecutionId (..), executionIdentity)
 import Shikigami.ExecutionLifecycle.Generated.Domain qualified as Execution
 import Shikigami.ExecutionLifecycle.Generated.EventStream (executionLifecycleCategory, executionLifecycleEventStream)
-import Shikigami.Inspection.Runtime (InspectionRuntime (..), withInspectionRuntime)
+import Shikigami.Inspection.Runtime (GraphHooks (..), GraphStats (..), InspectionRuntime (..), defaultGraphHooks, withInspectionRuntime, withServerRuntimeUsing)
 import Shikigami.Inspection.Settings (InspectionLimit, InspectionSettings (..), parseInspectionLimit)
 import Shikigami.Inspection.Store (withObservedStore)
 import Shikigami.Log qualified as Log
@@ -56,6 +60,11 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
+import System.Directory (doesFileExist, findExecutable)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..))
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -74,7 +83,46 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "administrative HTTP inspection"
-    [ testCase "configuration refuses unknown fields, weak/equal credentials and invalid budgets" do
+    [ testCase "run graph poll matches the restricted owner read and refuses invalid requests before sampling" do
+        now <- getCurrentTime
+        withGraphsFixture fixture (profile True) defaultGraphHooks {clock = pure now} \runtime store manager connection ->
+          withParked connection \parked -> do
+            let path = graphPath parked
+                auth = [(hAuthorization, readCredential)]
+                check code method url headers body = do
+                  result <- request manager runtime.port method url headers body
+                  assertEqual url code result.status
+            check status401 methodGet path [] ""
+            check status401 methodGet path (auth <> auth) ""
+            forM_ [[(hOrigin, "https://foreign.example")], replicate 2 (hOrigin, "https://ops.example")] \origins ->
+              check status403 methodGet path (auth <> origins) ""
+            check status405 methodPost path [(hAuthorization, writeCredential)] ""
+            check status400 methodGet path auth "bad"
+            check status400 methodGet (path <> "?scope=local") auth ""
+            check status400 methodGet "/shikigami/runs/bad%23key/graph" auth ""
+            check status403 methodGet (path <> "/extra") auth ""
+            assertEqual "no reads on denial" (GraphStats 0 0 0 0 0 0) =<< runtime.graphStats
+            Right explanation <- E.explainRun store (WorkflowId parked.runId) (pure now) Nothing
+            Right (projected, _) <- pure (G.project G.Inspection G.emptyAliases explanation)
+            result <- request manager runtime.port methodGet path auth ""
+            assertEqual "poll" status200 result.status
+            assertEqual "no stream coordinates or raw explanation" (object ["version" .= (1 :: Int), "graph" .= projected]) result.value
+            assertEqual "approval path" 1 (length explanation.edges)
+            forM_ [parked.review, "inspectReview", "PRIVATE_GRAPH", "approvalToken", "/approvals/"] \secret ->
+              assertBool "private data in poll" (not (secret `Text.isInfixOf` Text.decodeUtf8 (Lazy.toStrict result.body)))
+            check status404 methodGet "/shikigami/runs/natural-key/graph" auth ""
+            Pool.use store.pool (Session.script "CREATE TABLE keiro.graph_drift (id bigint)") >>= either (fail . show) pure
+            check status409 methodGet path auth "",
+      testCase "run graph poll deadlines release admission and reject a large response" do
+        hold <- newEmptyMVar
+        let settings = (profile False) {maxConcurrentReads = inspectionLimit 1, readDeadlineSeconds = inspectionLimit 1, statementTimeoutMillis = inspectionLimit 500, maxFrameBytes = inspectionLimit 256, maxResponseBytes = inspectionLimit 256}
+        withGraphsFixture fixture settings defaultGraphHooks {beforeRead = readMVar hold} \runtime _ manager connection ->
+          withParked connection \parked -> do
+            let fetch = request manager runtime.port methodGet (graphPath parked) [(hAuthorization, readCredential)] ""
+            fetch >>= assertEqual "timeout" status504 . (.status)
+            putMVar hold ()
+            fetch >>= assertEqual "byte refusal" status413 . (.status),
+      testCase "configuration refuses unknown fields, weak/equal credentials and invalid budgets" do
         let valid = object ["readToken" .= Text.decodeUtf8 (Text.encodeUtf8 (Text.replicate 32 "r"))]
             supplied key value = case valid of Object fields -> Object (KeyMap.insert key value fields); _ -> valid
         forM_ [supplied "maxConcurrentReads" (Aeson.toJSON (0 :: Int)), supplied "deliveryDeadlineSeconds" (Aeson.toJSON (0 :: Int)), supplied "maxQueuedFrames" (Aeson.toJSON (1 :: Int)), supplied "maxQueuedBytes" (Aeson.toJSON (1 :: Int)), supplied "allowedOrigins" (Aeson.toJSON ["*" :: Text]), supplied "readToken" (String "short"), supplied "writeToken" (String (Text.replicate 32 "r")), supplied "mutationsEnabled" (Bool True), supplied "misspelled" (Bool True)] \value ->
@@ -272,3 +320,37 @@ field _ _ = Nothing
 
 inspectionLimit :: Int -> InspectionLimit scope
 inspectionLimit = either (error . show) id . parseInspectionLimit
+
+withGraphsFixture :: DatabaseFixture -> InspectionSettings -> GraphHooks -> (InspectionRuntime -> KirokuStore -> Http.Manager -> Text -> IO a) -> IO a
+withGraphsFixture fixture settings hooks action = withShikigamiFreshDatabase fixture \connection -> do
+  tracer <- noopTracer
+  let connections = defaultConnectionSettings connection
+  withObservedStore tracer connections \store metrics -> do
+    registerRuntimeCatalog store
+    withServerRuntimeUsing hooks (Just settings) Log.silentLogger connections store metrics \case
+      Nothing -> fail "missing server inspection"
+      Just runtime -> bracket (Http.newManager Http.defaultManagerSettings) Http.closeManager \manager -> action runtime store manager connection
+
+data Parked = Parked {runId :: Text, review :: Text, resolve :: IO (), resume :: IO ()}
+
+graphPath :: Parked -> String
+graphPath parked = "/shikigami/runs/" <> Text.unpack parked.runId <> "/graph"
+
+-- Drive a real workflow through the installed local owner. The listener has
+-- neither this environment nor the private operator directory.
+withParked :: Text -> (Parked -> IO a) -> IO a
+withParked connection action = withSystemTempDirectory "graph-owner" \state -> do
+  program <- findExecutable "shikigami" >>= maybe (fail "missing test front door") pure
+  environment <- getEnvironment
+  root <- doesFileExist "agents/proof/portable-note.dhall"
+  let config = [("PG_CONNECTION_STRING", Text.unpack connection), ("SHIKIGAMI_TRUST_LOCAL_OPERATOR_STATE_DIR", state), ("XDG_CONFIG_HOME", state), ("XDG_STATE_HOME", state), ("SHIKIGAMI_BEHAVIOR_PROVIDER", "stub")]
+      invoke args = do
+        let command = (proc program args) {cwd = Just (if root then "." else ".."), env = Just (config <> filter (\(name, _) -> name `notElem` map fst config) environment)}
+        (exit, out, _) <- readCreateProcessWithExitCode command ""
+        assertEqual "fixture owner command" ExitSuccess exit
+        pure (map words (lines out))
+      run = ["agent", "run", "--set", "trust.tier=local-operator", "--set", "approval.require_outputs=local.report", "--agent", "agents/proof/portable-note.dhall"]
+  output <- invoke (run <> ["--payload", "{\"topic\":\"PRIVATE_GRAPH\"}"])
+  [rid] <- pure [key | ("Run" : key : "waits" : _) <- output]
+  [review] <- pure [key | ("shikigami" : "local" : "approvals" : "resolve" : key : _) <- output]
+  action (Parked (Text.pack rid) (Text.pack review) (void (invoke ["local", "approvals", "resolve", review])) (void (invoke (run <> ["--resume", rid]))))

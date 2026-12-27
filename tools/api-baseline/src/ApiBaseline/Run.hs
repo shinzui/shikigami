@@ -3,6 +3,7 @@
 module ApiBaseline.Run
   ( checkSurface,
     pinSurface,
+    exampleFindings,
   )
 where
 
@@ -18,6 +19,8 @@ import ApiBaseline.Exposure (parseExposedModules)
 import ApiBaseline.Types
 import Control.Exception (IOException, try)
 import Data.Aeson qualified as Aeson
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Map.Strict qualified as Map
@@ -58,6 +61,10 @@ checkSurface surface = case surface.check of
         )
         files
     pure (Right (concat findings))
+  JsonExamples {current, frozen} -> do
+    candidate <- examples current
+    pinned <- examples frozen
+    pure (exampleFindings <$> pinned <*> candidate)
   OpenApi {frozen} ->
     readOptional (Text.unpack frozen) >>= \case
       Nothing -> pure (Right [Finding Changed ("no frozen copy at " <> frozen)])
@@ -125,6 +132,10 @@ pinSurface inventory surface = case surface.check of
     case sequence loaded of
       Left (LoadError problem) -> pure (Left ("a corpus declaration does not load, so its encoding cannot be pinned:\n" <> problem))
       Right declarations -> Right <$> mapM (\(file, declaration) -> writeBytes (goldenPath goldens file) (encodeGolden declaration)) declarations
+  JsonExamples {current, frozen} ->
+    examples current >>= \case
+      Left message -> pure (Left message)
+      Right _ -> Right . pure <$> (ByteString.readFile (Text.unpack current) >>= writeBytes (Text.unpack frozen))
   OpenApi {frozen} -> Right . pure <$> writeBytes (Text.unpack frozen) (LazyByteString.toStrict currentOpenApi)
   CliHelp {executable, verbs, goldens} ->
     binaryOf executable >>= \case
@@ -143,6 +154,19 @@ pinSurface inventory surface = case surface.check of
   ExposedSet {cabal, pinned} -> do
     current <- parseExposedModules <$> TextIO.readFile (Text.unpack cabal)
     Right . pure <$> writeBytes (Text.unpack pinned) (encode (renderExposedSet current))
+
+examples :: Text -> IO (Either Text Aeson.Object)
+examples path =
+  readOptional (Text.unpack path) >>= \case
+    Just bytes | Just (Aeson.Object values) <- Aeson.decodeStrict bytes, not (KeyMap.null values) -> pure (Right values)
+    _ -> pure (Left ("expected a nonempty JSON example object at " <> path))
+
+-- Examples are named, normalized listener results. Compare every nested
+-- field while ignoring formatting and object key order.
+exampleFindings :: Aeson.Object -> Aeson.Object -> [Finding]
+exampleFindings pinned current =
+  [Finding Breaking ("missing or changed example " <> Key.toText name) | (name, value) <- KeyMap.toList pinned, KeyMap.lookup name current /= Just value]
+    <> [Finding Changed ("added example " <> Key.toText name) | name <- KeyMap.keys current, not (KeyMap.member name pinned)]
 
 currentOpenApi :: LazyByteString.ByteString
 currentOpenApi = renderOpenApi shikigamiOpenApi

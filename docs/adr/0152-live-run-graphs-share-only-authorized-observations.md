@@ -50,6 +50,17 @@ Compare their visible structure after relabelling. A client needing history or a
 to act must use the owning service. The listener retains its dedicated pool and existing
 authentication boundary. No public agent route or durable cursor is added.
 
-[Plan 165](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md) verifies
-scoped observation and recovery. [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md)
-verifies the grant and resource limits on the real listener before acceptance.
+[Plan 165](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md)
+confirmed that one fallback read withdraws an answered approval for two local
+viewers before resume. [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md)
+confirmed the same restricted view over HTTP and sockets after a missed update.
+The listener tests also verified schema invalidation, cross-protocol admission
+and a healthy viewer reaching completion beside a blocked writer.
+
+Only server inspection mounts these routes. Require the existing administrative
+bearer and explicit Origin policy before either graph operation. Share read and
+connection capacity with native feeds while keeping a separate graph registry.
+HTTP admission includes response delivery. Socket reads release the permit
+before sending. Charge each connection for every pending and in-flight frame.
+Overflow ends the affected subscription with a resync notice or closes the
+connection. A fresh poll has no stream coordinates and cannot seed a delta.

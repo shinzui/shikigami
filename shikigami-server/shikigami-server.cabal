@@ -164,7 +164,10 @@ test-suite shikigami-server-test
     -rtsopts
     -with-rtsopts=-N
 
-  build-tool-depends: shikigami-server:shikigami-admin
+  build-tool-depends:
+    shikigami-agent:shikigami,
+    shikigami-server:shikigami-admin,
+
   build-depends:
     aeson,
     async,
@@ -218,6 +221,7 @@ test-suite shikigami-server-test
     stm,
     tasty,
     tasty-hunit,
+    temporary,
     text,
     time,
     unordered-containers,

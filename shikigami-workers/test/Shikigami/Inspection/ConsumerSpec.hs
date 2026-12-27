@@ -89,6 +89,8 @@ scenario fixture cancelled =
           port <- await "worker inspection listener ready" (takeMVar ready)
           bracket (Http.newManager Http.defaultManagerSettings) Http.closeManager \manager -> do
             initial <- Http.parseRequest ("http://127.0.0.1:" <> show port <> "/shibuya/metrics")
+            graph <- Http.httpLbs initial {Http.path = "/shikigami/runs/test/graph", Http.requestHeaders = [(hAuthorization, "Bearer worker-inspection-reader-012345678901234567890123456789")]} manager
+            assertEqual "server graphs excluded from worker" status403 (Http.responseStatus graph)
             denied <- Http.httpLbs initial manager
             assertEqual "worker metrics are authenticated" status401 (Http.responseStatus denied)
             observed <- Http.httpLbs initial {Http.requestHeaders = [(hAuthorization, "Bearer worker-inspection-reader-012345678901234567890123456789")]} manager

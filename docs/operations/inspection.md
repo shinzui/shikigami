@@ -11,10 +11,10 @@ Use a different loopback port per colocated role, for example:
 
 | Process | Suggested port | Native mounts |
 | --- | ---: | --- |
-| Server | 9092 | `/keiro`, `/kiroku`, `/pgmq` |
-| Job worker | 9093 | the above and its own `/shibuya` |
-| Trigger stream | 9094 | the above and its own `/shibuya` |
-| Event stream | 9095 | the above and its own `/shibuya` |
+| Server | 9092 | `/keiro`, `/kiroku`, `/pgmq`, `/shikigami` |
+| Job worker | 9093 | `/keiro`, `/kiroku`, `/pgmq`, `/shibuya` |
+| Trigger stream | 9094 | `/keiro`, `/kiroku`, `/pgmq`, `/shibuya` |
+| Event stream | 9095 | `/keiro`, `/kiroku`, `/pgmq`, `/shibuya` |
 | Scheduler | 9096 | `/keiro`, `/kiroku`, `/pgmq` |
 | Workspace daemon | 9097 | `/keiro`, `/kiroku`, `/pgmq` |
 
@@ -143,6 +143,74 @@ stops and joins admitted deliveries.
 Executed listener, real TCP backpressure, overflow, cancellation and ownership
 cases are recorded in [the inspection evidence](../evidence/keiro-0.22/native-inspection-runtime.md).
 
+## Watch one agent run on the server
+
+Only the server's enabled inspection listener mounts these read-only paths.
+Use the administrative read credential. At an authenticated gateway forward
+the original Origin and the upgrade headers, replace client Authorization
+with the gateway's single bearer header and preserve the exact encoded path.
+Route these paths to the server. Both refuse query strings, request bodies,
+duplicate Origins and Origins outside the configured policy.
+
+```bash
+curl --fail-with-body -H "Authorization: Bearer ${INSPECTION_READ_TOKEN}" \
+  "http://127.0.0.1:9092/shikigami/runs/${RUN_ID}/graph"
+```
+
+Encode the run id as one path segment. Natural keys and UUIDs follow the
+workflow id rules. A successful GET has `version` 1 and a `graph` without
+stream coordinates. Missing admission returns 404, unretained history 410,
+invalid history or schema drift 409, oversized results 413, unavailable
+evidence or busy inspection 503 and read timeout 504. Retry transient errors
+with backoff. A poll never supplies a base for a live update.
+
+Upgrade `GET /shikigami/ws` and send JSON text messages. Each subscription
+id is local to the connection and contains 1–64 ASCII letters, digits,
+hyphens, underscores or periods. For example, send the first line to start,
+the second to check liveness and the last to stop.
+
+```jsonl
+{"version":1,"type":"subscribe","id":"a","run":"run"}
+{"version":1,"type":"ping"}
+{"version":1,"type":"unsubscribe","id":"a"}
+```
+
+Wait for `unsubscribed` before reusing an id. A `pong` acknowledges a ping.
+Unknown versions, extra fields (including scope) and duplicate active ids
+are errors. See the [listener examples](../../api-baseline/corpus/inspection-graphs.json)
+for the normalized poll, snapshot, update, resync and error bodies.
+
+A `snapshot` replaces everything for that id. Apply an `update` only when its
+`stream` matches, `base` equals your sequence and `sequence` is exactly one
+higher. Apply all removals and upserts with the new metadata in one step.
+Edges point from waiter to dependency. The graph contains at most a run, an
+execution and an approval. Summary waits and deadlines belong to existing
+nodes. Only the requested run is named. Child aliases have meaning within
+one view. The graph grants no authority to inspect or decide a review.
+
+Discard invalid state on a gap, stream mismatch, disconnect or unknown
+version. Reconnect and subscribe for a fresh snapshot. After `stale` the
+subscription retries automatically and resumes with a snapshot. A `resync`
+ends that subscription and requires a new subscribe. A `frame_too_large`
+error leaves the separately bounded GET available. Partial coverage never
+proves that a missing child completed. Only `succeeded`, `failed` or
+`cancelled` ends the subscription with a confirmed verdict. Other subscriptions
+on that connection continue. Intermediate changes can be missed.
+
+The graph and Keiro share `maxConnections` and `maxConcurrentReads`. HTTP
+holds admission through delivery. An upgrade and each shared refresh hold
+read admission only during computation. Each refresh rechecks the schema.
+`maxViews` caps both distinct graph producers per host and subscriptions per
+connection. Keiro's native views have a separate cap. Identical subscriptions
+share one serialized sample at `refreshMillis` cadence, including fallback
+after missed notifications. A new viewer waits for the next sample.
+`maxRequestBytes` limits inbound messages before assembly. `maxFrameBytes`
+covers the complete outgoing envelope. `maxQueuedFrames` and `maxQueuedBytes`
+charge controls, queued data and the in-flight send across the whole socket.
+Overflow removes obsolete frames and signals resync or closes the socket.
+`deliveryDeadlineSeconds` bounds each send. Store shutdown waits for readers
+and connections to release their resources.
+
 ## Connect Keiro UI
 
 The server, scheduler and workers load the topology from the installed
@@ -195,7 +263,7 @@ the same stored streams. Compare the topology digest with the source asset.
 Open **Queues** for queue metadata and **Processors** for the selected
 worker's native rows. Switch to each worker and verify that its HTTP reads and
 `/shibuya/ws` reach its own process. The other WebSocket routes are
-`/keiro/ws`, `/kiroku/ws/metrics` and `/pgmq/ws` on the server prefix.
+`/keiro/ws`, `/kiroku/ws/metrics`, `/pgmq/ws` and `/shikigami/ws` on the server prefix.
 Generic console controls for raw snapshots, workflow journals, raw Kiroku
 events and PGMQ message bodies receive 403 under the read grant.
 

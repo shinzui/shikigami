@@ -5,13 +5,15 @@ import Control.Concurrent.Async qualified as Async
 import Control.Concurrent.MVar
 import Control.Concurrent.STM (atomically, check)
 import Control.Exception (bracket, finally, try)
-import Control.Monad (forM_, void)
+import Control.Monad (forM_, void, when)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Data.Time (getCurrentTime)
 import Effectful (liftIO)
 import Hasql.Pool qualified as Pool
@@ -28,11 +30,14 @@ import Kiroku.Store.Types (GlobalPosition (..))
 import Network.HTTP.Types
 import Network.Socket qualified as Socket
 import Network.WebSockets qualified as WebSocket
-import Shikigami.Inspection.Runtime (InspectionRuntime (..))
+import Shikigami.AgentRun.Explanation qualified as E
+import Shikigami.AgentRun.TaskGraph qualified as G
+import Shikigami.Inspection.Runtime (GraphHooks (..), GraphStats (..), InspectionRuntime (..), defaultGraphHooks)
 import Shikigami.Inspection.Settings (InspectionSettings (..))
-import Shikigami.InspectionHttpSpec (Result (..), field, inspectionLimit, profile, readCredential, request, withFixture)
+import Shikigami.InspectionHttpSpec (Parked (..), Result (..), field, graphPath, inspectionLimit, profile, readCredential, request, withFixture, withGraphsFixture, withParked)
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
+import System.Directory (doesFileExist)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -41,7 +46,265 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "administrative inspection sockets"
-    [ testCase "authenticated clients share one canonical view, preserve refusals and reconnect from a fresh snapshot" $
+    [ testCase "run graph sockets share one sample, repair a dropped update, and drain the terminal verdict" do
+        gate <- newEmptyMVar
+        now <- getCurrentTime
+        let hooks = defaultGraphHooks {clock = pure now, notifications = False, beforeSample = takeMVar gate}
+        withGraphsFixture fixture ((profile False) {refreshMillis = inspectionLimit 10}) hooks \runtime store manager connection ->
+          withParked connection \parked -> do
+            let poll = (.value) <$> request manager runtime.port methodGet (graphPath parked) [(hAuthorization, readCredential)] ""
+                watch client = send client (watchRun "a" parked)
+                sample = putMVar gate ()
+                inspect refs = do
+                  Right explanation <- E.explainRun store (WorkflowId parked.runId) (pure now) Nothing
+                  Right result <- pure (G.project G.Inspection refs explanation)
+                  pure result
+                readFrame client = do
+                  frame <- receive client
+                  forM_ [parked.review, "inspectReview", "PRIVATE_GRAPH", "/approvals/", "approvalToken"] \secret ->
+                    assertBool "private data in socket" (not (secret `Text.isInfixOf` Text.decodeUtf8 (Lazy.toStrict (Aeson.encode frame))))
+                  pure frame
+            before <- poll
+            example parked "get" before
+            (initial, refs) <- inspect G.emptyAliases
+            socket runtime "/shikigami/ws" \peer -> do
+              (streamId, previous) <- socket runtime "/shikigami/ws" \other -> do
+                mapM_ watch [peer, other]
+                waitGraphs runtime 1 2
+                sample
+                first <- readFrame peer
+                assertType "snapshot" first
+                example parked "snapshot" first
+                assertEqual "join uses same observation" first =<< readFrame other
+                assertEqual "initial poll matches" (field "graph" before) (field "graph" first)
+                assertEqual "one poll and one owner sample" 2 . (.reads) =<< runtime.graphStats
+                Just (String streamId) <- pure (field "stream" first)
+                let position = G.Position streamId 1
+                parked.resolve
+                sample
+                update <- readFrame peer
+                assertType "update" update
+                example parked "update" update
+                assertEqual "discarded by other peer" update =<< readFrame other
+                (latest, _) <- inspect refs
+                Just expected@(G.Update next base edits) <- pure (G.change (position, initial) latest)
+                Object fields <- pure (Aeson.toJSON expected)
+                assertEqual "entire delta matches restricted projection" (Object (KeyMap.insert "id" (String "a") fields)) update
+                assertEqual "sequence gap requires replacement" Nothing (G.apply (Just (position, initial)) (G.Update next (base + 1) edits))
+                Just rebuilt <- pure (G.apply (Just (position, initial)) expected)
+                assertEqual "exact reconstruction" latest (snd rebuilt)
+                pure (streamId, rebuilt)
+              waitGraphs runtime 1 1
+              current <- poll
+              assertEqual "peer equals GET" (Just (Aeson.toJSON (snd previous))) (field "graph" current)
+              socket runtime "/shikigami/ws" \fresh -> do
+                watch fresh
+                waitGraphs runtime 1 2
+                sample
+                replacement <- readFrame fresh
+                assertType "snapshot" replacement
+                assertEqual "same live stream" (Just (String streamId)) (field "stream" replacement)
+                assertEqual "fresh replacement" (field "graph" current) (field "graph" replacement)
+                assertEqual "new read after reconnect" 5 . (.reads) =<< runtime.graphStats
+                parked.resume
+                sample
+                terminal <- readFrame peer
+                assertEqual "both viewers drain terminal" terminal =<< readFrame fresh
+                assertEqual "fresh terminal" (Just (String "succeeded")) (field "lifecycle" terminal)
+                waitGraphs runtime 0 0
+            await "connection slots returned" (waitStats runtime (Feed.FeedStats 0 0 False))
+            assertEqual "no queued or in-flight bytes" (GraphStats 0 0 6 0 0 0) =<< runtime.graphStats,
+      testCase "run graph overflow resynchronizes a stalled writer while the peer and workflow finish" do
+        gate <- newEmptyMVar
+        started <- newEmptyMVar
+        release <- newEmptyMVar
+        let slow name = when (name == "slow") (void (tryPutMVar started ()) >> readMVar release)
+            hooks = defaultGraphHooks {notifications = False, beforeSample = takeMVar gate, beforeSend = slow}
+            settings = (profile False) {refreshMillis = inspectionLimit 10, maxQueuedFrames = inspectionLimit 2, maxConcurrentReads = inspectionLimit 1, deliveryDeadlineSeconds = inspectionLimit 10}
+        withGraphsFixture fixture settings hooks \runtime _ manager connection ->
+          withParked connection \parked ->
+            socket runtime "/shikigami/ws" \blocked ->
+              socket runtime "/shikigami/ws" \healthy -> do
+                send blocked (watchRun "slow" parked)
+                send healthy (watchRun "fast" parked)
+                waitGraphs runtime 1 2
+                putMVar gate ()
+                await "first frame in flight" (takeMVar started)
+                receive healthy >>= assertType "snapshot"
+                native <- request manager runtime.port methodGet "/keiro/aggregate/types" [(hAuthorization, readCredential)] ""
+                assertEqual "writer holds no read permit" status200 native.status
+                parked.resolve
+                putMVar gate ()
+                receive healthy >>= assertType "update"
+                await "one pending and one in flight" (waitQueue runtime 2)
+                parked.resume
+                putMVar gate ()
+                terminal <- receive healthy
+                assertEqual "unblocked workflow" (Just (String "succeeded")) (field "lifecycle" terminal)
+                putMVar release ()
+                receive blocked >>= assertType "snapshot"
+                resync <- receive blocked
+                example parked "resync" resync
+                send blocked (watchRun "slow" parked)
+                waitGraphs runtime 1 1
+                putMVar gate ()
+                latest <- receive blocked
+                assertType "snapshot" latest
+                assertEqual "recovered terminal" (Just (String "succeeded")) (field "graph" latest >>= field "lifecycle")
+                waitGraphs runtime 0 0,
+      testCase "run graph schema drift invalidates pending data until an unchanged fresh snapshot" do
+        gate <- newEmptyMVar
+        let hooks = defaultGraphHooks {beforeSample = takeMVar gate, notifications = False}
+        withGraphsFixture fixture ((profile False) {refreshMillis = inspectionLimit 20, maxViews = inspectionLimit 1}) hooks \runtime store _ connection ->
+          withParked connection \parked ->
+            socket runtime "/shikigami/ws" \client -> do
+              let sample = putMVar gate ()
+                  ddl sql = Pool.use store.pool (Session.script sql) >>= either (fail . show) pure
+                  unsubscribe = object ["version" .= (1 :: Int), "type" .= ("unsubscribe" :: Text), "id" .= ("a" :: Text)]
+                  subscribeA = send client (watchRun "a" parked)
+              subscribeA
+              sample
+              first <- receive client
+              assertType "snapshot" first
+              subscribeA
+              receive client >>= assertType "error"
+              send client (watchRun "over" parked)
+              receive client >>= assertType "error"
+              socket runtime "/shikigami/ws" \extra -> do
+                send extra (watchRun "b" parked {runId = "another-run"})
+                denied <- receive extra
+                assertEqual "distinct views are capped" (Just (String "view_limit")) (field "code" denied)
+              ddl "CREATE TABLE keiro.graph_schema_drift (id bigint)"
+              sample
+              receive client >>= assertType "stale"
+              ddl "DROP TABLE keiro.graph_schema_drift"
+              sample
+              recovered <- receive client
+              assertType "snapshot" recovered
+              assertEqual "live alias" (field "graph" first >>= field "edges") (field "graph" recovered >>= field "edges")
+              forM_ [1 .. 3 :: Int] \_ -> do
+                send client unsubscribe
+                receive client >>= assertType "unsubscribed"
+                waitGraphs runtime 0 0
+                subscribeA
+                sample
+                receive client >>= assertType "snapshot"
+              send client unsubscribe
+              receive client >>= assertType "unsubscribed"
+              quiet <- runtime.graphStats
+              threadDelay 100000
+              assertEqual "no idle reads" quiet.reads . (.reads) =<< runtime.graphStats,
+      testCase "run graph and native feeds share read and upgrade capacity in both directions" do
+        entered <- newEmptyMVar
+        gate <- newEmptyMVar
+        let delay = putMVar entered () >> readMVar gate
+            settings = (profile False) {maxConcurrentReads = inspectionLimit 1, maxConnections = inspectionLimit 1}
+        withGraphsFixture fixture settings defaultGraphHooks {beforeRead = delay} \runtime _ manager connection ->
+          withParked connection \parked -> do
+            let fetch path headers = request manager runtime.port methodGet path ((hAuthorization, readCredential) : headers) ""
+                upgrade = [(hConnection, "Upgrade"), (hUpgrade, "websocket"), ("Sec-WebSocket-Version", "13"), ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")]
+                blocked = View "graph-admission" Protocol.Workflows (liftIO (delay >> fail "unreachable"))
+                checkUpgrade code path headers = fetch path (upgrade <> headers) >>= assertEqual path code . (.status)
+            checkUpgrade status403 "/shikigami/ws" [(hOrigin, "https://foreign.example")]
+            checkUpgrade status403 "/shikigami/ws" (replicate 2 (hOrigin, "https://ops.example"))
+            checkUpgrade status401 "/shikigami/ws" [(hAuthorization, readCredential)]
+            checkUpgrade status400 "/shikigami/ws?scope=local" []
+            request manager runtime.port methodGet "/shikigami/ws" upgrade "" >>= assertEqual "missing bearer" status401 . (.status)
+            socket runtime "/keiro/ws" \_ -> checkUpgrade status503 "/shikigami/ws" []
+            await "native disconnect" (waitStats runtime (Feed.FeedStats 0 0 False))
+            Async.withAsync (Feed.acquireDriver runtime.feeds blocked) \driver -> do
+              await "native permit" (takeMVar entered)
+              fetch (graphPath parked) [] >>= assertEqual "poll refused" status503 . (.status)
+              checkUpgrade status503 "/shikigami/ws" []
+              Async.cancel driver
+            socket runtime "/shikigami/ws" \client -> do
+              send client (watchRun "a" parked)
+              await "graph permit" (takeMVar entered)
+              fetch "/keiro/aggregate/types" [] >>= assertEqual "native refused" status503 . (.status)
+              parked.resolve
+              putMVar gate ()
+              receive client >>= assertType "snapshot"
+              fetch "/keiro/aggregate/types" [] >>= assertEqual "permit returned" status200 . (.status)
+              checkUpgrade status503 "/keiro/ws" [],
+      testCase "run graph protocol bounds input, rejects scope and reports large frames without losing GET" do
+        let settings = (profile False) {maxFrameBytes = inspectionLimit 256, maxRequestBytes = inspectionLimit 256}
+        withGraphsFixture fixture settings defaultGraphHooks \runtime _ manager connection ->
+          withParked connection \parked -> do
+            socket runtime "/shikigami/ws" \client -> do
+              Object valid <- pure (watchRun "a" parked)
+              forM_ [KeyMap.insert "scope" (String "local") valid, KeyMap.insert "version" (Number 2) valid, KeyMap.insert "run" (String "a:b") valid, KeyMap.insert "id" (String (Text.replicate 65 "a")) valid] \invalid -> do
+                send client (Object invalid)
+                receive client >>= example parked "error"
+              send client (Object valid)
+              refusal <- receive client
+              assertEqual "bounded refusal" (Just (String "frame_too_large")) (field "code" refusal)
+              send client (object ["type" .= ("ping" :: Text), "version" .= (1 :: Int)])
+              receive client >>= assertType "pong"
+              result <- request manager runtime.port methodGet (graphPath parked) [(hAuthorization, readCredential)] ""
+              assertEqual "independent poll" status200 result.status
+            closed <-
+              try @WebSocket.ConnectionException
+                ( socket runtime "/shikigami/ws" \client -> do
+                    send client (String (Text.replicate 4096 "x"))
+                    await "oversize closes connection" (WebSocket.receiveData client :: IO Lazy.ByteString)
+                )
+            assertBool "no unbounded input" (case closed of Left _ -> True; _ -> False)
+            await "oversize released" (waitStats runtime (Feed.FeedStats 0 0 False)),
+      testCase "run graph delivery deadline releases an unresponsive socket and its in-flight reservation" do
+        blocked <- newEmptyMVar
+        let settings = (profile False) {deliveryDeadlineSeconds = inspectionLimit 1}
+            hooks = defaultGraphHooks {beforeSend = const (takeMVar blocked)}
+        withGraphsFixture fixture settings hooks \runtime _ _ connection ->
+          withParked connection \parked -> do
+            socket runtime "/shikigami/ws" \client -> do
+              send client (watchRun "stalled" parked)
+              await "charged blocked writer" (waitQueue runtime 1)
+              await "delivery expired" (waitStats runtime (Feed.FeedStats 0 0 False))
+            waitGraphs runtime 0 0
+            stats <- runtime.graphStats
+            assertEqual "in-flight released" (0, 0) (stats.queued, stats.bytes),
+      testCase "run graph polling bounds SQL contention and a path with hundreds of children" do
+        let settings = (profile False) {refreshMillis = inspectionLimit 100}
+        withGraphsFixture fixture settings defaultGraphHooks \runtime store manager connection ->
+          withParked connection \parked -> do
+            let sql text = Pool.use store.pool (Session.script text) >>= either (fail . show) pure
+                get = request manager runtime.port methodGet (graphPath parked) [(hAuthorization, readCredential)] ""
+            Async.withAsync (sql "BEGIN; LOCK TABLE shikigami.action_record IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(2); COMMIT") \held -> do
+              sql "DO $$ BEGIN FOR i IN 1..200 LOOP IF EXISTS (SELECT FROM pg_locks WHERE relation = 'shikigami.action_record'::regclass AND mode='AccessExclusiveLock' AND granted) THEN RETURN; END IF; PERFORM pg_sleep(0.005); END LOOP; RAISE EXCEPTION 'missing lock'; END $$"
+              refused <- get
+              assertEqual "bounded lock refusal" status503 refused.status
+              Async.wait held
+            sql "INSERT INTO keiro.keiro_workflow_children (child_id,child_name,parent_id,parent_name,await_step,status) SELECT 'PRIVATE_CHILD_' || i,'fixture',parent_id,parent_name,'ignored','running' FROM keiro.keiro_workflow_children CROSS JOIN generate_series(1,300) AS i WHERE child_name='shikigami.approval'"
+            socket runtime "/shikigami/ws" \client -> do
+              send client (watchRun "a" parked)
+              frame <- receive client
+              assertEqual "page overflow is partial" (Just (String "Partial")) (field "graph" frame >>= field "coverage")
+              assertBool "no extra child" (not ("PRIVATE_CHILD" `Text.isInfixOf` Text.decodeUtf8 (Lazy.toStrict (Aeson.encode frame))))
+              count <- (.reads) <$> runtime.graphStats
+              threadDelay 550000
+              after <- (.reads) <$> runtime.graphStats
+              assertBool (show (count, after)) (after > count && after <= count + 6)
+              parked.resolve
+              parked.resume
+              let untilDone = do
+                    update <- receive client
+                    if field "lifecycle" update == Just (String "succeeded") || (field "graph" update >>= field "lifecycle") == Just (String "succeeded") then pure () else untilDone
+              await "ordinary workflow finishes under repeated reads" untilDone,
+      testCase "run graph shutdown interrupts an admitted read and joins the real socket" do
+        ready <- newEmptyMVar
+        held <- newEmptyMVar
+        retained <- newEmptyMVar
+        let hooks = defaultGraphHooks {beforeRead = putMVar ready () >> takeMVar held}
+        withGraphsFixture fixture (profile False) hooks \runtime _ _ connection ->
+          withParked connection \parked -> do
+            client <- Async.async (socket runtime "/shikigami/ws" \ws -> send ws (watchRun "a" parked) >> drain ws)
+            putMVar retained (runtime, client)
+            await "graph read" (takeMVar ready)
+        (runtime, client) <- takeMVar retained
+        void (await "client shutdown" (Async.waitCatch client)) `finally` Async.cancel client
+        assertEqual "closed registry" (GraphStats 0 0 1 0 0 0) =<< runtime.graphStats
+        assertEqual "closed feed" (Feed.FeedStats 0 0 False) =<< Feed.feedStats runtime.feeds,
+      testCase "authenticated clients share one canonical view, preserve refusals and reconnect from a fresh snapshot" $
         withFixture fixture ((profile False) {maxViews = inspectionLimit 1, maxQueuedFrames = inspectionLimit 2}) \runtime _ store _ manager -> do
           assertEqual "idle mount has no driver or wake cursor" (Feed.FeedStats 0 0 False) =<< Feed.feedStats runtime.feeds
           now <- getCurrentTime
@@ -325,3 +588,37 @@ smallReceiveSocket runtime path action = do
 
 drain :: WebSocket.Connection -> IO ()
 drain connection = (WebSocket.receiveData connection :: IO Lazy.ByteString) >> drain connection
+
+watchRun :: Text -> Parked -> Value
+watchRun name parked = object ["version" .= (1 :: Int), "id" .= name, "type" .= ("subscribe" :: Text), "run" .= parked.runId]
+
+waitGraphs :: InspectionRuntime -> Int -> Int -> IO ()
+waitGraphs runtime workers viewers = await "graph workers and viewers" loop
+  where
+    loop = do
+      stats <- runtime.graphStats
+      if stats.workers == workers && stats.viewers == viewers then pure () else threadDelay 1000 >> loop
+
+waitQueue :: InspectionRuntime -> Int -> IO ()
+waitQueue runtime n = do
+  stats <- runtime.graphStats
+  if stats.queued == n then pure () else threadDelay 1000 >> waitQueue runtime n
+
+-- Match actual listener output, preserving aliases, relationships and
+-- sequences. Independent assertions above check exact clocks and stream ids.
+example :: Parked -> Aeson.Key -> Value -> IO ()
+example parked name actual = do
+  let file = "api-baseline/corpus/inspection-graphs.json"
+  here <- doesFileExist file
+  corpus <- Aeson.eitherDecodeFileStrict (if here then file else "../" <> file) >>= either fail pure
+  Just expected <- pure (field name corpus)
+  assertEqual ("graph protocol example " <> show name) expected (normalize actual)
+  where
+    normalize (String value) | value == parked.runId = String "run"
+    normalize (Object fields) = Object (KeyMap.mapWithKey clean fields)
+    normalize (Array items) = Array (fmap normalize items)
+    normalize value = value
+    clean "deadline" (String _) = String "deadline"
+    clean "observedAt" (String _) = String "observed"
+    clean "stream" (String _) = String "stream"
+    clean _ value = normalize value

@@ -1,0 +1,140 @@
+{
+  "get": {
+    "graph": {
+      "coverage": "Complete",
+      "edges": [
+        {
+          "dependency": {
+            "generation": 0,
+            "identifier": "child-1",
+            "owner": "shikigami.approval"
+          },
+          "waiting": {
+            "generation": 0,
+            "identifier": "run",
+            "owner": "shikigami.agent-run"
+          }
+        }
+      ],
+      "lifecycle": "running",
+      "nodes": [
+        {
+          "deadline": null,
+          "key": {
+            "generation": 0,
+            "identifier": "run",
+            "owner": "shikigami.agent-run"
+          },
+          "reason": "waiting for child",
+          "state": "awaiting"
+        },
+        {
+          "deadline": "deadline",
+          "key": {
+            "generation": 0,
+            "identifier": "child-1",
+            "owner": "shikigami.approval"
+          },
+          "reason": "approval pending",
+          "state": "awaiting"
+        }
+      ],
+      "observedAt": "observed",
+      "root": {
+        "generation": 0,
+        "identifier": "run",
+        "owner": "shikigami.agent-run"
+      }
+    },
+    "version": 1
+  },
+  "snapshot": {
+    "graph": {
+      "coverage": "Complete",
+      "edges": [
+        {
+          "dependency": {
+            "generation": 0,
+            "identifier": "child-1",
+            "owner": "shikigami.approval"
+          },
+          "waiting": {
+            "generation": 0,
+            "identifier": "run",
+            "owner": "shikigami.agent-run"
+          }
+        }
+      ],
+      "lifecycle": "running",
+      "nodes": [
+        {
+          "deadline": null,
+          "key": {
+            "generation": 0,
+            "identifier": "run",
+            "owner": "shikigami.agent-run"
+          },
+          "reason": "waiting for child",
+          "state": "awaiting"
+        },
+        {
+          "deadline": "deadline",
+          "key": {
+            "generation": 0,
+            "identifier": "child-1",
+            "owner": "shikigami.approval"
+          },
+          "reason": "approval pending",
+          "state": "awaiting"
+        }
+      ],
+      "observedAt": "observed",
+      "root": {
+        "generation": 0,
+        "identifier": "run",
+        "owner": "shikigami.agent-run"
+      }
+    },
+    "sequence": 1,
+    "stream": "stream",
+    "type": "snapshot",
+    "version": 1,
+    "id": "a"
+  },
+  "update": {
+    "base": 1,
+    "coverage": "Partial",
+    "lifecycle": "running",
+    "observedAt": "observed",
+    "removeEdges": [],
+    "removeNodes": [],
+    "sequence": 2,
+    "stream": "stream",
+    "type": "update",
+    "upsertEdges": [],
+    "upsertNodes": [
+      {
+        "deadline": null,
+        "key": {
+          "generation": 0,
+          "identifier": "child-1",
+          "owner": "shikigami.approval"
+        },
+        "reason": "running",
+        "state": "running"
+      }
+    ],
+    "version": 1,
+    "id": "a"
+  },
+  "resync": {
+    "version": 1,
+    "type": "resync",
+    "id": "slow"
+  },
+  "error": {
+    "version": 1,
+    "type": "error",
+    "code": "invalid_request"
+  }
+}

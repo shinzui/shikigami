@@ -11,9 +11,10 @@ import ApiBaseline.Check.KeiroGate (keiroGateFindings)
 import ApiBaseline.Check.KernelLabels (PackLabelInSpec (..), packLabels, packLabelsInSpecs, specLabels)
 import ApiBaseline.Check.OpenApi (OpenApiChange (..), openApiChanges)
 import ApiBaseline.Exposure (Exposure (..), exposureCounts, importedModules, parseExposedModules, parseStanzaModules)
-import ApiBaseline.Run (pinSurface)
+import ApiBaseline.Run (exampleFindings, pinSurface)
 import ApiBaseline.Types
 import Data.Aeson (Value, object, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -40,7 +41,11 @@ verdictTests :: TestTree
 verdictTests =
   testGroup
     "verdict"
-    [ testCase "a report-only surface never fails, whatever it finds" do
+    [ testCase "listener examples retain required fields" do
+        let pinned = KeyMap.singleton "update" (object ["base" .= (1 :: Int)])
+        exampleFindings pinned pinned @?= []
+        severities (exampleFindings pinned (KeyMap.singleton "update" (object []))) @?= [Breaking],
+      testCase "a report-only surface never fails, whatever it finds" do
         verdict Report [] @?= Clean
         verdict Report [breaking] @?= Drift (breaking :| [])
         verdict Report [changed, breaking] @?= Drift (changed :| [breaking]),

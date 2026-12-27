@@ -887,7 +887,10 @@ library inspection
   visibility: public
   hs-source-dirs: inspection
   autogen-modules: Paths_shikigami_core
-  other-modules: Paths_shikigami_core
+  other-modules:
+    Paths_shikigami_core
+    Shikigami.Inspection.TaskGraph
+
   exposed-modules:
     Shikigami.Inspection.Catalog
     Shikigami.Inspection.Runtime
@@ -916,6 +919,7 @@ library inspection
     shikigami-core:internal,
     stm,
     text,
+    time,
     uuid,
     wai,
     wai-websockets,

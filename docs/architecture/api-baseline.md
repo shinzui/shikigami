@@ -33,6 +33,7 @@ sets the stability and turns enforcement on.
 | --- | --- | --- | --- |
 | `DhallSchema` | A schema's semantic hash and a corpus of real declarations | A corpus file no longer loads, or the schema no longer evaluates | The hash moved and the corpus still loads |
 | `JournalCodec` | The JSON each corpus declaration is journaled as | A pinned encoding no longer decodes, or decodes to a different declaration | The declaration now encodes to different bytes |
+| `JsonExamples` | Normalized examples asserted by listener tests | A missing or changed example | An added example |
 | `OpenApi` | The HTTP API description | A removed path, operation, response status, response property or response enumeration value; a changed property type; a request property that became required | Any other difference |
 | `CliHelp` | The `--help` text of listed verbs of an executable | An option or subcommand is no longer offered | Any other difference in the text |
 | `ExportList` | The exported names of modules, read from GHC interface files | A name, constructor or field is no longer exported | A name is newly exported |

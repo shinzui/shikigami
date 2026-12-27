@@ -72,7 +72,10 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "agent-run HTTP"
-    [ testCase "development anonymous access cannot associate an objective" $
+    [ testCase "administrative run graph routes are absent from the application listener" $
+        withRunServer fixture Directory.disabledDirectoryHandle \_ request ->
+          mapM_ (\path -> request "GET" path Aeson.Null >>= (@?= 404) . statusCode . Http.responseStatus) ["/shikigami/runs/natural/graph", "/shikigami/ws"],
+      testCase "development anonymous access cannot associate an objective" $
         withRunServer fixture Directory.disabledDirectoryHandle \pool request -> do
           response <- request "POST" "/agents/heartbeat/runs" (Aeson.object ["idempotencyKey" .= ("anonymous-objective" :: Text), "payload" .= Aeson.object [], "objective" .= Aeson.object ["objectiveId" .= ("shikigami_objective_01h455vb4pex5vsknk084sn02q" :: Text), "assignmentId" .= Aeson.object ["value" .= ("worker-a" :: Text)]]])
           assertProblem 400 "invalid_body" response
