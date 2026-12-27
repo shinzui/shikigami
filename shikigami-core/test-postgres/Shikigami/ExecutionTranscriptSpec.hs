@@ -1314,7 +1314,18 @@ repairScript n response = response & #message . #content .~ Vector.singleton (Co
 
 recordedSummary :: DatabaseFixture -> Bool -> IO ()
 recordedSummary fixture prefix =
-  let enable snapshot = snapshot & #policy . #prefixSummaries .~ (if prefix then Just V1 else Nothing)
+  let -- Leave space for a complete appended exchange after the shortest
+      -- blocking cut. The legacy fixture needs only its final reply.
+      enable snapshot
+        | prefix =
+            snapshot
+              & #policy
+              . #prefixSummaries
+              .~ Just V1
+              & #initialContext
+              . #messages
+              .~ ([UserTurn [TextBlock "request"] Nothing] <> [UserTurn [TextBlock (Text.replicate n "x")] Nothing | n <- [570, 950, 700]] <> [UserTurn [TextBlock "recent request"] Nothing])
+        | otherwise = snapshot
    in withConfiguredResourceFixture fixture (usageOwner . enable . summaryConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
         configureTestCapacity env 2
         (executor, calls, _) <- driverRuntime env False
@@ -1383,7 +1394,7 @@ verifyExtendedPrefix env snapshot access summary request assistant ordinary = do
   let extend text = Policy.PrefixLink ordinary lossless reply (append text) 4096
       verify links current = Policy.adoptPrefix scope source (summary, request, assistant) links scope current (Just ordinary.input)
   extended <- expectRight (project "D")
-  Right accepted <- expectRight (verify [extend "D"] extended)
+  accepted <- either (assertFailure . ("append " <>) . show) pure =<< expectRight (verify [extend "D"] extended)
   Just coverage <- pure accepted.coverage
   Just proof <- pure request.prefix
   map contextPositionNumber coverage.summarized @?= [1 .. proof.frontier - 1]
@@ -1393,18 +1404,25 @@ verifyExtendedPrefix env snapshot access summary request assistant ordinary = do
   Aeson.eitherDecode (Aeson.encode accepted) @?= Right accepted
   verify [] extended @?= Right (Left Policy.StalePrefix)
   verify [extend "D"] (extended & #messages %~ map (\x -> if x == last source.messages then UserTurn [TextBlock "changed"] Nothing else x)) @?= Right (Left Policy.StalePrefix)
-  let extra = coverage.byteLimit - fromIntegral (Lazy.length (Aeson.encode accepted.view.context))
+  let charged context = do
+        restored <- expectRight (restoreContext context)
+        pure (fromIntegral (max (Lazy.length (Aeson.encode context)) (Lazy.length (Aeson.encode restored))))
+  used <- charged accepted.view.context
+  let extra = coverage.byteLimit - used
       large = Text.replicate (extra + 2) "d"
+  exact <- expectRight (project (Text.drop 1 large))
+  boundary <- either (assertFailure . ("boundary " <>) . show) pure =<< expectRight (verify [extend (Text.drop 1 large)] exact)
+  charged boundary.view.context >>= (@?= coverage.byteLimit)
   huge <- expectRight (project large)
   verify [extend large] huge @?= Right (Left Policy.PrefixTooLarge)
   -- The next cut includes the previous label once. Its predecessor
   -- references the original partition without flattening its positions.
-  let next = accepted.view.context & #messages %~ (<> [UserTurn [TextBlock (Text.replicate 850 "z")] Nothing])
+  let next = accepted.view.context & #messages %~ (<> [UserTurn [TextBlock (Text.replicate 670 "z")] Nothing])
   Just second <- expectRight (Policy.planPrefix scope 1 next (Just ordinary.input))
   (second.provenance >>= (.predecessor)) @?= Just ordinary.input
   Just partition <- pure second.coverage
   take 1 (map contextPositionNumber partition.summarized) @?= [1]
-  Right twice <- expectRight (Policy.adoptPrefix scope next (summary, second, assistant) [] scope next (Just ordinary.input))
+  twice <- either (assertFailure . ("second " <>) . show) pure =<< expectRight (Policy.adoptPrefix scope next (summary, second, assistant) [] scope next (Just ordinary.input))
   Just secondCoverage <- pure twice.coverage
   secondCoverage @?= partition
   let label = take 1 (drop 1 accepted.view.context.messages)

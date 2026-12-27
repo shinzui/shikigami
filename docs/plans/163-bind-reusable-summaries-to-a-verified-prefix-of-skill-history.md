@@ -52,12 +52,20 @@ mode and a tested adoption function for a later background producer.
 - [ ] M3. A real stored result can be checked against a longer window without weakening legacy replay.
 
 
+The real replay cases pass independently for both modes. The extended window accepts a whole
+exchange at the charged byte limit and rejects one extra byte. Full PostgreSQL and compatibility
+qualification are still running.
+
 ## Surprises & Discoveries
 
 The V1 input decoder equates the consumed summary's source digest with the current coverage
 digest. A real append changes the latter. Also, `modelReplayWindow` replaces the predecessor
 on each ordinary turn and rebuilds page notices from accepted outcomes.
 
+
+The first append fixture filled the suffix too tightly for another complete exchange.
+Changing only the history grouping kept the ceiling at 2300 bytes and made room for a
+positive control. Both replay bytes and the assembled request count toward that ceiling.
 
 ## Decision Log
 
