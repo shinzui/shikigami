@@ -216,10 +216,13 @@ identity. The remaining set-based read gate is tracked by
 from [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
 EP-5 has a tested root and receipt transaction, including claim recovery.
 Both hosts expose independently authorized receipt and audit reads.
-Worker recovery now checks the reviewed transfer through the existing
-authority path. No command submission is mounted. EP-3 and EP-4 require
-the verified batch owner read in EP-2 M1. EP-6 requires EP-5 M1 to
-reconstruct complete root membership and check authority at commit. EP-7
+EP-5 now checks an exact revocable grant and reviews ordinary enrolled
+delegations under the root lock. The PostgreSQL fixture supplies the
+generation guard. A real guard and a trusted grant publisher are still
+required for submission. Worker recovery checks the reviewed transfer
+through the existing authority path. No command submission is mounted.
+EP-3 and EP-4 require the verified batch owner read in EP-2 M1. EP-6
+requires the mounted command and recovery path from EP-5 M1. EP-7
 requires all six children, including proof of generation-safe cancellation,
 handoff recovery and one winning approval decision. Neither release is ready.
 

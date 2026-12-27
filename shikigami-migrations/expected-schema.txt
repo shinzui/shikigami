@@ -352,6 +352,12 @@ column	operator_receipts.request_digest	text not null
 column	operator_receipts.reviewed	jsonb not null
 column	operator_receipts.subject	text not null
 column	operator_receipts.target_ref	text not null
+column	operator_root_grants.deployment	text not null
+column	operator_root_grants.expires_at	timestamp with time zone not null
+column	operator_root_grants.policy_revision	text not null
+column	operator_root_grants.revoked_at	timestamp with time zone
+column	operator_root_grants.root_id	text not null
+column	operator_root_grants.subject	text not null
 column	practice_review_attention.attention_key	text not null
 column	practice_review_attention.claim_evidence_digest	text not null
 column	practice_review_attention.classification	text not null
@@ -1075,6 +1081,16 @@ constraint	operator_receipts.operator_receipts_reviewed_check	CHECK ((jsonb_type
 constraint	operator_receipts.operator_receipts_reviewed_not_null	NOT NULL reviewed
 constraint	operator_receipts.operator_receipts_subject_not_null	NOT NULL subject
 constraint	operator_receipts.operator_receipts_target_ref_not_null	NOT NULL target_ref
+constraint	operator_root_grants.operator_root_grants_deployment_check	CHECK (((length(deployment) >= 1) AND (length(deployment) <= 128)))
+constraint	operator_root_grants.operator_root_grants_deployment_not_null	NOT NULL deployment
+constraint	operator_root_grants.operator_root_grants_expires_at_not_null	NOT NULL expires_at
+constraint	operator_root_grants.operator_root_grants_pkey	PRIMARY KEY (deployment, subject, policy_revision, root_id)
+constraint	operator_root_grants.operator_root_grants_policy_revision_check	CHECK (((length(policy_revision) >= 1) AND (length(policy_revision) <= 128)))
+constraint	operator_root_grants.operator_root_grants_policy_revision_not_null	NOT NULL policy_revision
+constraint	operator_root_grants.operator_root_grants_root_id_fkey	FOREIGN KEY (root_id) REFERENCES shikigami.execution_roots(root_id)
+constraint	operator_root_grants.operator_root_grants_root_id_not_null	NOT NULL root_id
+constraint	operator_root_grants.operator_root_grants_subject_check	CHECK (((length(subject) >= 1) AND (length(subject) <= 512)))
+constraint	operator_root_grants.operator_root_grants_subject_not_null	NOT NULL subject
 constraint	practice_review_attention.practice_review_attention_attention_key_not_null	NOT NULL attention_key
 constraint	practice_review_attention.practice_review_attention_claim_evidence_digest_not_null	NOT NULL claim_evidence_digest
 constraint	practice_review_attention.practice_review_attention_classification_not_null	NOT NULL classification
@@ -1523,6 +1539,7 @@ index	operator_receipt_recovery	CREATE INDEX operator_receipt_recovery ON shikig
 index	operator_receipts_deployment_subject_key_digest_key	CREATE UNIQUE INDEX operator_receipts_deployment_subject_key_digest_key ON shikigami.operator_receipts USING btree (deployment, subject, key_digest)
 index	operator_receipts_pkey	CREATE UNIQUE INDEX operator_receipts_pkey ON shikigami.operator_receipts USING btree (operation_ref)
 index	operator_receipts_preview_ref_key	CREATE UNIQUE INDEX operator_receipts_preview_ref_key ON shikigami.operator_receipts USING btree (preview_ref)
+index	operator_root_grants_pkey	CREATE UNIQUE INDEX operator_root_grants_pkey ON shikigami.operator_root_grants USING btree (deployment, subject, policy_revision, root_id)
 index	practice_review_attention_outbox_message_id_key	CREATE UNIQUE INDEX practice_review_attention_outbox_message_id_key ON shikigami.practice_review_attention USING btree (outbox_message_id)
 index	practice_review_attention_pkey	CREATE UNIQUE INDEX practice_review_attention_pkey ON shikigami.practice_review_attention USING btree (attention_key)
 index	practice_review_attention_reviews_pkey	CREATE UNIQUE INDEX practice_review_attention_reviews_pkey ON shikigami.practice_review_attention_reviews USING btree (attention_key, review_id)
@@ -1665,6 +1682,7 @@ table	objectives	kind=r
 table	operator_audit	kind=r
 table	operator_previews	kind=r
 table	operator_receipts	kind=r
+table	operator_root_grants	kind=r
 table	practice_review_attention	kind=r
 table	practice_review_attention_reviews	kind=r
 table	practice_review_identities	kind=r

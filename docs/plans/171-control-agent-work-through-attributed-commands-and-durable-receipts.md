@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-27T19:09:48Z
       mode: "implement"
       note: "Prepare the locked root control transaction and durable operation receipts with writes disabled."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:07:14Z
+      mode: "implement"
+      note: "Lock exact revocable root grants and check the delegation inventory before stop confirmation."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -93,12 +98,29 @@ workspace for the replacement. The complete workflow gate against
 the scaffold comparison. Keep reconciliation disabled until end-to-end
 command, publication-race and recovery qualification.
 
-The remaining M1 boundary is the production impact and authority
-provider. Bind all affected members, including hidden descendants, to
-the same root lock used for new admissions. A root origin, child
-reservation or a visible fleet page is insufficient. The file-backed
-operator snapshot supplies no transaction-level revocation guard. Keep
-the write handler absent until these facts can be checked at commitment.
+2026-12-27. Migration 0063 adds revocable, expiring root grants. Migration
+isolation, all 12 migration checks and 11 smoke cases passed. All 37
+ExecutionResources PostgreSQL cases passed, including simultaneous identical
+confirmation, revoked and expired grants, an unfilled reservation, a hidden
+child and a membership change at the same root revision. The owner test
+uses real admissions and ingest steps with a simulated generation guard.
+
+[RootImpact](../../shikigami-core/src/Shikigami/Inspection/RootImpact.hs)
+reviews up to 100 ordinary enrolled agent runs at generation zero, including
+their delegation chains. It checks origin, budget, reservation, operation,
+first admission and ingest under the resource lock. Incomplete or unsupported
+scope is ineligible. Before mounting submission, prove that every applicable
+writer participates in the locked admission protocol, wire a trusted policy
+publisher and kernel decisions where required, and hold each workflow
+incarnation through commit. Keep preview and confirmation unregistered
+until those conditions hold.
+
+2026-12-27. Two PostgreSQL handoff races passed. Replacing the transfer
+while the fence reply is pending prevents the reviewed caller from
+publishing ownership. If the checkpoint already committed, a delayed
+acknowledgement replays the original receipt. Both cases leave the new
+transfer pending at its original revision with exactly one owner change.
+The mounted command, receipt and recovery tests remain open.
 
 2026-12-27. The full worker and server runs passed 314 and 120 tests.
 All 11 kernel boundary checks passed. The final contract run passed all
@@ -108,7 +130,20 @@ before the guarded recovery addition. The focused 23-case owner run
 covers that addition. The Haskell style command still reports 31 findings
 in unchanged files.
 
+2026-12-27. The combined RunIndex, ExecutionResources, WorkerSessionHandoff
+and WorkerSessionCapability run passed all 74 PostgreSQL cases. Both
+listeners passed all 16 Hurl requests. All three operations scenarios,
+1,001 core tests, 38 API tests, 120 server tests, 314 worker tests and
+11 kernel boundary checks passed. The workflow gate passed against
+`api-baseline-v1`. The API comparison found all 27 surfaces clean.
+
 ## Surprises & Discoveries
+
+[FRIC-166](../friction-log/166-reviewed-generations-cannot-be-held-through-a-resource-transaction.md)
+records why the maximum retained step generation cannot prove a workflow
+instance is still present. It can return zero for missing history. The
+transaction guard is proposed in
+`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76`.
 
 `setRootControl` refuses a transition back from `StopWork`. The pinned workflow
 cancellation operation takes a name and id and can follow a generation change.
@@ -140,6 +175,13 @@ All four HTTP and socket comparisons passed.
 The reviewed owner entry passes its evidence through the same capability
 and authority boundary. Revalidate the intent even on owner receipt
 replay because a duplicate mutation can return before locking the session.
+
+2026-12-27. Hold a separate database write grant through receipt publication
+and root control. A trusted publisher must revoke the old database revision
+before retiring its file policy. An early revocation also prevents delayed
+installation. Grant installation never occurs on request. The earlier of
+credential and grant expiry bounds the preview. Exact receipt replay still
+requires current read authority and cannot issue another stop.
 
 ## Outcomes & Retrospective
 

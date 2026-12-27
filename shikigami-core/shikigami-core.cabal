@@ -225,6 +225,7 @@ library internal
     Shikigami.Health.Ping
     Shikigami.Inspection.Aggregates
     Shikigami.Inspection.Command
+    Shikigami.Inspection.RootImpact
     Shikigami.Inspection.Settings
     Shikigami.Log
     Shikigami.Log.Correlation

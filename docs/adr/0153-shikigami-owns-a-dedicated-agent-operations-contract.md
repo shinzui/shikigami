@@ -71,6 +71,16 @@ actor and deployment. For an external owner, a lost dispatch claim moves
 recovery to receipt lookup. Only a matching owner result can settle it.
 Neither a timeout nor an observed change of state proves that operation ran.
 
+Bind a stop to a separate, expiring write grant for exactly one deployment,
+subject, policy revision and root. Serialize revocation with the resource
+transaction and never reactivate a retired revision. Check authority for
+every member again under the root lock. A missing reservation, admission,
+journal binding or workflow generation guard prevents confirmation.
+The file verifier alone cannot serialize revocation with a database commit.
+Leave submission unmounted until a trusted publisher coordinates those
+grants with policy changes and the workflow owner can hold the reviewed
+instances through commit.
+
 ## Alternatives rejected
 
 Adding application logic to a generic console would couple the release and permission models

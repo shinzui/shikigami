@@ -5,6 +5,9 @@
 -- through this module using an operator-supplied description of the impact.
 module Shikigami.Inspection.Command
   ( Actor (..),
+    RootGrant (..),
+    installGrantTx,
+    revokeGrantTx,
     Preview (..),
     References,
     newReferences,
@@ -81,18 +84,84 @@ text = D.column (D.nonNullable D.text)
 timestamp :: D.Row UTCTime
 timestamp = D.column (D.nonNullable D.timestamptz)
 
+-- | Only the trusted policy publisher may supply these coordinates.
+-- Never install a grant in response to preview or confirmation.
+data RootGrant = RootGrant
+  {deployment :: !Text, subject :: !Text, policyRevision :: !Text, rootId :: !ExecutionRootId}
+
+grantBinding :: RootGrant -> Value
+grantBinding grant = object ["deployment" .= grant.deployment, "subject" .= grant.subject, "revision" .= grant.policyRevision, "root" .= grant.rootId]
+
+-- | A revision is immutable. Repeating an install cannot reactivate or
+-- extend an earlier grant, even after revocation or expiry.
+installGrantTx :: RootGrant -> UTCTime -> Transaction Bool
+installGrantTx grant expiry =
+  Tx.statement (object ["grant" .= grantBinding grant, "expiry" .= expiry]) insert
+  where
+    insert =
+      preparable
+        """
+        INSERT INTO shikigami.operator_root_grants (deployment,subject,policy_revision,root_id,expires_at)
+        SELECT g->>'deployment',g->>'subject',g->>'revision',g->>'root',expiry
+          FROM (SELECT $1::jsonb->'grant' g, ($1->>'expiry')::timestamptz expiry) input
+         WHERE expiry > clock_timestamp()
+        ON CONFLICT DO NOTHING
+        """
+        json
+        ((== 1) <$> D.rowsAffected)
+
+-- | Retain a tombstone even if revocation arrives before installation.
+revokeGrantTx :: RootGrant -> Transaction ()
+revokeGrantTx grant = Tx.statement (grantBinding grant) revoke
+  where
+    revoke =
+      preparable
+        """
+        INSERT INTO shikigami.operator_root_grants AS g
+          (deployment,subject,policy_revision,root_id,expires_at,revoked_at)
+        SELECT $1::jsonb->>'deployment',$1->>'subject',$1->>'revision',$1->>'root',clock_timestamp(),clock_timestamp()
+        ON CONFLICT (deployment,subject,policy_revision,root_id)
+        DO UPDATE SET revoked_at=clock_timestamp() WHERE g.revoked_at IS NULL
+        """
+        json
+        D.noResult
+
+-- | The deployment publishes a separate, revocable write grant. A file
+-- credential can identify the operator but cannot serialize with a stop.
+-- Hold this row through commit. The publication statements check the
+-- deadline again after any wait for root or membership locks.
+lockGrant :: Actor -> ExecutionRootId -> Transaction (Maybe UTCTime)
+lockGrant actor root =
+  Tx.statement (grantBinding (RootGrant actor.deployment actor.subject actor.policyRevision root)) query
+  where
+    query =
+      preparable
+        """
+        SELECT expires_at FROM shikigami.operator_root_grants
+         WHERE deployment=$1::jsonb->>'deployment' AND subject=$1->>'subject'
+           AND policy_revision=$1->>'revision' AND root_id=$1->>'root'
+           AND revoked_at IS NULL AND expires_at>clock_timestamp()
+         FOR SHARE
+        """
+        json
+        (D.rowMaybe timestamp)
+
 previewStopTx :: Actor -> References -> ExecutionRootId -> Text -> Transaction (Either Failure Preview)
 previewStopTx actor (References ref operation) root target =
-  inspectRootTx root >>= \case
-    Left _ -> pure (Left Missing)
-    Right state ->
-      actor.review root >>= \case
-        Just impact | state.cancelled == ContinueWork && not (T.null impact) -> do
-          let reviewed = object ["root" .= root, "revision" .= state.revision, "impact" .= impact]
-              input = object ["actor" .= binding actor ref, "operation" .= operation, "target" .= target, "reviewed" .= reviewed]
-          expiry <- Tx.statement input insert
-          pure (maybe (Left Expired) (\end -> Right (Preview ref operation end state.revision)) expiry)
-        _ -> pure (Left Missing)
+  lockGrant actor root >>= \case
+    Nothing -> pure (Left Missing)
+    Just deadline ->
+      inspectRootTx root >>= \case
+        Left _ -> pure (Left Missing)
+        Right state ->
+          actor.review root >>= \case
+            Just impact | state.cancelled == ContinueWork && not (T.null impact) -> do
+              let reviewed = object ["root" .= root, "revision" .= state.revision, "impact" .= impact]
+                  bounded = actor {validUntil = min actor.validUntil deadline}
+                  input = object ["actor" .= binding bounded ref, "operation" .= operation, "target" .= target, "reviewed" .= reviewed]
+              expiry <- Tx.statement input insert
+              pure (maybe (Left Expired) (\end -> Right (Preview ref operation end state.revision)) expiry)
+            _ -> pure (Left Missing)
   where
     insert =
       preparable
@@ -174,28 +243,34 @@ confirm actor ref key decision reason
           Just reviewed -> case decodeReview reviewed of
             Nothing -> pure (Left Unavailable)
             Just (root, revision, impact) ->
-              inspectRootTx root >>= \case
-                Left _ -> pure (Left Missing)
-                Right state ->
-                  actor.review root >>= \case
-                    Nothing -> pure (Left Missing)
-                    Just current
-                      | current /= impact || state.revision /= revision || state.cancelled /= ContinueWork -> pure (Left Conflict)
-                      | otherwise -> do
-                          result <- Tx.statement input publish
-                          case result of
-                            Nothing -> pure (Left Expired)
-                            Just accepted -> do
-                              Tx.statement input audit
-                              setRootControlTx root revision StopWork state.activeLimit >>= \case
-                                Left _ -> Tx.condemn >> pure (Left Conflict)
-                                Right () -> pure (Right accepted)
+              lockGrant actor root >>= \case
+                Nothing -> pure (Left Missing)
+                Just deadline -> commit root revision impact deadline
         _ -> pure (Left Conflict)
   where
+    commit root revision impact deadline =
+      inspectRootTx root >>= \case
+        Left _ -> pure (Left Missing)
+        Right state ->
+          actor.review root >>= \case
+            Nothing -> pure (Left Missing)
+            Just current
+              | current /= impact || state.revision /= revision || state.cancelled /= ContinueWork -> pure (Left Conflict)
+              | otherwise -> do
+                  let bounded = actor {validUntil = min actor.validUntil deadline}
+                  result <- Tx.statement (submission bounded) publish
+                  case result of
+                    Nothing -> pure (Left Expired)
+                    Just accepted -> do
+                      Tx.statement input audit
+                      setRootControlTx root revision StopWork state.activeLimit >>= \case
+                        Left _ -> Tx.condemn >> pure (Left Conflict)
+                        Right () -> pure (Right accepted)
     valid limit value = not (T.null (T.strip value)) && T.length value <= limit
     keyDigest = versionedDigest "shikigami.operator-key/1" (actor.deployment, actor.subject, key)
     requestDigest = versionedDigest "shikigami.stop-root/1" (ref, keyDigest, decision, reason)
-    input = object ["actor" .= binding actor ref, "key" .= keyDigest, "request" .= requestDigest]
+    input = submission actor
+    submission caller = object ["actor" .= binding caller ref, "key" .= keyDigest, "request" .= requestDigest]
     lockKey = preparable "SELECT pg_advisory_xact_lock(hashtextextended($1::jsonb->>'key',0))" json D.noResult
     lockPreview =
       preparable

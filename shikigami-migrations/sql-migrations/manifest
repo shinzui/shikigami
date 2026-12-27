@@ -59,3 +59,4 @@
 0060-attributable-model-usage.sql
 0061-background-skill-summaries.sql
 0062-operator-command-receipts.sql
+0063-operator-root-grants.sql

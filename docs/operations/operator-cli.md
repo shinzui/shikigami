@@ -54,6 +54,15 @@ way this repository did not define, that is where to look. Their global options 
 tree and work across all of them.
 
 
+## Agent operations access
+
+The [agent operations HTTP contract](../../contracts/operations/v1/README.md#recover-a-retained-receipt)
+provides receipt and audit reads. It has no preview or submission route.
+Migration 0063 creates an empty grant table. Neither an inspection token
+nor an admin CLI grant enables a root stop through that API. No production
+publisher installs these grants. Do not populate the table manually.
+A stop closes admission permanently and lets already accepted work settle.
+
 ## Which verb answers which question
 
 **"Which declarations and principals are joined, and is either side missing?"**

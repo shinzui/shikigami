@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+* **Update**: FRIC-166 promoted: Requested an owner generation guard composable with application receipt publication.
+
+
+* **Addition**: FRIC-166 records blocked interface friction with mori://shinzui/keiro/packages/keiro: Reviewed generations cannot be held through a resource transaction
+
+
 * **Update**: FRIC-165 promoted: Requested a bounded multi-key owner read for current headers and selected steps.
 
 

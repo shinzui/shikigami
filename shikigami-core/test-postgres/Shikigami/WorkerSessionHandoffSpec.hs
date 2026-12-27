@@ -8,9 +8,7 @@ import Data.Text qualified as Text
 import Effectful (Eff)
 import Keiro.Workflow (WorkflowOutcome (Completed, ContinuedAsNew, Suspended), runWorkflowWith)
 import Keiro.Workflow.Child (runChildWorkflow)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Transaction (runTransaction)
-import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.Delegate.Context (DelegateCtx (..))
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity, compatibilityIdentity)
@@ -20,9 +18,9 @@ import Shikigami.App (AppEffects, AppEnv, runAppIO)
 import Shikigami.Behavior.Run (newBehaviorEnv)
 import Shikigami.Directory (disabledDirectoryHandle)
 import Shikigami.Execution.Identity (OperationId)
-import Shikigami.Execution.Resources (Admission (..), Cancellation (..), Root (..))
+import Shikigami.Execution.Resources (Cancellation (..), Root (..))
 import Shikigami.Execution.ResourcesStore qualified as Roots
-import Shikigami.Execution.Transcript (ExecutionId (..), executionIdentity)
+import Shikigami.Execution.Transcript (executionIdentity)
 import Shikigami.Fixture.ExecutionIdentity (fixtureOperationId)
 import Shikigami.Flow.Routing qualified as Routing
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -33,7 +31,6 @@ import Shikigami.StateRevision (StateRevision, advanceRevision, parseRevision)
 import Shikigami.WorkerSession.Checkpoint qualified as Checkpoint
 import Shikigami.WorkerSession.Handoff qualified as Handoff
 import Shikigami.WorkerSession.Identity (assignmentChildWorkflowIdV2, sessionWorkflowId, sessionWorkflowName)
-import Shikigami.WorkerSession.Input (InstructionText, parseInstructionText)
 import Shikigami.WorkerSession.Input qualified as WorkerInput
 import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Transfer
@@ -80,6 +77,8 @@ tests fixture =
           ((.operationId) <$> unchanged.handoff) @?= Just next.operationId
           readIORef calls >>= (@?= [intent.operationId])
           readIORef owner.ownershipUpdates >>= (@?= 1),
+      testCase "replacement during fencing prevents reviewed ownership publication" (raceReplacement fixture FenceReply),
+      testCase "a delayed publication receipt only acknowledges the original transfer" (raceReplacement fixture OwnershipReply),
       testCase "unknown old effects and lost ownership acknowledgements never admit simultaneous writers" $
         withTransferFixture fixture True \env admission access owner -> do
           old <- expectRight =<< run env (Store.authorizeSession (sessionIdFor admission) admission.identity (pure (Right ())))
@@ -228,6 +227,50 @@ tests fixture =
           state.handoff @?= Nothing
     ]
 
+data DelayedReply = FenceReply | OwnershipReply
+
+-- Finish the original transfer on a second caller and begin the next
+-- handoff while a reply to the reviewed caller is still in flight.
+raceReplacement :: DatabaseFixture -> DelayedReply -> IO ()
+raceReplacement fixture delayed =
+  withTransferFixture fixture False \env admission _ owner -> do
+    intent <- expectRight =<< request env admission owner
+    requested <- current env admission
+    writeIORef owner.inFlight False
+    attempts <- newIORef ([] :: [OperationId])
+    replacement <- newIORef Nothing
+    let inspection = Handoff.HandoffReview intent.sessionId requested.revision requested.epoch intent.operationId
+        original = Right (Handoff.HandoffEstablished successor (fixtureRevision 1))
+        replace = do
+          run env (Handoff.resumeHandoff owner.services intent.sessionId) >>= (@?= original)
+          established <- current env admission
+          next <- expectRight =<< run env (Handoff.requestHandoff owner.services intent.sessionId established.revision established.epoch (fixtureOperationId "replacement") workspaceRef (fixtureAgentName "worker"))
+          pending <- current env admission
+          writeIORef replacement (Just (pending.revision, next.operationId))
+        workspace = case delayed of
+          FenceReply -> owner.workspace {reconcile = \candidate -> owner.workspace.reconcile candidate <* replace}
+          OwnershipReply -> owner.workspace
+        ownership = OwnershipProvider \candidate proof -> do
+          modifyIORef' attempts (candidate.operationId :)
+          reply <- owner.ownership.transfer candidate proof
+          case delayed of
+            OwnershipReply -> replace
+            FenceReply -> pure ()
+          pure reply
+        services = owner.services {Handoff.workspaces = Just workspace, Handoff.ownership = Just ownership}
+    result <- run env (Handoff.resumeReviewedHandoff services inspection)
+    case delayed of
+      FenceReply -> assertLeft result >> (readIORef attempts >>= (@?= []))
+      OwnershipReply -> do
+        result @?= original
+        readIORef attempts >>= (@?= [intent.operationId])
+    Just (revision, operation) <- readIORef replacement
+    unchanged <- current env admission
+    unchanged.revision @?= revision
+    unchanged.phase @?= Transferring
+    ((.operationId) <$> unchanged.handoff) @?= Just operation
+    readIORef owner.ownershipUpdates >>= (@?= 1)
+
 data Owners = Owners
   { services :: !(Handoff.TransferServices),
     workspace :: !(WorkspaceProvider),
@@ -318,7 +361,7 @@ run env action = runAppIO env action >>= either (assertFailure . show) pure
 expectRight :: (Show e) => Either e a -> IO a
 expectRight = either (\err -> assertFailure (show err) >> fail (show err)) pure
 
-assertLeft :: (Show a, Show b) => Either a b -> IO ()
+assertLeft :: (Show b) => Either a b -> IO ()
 assertLeft = \case Left _ -> pure (); Right value -> assertFailure ("unexpected acceptance: " <> show value)
 
 fixtureRevision :: Integer -> StateRevision scope
