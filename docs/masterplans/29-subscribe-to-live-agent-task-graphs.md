@@ -78,8 +78,8 @@ defines what can be shared across viewers and how to recover a view.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Watch a bounded run graph through shared Streamly updates | [docs/plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md) | [Plan 159 M2](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) (accepted) | None | In Progress |
-| 2 | Serve live task graphs on the authenticated inspection listener | [docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) | EP-1 | None | Not Started |
+| 1 | Watch a bounded run graph through shared Streamly updates | [docs/plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md) | [Plan 159 M2](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) (accepted) | None | Complete |
+| 2 | Serve live task graphs on the authenticated inspection listener | [docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) | EP-1 | None | In Progress |
 
 
 ## Dependency Graph
@@ -122,7 +122,7 @@ without requiring UI work. Record each child's evidence in ADR 152 and review it
 
 ## Progress
 
-2026-12-27. Plan 165 is implementing the scoped graph. Plan 166 awaits all of Plan 165.
+2026-12-27. Plan 165 passed its gates. Plan 166 is integrating the server mount.
 Final acceptance requires the local watch and authenticated listener to recover after missed
 updates, a healthy viewer and ordinary workflow to progress beside a stalled client, and all
 watch resources to drain before store shutdown.

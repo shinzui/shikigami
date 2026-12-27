@@ -47,16 +47,17 @@ network adapter can use the same subscription without importing the CLI.
 
 ## Progress
 
-- [ ] M1. An authorized snapshot and a sequence of changes reconstruct the same bounded graph.
-- [ ] M2. Two viewers converge through one bounded Streamly producer even with missing wakes.
-- [ ] M3. The local command prints a snapshot, changes and a final status and exits cleanly.
+- [x] 2026-12-27 UTC. M1. An authorized snapshot and a sequence of changes reconstruct the same bounded graph.
+- [x] 2026-12-27 UTC. M2. Two viewers converge through one bounded Streamly producer even with missing wakes.
+- [x] 2026-12-27 UTC. M3. The local command prints a snapshot, changes and a final status and exits cleanly.
 
 
 The projection, registry and local executable are in place. Focused PostgreSQL checks
 passed for the parked approval, nested Skill deadline and summary Join. The manual trial
 observed a full pending snapshot, an action-free partial update before resume, then
-a stale notice during resume and a successful replacement. Full serial suites and
-compatibility gates are under way.
+a stale notice during resume and a successful replacement. Both serial PostgreSQL runs passed 640 cases each. The final core and agent
+runs passed 999 and 127 tests. User docs, kernel fitness, Keiro against `api-baseline-v1`
+and all 24 API baseline surfaces passed with the additive pins in 75331717.
 
 ## Surprises & Discoveries
 
@@ -81,6 +82,11 @@ under the read deadline and returns a nonblocking transaction for publication. T
 queue checks the last displayed action deadline even while waiting on the next read.
 
 ## Outcomes & Retrospective
+
+The command and standalone executable recovered the same live wait and final lifecycle.
+Stopping a viewer preserved the pending action. A missing run produced a diagnostic and
+no JSON. The inspection host can now supply a single queue and read budget to this registry.
+FRIC-162 in `docs/friction-log/` was accepted after the unrelated idle CLI fixture passed on retry.
 
 
 ## Context and Orientation
