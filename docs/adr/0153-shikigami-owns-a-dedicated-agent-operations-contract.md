@@ -1,0 +1,58 @@
+# 0153. Shikigami owns a dedicated agent operations contract
+
+Date: 2026-12-27
+
+Status: Proposed under [MasterPlan 30](../masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md).
+
+## Context
+
+The future `shikigami-ui` needs to discover work, explain delays and safely act on individual
+requests. An application-independent runtime console understands queues and workflows. It
+cannot establish an agent's authority, the meaning of a held charge or the right to decide a
+review. The shared inspection tokens in [ADR 71](0071-first-release-inspection-is-an-isolated-administrative-runtime.md) identify an access level shared by multiple
+operators. A browser cannot be trusted to derive an actor or a grant.
+
+## Decision
+
+Publish a separate, opt-in, server-only operations API at `/v1/shikigami/ops` on the isolated
+inspection listener. Use the version as the first segment for HTTP and WebSocket paths.
+Publish no suffix-versioned alias. Give the dedicated client versioned HTTP contracts, a read-only live
+protocol and executable examples. Keep the public agent API, native runtime tools and
+[one-run watch](0152-live-run-graphs-share-only-authorized-observations.md) independently usable.
+The generic runtime UI has no role in hosting or consuming these application features.
+
+Route the exact operations prefix to its own verifier before the generic inspection credential
+check. Only the trusted gateway holds upstream operator credentials. Resolve one verified
+operator, deployment and current grants per request. Revalidate subscriptions and close them
+on lost authority. A native inspection token, public caller, browser header, graph reference
+or parent relationship alone supplies no operator grant. Scope every lookup, page, count,
+cached frame and receipt. Separate discovery, evidence, spending, review and control rights.
+
+Follow `mori://shinzui/haskell-jitsurei/docs/api-overview` for all operations HTTP
+families. Derive OpenAPI 3.1 from the served NamedRoutes and MultiVerb responses.
+Use problem details except for documented protocol responses including the Relay
+pagination 400. Growing collections use Relay. Entity lookups ship with bounded
+batch reads. Describe single-target operator exemptions explicitly. Keep the
+read-only WebSocket upgrade and its message schemas separate.
+
+Owners supply facts and accept commands. Apply [ADR 149](0149-operator-reads-follow-owner-evidence-and-visibility.md) to current observations and [ADR 123](0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md) to
+decisions before effects. Preserve original public caller restrictions. Any additional administrative
+display requires explicit scoped policy. Keep historical evidence separate from current waits.
+Use bounded authoritative reads to recover from dropped frames. Retain an attributed command
+receipt across disconnects and check the actual owner outcome before claiming success.
+A stopped resource root can still have outstanding effects under [ADR 82](0082-root-control-decisions-and-execution-termination-have-distinct-types.md).
+
+## Alternatives rejected
+
+Adding application logic to a generic console would couple the release and permission models
+of unrelated services. Giving a browser a shared inspection secret would prevent individual
+revocation and attribution. Reconstructing truth from a stream would leave gaps across restarts.
+
+## Consequences
+
+The server must demonstrate a standalone consumer against the packaged contract and gateway.
+The browser project can build and release separately. Pack-specific observations remain optional
+through typed registrations under [ADR 143](0143-keep-the-v1-flow-pack-constructor-stable.md). Deployments can enable observation with every write
+disabled. Approval and cancellation remain unavailable wherever their owner cannot enforce
+the reviewed target, current authority and durable outcome. Revisit this proposal with the
+cross-role, restart and upgrade evidence from [Plan 173](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md).

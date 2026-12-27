@@ -1,0 +1,227 @@
+---
+id: 172
+slug: list-and-resolve-pending-agent-approvals-under-operator-authority
+title: "List and resolve pending agent approvals under operator authority"
+kind: exec-plan
+created_at: 2026-12-27T16:08:10Z
+intention: "intention_01maw431bfe4v8z1j2hrvzff6f"
+master_plan: "docs/masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md"
+provenance:
+  created_by:
+    model: "gpt-6.3-astra"
+    harness: "codex-cli"
+    at: 2026-12-27T16:08:10Z
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T16:29:29Z
+      mode: "update"
+      note: "Require Relay inbox pages and scope-preserving review batch reads."
+---
+
+# List and resolve pending agent approvals under operator authority
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+Let a verified approver find pending decisions, inspect exactly what needs approval,
+approve or reject once and follow the affected run. A viewer with only graph access
+cannot list requests, see protected context or submit decisions.
+
+
+## Progress
+
+- [ ] M1. Only the right approver sees a current request and an actionable notification.
+- [ ] M2. Approval, rejection, timeout and retries converge on one attributable owner outcome.
+
+
+## Surprises & Discoveries
+
+A retained approval association lacks the parent generation. A sent ask precedes timer
+arming and may outlive resolution. The existing Boolean signal result cannot attribute a
+decision after a lost response or identify a competing winner.
+
+
+## Decision Log
+
+2026-12-27. Resolve through one approval owner with a private binding to the committed wait.
+Keep the public review reference, decision receipt and private wake token distinct.
+
+
+## Outcomes & Retrospective
+
+
+## Context and Orientation
+
+Require [Plan 171](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) M1, including the [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1 scoped host, preview binding, command key,
+transactional receipts, fail-closed audit and interrupted-owner reconciliation.
+[Plan 170](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) is an integration partner. Publish actionable rows through the registered source
+interface even when the combined attention view is absent.
+
+`shikigami-core/src/Shikigami/Agent/Approval/Workflow.hs` admits through `requestBoundApproval` and journals
+ingestion, notification and a decision. The awakeable is a one-use promise that wakes the
+waiting child. `shikigami-core/src/Shikigami/Agent/Approval.hs` owns `resolveApproval` and `approvalTimeoutFireAction`.
+`shikigami-core/src/Shikigami/Approval/Observation.hs` maps a review to a parent. [ADR 30](../adr/0030-an-approval-request-is-a-durable-child-workflow.md) protects wake authority.
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) requires current evidence, including the earlier of the permission and approval
+deadlines. [ADR 123](../adr/0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md) requires recorded authorization. Keep [ADR 131](../adr/0131-one-kernel-is-composed-two-ways-and-kikan-services-are-bindings.md) distribution adapters optional.
+
+Follow [IR-30](../improvement-requests/serve-durable-approval-requests-and-resolution.md)
+and the approval filtering case of [IR-31](../improvement-requests/verify-shomei-callers-on-the-agent-and-approval-api.md).
+Preserve a replaceable verifier. This does not complete a separate public issuer integration
+or external conformance run.
+
+[ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md) proposes an opt-in, server-only API for the future `shikigami-ui`. Paths below are
+relative to `/v1/shikigami/ops`. [ADR 71](../adr/0071-first-release-inspection-is-an-isolated-administrative-runtime.md) keeps its pool and listener separate from the public
+agent API. The browser never receives upstream credentials. A scope is the verified operator,
+deployment, grant revision and permitted resources. Recheck it before returning protected data.
+
+
+## Plan of Work
+
+### M1. Only the right approver sees a current request and an actionable notification.
+
+Add `shikigami-core/src/Shikigami/Approval/Review.hs` and `shikigami-core/inspection/Shikigami/Inspection/Operations/Approvals.hs`.
+Publish `GET /approvals`, `GET /approvals/{review}` and the `approvals` feed.
+Resolve entitled approvers from trusted policy and retained ownership. Check review rights
+before selection, count, pagination, display, subscriptions and detail lookup.
+Use opaque stable references for approved scopes. Document a finite cursor page with
+exclusive continuation. Omit hidden records without leaking a gap count.
+
+Use Plan 167's Relay contract for the inbox and release `POST /approvals/batch`
+(`batchGetApprovals`) beside detail. Prove single and batch visibility agree during
+revocation and deadline changes. Test backward traversal across tied deadlines.
+Neither batch reads nor previews resolve a review.
+
+Persist the exact parent and child coordinates and generations, permission or output
+binding, committed decision identity and owner evidence for new reviews. Detect changed
+inputs on replay. Fail closed on older ambiguous records. Reuse the path checks in
+`shikigami-core/src/Shikigami/AgentRun/Explanation.hs` and the private timer check `inspectDecisionTimer`.
+Do not require a local inbox. Return the safe operation, requesting agent, target,
+consequences, current deadline and bounded context sufficient to decide. When the
+authorized context is insufficient, disable the decision. No raw tool parameters,
+prompt, local path or token belongs in these responses.
+
+In `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs` park a real output approval, restart and redeliver
+notification. Observe one actionable item through the client. Page past a hidden review
+between two visible ones. Project the same episode into the attention provider without
+additional grants. Preserve existing adapters in
+`packs/kikan-shikigami-binding/src/Kikan/Shikigami/Binding/Approval.hs`. Verify the logical
+notification identity across retries in
+`packs/kikan-shikigami-binding/test/Kikan/Shikigami/Binding/ApprovalNotificationSpec.hs`.
+Avoid claiming exactly-once transport delivery.
+
+### M2. Approval, rejection, timeout and retries converge on one attributable owner outcome.
+
+Register `approve-review` and `reject-review` with `POST /commands/preview` and
+`POST /commands`. Use the caller's exact reviewed target, expected generation, fixed
+decision, checked reason and idempotency key. Never accept arbitrary approval payloads
+or a browser-supplied awakeable. Under the owner guard revalidate current eligibility,
+the active operation, unresolved permission, deadline and caller authority. Reserve the
+command identity and record the authorization before acting.
+
+First race a remote decision against the real timeout and a local resolver. Require a
+single winner and durable evidence of which request won. Use one guarded owner transition
+for all contenders. Bind the winning decision and attribution to the stored decision
+identity. Recover interrupted publication using the same winning receipt and wake.
+A separate pre-check followed by an unconditional signal cannot establish this.
+Inspect `Keiro.Workflow.Awakeable` in `mori://shinzui/keiro/packages/keiro`. Its Boolean
+return alone cannot prove the winner. Where the public owner API cannot supply the
+required atomic guard, obtain a supported primitive before enabling decisions. Do not
+write framework tables or infer attribution from equal payloads. Protect durable step
+changes under [workflow versioning](../workflow-versioning.md), including retained waits.
+
+Test expiry before timer firing, child rotation or cancellation, a lost reply after
+commit, an identical retry, changed input on the same key and two competing approvers.
+Repeat with the parked tool in `shikigami-core/test-postgres/Shikigami/ExecutionSelectionWorkflowSpec.hs`. Resolve
+through the owner, observe removal before the worker resumes, then prove rejection
+dispatches no protected action. Approval still requires fresh downstream authorization.
+Use `GET /commands/{id}` to distinguish a decision from eventual parent completion.
+
+
+## Concrete Steps
+
+Work from the repository root. Initialize an empty schema checkout and run the remaining
+commands in the development shell.
+
+```bash
+git submodule update --init
+nix develop
+```
+
+Scaffold the additive migration once.
+Check `shikigami-migrations/sql-migrations/manifest` first and reuse the entry on resume.
+
+```bash
+just new-migration operator-review-decisions
+```
+
+Qualify objects with `shikigami`. Append the final SQL file's SHA-256 checksum, two spaces
+and basename to `shikigami-migrations/sql-migrations/migrations.lock`. Review the regenerated
+`shikigami-migrations/expected-schema.txt`. The first run can report the old embedded snapshot.
+The rebuilt unflagged checks must pass. Test both empty and populated databases.
+
+```bash
+SHIKIGAMI_REGENERATE_EXPECTED_SCHEMA=1 cabal test shikigami-migrations-smoke --test-show-details=direct
+just migration-schema-isolation
+cabal test shikigami-migrations-test shikigami-migrations-smoke --test-show-details=direct --test-options='--num-threads=1'
+```
+
+Register `shikigami-server/test/Shikigami/OperationsApprovalsSpec.hs` in `shikigami-server/shikigami-server.cabal`
+and `shikigami-server/test/Main.hs`. Use `shikigami-server/test/Shikigami/OperationsFixture.hs` with a fresh
+migrated database and the independent `shikigami-server/test/OperationsClient.hs`. Register
+new domain modules in `shikigami-core/shikigami-core.cabal` under `internal` and transport
+modules under `inspection`. Run server and PostgreSQL cases after each milestone and the
+following full checks at acceptance.
+
+```bash
+just operations-contract
+cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-workers-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test kikan-shikigami-binding-test --test-show-details=direct --test-options='--num-threads=1'
+just kernel-fitness
+just keiro-gate api-baseline-v1
+```
+
+Expect PASS from each suite and a successful boundary check. Record the observable results
+and any outstanding limitations here. Use only disposable credentials and migrated fixtures.
+
+
+## Validation and Acceptance
+
+Test a graph-only viewer, an entitled approver and an operator whose grant is revoked
+between preview and confirmation. Compare GET, socket and attention results after restart.
+Require one attributed decision receipt for the winner, no second wake, no action after
+expiry and no secret in frames, errors, logs or audit. Verify existing CLI and notification
+paths still complete normal approvals. Record separately any unrun external consumer check.
+
+
+## Idempotence and Recovery
+
+Disable new decision admission first and drain already accepted intents by their stored
+identities. Preserve old notification, timer and resolution behavior for retained workflows.
+When ownership cannot be proven, report unavailable or unresolved and keep the decision
+disabled. Never resend an effect because the browser lost a reply.
+
+
+## Interfaces and Dependencies
+
+Own approval eligibility, review reference mapping, private decision binding and the
+approved context projection. Reuse `shikigami-core/src/Shikigami/Inspection/Command.hs` for operation identity and
+audit. Extend the attention view through the provider registration in the operations host.
+Use `shikigami-core/test-postgres/Shikigami/ApprovalObservationSpec.hs` to test association limits and corrupt evidence.
+
+Use the server route and capability registry in `shikigami-core/inspection/Shikigami/Inspection/Operations.hs`
+from [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1. Add the feature's HTTP schemas, live messages where applicable and sanitized
+examples to `contracts/operations/v1/` in the same change. Exercise them through the standalone
+client. Preserve earlier v1 consumers under [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md). Run against the isolated
+host first. If the M2 production mount is already present, repeat there before acceptance.
+Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
+
+Revision 2026-12-27. Require Relay inbox pages and scope-preserving review batch reads. This keeps the UI and server on one HTTP contract.

@@ -1,0 +1,251 @@
+---
+id: 173
+slug: qualify-the-shikigami-ui-contract-and-production-operating-limits
+title: "Qualify the shikigami-ui contract and production operating limits"
+kind: exec-plan
+created_at: 2026-12-27T16:08:10Z
+intention: "intention_01maw431bfe4v8z1j2hrvzff6f"
+master_plan: "docs/masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md"
+provenance:
+  created_by:
+    model: "gpt-6.3-astra"
+    harness: "codex-cli"
+    at: 2026-12-27T16:08:10Z
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T16:29:29Z
+      mode: "update"
+      note: "Gate release on HTTP conformance, Hurl, telemetry and probe checks."
+---
+
+# Qualify the shikigami-ui contract and production operating limits
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+Give the future UI team a reproducible client contract and the operator a tested release
+procedure. Demonstrate observation, supervision and recovery through an authenticated
+gateway against packaged roles. State exactly which deployment profile passed.
+
+
+## Progress
+
+- [ ] M1. A client built from the published contract can observe and supervise through the gateway.
+- [ ] M2. Measured limits protect normal work during overload, revocation and failure.
+- [ ] M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
+
+
+## Surprises & Discoveries
+
+[The earlier deployment assessment](../evidence/deployment-readiness-2026-12-14.md)
+distinguishes isolated suite results from an installed, multi-principal recovery trial.
+A passing local graph test does not exercise gateway upgrades or role restart.
+
+
+## Decision Log
+
+2026-12-27. Use a standalone client, a minimal browser transport probe and packaged server
+roles. Neither console application is needed to qualify the backend. Keep managed deployment
+and browser product acceptance separate.
+
+
+## Outcomes & Retrospective
+
+
+## Context and Orientation
+
+Require all six children complete. [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) supplies the contract, scopes, authenticated
+graph and client. [Plan 168](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) adds the fleet, [Plan 169](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) supplies relations and history, [Plan 170](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) covers
+costs and attention, [Plan 171](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) owns controls and audit, and [Plan 172](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) adds reviews. Run the combined
+trial on their merged candidate with all advertised registrations enabled.
+
+`flake.module.nix` exports role packages using [ADR 39](../adr/0039-deployment-roles-share-a-frozen-cabal-source-closure.md). Compare
+[Plan 31](31-deployable-service-stack-process-compose-packaging-and-configuration.md)
+for packaging and the [upgrade runbook](../operations/keiro-0.26-rollout.md) for database
+rehearsal. `shikigami-server/src/Shikigami/Server/Boot.hs` owns server lifetime.
+`shikigami-server/src/Shikigami/Server/Telemetry.hs` and
+`shikigami-server/src/Shikigami/Server/RequestLog.hs` cover the application listener.
+Instrument the isolated host independently. [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md) protects existing surfaces. [ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
+requires snapshot recovery. [ADR 123](../adr/0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md) requires a durable decision before an effect.
+
+[ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md) proposes an opt-in, server-only API for the future `shikigami-ui`. Paths below are
+relative to `/v1/shikigami/ops`. [ADR 71](../adr/0071-first-release-inspection-is-an-isolated-administrative-runtime.md) keeps its pool and listener separate from the public
+agent API. The browser never receives upstream credentials. A scope is the verified operator,
+deployment, grant revision and permitted resources. Recheck it before returning protected data.
+
+
+## Plan of Work
+
+### M1. A client built from the published contract can observe and supervise through the gateway.
+
+Create `tests/operations/` and a `just operations-qualify` recipe. Use Haskell for
+the scenario driver. Keep shell glue to role startup and cleanup and use a minimal
+browser harness for browser-only cookie, Origin, cross-site request and socket behavior.
+Use temporary loopback ports, distinct disposable identities and a private migrated
+PostgreSQL 18 database. Use the packaged server, worker, scheduler and migrator with a
+stub provider. Package matching optional role builds for any separately claimed profile.
+Keep production credentials, external dispatches and paid calls out of the trial.
+
+Apply `mori://shinzui/haskell-jitsurei/docs/api-hurl-integration-testing`. Run
+`hurlfmt --check` and independent resource-family Hurl files through the packaged
+gateway with explicit temporary configuration. Assert status, media type, safe
+semantics, authentication, Relay errors and batch parity. Isolate opt-in mutation
+fixtures from the default read suite. Bound readiness waits and retain sanitized
+failure reports. Keep typed conformance and browser/socket tests separate.
+
+Follow `mori://shinzui/haskell-jitsurei/docs/api-opentelemetry-integration` and
+`mori://shinzui/haskell-jitsurei/docs/api-request-logging` for outer server spans,
+route templates and correlated bounded request logs. Redact captures at this
+sensitive boundary. Exclude bodies, credentials, queries and probe noise. Apply
+`mori://shinzui/haskell-jitsurei/docs/api-health-endpoints` to service probes.
+Reuse the established host wiring and servant-health test kit for any added mount.
+Keep liveness dependency-free and readiness bounded to required local dependencies.
+Never proxy infrastructure probes into the operator API.
+
+Start a dedicated test gateway mapping a browser session to the verified operator for
+both HTTP and upgrade requests. Expose only the operations prefix. Prove rejection of
+unauthenticated, foreign-origin, forged identity and cross-deployment requests. Use the
+independent client from `shikigami-server/test/OperationsClient.hs`. Test a viewer, approver
+and controller with overlapping and disjoint scopes. Revoke one session with buffered
+frames, change target and rotate credentials while another remains live.
+
+Start at capabilities, discover a run without knowing its id, follow a delegated child,
+cross a page boundary, inspect safe evidence, see an uncertain charge and a pending review.
+Drop an update and reconnect. Deny the viewer, allow the approver, lose the confirmation
+response and recover the same receipt. Verify the inbox clears, the worker resumes, the
+parent reaches its actual verdict and the eventual charge settles once. Separately cancel
+eligible work and check descendant and root outcomes. Save sanitized client transcripts,
+including negative paths, under `docs/evidence/operations/`.
+
+### M2. Measured limits protect normal work during overload, revocation and failure.
+
+Add a reproducible paired workload with the same seed and resources with inspection
+disabled, enabled idle, at configured capacity and above capacity. State the hardware,
+dataset, concurrency, refresh intervals, sample count and the latency and throughput
+budgets before measurement. Start with a provisional requirement of at least 90% of
+baseline throughput and at most 20% higher p95 workflow latency across three paired
+runs at the advertised operating load. Record variance and any justified revision
+before rerunning, never after a failing result to make it pass. Include an old active run, many closed runs, at least two
+operators, shared and distinct selections, a slow reader, large frames and blocked reads.
+Run several complete refresh and expiry periods. Record p50, p95 and p99 command and
+workflow latency, progress, database reads, refusals, bytes, memory and queue depth.
+Document the largest passing envelope. Require continued unrelated workflow completion,
+bounded overload refusal, zero lost receipts and zero retained slots after shutdown.
+Fail qualification on a missed configured bound or an unmeasured required workload.
+
+Instrument the inspection runtime with active views, in-flight reads and commands,
+refresh latency, stale age, dropped frames, resyncs, authorization denials, audit failures
+and unresolved receipt age. Use bounded labels, omit raw paths and identifiers, and scan
+logs, spans, wire examples and metrics for planted secrets. In
+`shikigami-server/test/Shikigami/Server/TelemetrySpec.hs` and `shikigami-server/test/Shikigami/Server/RequestLogSpec.hs` check public
+instrumentation still works. Kill only fixture-owned processes by recorded pid. Interrupt
+a worker after owner acceptance and restart the server with an open socket. Reconnect
+through a second replica using the same durable store and policy. Check revocation
+propagation, per-replica limits and total database capacity. Schema drift, an unavailable
+verifier, missing pack, expired grant and unavailable audit storage must fail safely.
+
+### M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
+
+Install the prior supported candidate and populate active workflows, pending reviews,
+historical receipts and uncertain charges. Capture a restorable backup, binaries, settings
+and baseline counts. Quiesce writers, upgrade that copy and apply migrations twice. Check
+schema and preserved data. Resume work and replay a prior compatible contract client.
+For the first v1 release freeze the initial capabilities client and check older public and
+native clients independently. Reject incompatible protocol versions and missing selections.
+
+Close command admission, drain workers and sockets within configured deadlines, and rehearse
+restoring the matching prior data, configuration and binaries on another isolated copy.
+Reconcile work accepted after the backup before considering any cutover. Verify immutable
+audit retention, expiry of old sessions, data cleanup and recovery with active work.
+Document risks that prevent promotion. Never test rollback against a live deployment.
+
+Publish `docs/operations/shikigami-ui.md` with supported versions, gateway header handling,
+permissions, operational switches, health checks, sizing, alerts, failure diagnosis, backup,
+restore and rollback. Bundle `contracts/operations/v1/` with HTTP and socket examples,
+a capability matrix by role and pack, measured limits, known exclusions and instructions
+for reproducing the trial. Provide a one-command local smoke test and check the pack
+contains no credentials. Review ADR 153 against the actual evidence.
+
+
+## Concrete Steps
+
+Work from the repository root. Initialize an empty schema checkout and run the remaining
+commands in the development shell.
+
+```bash
+git submodule update --init
+nix develop
+```
+
+Implement the new recipes in `justfile`. Give the qualification recipe `smoke`,
+`load` and `recovery` modes. Each must bracket its processes and connections and clean up
+on failure. Run on the clean candidate. Use local Apple containers for Linux qualification
+on macOS, a configured builder when compilation requires it, and record the actual runtime
+architecture and host. A remote build alone supplies no runtime evidence.
+
+```bash
+nix build .#shikigami-server .#shikigami-worker .#shikigami-scheduler .#shikigami-migrate --no-link
+just operations-contract
+just operations-qualify smoke
+just operations-qualify load
+just operations-qualify recovery
+```
+
+Run smoke first at M1, load at M2 and recovery at M3. For the compatibility checks, build
+the binaries first and link the front door. Run the following from the development shell.
+
+```bash
+cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding
+just cli-bin
+just api-baseline
+just migration-schema-isolation
+just hurl
+```
+
+```bash
+cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-workers-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-migrations-smoke --test-show-details=direct --test-options='--num-threads=1'
+cabal test api-baseline-test --test-show-details=direct --test-options='--num-threads=1'
+just kernel-fitness
+just keiro-gate api-baseline-v1
+```
+
+Require PASS from the suites, no unreviewed compatibility change and a machine-readable
+result from each rehearsal identifying candidate, profile, observed bounds and failures.
+Preserve existing gates. A skipped scenario is a named gap, never a passing measurement.
+
+
+## Validation and Acceptance
+
+Retain evidence for each release stage, including the old-client transcript, fresh poll
+comparison, per-operator audit receipts, measurements against agreed limits, restored
+database and working owner resume. Repeat the smoke run in a clean environment from
+the release kit alone. Record separate outcomes for stock and optional distributions.
+Keep promotion blocked on a leak, duplicated effect, unexplained charge, missing proof,
+failed restore or resource leak. No managed production change is authorized here.
+
+
+## Idempotence and Recovery
+
+Use a new isolated store and private gateway secrets for each run. On interruption stop
+admission, join owned processes and preserve only scrubbed evidence. Disable the operations
+mount independently of public APIs. Restore backups only into isolated targets with matching
+binaries. Never replay an unresolved external effect as part of a test rerun.
+
+
+## Interfaces and Dependencies
+
+Own the test gateway, production qualification recipe, measured profile, handoff and
+operating documentation. Return contract defects to the producing feature and preserve
+one shared schema. Keep [native inspection](../operations/inspection.md) independent.
+No live infrastructure, browser repository or runtime dashboard release is a prerequisite.
+
+Revision 2026-12-27. Gate release on HTTP conformance, Hurl, telemetry and probe checks. This keeps the UI and server on one HTTP contract.

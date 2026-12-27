@@ -1,0 +1,241 @@
+---
+id: 171
+slug: control-agent-work-through-attributed-commands-and-durable-receipts
+title: "Control agent work through attributed commands and durable receipts"
+kind: exec-plan
+created_at: 2026-12-27T16:08:10Z
+intention: "intention_01maw431bfe4v8z1j2hrvzff6f"
+master_plan: "docs/masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md"
+provenance:
+  created_by:
+    model: "gpt-6.3-astra"
+    harness: "codex-cli"
+    at: 2026-12-27T16:08:10Z
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T16:29:29Z
+      mode: "update"
+      note: "Add receipt recovery after reload, batch receipt reads and paginated audit."
+---
+
+# Control agent work through attributed commands and durable receipts
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+An operator can preview the consequences of stopping work, confirm a specific action once,
+and recover its result after a lost reply. An investigator can see who acted and which
+effects are still unresolved.
+
+
+## Progress
+
+- [ ] M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
+- [ ] M2. A run and its eligible descendants can be cancelled without touching a successor.
+- [ ] M3. Eligible worker recovery and disabled controls are distinguishable to clients.
+
+
+## Surprises & Discoveries
+
+`setRootControl` refuses a transition back from `StopWork`. The pinned workflow
+cancellation operation takes a name and id and can follow a generation change.
+A preview followed by an unchecked call cannot fence the target.
+
+
+## Decision Log
+
+2026-12-27. Make an irreversible root stop, workflow cancellation and worker control distinct
+commands. A recorded request proves intent. The owning service determines the actual result.
+
+
+## Outcomes & Retrospective
+
+
+## Context and Orientation
+
+Start after [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1 supplies operator scope, isolated route and provider registration and
+a real test client. [Plan 168](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) discovery links improve navigation but the first proof uses an
+owner-provided target fixture. No target may be inferred from client-provided scope.
+
+`shikigami-core/src/Shikigami/Execution/ResourcesStore.hs` checks an expected root revision under lock.
+[ADR 82](../adr/0082-root-control-decisions-and-execution-termination-have-distinct-types.md) distinguishes stopping admission from termination and [ADR 51](../adr/0051-resource-roots-own-conservative-reservations-and-actual-attempts.md) preserves settlement.
+`shikigami-core/src/Shikigami/WorkerSession/Capability.hs` exports `executeCommand`. Follow the trusted scope
+resolution used in `shikigami-server/src/Shikigami/Server/Command/Workers.hs` under [ADR 66](../adr/0066-worker-commands-require-retained-scopes-and-fresh-exact-authority.md).
+[ADR 123](../adr/0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md) requires the authority decision to be recorded before an effect. [ADR 60](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md) rules out
+turning incomplete evidence into a fresh attempt. Respect the supported operation boundary
+in `mori://shinzui/keiro/okf/adrs/concepts/ADR-28`.
+
+[ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md) proposes an opt-in, server-only API for the future `shikigami-ui`. Paths below are
+relative to `/v1/shikigami/ops`. [ADR 71](../adr/0071-first-release-inspection-is-an-isolated-administrative-runtime.md) keeps its pool and listener separate from the public
+agent API. The browser never receives upstream credentials. A scope is the verified operator,
+deployment, grant revision and permitted resources. Recheck it before returning protected data.
+
+
+## Plan of Work
+
+### M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
+
+Create `shikigami-core/src/Shikigami/Inspection/Command.hs` and `shikigami-core/inspection/Shikigami/Inspection/Operations/Commands.hs`.
+Default writes off. Publish `POST /commands/preview`, `POST /commands`,
+`GET /commands/{id}` and scoped `GET /audit`. Define a closed set of command kinds.
+The preview has no domain effect. Resolve the actor, target, current revision, ownership,
+affected descendants and irreversible consequences server-side. Return a short-lived
+reference bound to subject, deployment, authorization revision, normalized arguments,
+target generation and impact. Refuse incomplete affected scope. Confirmation requires
+that reference, an explicit decision, bounded reason and `Idempotency-Key` header.
+
+Use Plan 167's HTTP rules. Add `GET /commands` as the caller's own Relay receipt
+history under current receipt permission. Include a safe server-issued operation
+reference reserved at preview and carried through confirmation to the receipt.
+Allow exact lookup after a lost reply using that reference. A missing receipt cannot
+prove rejection. A fresh session can inspect recent receipts without retaining a
+preview or idempotency key in browser storage. Test reload after commit without
+audit access and after grant loss. Keep `GET /audit` independently paginated.
+Pair receipt lookup with `POST /commands/batch` (`batchGetCommands`). Test that
+`preview` and `batch` reach separate handlers and a batch never executes a command.
+
+Scope durable uniqueness to deployment, caller and key. Bind the normalized command and
+reviewed target to it. A replay with identical input and current receipt permission
+returns the same operation, including after the preview expires. Changed input conflicts.
+On initial execution recheck grant, expiry, exact resource and owner revision at commitment.
+Reserve the key, record the authorized decision and fail closed on audit failure. Record
+denials safely without exposing target existence. Keep request, actor, time, policy revision,
+redacted target, owner operation key and outcome. Give audit data an independent read grant,
+retention policy and cursor. Exclude credentials, protected inputs and unbounded reason text.
+
+First support `stop-root`. Factor the existing locked `setRootControl` transition into
+an owner transaction reusable by the current wrapper. Commit its receipt and root change
+together while preserving the active limit. Use bounded mutation capacity separate from
+inspection reads and worker dispatch. After a simulated lost reply, retry the same request
+and observe a single revision increase. Prove accepted work can still settle and fresh
+admission fails. No command is allowed through the WebSocket.
+
+For effects owned by another transaction persist a recoverable intent and stable owner
+operation key before dispatch. Claim with a fenced owner, check authority again before
+any new dispatch and reconcile through the owner's retained receipt after restart.
+Return accepted, refused, in progress, unresolved or final outcomes with a lookup link.
+Never infer failure from timeout or success from a matching state alone. Exercise a
+synthetic interrupted owner in the real receipt store before releasing this adapter to [Plan 172](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md).
+
+### M2. A run and its eligible descendants can be cancelled without touching a successor.
+
+Add `cancel-run`. Resolve generation, verified children, worker sessions, root sharing
+and accepted operations. Reject unsupported owners, stale or partial evidence and missing
+descendant grants before issuing cancellation. Never stop a shared root implicitly.
+Use `Keiro.Workflow.Instance` from `mori://shinzui/keiro/packages/keiro`. Prove an
+expected-generation guard with a real rotation between preview and confirmation.
+The pinned `cancelWorkflow` alone cannot provide this guard. Require a supported guarded
+owner operation or a Shikigami-owned cooperative cancellation checked by the exact
+generation at its durable transition. If a framework primitive is missing, record the
+upstream prerequisite and keep this milestone open. No direct framework table updates.
+
+Serialize cancellation against new child admission. Record per-target outcomes including
+already completed and unconfirmed downstream effects. Reconcile partial completion instead
+of issuing a new blanket cancellation. Test direct, delegated and nested approval waits,
+completion racing cancellation, restart midway and an accepted external effect whose
+receipt arrives later. Follow [workflow versioning](../workflow-versioning.md) for any
+durable body or journal change and test both sides of each required patch.
+
+### M3. Eligible worker recovery and disabled controls are distinguishable to clients.
+
+Expose revision- and ownership-checked `CancelWorker` and retained handoff
+`ReconcileWorker` via the same protocol. Preserve current worker authority and use the
+owner operation id. Verify fresh, stale and duplicate cases in `shikigami-core/test-postgres/Shikigami/WorkerSessionSpec.hs`.
+Publish safe receipts through the attention provider when installed. Test an operator with
+audit access but no command rights and another with the opposite permissions.
+
+For each target return eligibility and a safe disabled reason for unsupported pause,
+resume, retry or reconciliation. Do not present root stop as pause, replay an uncertain
+tool call or mark an effect settled without a retained owner receipt. Broader lifecycle
+operations need their own owner semantics and tests before they can be enabled.
+
+
+## Concrete Steps
+
+Work from the repository root. Initialize an empty schema checkout and run the remaining
+commands in the development shell.
+
+```bash
+git submodule update --init
+nix develop
+```
+
+Scaffold the additive migration once.
+Check `shikigami-migrations/sql-migrations/manifest` first and reuse the entry on resume.
+
+```bash
+just new-migration operator-command-receipts
+```
+
+Qualify objects with `shikigami`. Append the final SQL file's SHA-256 checksum, two spaces
+and basename to `shikigami-migrations/sql-migrations/migrations.lock`. Review the regenerated
+`shikigami-migrations/expected-schema.txt`. The first run can report the old embedded snapshot.
+The rebuilt unflagged checks must pass. Test both empty and populated databases.
+
+```bash
+SHIKIGAMI_REGENERATE_EXPECTED_SCHEMA=1 cabal test shikigami-migrations-smoke --test-show-details=direct
+just migration-schema-isolation
+cabal test shikigami-migrations-test shikigami-migrations-smoke --test-show-details=direct --test-options='--num-threads=1'
+```
+
+Register `shikigami-server/test/Shikigami/OperationsControlSpec.hs` in `shikigami-server/shikigami-server.cabal`
+and `shikigami-server/test/Main.hs`. Use `shikigami-server/test/Shikigami/OperationsFixture.hs` with a fresh
+migrated database and the independent `shikigami-server/test/OperationsClient.hs`. Register
+new domain modules in `shikigami-core/shikigami-core.cabal` under `internal` and transport
+modules under `inspection`. Run server and PostgreSQL cases after each milestone and the
+following full checks at acceptance.
+
+```bash
+just operations-contract
+cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-workers-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-migrations-test --test-show-details=direct --test-options='--num-threads=1'
+just kernel-fitness
+just keiro-gate api-baseline-v1
+```
+
+Expect PASS from each suite and a successful boundary check. Record the observable results
+and any outstanding limitations here. Use only disposable credentials and migrated fixtures.
+
+
+## Validation and Acceptance
+
+Exercise the client against the real listener and migrated store. Test wrong principal,
+cross-deployment replay, stale revision, expiry, missing confirmation, conflicting reuse,
+revocation after preview, audit-store failure and simultaneous submissions. Interrupt before
+and after owner commit. Require one effect, a recoverable id and correct attribution.
+Confirm a late settlement remains visible after cancellation and no ordinary workflow is
+starved. Disabled controls must refuse direct requests as well as report unavailability.
+
+
+## Idempotence and Recovery
+
+Close new writes first. Keep receipt lookup and safe reconciliation available. Resume
+interrupted operations by their stored identity. Never refund a held amount, clear a receipt
+or unstop a root as a rollback. Retain old decoders and test disabling the new service
+against the additive schema.
+
+
+## Interfaces and Dependencies
+
+Own the command state machine, audit and preview storage, mutation limits, receipt provider,
+and shared migration coordination. [Plan 172](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) owns the review-specific guard and decision. Register
+it through the same closed dispatch boundary. Document support and rejection cases in
+[operator procedures](../operations/operator-cli.md) and the operations contract.
+
+Use the server route and capability registry in `shikigami-core/inspection/Shikigami/Inspection/Operations.hs`
+from [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1. Add the feature's HTTP schemas, live messages where applicable and sanitized
+examples to `contracts/operations/v1/` in the same change. Exercise them through the standalone
+client. Preserve earlier v1 consumers under [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md). Run against the isolated
+host first. If the M2 production mount is already present, repeat there before acceptance.
+Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
+
+Revision 2026-12-27. Add receipt recovery after reload, batch receipt reads and paginated audit. This keeps the UI and server on one HTTP contract.
