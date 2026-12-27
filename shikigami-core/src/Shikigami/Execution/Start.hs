@@ -5,6 +5,7 @@ module Shikigami.Execution.Start
   ( SkillAssignment (..),
     SkillInput (..),
     admitSkillExecution,
+    checkSkillModel,
     admitWorkspaceSkillExecution,
     admitObjectiveSkillExecution,
     admitObjectiveWorkspaceSkillExecution,
@@ -13,6 +14,7 @@ module Shikigami.Execution.Start
   )
 where
 
+import Baikai.Model qualified as Model
 import Data.Aeson (Value)
 import Data.Aeson qualified as Aeson
 import Data.Generics.Labels ()
@@ -24,16 +26,18 @@ import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.App (AppEffects)
 import Shikigami.Attestation.Resolve (ResolvedProfile)
+import Shikigami.Behavior.CliSession (isCliSessionModel)
 import Shikigami.Behavior.Input (BehaviorInput)
+import Shikigami.Behavior.Run (BehaviorEnv (..))
 import Shikigami.Behavior.Skill (SkillDir, SkillManifest (..), loadSkillManifest, skillRequestText)
 import Shikigami.Capability.Overlay (ResolvedCapabilitySet)
 import Shikigami.Duration (durationTime)
 import Shikigami.Execution.Driver (ExecutionDriverResult (..), ExecutionStart (..))
 import Shikigami.Execution.Executor (ExecutionRuntime (..), runExecutionStore)
 import Shikigami.Execution.Policy (selectContextView)
-import Shikigami.Execution.Policy.Types (HarnessPolicy)
+import Shikigami.Execution.Policy.Types (HarnessPolicy (..))
 import Shikigami.Execution.Selection (ExecutionSelection (..))
-import Shikigami.Execution.SelectionRuntime (pinnedInputBounds)
+import Shikigami.Execution.SelectionRuntime (pinnedInputBounds, resolvePinnedEnv)
 import Shikigami.Execution.Store qualified as Store
 import Shikigami.Execution.Tools (ExecutionToolMenu (..))
 import Shikigami.Execution.Transcript
@@ -63,6 +67,10 @@ data SkillInput = SkillInput
     history :: ![ReplayMessage]
   }
   deriving stock (Generic)
+
+checkSkillModel :: HarnessPolicy -> Model.Model -> Either ExecutionError ()
+checkSkillModel policy model =
+  when (isJust policy.discovery && isCliSessionModel model) (Left (ExecutionPolicyRefused "tool discovery is unsupported for CLI sessions"))
 
 admitSkillExecution :: ExecutionRuntime -> (ExecutionSnapshot -> IO (Either ExecutionError ExecutionToolMenu)) -> SkillAssignment -> IO (Either ExecutionError ExecutionStart)
 admitSkillExecution = admitSkillExecutionWithWorkspace (pure (Right Nothing))
@@ -140,6 +148,7 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                             }
                     case validateSnapshot initial >> when (isJust workspace) (void (selectContextView policy initial.initialContext)) >> void (Store.payloadReference (toJSON initial)) >> pinnedInputBounds (runtime.selectionRuntime initial) assignment.selection of
                       Left err -> pure (Left err)
+                      Right _ | Right (_, selected) <- resolvePinnedEnv (runtime.selectionRuntime initial) assignment.selection, Left err <- checkSkillModel policy selected.model -> pure (Left err)
                       Right bounds -> do
                         authority <- runtime.authorize initial
                         case authority of

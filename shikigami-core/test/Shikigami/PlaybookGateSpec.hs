@@ -58,6 +58,7 @@ tests =
         passes "ok" ExitZero
         fails "failed" ExitZero "exited 1"
         fails "cut" ExitZero "cut"
+        fails "cut" StdoutEmpty "cut"
         fails "absent" ExitZero "absent left no result"
         fails "changes" ExitZero "left no tool's result"
         passes "blank" StdoutEmpty

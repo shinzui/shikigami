@@ -322,3 +322,51 @@ Under the `contained` and `multi-tenant` tiers a declaration with tools is refus
 the run starts. So is a run whose workspace is on an enrolled machine
 ([Working on an enrolled machine](local-operator.md#working-on-an-enrolled-machine)): declared
 tools run only where the run itself runs.
+
+## Discover tools and read retained output
+
+For a durable Skill using an API model, set either or both options in
+`behavior.harness`. Both default to off. For example, this environment
+setting starts with just the two helpers.
+
+```bash
+export SHIKIGAMI_BEHAVIOR_HARNESS='{"toolDiscovery":{"initial":[],"maxMatches":4},"readToolResult":true}'
+```
+
+Use the exact model tool names in `initial` for tools that must stay visible.
+Choose a match limit from 1 through 8. Each helper counts toward the 128
+bindings allowed at admission. The assignment's denied tools and smaller
+budgets still apply. An unavailable required name or a collision refuses
+admission. Restarting with new settings leaves accepted runs unchanged.
+Ephemeral execution requires both options off. CLI session model bridges
+require discovery off. A declared CLI command is a tool and can be used
+with discovery through an API model.
+
+Call `search_tools` with a short keyword query, for example
+`{"query":"inventory"}`. Search compares words in the frozen names and
+descriptions. Names rank higher than descriptions and ties use name order.
+Only the first search with matches in a reply can select tools. Wait for the
+next turn and use only the schemas actually offered. A match may be left out
+to fit the model window. Repairs start with the initial menu. Summary turns
+cannot call tools. Search adds a model turn, so small assignments may cost
+less with their usual fixed menu.
+
+With `readToolResult` enabled, the local declared CLI observation adapter
+reports exit status, timeout and separate stdout and stderr previews. Each
+starts with up to 4096 JSON-encoded bytes of text and can shrink to fit a
+group of observations. The offsets `start` and `end` are UTF-8 byte offsets,
+with the end excluded. Copy a non-null `next` object unchanged into the
+`cursor` argument of `read_tool_result`. Follow the next cursor until it
+is null. The most recent outstanding cursors survive compaction. Earlier
+issued cursors work while that execution is active and still authorized.
+
+The host capture limit still applies. A stream with `complete: false` can
+have readable pages. Reading them all cannot recover a discarded suffix,
+repair invalid text or satisfy a check that needs complete output. A null
+dropped count means loss is unknown. Malformed input has a loss-marked
+preview only. A cut through a UTF-8 character leaves its valid prefix
+readable. The helper never starts the original command. It checks the
+original binding and grant again before delivery. Foreign, expired,
+altered and refused cursors return “Result unavailable.” The protected
+replay owner keeps its receipts after page access closes. Other providers
+and local artifact paths do not acquire a read capability through this option.

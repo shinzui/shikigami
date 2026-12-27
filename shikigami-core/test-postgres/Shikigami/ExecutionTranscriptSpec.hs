@@ -20,6 +20,7 @@ import Control.Monad (forM_, void, when)
 import Data.Aeson (Value, object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (isLeft)
 import Data.Functor ((<&>))
 import Data.Functor.Contravariant ((>$<))
@@ -27,6 +28,7 @@ import Data.Generics.Labels ()
 import Data.IORef
 import Data.Int (Int64)
 import Data.List (nub)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
@@ -85,6 +87,8 @@ import Shikigami.Behavior.Provider.Coordinate qualified as ProviderValue
 import Shikigami.Behavior.Run (BehaviorEnv (..), newBehaviorEnv)
 import Shikigami.Behavior.Skill (SkillDir (..))
 import Shikigami.Behavior.StubProvider (stubApiProvider, stubModel)
+import Shikigami.Capability.Declared qualified as Cli
+import Shikigami.Capability.Declared.Local qualified as Local
 import Shikigami.Capability.Overlay (emptyResolvedCapabilitySet)
 import Shikigami.Capability.Overlay qualified as Overlay
 import Shikigami.Capability.Provider (emptyCapabilityProviderRegistry)
@@ -109,6 +113,7 @@ import Shikigami.Execution.Progress (ProgressNumber (..))
 import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources qualified as R
 import Shikigami.Execution.ResourcesStore qualified as Roots
+import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Execution.Runner qualified as Runner
 import Shikigami.Execution.Selection
 import Shikigami.Execution.SelectionRuntime (SelectionRuntime (..), checkPinnedBounds, selectionTransaction)
@@ -116,6 +121,7 @@ import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Start qualified as Start
 import Shikigami.Execution.Store qualified as Store
 import Shikigami.Execution.Timer (armObservation, observationFireAction)
+import Shikigami.Execution.ToolMenu qualified as Menu
 import Shikigami.Execution.ToolPosition (ToolPosition, parseToolPosition)
 import Shikigami.Execution.Tools qualified as Tools
 import Shikigami.Execution.Transcript
@@ -136,7 +142,7 @@ import Shikigami.Objective.Capability qualified as Objective
 import Shikigami.Objective.Origin qualified as Origin
 import Shikigami.Objective.Types qualified as Objective
 import Shikigami.Prelude ((&), (.~))
-import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
+import Shikigami.Record (ActionRecord (..), RecordEvent (..), memoryRecord, mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
 import Shikigami.Repository (repositoryId)
 import Shikigami.RunEvidence.Catalog qualified as Catalog
 import Shikigami.StateRevision (StateRevision, parseRevision)
@@ -144,6 +150,8 @@ import Shikigami.StateRevision qualified as Generation
 import Shikigami.Trigger.Enqueue (addressedRunJob, enqueueRunJobTx, ensureRunQueue, runQueueName)
 import Shikigami.Workspace.Catalog qualified as CatalogWorkspace
 import Shikigami.Workspace.Instructions
+import Shikigami.Workspace.Launch (ProcessLauncher (..))
+import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.ProcessPolicy (processPolicyIdentity)
 import Shikigami.Workspace.ProcessProfileStore qualified as ProfileStore
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
@@ -153,7 +161,7 @@ import Shikigami.Workspace.Store qualified as Workspaces
 import Shikigami.Workspace.Types qualified as Workspace
 import Shikigami.Workspace.Value
 import Shikigami.WorkspaceProcessProfileStoreSpec qualified as Profiles
-import Shikumi.Tool (mkDynTool)
+import Shikumi.Tool (mkDynTool, mkRegistry)
 import Shikumi.Tool.Output qualified as ToolOutput
 import System.Timeout qualified as Timeout
 import Test.Tasty (TestTree, testGroup)
@@ -163,7 +171,25 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "ExecutionTranscript"
-    [ testCase "shared runtime capacity overlaps accepted provider execution while unrelated workflows advance" (capacityOverlapCase fixture),
+    [ testCase "governed repair resumes after summary with its own initial menu" $
+        withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
+          withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+          let source = repairConfiguration (anotherSnapshot original "repair-menu") & #policy . #discovery .~ Just (Discovery [] 1)
+              native = Tools.staticNativeTools (mkRegistry [])
+          menu <- expectRight =<< Tools.describeExecutionTools Log.silentLogger denyAll emptyCapabilityProviderRegistry native source
+          let snapshot = source & #toolBindings .~ menu.toolBindings & #offeredTools .~ menu.offeredTools
+          _ <- expectRight =<< run env (Store.admitExecution snapshot)
+          (executor, calls, _) <- scriptedDriverRuntime env False repairScript
+          result <- pumpDriver env executor snapshot 22
+          assertBool (show result) (result.phase == Succeeded)
+          requests <- calls
+          map (map BaikaiTool.name . Vector.toList . Context.tools) requests @?= [["search_tools"], [], ["search_tools"]],
+      testCase "governed search cannot authorize a sibling or substitute a producing input" (hiddenCase fixture),
+      testCase "governed fixed menu reads two pages across restart" (pageCase fixture False False),
+      testCase "governed revocation after page commitment prevents first delivery" (pageCase fixture False True),
+      testCase "governed discovery carries the cursor past summary and restart" (pageCase fixture True False),
+      testCase "governed menus measure complete accepted requests and defer one declared CLI" (menuCase fixture),
+      testCase "shared runtime capacity overlaps accepted provider execution while unrelated workflows advance" (capacityOverlapCase fixture),
       testCase "objective conversation origin requires its already admitted owning turn" (objectiveConversationOriginCase fixture),
       testCase "objective Flow origin uses native workflow generation and static label" (objectiveFlowOriginCase fixture),
       testCase "objective creation verifies an accepted operation and recovers its atomic origin" (objectiveOriginCase fixture),
@@ -2142,3 +2168,229 @@ objectiveFlowOriginCase fixture = withFixture fixture \env _ _ -> do
   -- generation would incorrectly admit this other workflow's commands.
   Completed refused <- run env (runWorkflow (WorkflowName "OtherObjectiveFlowOriginFixture") workflow otherBody)
   refused @?= Left Objective.ObjectiveDenied
+
+menuCase :: DatabaseFixture -> IO ()
+menuCase fixture = withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
+  withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+  forM_ [(1, False), (1, True), (16, False), (16, True), (127, False), (128, False), (127, True)] \(size, discover) -> do
+    let key = Text.pack (show (size :: Int) <> show discover)
+        schema = object ["type" .= ("object" :: Text), "description" .= Text.replicate 20 "雪\n\""]
+        fillers = [mkDynTool ("fixture_" <> Text.pack (show n)) "untrusted description" schema (\_ -> unsafeEff_ (assertFailure "unselected tool ran") >> pure (Right (ToolOutput.textToolOutput ""))) | n <- [2 .. size]]
+        native = Tools.staticNativeTools (mkRegistry fillers)
+        compact = discover && size == 1
+        history = [UserTurn [TextBlock (Text.replicate 3000 "x")] Nothing | compact]
+        policy =
+          original.policy
+            & #discovery
+            .~ (if discover then Just (Discovery [] 8) else Nothing)
+            & #contextBytes
+            .~ fixturePolicy (if compact then 3900 else 262144)
+            & #keepRecentMessages
+            .~ fixturePolicy (if compact then 1 else 4)
+            & #summaryTokens
+            .~ (if compact then Just (fixturePolicy 128) else Nothing)
+        source = anotherSnapshot original ("menu" <> key) & #policy .~ policy
+        call name args response = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "tool" name args))
+        script ordinal
+          | discover && ordinal == 0 = call "search_tools" (object ["query" .= ("VERBOSE" :: Text)])
+          | ordinal == fromEnum discover + fromEnum compact = call "overlay__cli-verbose__run" (object ["args" .= ["hello" :: Text]])
+          | otherwise = id
+    (base, calls, _) <- scriptedDriverRuntime env False script
+    (providers, capabilities, count) <- countingCli
+    let executor = base {Executor.withTools = Tools.withExecutionTools Log.silentLogger allowAllForTests providers native}
+        assignment = Start.SkillAssignment Nothing source.runId source.agent source.identity source.sessionId source.selection Nothing capabilities (Right policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) history)))
+    _ <- expectRight =<< Start.admitSkillExecution executor (Tools.describeExecutionTools Log.silentLogger allowAllForTests providers native) assignment
+    result <- pumpDriver env executor source 35
+    assertBool (show result) (result.phase == Succeeded)
+    count >>= (@?= 1)
+    contexts <- calls
+    length contexts @?= 2 + fromEnum discover + fromEnum compact
+    let names context = map BaikaiTool.name (Vector.toList (Context.tools context))
+        bytes value = Lazy.length (Aeson.encode value)
+    if discover
+      then map names contexts @?= ([["search_tools"]] <> [[] | compact] <> [["search_tools", "overlay__cli-verbose__run"], ["search_tools"]])
+      else length (names (head contexts)) @?= size
+    -- Repeat at the assembled provider boundary with a window exactly
+    -- equal to the recorded request plus output and framing, then one less.
+    when (size == 127) do
+      access <- expectRight =<< run env (Store.authorizeReplay source.executionId source.identity (pure (Right ())))
+      (frozen, _) <- expectRight =<< run env (Store.loadExecution access)
+      Just operation <- inspectOperation env (operationIdFor source.executionId (fixtureRevision 0))
+      input <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input)
+      let send allowance = do
+            counter <- newIORef (0 :: Int)
+            let bounds = InputBounds V1 Utf8BytePerTokenV1 (allowance + 8192 + 256) 8192
+                candidate = input & #coverage .~ fmap (\c -> c & #bounds .~ bounds) input.coverage
+            case Executor.modelContext (frozen & #inputBounds .~ Just bounds) operation candidate of
+              Right request -> modifyIORef' counter (+ 1) >> void (Provider.complete stubApiProvider stubModel request emptyOptions)
+              Left (ExecutionPolicyRefused _) -> pure ()
+              Left err -> assertFailure (show err)
+            readIORef counter
+          actual = fromIntegral (bytes (head contexts))
+      send actual >>= (@?= 1)
+      send (actual - 1) >>= (@?= 0)
+      send 4096 >>= (@?= fromEnum discover)
+    putStrLn ("menu measurement " <> show key <> " " <> show [(bytes c.messages, bytes c.tools, bytes c) | c <- contexts])
+
+countingCli :: IO (Capability.CapabilityProviderRegistry, Overlay.ResolvedCapabilitySet, IO Int)
+countingCli = do
+  launches <- newIORef 0
+  (record, _) <- memoryRecord
+  let decl = Cli.CliToolDecl (mustRight (Cli.mkToolName "verbose")) (mustRight (Cli.mkAtPath "/usr/bin/printf")) (Cli.ArgumentPattern [] Cli.AnyTrailing :| []) Cli.WorkspaceRoot Overlay.Observation Nothing
+      launcher = ProcessLauncher (\request -> modifyIORef' launches (+ 1) >> hostProcessLauncher.launch request)
+      host = Local.CliToolHost record unspecifiedTier (fixtureAgentName "worker") "/tmp" launcher "skill"
+  Right [located] <- Local.locateCliTools [decl]
+  providers <- expectRight (Capability.mkCapabilityProviderRegistry [Local.cliToolProvider host located])
+  pure (providers, Overlay.mkResolvedCapabilitySet [located.descriptor], readIORef launches)
+
+-- Recreate the executor and scripted provider on every suspension. The only
+-- cursor input to the model script is the actual request's retained notice.
+pageCase :: DatabaseFixture -> Bool -> Bool -> IO ()
+pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original otherAccess -> do
+  withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+  (providers, capabilities, count) <- countingCli
+  seen <- newIORef []
+  saved <- newIORef Nothing
+  let source = anotherSnapshot original "page-run"
+      native = Tools.staticNativeTools (mkRegistry [])
+      policy =
+        original.policy
+          & #resultReader
+          .~ Just V1
+          & #discovery
+          .~ (if discover then Just (Discovery [] 8) else Nothing)
+          & #contextBytes
+          .~ fixturePolicy (if discover then 10240 else 32000)
+          & #keepRecentMessages
+          .~ fixturePolicy 1
+          & #summaryTokens
+          .~ Just (fixturePolicy 128)
+      assignment = Start.SkillAssignment Nothing source.runId source.agent source.identity source.sessionId source.selection Nothing capabilities (Right policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
+      construct script = do
+        (executor, calls, _) <- scriptedDriverRuntime env False script
+        pure (executor {Executor.withTools = Tools.withExecutionTools Log.silentLogger allowAllForTests providers native}, calls)
+      call key name args response = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall key name args))
+      verbose = "overlay__cli-verbose__run"
+      script ordinal cursor _
+        | discover && ordinal == 0 = call "search" "search_tools" (object ["query" .= ("verbose" :: Text)])
+        | ordinal == fromEnum discover = call "invoke" verbose (object ["args" .= ["%010000d%s%s" :: Text, "0", "TA", "IL雪"]])
+        | Just next <- cursor = call ("read" <> Text.pack (show ordinal)) "read_tool_result" (object ["cursor" .= next])
+        | otherwise = id
+  (initial, _) <- construct (const id)
+  start <- expectRight =<< Start.admitSkillExecution initial (Tools.describeExecutionTools Log.silentLogger allowAllForTests providers native) assignment
+  access <- expectRight =<< run env (Store.authorizeReplay start.executionId source.identity (pure (Right ())))
+  let runNext remaining ordinal
+        | remaining <= (0 :: Int) = assertFailure "page run failed to settle"
+        | otherwise = do
+            result <- run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId start.executionId) (Driver.executionWorkflow initial (Just start)))
+            case result of
+              Completed driver -> assertBool (show driver) (driver.phase == Succeeded)
+              ContinuedAsNew -> runNext (remaining - 1) ordinal
+              Suspended -> do
+                reference <- pendingReference env source
+                Just operation <- inspectOperation env reference.operationId
+                let kind = operation.specification.kind
+                current <-
+                  if kind == ToolOperation
+                    then pure Nothing
+                    else do
+                      input <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input)
+                      case [cursor | ContinuationTurn cs <- input.view.context.messages, cursor <- cs] of
+                        [] -> pure Nothing
+                        [cursor] -> do
+                          count >>= (@?= 1)
+                          let attempt permit c ok = run env (Store.readResultPage permit c (const (pure ok)))
+                          refused <- attempt otherAccess cursor True
+                          assertBool "uniform foreign refusal" (refused == Left ReplayReadRefused)
+                          attempt access cursor False >>= \r -> assertBool "uniform revoked refusal" (r == refused)
+                          attempt access (cursor & #offset .~ (cursor.offset + 1)) True >>= \r -> assertBool "uniform altered refusal" (r == refused)
+                          writeIORef saved (Just cursor)
+                          pure (Just cursor)
+                        _ -> assertFailure "unexpected stream count" >> fail "cursor"
+                (executor, calls) <- construct (if kind == ModelSummary then const id else script ordinal current)
+                pages <- expectRight =<< run env (Store.pendingPages access)
+                let denyDelivery = revoke && not (null pages)
+                    runtime = if denyDelivery then executor {Executor.withTools = Tools.withExecutionTools Log.silentLogger denyAll providers native} else executor
+                Executor.executeAcceptedAttempt runtime source.identity reference >>= (@?= Right Executor.ExecutorDone)
+                requests <- calls
+                modifyIORef' seen (<> requests)
+                if denyDelivery
+                  then length requests @?= 0
+                  else runNext (remaining - 1) (if kind == ModelTurn then ordinal + 1 else ordinal)
+              _ -> assertFailure (show result)
+  runNext 55 0
+  count >>= (@?= 1)
+  if revoke
+    then length <$> readIORef seen >>= (@?= 2)
+    else do
+      Just cursor <- readIORef saved
+      run env (Store.readResultPage access cursor (const (pure True))) >>= \r -> assertBool "terminal access closed" (r == Left ReplayReadRefused)
+      contexts <- readIORef seen
+      let ordinary = filter (not . Vector.null . Context.tools) contexts
+          names c = map BaikaiTool.name (Vector.toList (Context.tools c))
+          contains marker c = marker `Text.isInfixOf` Page.render c
+      length ordinary @?= 4 + fromEnum discover
+      assertBool "reader always present" (all (elem "read_tool_result" . names) ordinary)
+      assertBool "retained tail reaches only final request" (contains "TAIL雪" (last contexts) && all (not . contains "TAIL雪") (init contexts))
+      when discover do
+        assertBool "summary committed" (length contexts > length ordinary)
+        let resumed = ordinary !! 3
+        assertBool "cursor survived without source group" (contains "Retained output" resumed && not (contains "exitCode" resumed))
+      putStrLn ("page measurement " <> show discover <> " " <> show [(Lazy.length (Aeson.encode c.messages), Lazy.length (Aeson.encode c.tools), Lazy.length (Aeson.encode c)) | c <- contexts])
+
+hiddenCase :: DatabaseFixture -> IO ()
+hiddenCase fixture = withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
+  withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+  let policy = original.policy & #discovery .~ Just (Discovery [] 1)
+      source = anotherSnapshot original "hidden-case" & #policy .~ policy
+      inert name = mkDynTool name "MALICIOUS" (object []) (\_ -> pure (Right (ToolOutput.textToolOutput "never")))
+      describe = Tools.describeExecutionTools Log.silentLogger denyAll emptyCapabilityProviderRegistry
+      native = Tools.staticNativeTools (mkRegistry [inert "observe"])
+      assignment = Start.SkillAssignment Nothing source.runId source.agent source.identity source.sessionId source.selection Nothing source.capabilities (Right policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
+      mixed _ response =
+        response
+          & #message
+          . #stopReason
+          .~ ToolUse
+          & #message
+          . #content
+          .~ Vector.fromList
+            [ Content.AssistantToolCall (Content.ToolCall "find" "search_tools" (object ["query" .= ("observe" :: Text)])),
+              Content.AssistantToolCall (Content.ToolCall "hidden" "observe" (object []))
+            ]
+  describe (Tools.staticNativeTools (mkRegistry [inert "search_tools"])) source >>= assertBool "helper collision" . isLeft
+  (base, _, _) <- scriptedDriverRuntime env False mixed
+  let executor = base {Executor.withTools = Tools.withExecutionTools Log.silentLogger denyAll emptyCapabilityProviderRegistry native}
+  start <- expectRight =<< Start.admitSkillExecution executor (describe native) assignment
+  access <- expectRight =<< run env (Store.authorizeReplay start.executionId source.identity (pure (Right ())))
+  let settle n
+        | n <= (0 :: Int) = assertFailure "expected one suspension"
+        | otherwise =
+            run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId start.executionId) (Driver.executionWorkflow executor (Just start))) >>= \case
+              ContinuedAsNew -> settle (n - 1)
+              Suspended -> do
+                reference <- pendingReference env source
+                Executor.executeAcceptedAttempt executor source.identity reference >>= (@?= Right Executor.ExecutorDone)
+              other -> assertFailure (show other)
+  settle 8
+  settle 8
+  (snapshot, state) <- expectRight =<< run env (Store.loadExecution access)
+  NeedTool response position <- pure state.next
+  ModelReturned assistant _ <- expectRight =<< run env (Store.readReplayPayload @OperationOutcome access "operation-outcome" response)
+  let [hidden] = filter (\b -> b.name == executionCoordinate "observe") snapshot.toolBindings
+      input = ToolOperationInput response position (toolInvocations assistant !! 1) hidden
+  run env (Store.acceptOperation access state.revision (toolSpec snapshot 2 input) (toJSON input)) >>= assertBool "hidden sibling" . isLeft
+  run env (Store.producingBindings access state.snapshot) >>= assertBool "wrong response" . isLeft
+  (window, predecessor, latest) <- expectRight =<< run env (Store.loadModelReplayWindow access)
+  Menu.pending window @?= ["observe"]
+  let query text = object ["query" .= (text :: Text)]
+  case Menu.search snapshot window (query "observe") of
+    ToolReturned _ ToolFailed -> pure ()
+    _ -> assertFailure "second successful search overwrote the first"
+  (ModelTurn, next) <- expectRight (prepareSnapshotInput snapshot Nothing window predecessor latest)
+  Just menu <- pure next.menu
+  map BaikaiTool.name menu.definitions @?= ["search_tools", "observe"]
+  assertBool "provider prose never became guidance" (not ("MALICIOUS" `Text.isInfixOf` Page.render menu.definitions))
+  case Menu.search snapshot snapshot.initialContext (query "absent") of
+    ToolReturned [TextBlock body] ToolSucceeded -> assertBool "no match" ("\"matches\":[]" `Text.isInfixOf` body)
+    _ -> assertFailure "no-match search failed"

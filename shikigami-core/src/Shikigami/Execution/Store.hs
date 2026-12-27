@@ -33,6 +33,9 @@ module Shikigami.Execution.Store
     stopExecution,
     inspectOperationAttempts,
     loadModelReplayWindow,
+    producingBindings,
+    readResultPage,
+    pendingPages,
     refuseUndispatchedExecutionAttempt,
     claimExecutionAttempt,
     claimExecutionAttemptAs,
@@ -110,7 +113,7 @@ import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, at
 import Shikigami.Execution.Instance (ExecutorInstance)
 import Shikigami.Execution.Observation
 import Shikigami.Execution.Payload
-import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), Repair (..), RepairPurpose (..), formatRepair, prepareSnapshotInput, summaryContinuation, validateTerminalOutput, validateToolInvocation)
+import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), Repair (..), RepairPurpose (..), acceptedMenu, formatRepair, prepareSnapshotInput, summaryContinuation, validateTerminalOutput, validateToolInvocation)
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Policy.Types (HarnessPolicy (..), RecoveryClass (..), ToolInvoiceCost (..))
 import Shikigami.Execution.Progress
@@ -118,8 +121,11 @@ import Shikigami.Execution.Quantity (oneAmount, zeroAmount)
 import Shikigami.Execution.Resources (Admission (..))
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Execution.ResourcesStore qualified as Roots
+import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Execution.Selection (ExecutionSelection (..))
 import Shikigami.Execution.SelectionStore qualified as Calls
+import Shikigami.Execution.ToolMenu (ToolMenu (..))
+import Shikigami.Execution.ToolMenu qualified as Menu
 import Shikigami.Execution.ToolPosition
 import Shikigami.Execution.Transcript
 import Shikigami.ExecutionLifecycle.Generated.Domain qualified as Generated
@@ -210,6 +216,9 @@ completionTx snapshot names = do
 admitExecution :: (ExecutionEffects es) => ExecutionSnapshot -> Eff es (Either ExecutionError Admission)
 admitExecution snapshot
   | Left err <- validateSnapshot snapshot = pure (Left err)
+  | isJust snapshot.policy.discovery || isJust snapshot.policy.resultReader,
+    isNothing snapshot.inputBounds || isLeft (Menu.menuFor snapshot (Menu.initialNames snapshot.policy)) =
+      pure (Left (ExecutionPolicyRefused "invalid governed tool catalog"))
   | otherwise = catchExecutionWith id $ case payloadReference body of
       Left refusal -> pure (Left refusal)
       Right ref -> do
@@ -573,7 +582,8 @@ checkedOperationInput access binding state snapshot specification input = case s
     outcome <- checkedPayload access binding "operation-outcome" tool.response
     case outcome of
       ModelReturned assistant _ -> do
-        _ <- except (validateToolInvocation snapshot.policy snapshot.toolBindings snapshot.toolBindings assistant tool.position)
+        offered <- lift (producingMenu access binding snapshot tool.response)
+        _ <- except (validateToolInvocation snapshot.policy snapshot.toolBindings offered assistant tool.position)
         unless (take 1 (drop (toolPositionNumber tool.position) (toolInvocations assistant)) == [tool.invocation] && tool.binding `elem` snapshot.toolBindings) (throwE OperationConflict)
       _ -> throwE OperationConflict
   _ | isJust snapshot.inputBounds -> do
@@ -795,6 +805,25 @@ stopExecution identity execution expected termination reason = catchExecutionWit
 inspectOperationAttempts :: (ExecutionReadEffects es) => OperationId -> Eff es (Either ExecutionError [Attempt.ExecutionAttempt])
 inspectOperationAttempts operation = protected (readRows (operationKey operation) listOperationAttempts)
 
+-- The current tool group can only follow the most recent ordinary model
+-- operation in this execution. A response digest alone is insufficient.
+producingBindings :: (ExecutionReadEffects es) => ReplayAccess -> PayloadRef -> Eff es (Either ExecutionError [ToolBinding])
+producingBindings access@(ReplayAccess execution _ _) response = protected do
+  (state, binding) <- getExecution execution
+  _ <- checkAccess access binding
+  snapshot <- readPayload @ExecutionSnapshot access binding "snapshot" state.snapshot
+  producingMenu access binding snapshot response
+
+producingMenu :: ReplayAccess -> ExecutionBinding -> ExecutionSnapshot -> PayloadRef -> Transaction [ToolBinding]
+producingMenu access@(ReplayAccess execution _ _) binding snapshot response
+  | isNothing snapshot.policy.discovery = pure snapshot.toolBindings
+  | otherwise = do
+      operation <- readRows execution.value lastAcceptedModelOperation >>= maybe (abort CorruptReplay) pure
+      unless (operation.executionId == execution && operation.outcome == Just response) (abort CorruptReplay)
+      input <- readPayload @ModelOperationInput access binding "operation-input" operation.input
+      menu <- either abort pure (acceptedMenu snapshot operation.specification.kind input)
+      pure menu.bindings
+
 -- Reconstruct from the last accepted model-facing checkpoint, then append its
 -- response and following tool observations. Earlier accepted payloads remain
 -- immutable and reachable through the previous model-input reference.
@@ -820,27 +849,97 @@ modelReplayWindow access@(ReplayAccess execution _ _) binding snapshot = do
         ModelReturned assistant _ -> pure (input.view.context & #messages %~ (<> [AssistantTurn assistant]), revisionNumber operation.position, Just operation.input)
         _ -> abort CorruptReplay
   tail <- readRows (execution.value, fromInteger after) acceptedOperationsAfter
-  (context, summary, _) <- foldM (append binding (policyNumber snapshot.policy.contextBytes)) (base, Nothing, []) tail
-  pure (context, predecessor, summary)
+  let prior = concat [cs | ContinuationTurn cs <- base.messages]
+      clean = base & #messages %~ filter (\case ContinuationTurn {} -> False; _ -> True)
+  entries <- traverse load tail
+  let project budget = do
+        (messages, cursors) <- foldM (append budget) ([], prior) entries
+        let context = clean & #messages %~ (<> (messages <> [ContinuationTurn cursors | not (null cursors)]))
+        when (Lazy.length (Aeson.encode messages) > fromIntegral (policyNumber snapshot.policy.contextBytes)) (Left (ExecutionPolicyRefused "required tool observations exceed the context ceiling"))
+        -- Selection charges the entire escaped envelope, other observations,
+        -- and the selected schemas. Shrink only the uncommitted preview.
+        when (any pageable entries) (void (prepareSnapshotInput snapshot Nothing context predecessor Nothing))
+        pure context
+      fit budget = case project budget of
+        Left ExecutionPolicyRefused {} | budget > 8 && any pageable entries -> fit (budget `div` 2)
+        other -> other
+      summaries = [summary | Left summary <- entries]
+  when (isJust snapshot.inputBounds && length summaries > 1) (abort CorruptReplay)
+  context <- either abort pure (fit 4096)
+  pure (context, predecessor, listToMaybe (reverse summaries))
   where
-    append binding byteLimit (context, summary, group) operation = case operation.specification.kind of
-      ModelSummary -> do
-        when (isJust snapshot.inputBounds && isJust summary) (abort CorruptReplay)
-        input <- readPayload @ModelOperationInput access binding "operation-input" operation.input
-        outcome <- maybe (abort CorruptReplay) (readPayload @OperationOutcome access binding "operation-outcome") operation.outcome
-        case outcome of ModelReturned assistant _ -> pure (context, Just (operation, input, assistant), group); _ -> abort CorruptReplay
-      ToolOperation -> do
-        input <- readPayload @ToolOperationInput access binding "operation-input" operation.input
-        outcome <- maybe (abort CorruptReplay) (readPayload @OperationOutcome access binding "operation-outcome") operation.outcome
-        message <- case outcome of
-          ToolReturned blocks failed -> pure (ToolTurn input.invocation.callId input.invocation.name blocks failed Nothing)
-          RichToolReturned result -> pure (ToolTurn input.invocation.callId input.invocation.name (observationBlocks result) result.failed Nothing)
-          OperationDenied reason -> pure (ToolTurn input.invocation.callId input.invocation.name [TextBlock reason] ToolFailed Nothing)
-          _ -> abort UnresolvedOperation
-        let pending = group <> [message]
-        unless (Lazy.length (Aeson.encode pending) <= fromIntegral byteLimit) (abort (ExecutionPolicyRefused "required tool observations exceed the context ceiling"))
-        pure (context & #messages %~ (<> [message]), summary, pending)
-      _ -> pure (context, summary, group)
+    pageable (Right (_, RetainedResult {})) = True
+    pageable _ = False
+    load operation = do
+      outcome <- maybe (abort CorruptReplay) (readPayload @OperationOutcome access binding "operation-outcome") operation.outcome
+      case operation.specification.kind of
+        ModelSummary -> do
+          input <- readPayload @ModelOperationInput access binding "operation-input" operation.input
+          case outcome of ModelReturned assistant _ -> pure (Left (operation, input, assistant)); _ -> abort CorruptReplay
+        ToolOperation -> do
+          input <- readPayload @ToolOperationInput access binding "operation-input" operation.input
+          pure (Right (input, outcome))
+        _ -> abort CorruptReplay
+    append _ accumulated (Left _) = Right accumulated
+    append budget (messages, active) (Right (input, outcome)) = do
+      let add blocks failed cursors = pure (messages <> [ToolTurn input.invocation.callId input.invocation.name blocks failed Nothing], cursors)
+      case outcome of
+        ToolReturned blocks failed -> add blocks failed active
+        RichToolReturned result -> add (observationBlocks result) result.failed active
+        RetainedResult result | isJust snapshot.policy.resultReader -> do
+          (body, next) <- maybe (Left CorruptReplay) Right (Page.preview budget result)
+          add [TextBlock body] ToolSucceeded (if null next then active else next)
+        ReadPage cursor page | isJust snapshot.policy.resultReader -> do
+          let replace current
+                | current == cursor = maybe [] pure page.next
+                | otherwise = [current]
+          add [TextBlock (Page.render page)] ToolSucceeded (concatMap replace active)
+        OperationDenied reason -> add [TextBlock reason] ToolFailed active
+        _ -> Left UnresolvedOperation
+
+-- Only the protected source invocation supplies the binding to authorize.
+-- The callback receives neither the result nor model-supplied coordinates.
+readResultPage :: (ExecutionReadEffects es) => ReplayAccess -> Page.Cursor -> (ToolBinding -> IO Bool) -> Eff es (Either ExecutionError Page.Page)
+readResultPage access@(ReplayAccess execution _ _) cursor authorize = do
+  source <- protected do
+    (state, binding) <- getExecution execution
+    _ <- checkAccess access binding
+    snapshot <- readPayload @ExecutionSnapshot access binding "snapshot" state.snapshot
+    unless (state.phase == Active && isJust snapshot.policy.resultReader && cursor.source.execution == execution) (abort ReplayReadRefused)
+    op <- readRows (operationKey cursor.source.operation) selectOperation >>= maybe (abort ReplayReadRefused) pure
+    unless (op.executionId == execution && op.specification.kind == ToolOperation && op.specification.operationId == cursor.source.operation) (abort ReplayReadRefused)
+    input <- readPayload @ToolOperationInput access binding "operation-input" op.input
+    unless (input.binding `elem` snapshot.toolBindings && input.binding.name == op.specification.name && input.binding.recovery == RepeatableObservation && toolScopeDigest input.binding == op.specification.scopeDigest) (abort ReplayReadRefused)
+    pure input.binding
+  case source of
+    Left _ -> pure (Left ReplayReadRefused)
+    Right original -> do
+      allowed <- liftIO (authorize original)
+      if not allowed
+        then pure (Left ReplayReadRefused)
+        else protected do
+          (state, binding) <- getExecution execution
+          _ <- checkAccess access binding
+          unless (state.phase == Active) (abort ReplayReadRefused)
+          op <- readRows (operationKey cursor.source.operation) selectOperation >>= maybe (abort ReplayReadRefused) pure
+          outcome <- maybe (abort ReplayReadRefused) (readPayload @OperationOutcome access binding "operation-outcome") op.outcome
+          case outcome of
+            RetainedResult result
+              | [stream] <- filter (\s -> s.reference == cursor.source) result.streams ->
+                  maybe (abort ReplayReadRefused) pure (Page.resume cursor stream)
+            _ -> abort ReplayReadRefused
+
+-- A page in the undelivered group must pass the same live check at every
+-- transport attempt, even if its helper operation already committed.
+pendingPages :: (ExecutionReadEffects es) => ReplayAccess -> Eff es (Either ExecutionError [(Page.Cursor, Page.Page)])
+pendingPages access@(ReplayAccess execution _ _) = protected do
+  (state, binding) <- getExecution execution
+  _ <- checkAccess access binding
+  unless (state.phase == Active) (abort ReplayReadRefused)
+  latest <- readRows execution.value lastAcceptedModelOperation
+  operations <- readRows (execution.value, maybe (-1) (fromInteger . revisionNumber . (.position)) latest) acceptedOperationsAfter
+  outcomes <- traverse (readPayload @OperationOutcome access binding "operation-outcome") [ref | op <- operations, op.specification.kind == ToolOperation, Just ref <- [op.outcome]]
+  pure [(cursor, page) | ReadPage cursor page <- outcomes]
 
 -- Accepted state is a sufficient authority to publish its wake hint. This
 -- method never returns the opaque token or grants new reads/dispatch authority,
@@ -1216,6 +1315,8 @@ checkedAttemptReceipt access binding operation receipt = do
     DecisionReturned {} -> unless (operation.specification.kind == TypedDecision && isNothing receipt.accounting) (throwE AttemptConflict)
     ModelReturned {} -> unless (operation.specification.kind `elem` [ModelTurn, ModelRepair, ModelSummary] && isJust receipt.accounting) (throwE AttemptConflict)
     RichToolReturned {} -> unless (operation.specification.kind == ToolOperation && isNothing receipt.accounting) (throwE AttemptConflict)
+    RetainedResult {} -> unless (operation.specification.kind == ToolOperation && isNothing receipt.accounting) (throwE AttemptConflict)
+    ReadPage {} -> unless (operation.specification.kind == ToolOperation && isNothing receipt.accounting) (throwE AttemptConflict)
     ToolReturned {} -> unless (operation.specification.kind == ToolOperation && isNothing receipt.accounting) (throwE AttemptConflict)
     OperationDenied {} -> pure ()
     _ -> throwE AttemptConflict
@@ -1401,6 +1502,8 @@ outcomePrecondition (ReplayAccess execution identity _) expected operation outco
           DecisionReturned {} -> unless (actualOperation.specification.kind == TypedDecision && isNothing accounting) (Left OperationConflict)
           ModelReturned {} -> unless (actualOperation.specification.kind `elem` [ModelTurn, ModelRepair, ModelSummary]) (Left OperationConflict)
           RichToolReturned {} -> toolOutcome actualOperation
+          RetainedResult {} -> toolOutcome actualOperation
+          ReadPage {} -> toolOutcome actualOperation
           ToolReturned {} -> toolOutcome actualOperation
           TerminalResult {} -> Left OperationConflict
           _ -> Right ()

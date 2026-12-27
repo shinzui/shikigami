@@ -20,6 +20,7 @@ module Shikigami.Workspace.Launch
   )
 where
 
+import Data.ByteString (ByteString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
@@ -57,7 +58,9 @@ data LaunchOutcome
 -- dropped beyond the bound.
 data CapturedOutput = CapturedOutput
   { text :: !Text,
-    dropped :: !Natural
+    dropped :: !Natural,
+    retained :: !ByteString,
+    readComplete :: !Bool
   }
   deriving stock (Eq, Show)
 

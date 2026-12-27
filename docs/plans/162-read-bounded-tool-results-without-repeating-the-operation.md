@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-27T04:21:46Z
       mode: "update"
       note: "Specified capture provenance, deterministic preview sizing, fresh page delivery authorization, and continuation recovery."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T04:27:44Z
+      mode: "implement"
+      note: "Implement protected result capture, continuation recovery and authorized delivery"
 ---
 
 # Read bounded tool results without repeating the operation
@@ -47,6 +52,10 @@ incomplete log cannot pass a completeness-dependent gate.
 - [ ] M3. The complete reader survives replay and enforces isolation.
 
 
+The fixed and discovery fixtures passed on 2026-12-27, including revoked
+delivery and the single-launch tail after summary. Full suite and
+compatibility gates remain open.
+
 ## Surprises & Discoveries
 
 `Workspace.Local.Launcher` decodes captured bytes leniently before `Declared.Local` assembles its
@@ -64,6 +73,12 @@ authority.
 continuation available when context compaction drops a tool message. Authorize each delivery against
 the original source binding, including retries that have a retained page.
 
+
+2026-12-27. Carry cursors in a typed continuation message that the store
+replaces from the accepted checkpoint and following outcomes. Reserve
+recent history independently of that message. Only the local declared CLI
+adapter currently supplies an authorized capture lease. A workspace
+artifact identifier by itself offers no such read port.
 
 ## Outcomes & Retrospective
 

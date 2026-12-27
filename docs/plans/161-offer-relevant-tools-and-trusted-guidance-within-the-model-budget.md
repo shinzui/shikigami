@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-27T04:21:46Z
       mode: "update"
       note: "Specified producing-menu checks at store admission and dispatch, one-request search semantics, and consistent request sizing."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T04:24:09Z
+      mode: "implement"
+      note: "Implement protected menu selection and qualify governed tool use"
 ---
 
 # Offer relevant tools and trusted guidance within the model budget
@@ -47,6 +52,10 @@ reveal or grant an undeclared tool.
 - [ ] M3. Only trusted guidance for visible tools reaches the model.
 
 
+The scripted provider, declared CLI, repair restart and direct store refusal
+passed on 2026-12-27. The full acceptance gates and the focused rerun with
+a forced summary between search and use are pending.
+
 ## Surprises & Discoveries
 
 Plan 157 M3 already budgets the pinned menu and checks the assembled request. The remaining sizing
@@ -64,6 +73,12 @@ with a request. Make discovery opt-in. Measure its cost before recommending it f
 the same producing-menu check at admission and dispatch. This closes the store path for hidden calls
 and keeps a summary or restart from discarding a search result before the model can use it.
 
+
+2026-12-27. Use the execution-helper/1 binding to pin the selection algorithm.
+The admitted policy supplies initial names and match count. The eligible set
+is the remaining frozen catalog after denials. Keep operator options outside
+the declaration codec so assignments can narrow via their ordinary denials
+and budgets without acquiring either feature.
 
 ## Outcomes & Retrospective
 

@@ -228,7 +228,8 @@ decide runtime start wake = do
                 NeedTool ref position -> do
                   outcome <- checked (owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" ref))
                   assistant <- case outcome of ModelReturned value _ -> pure value; _ -> throwError CorruptReplay
-                  admission <- either throwError pure (validateToolInvocation snapshot.policy snapshot.toolBindings snapshot.toolBindings assistant position)
+                  offered <- checked (owned (Store.producingBindings access ref))
+                  admission <- either throwError pure (validateToolInvocation snapshot.policy snapshot.toolBindings offered assistant position)
                   let binding = case admission of ToolAdmitted value -> value; ToolNeedsPermission value -> value
                   invocation <- maybe (throwError OperationConflict) pure (listToMaybe (drop (toolPositionNumber position) (toolInvocations assistant)))
                   let input = ToolOperationInput ref position invocation binding

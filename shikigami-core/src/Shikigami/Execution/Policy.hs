@@ -8,6 +8,7 @@ module Shikigami.Execution.Policy
     Coverage (..),
     formatRepair,
     prepareSnapshotInput,
+    acceptedMenu,
     prepareCoveredInput,
     checkRequestSize,
     requestedOutput,
@@ -44,6 +45,8 @@ import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (OperationId)
 import Shikigami.Execution.Policy.Limits (SummaryTokenLimit, policyNumber)
 import Shikigami.Execution.Policy.Types
+import Shikigami.Execution.ResultPage qualified as Page
+import Shikigami.Execution.ToolMenu qualified as Menu
 import Shikigami.Execution.ToolPosition
 import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -110,13 +113,14 @@ data ModelOperationInput = ModelOperationInput
     view :: !ContextView,
     maxOutputTokens :: !(Maybe SummaryTokenLimit),
     provenance :: !(Maybe ContextProvenance),
-    coverage :: !(Maybe Coverage)
+    coverage :: !(Maybe Coverage),
+    menu :: !(Maybe Menu.ToolMenu)
   }
   deriving stock (Eq, Generic)
 
 instance ToJSON ModelOperationInput where
   toJSON input = case Aeson.genericToJSON Aeson.defaultOptions input of
-    Aeson.Object fields -> Aeson.Object (foldr KeyMap.delete fields (["provenance" | isNothing input.provenance] <> ["coverage" | isNothing input.coverage]))
+    Aeson.Object fields -> Aeson.Object (foldr KeyMap.delete fields (["provenance" | isNothing input.provenance] <> ["coverage" | isNothing input.coverage] <> ["menu" | isNothing input.menu]))
     value -> value
 
 instance Show ModelOperationInput where show _ = "ModelOperationInput <protected>"
@@ -242,9 +246,45 @@ checkRequestSize policy bounds request = do
 type AcceptedSummary = (Operation, ModelOperationInput, ReplayAssistant)
 
 prepareSnapshotInput :: ExecutionSnapshot -> Maybe Repair -> ReplayContext -> Maybe PayloadRef -> Maybe AcceptedSummary -> Either ExecutionError (OperationKind, ModelOperationInput)
-prepareSnapshotInput snapshot repair = case snapshot.inputBounds of
-  Nothing -> prepareModelOperationInput snapshot.policy (maybe ModelTurn (const ModelRepair) repair)
-  Just limits -> prepareCoveredInput snapshot.policy limits snapshot.offeredTools repair
+prepareSnapshotInput snapshot repair source predecessor latest = case (snapshot.policy.discovery, snapshot.inputBounds) of
+  (Nothing, Nothing) -> prepareModelOperationInput snapshot.policy kind source predecessor latest
+  (Nothing, Just limits) -> prepareCoveredInput snapshot.policy limits snapshot.offeredTools repair source predecessor latest
+  (Just _, Nothing) -> Left UnsupportedReplay
+  (Just _, Just limits) -> do
+    forM_ latest \(_, previous, _) -> void (acceptedMenu snapshot ModelSummary previous)
+    let prior = fmap (\(op, i, a) -> (op, i & #menu .~ Nothing, a)) latest
+        fit matches = do
+          menu <- Menu.menuFor snapshot (Menu.initialNames snapshot.policy <> matches)
+          case prepareCoveredInput snapshot.policy limits (toJSON menu.definitions) repair source predecessor prior of
+            Left (ExecutionPolicyRefused _) | not (null matches) -> fit (init matches)
+            Left err -> Left err
+            Right (actual, input) -> do
+              selected <- if actual == ModelSummary then Menu.menuFor snapshot [] else Right menu
+              pure (actual, input & #menu .~ Just selected)
+    fit (if isJust repair || isNothing predecessor then [] else Menu.pending source)
+  where
+    kind = maybe ModelTurn (const ModelRepair) repair
+
+acceptedMenu :: ExecutionSnapshot -> OperationKind -> ModelOperationInput -> Either ExecutionError Menu.ToolMenu
+acceptedMenu snapshot kind input = case (snapshot.policy.discovery, input.menu) of
+  (Just settings, Just menu) -> do
+    let names = map (executionCoordinateText . (.name)) menu.bindings
+        initial = Menu.initialNames snapshot.policy
+    unless
+      ( case kind of
+          ModelSummary -> null names
+          ModelRepair -> names == initial
+          ModelTurn -> take (length initial) names == initial && length names <= length initial + settings.maxMatches
+          _ -> False
+      )
+      (Left CorruptReplay)
+    expected <- Menu.menuFor snapshot names
+    unless (menu == expected) (Left CorruptReplay)
+    pure menu
+  (Nothing, Nothing) -> do
+    tools <- Menu.catalog snapshot
+    pure (if kind == ModelSummary then Menu.ToolMenu [] [] "" else Menu.ToolMenu tools snapshot.toolBindings "")
+  _ -> Left CorruptReplay
 
 -- Freeze the complete partition before a summary is admitted.
 prepareCoveredInput :: HarnessPolicy -> InputBounds -> Aeson.Value -> Maybe Repair -> ReplayContext -> Maybe PayloadRef -> Maybe AcceptedSummary -> Either ExecutionError (OperationKind, ModelOperationInput)
@@ -260,7 +300,7 @@ prepareCoveredInput policy bounds menu repair source predecessor latest = do
   frozen <- if compact then select reserve else pure initial
   let (covered, skipped) = if compact then (frozen.omitted, []) else ([], frozen.omitted)
       coverage = Coverage V1 frozen.sourceDigest (executionDigestFor "shikigami.context-policy/1" (toJSON policy)) bounds limit reserve (length source.messages) frozen.kept covered skipped repair
-      make view tokens reference digest = ModelOperationInput V1 view tokens (Just (ContextProvenance V1 predecessor reference digest)) (Just coverage)
+      make view tokens reference digest = ModelOperationInput V1 view tokens (Just (ContextProvenance V1 predecessor reference digest)) (Just coverage) Nothing
       finish added ref = do
         let view = frozen & #context . #messages %~ (<> (added <> correction))
         when (encodedBytes view.context > limit) (Left (ExecutionPolicyRefused "selected context exceeds input allowance"))
@@ -301,7 +341,7 @@ prepareModelOperationInput policy kind source predecessor latestSummary = do
   let context = if kind == ModelRepair then source & #messages %~ (<> [UserTurn [TextBlock "The accepted reply did not satisfy the required output format. Return a corrected reply."] Nothing]) else source
   selected <- selectContextView policy context
   if kind /= ModelTurn || null selected.omitted || isNothing policy.summaryTokens
-    then pure (kind, ModelOperationInput V1 selected Nothing (Just (ContextProvenance V1 predecessor Nothing Nothing)) Nothing)
+    then pure (kind, ModelOperationInput V1 selected Nothing (Just (ContextProvenance V1 predecessor Nothing Nothing)) Nothing Nothing)
     else case latestSummary of
       Just (operation, input, assistant)
         | (input.provenance >>= (.summarizes)) == Just selected.sourceDigest -> do
@@ -310,7 +350,7 @@ prepareModelOperationInput policy kind source predecessor latestSummary = do
             let reference = SummaryReference operation.specification.operationId ref selected.sourceDigest
                 summary = labeledSummary assistant
             combined <- selectContextView policy (context & #messages %~ (<> [summary]))
-            pure (kind, ModelOperationInput V1 combined Nothing (Just (ContextProvenance V1 predecessor (Just reference) Nothing)) Nothing)
+            pure (kind, ModelOperationInput V1 combined Nothing (Just (ContextProvenance V1 predecessor (Just reference) Nothing)) Nothing Nothing)
       Just _ -> Left UnsupportedReplay
       Nothing -> do
         anchor <- maybe (Left CorruptReplay) Right (contextRequest source.messages)
@@ -318,7 +358,7 @@ prepareModelOperationInput policy kind source predecessor latestSummary = do
             instruction = summaryInstruction
         summary <- selectContextView policy (ReplayContext source.format source.systemPrompt ([anchor] <> omitted <> [instruction]))
         unless (null summary.omitted) (Left (ExecutionPolicyRefused "summary source exceeds the context ceiling"))
-        pure (ModelSummary, ModelOperationInput V1 summary policy.summaryTokens (Just (ContextProvenance V1 predecessor Nothing (Just selected.sourceDigest))) Nothing)
+        pure (ModelSummary, ModelOperationInput V1 summary policy.summaryTokens (Just (ContextProvenance V1 predecessor Nothing (Just selected.sourceDigest))) Nothing Nothing)
 
 -- The complete transcript remains authoritative. This value is a protected
 -- model-facing view with reproducible provenance, never a replacement history.
@@ -343,9 +383,13 @@ selectWithin budget policy source = do
   _ <- restoreContext source
   groups <- messageGroups (zip [0 ..] source.messages)
   let count = length source.messages
-      recentStart = max 0 (count - policyNumber policy.keepRecentMessages)
+      -- The continuation notice is metadata, never a replacement for
+      -- the most recent tool group.
+      recentStart = max 0 (count - length [() | ContinuationTurn {} <- source.messages] - policyNumber policy.keepRecentMessages)
       mandatory group = any (\(position, message) -> position == firstUser || position >= recentStart || hasContinuation message) group || pending group
-      weighted group = (group, sum [toInteger (Lazy.length (Aeson.encode message)) + 1 | (_, message) <- group], length group)
+      cost message@(ContinuationTurn cursors) = max (Lazy.length (Aeson.encode message)) (Lazy.length (Aeson.encode (UserTurn [TextBlock (Page.notice cursors)] Nothing)))
+      cost message = Lazy.length (Aeson.encode message)
+      weighted group = (group, sum [toInteger (cost message) + 1 | (_, message) <- group], length group)
       required = map weighted (filter mandatory groups)
       optional = map weighted (reverse (filter (not . mandatory) groups))
       fixedBytes = toInteger (Lazy.length (Aeson.encode (ReplayContext source.format source.systemPrompt [])))
@@ -366,6 +410,7 @@ selectWithin budget policy source = do
   where
     request = contextRequest source.messages
     firstUser = fromMaybe (-1) (listToMaybe [position | (position, message) <- zip [0 ..] source.messages, Just message == request])
+    hasContinuation ContinuationTurn {} = True
     hasContinuation (AssistantTurn assistant) = any (\case ThinkingBlock _ signature redacted replay -> isJust signature || redacted || isJust replay; _ -> False) assistant.blocks
     hasContinuation _ = False
     pending group = case group of

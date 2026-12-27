@@ -117,6 +117,7 @@ Shikigami.Execution.Quantity
 Shikigami.Execution.Request
 Shikigami.Execution.Resources
 Shikigami.Execution.ResourcesStore
+Shikigami.Execution.ResultPage
 Shikigami.Execution.RootObservation
 Shikigami.Execution.Runner
 Shikigami.Execution.Selection
@@ -125,6 +126,7 @@ Shikigami.Execution.SelectionStore
 Shikigami.Execution.Start
 Shikigami.Execution.Store
 Shikigami.Execution.Timer
+Shikigami.Execution.ToolMenu
 Shikigami.Execution.ToolPosition
 Shikigami.Execution.Tools
 Shikigami.Execution.Transcript

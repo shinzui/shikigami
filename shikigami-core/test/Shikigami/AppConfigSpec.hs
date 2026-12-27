@@ -365,9 +365,12 @@ precedenceTests =
         config.harness.maxModelTurns @?= (fixturePolicy 3)
         config.harness.outputRepairs @?= (fixturePolicy 1)
         config.harness.output @?= Harness.NonemptyReply
+        opted <- resolveOrFail (optionsWith [] [cliOverride behaviorHarnessKey "{\"toolDiscovery\":{\"initial\":[],\"maxMatches\":3},\"readToolResult\":true}"]) [] []
+        opted.harness.discovery @?= Just (Harness.Discovery [] 3)
+        assertBool "reader frozen" (opted.harness.resultReader /= Nothing)
         mapM_
           (\invalid -> assertBool "invalid harness configuration refused" ((runWith (optionsWith [] [cliOverride behaviorHarnessKey invalid]) [] []).exitCode /= 0))
-          ["{\"contextBytes\":10}", "{\"maxModelTurns\":0}", "{\"permissionSeconds\":999999}", "{\"grantTool\":true}"],
+          ["{\"toolDiscovery\":{\"initial\":[],\"maxMatches\":9}}", "{\"contextBytes\":10}", "{\"maxModelTurns\":0}", "{\"permissionSeconds\":999999}", "{\"grantTool\":true}"],
       testCase "the environment beats a configuration file" do
         config <-
           resolveOrFail

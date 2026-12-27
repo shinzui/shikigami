@@ -39,6 +39,7 @@ tests =
         ((.step) <$> one) @?= sort [("each.1." <>) step | step <- steps]
         withTools <- list WholeRun IncludeToolLogs
         length withTools @?= 22
+        [Text.isInfixOf "capture unknown" (renderArtifact item) | item <- withTools, item.kind == ToolOutput] @?= [True, True]
         -- The kept answer replaces the envelope as the source once it exists.
         attemptFile root (codingChild "each.0.fix") "final-message.md" "the kept answer"
         kept <- list (ItemPrefix "each.0.") MessagesOnly

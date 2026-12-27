@@ -46,6 +46,7 @@ import Shikigami.Execution.Identity (OperationId, operationIdWithPrefix)
 import Shikigami.Execution.Payload (PayloadByteCount, PayloadDigest, PayloadId)
 import Shikigami.Execution.Policy.Types
 import Shikigami.Execution.Progress
+import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Execution.Selection (ExecutionSelection (..))
 import Shikigami.Execution.ToolPosition
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -149,6 +150,7 @@ instance FromJSON ReplayAssistant where
 
 data ReplayMessage
   = UserTurn ![ReplayBlock] !(Maybe UTCTime)
+  | ContinuationTurn ![Page.Cursor]
   | RequestTurn ![ReplayBlock] !(Maybe UTCTime)
   | AssistantTurn !ReplayAssistant
   | ToolTurn !(ProviderCoordinate "provider-tool-call-id") !(ExecutionCoordinate "tool-name") ![ReplayBlock] !ToolResultState !(Maybe UTCTime)
@@ -356,6 +358,7 @@ instance Show ExecutionSnapshot where show snapshot = "ExecutionSnapshot " <> sh
 instance FromJSON ExecutionSnapshot where
   parseJSON = Aeson.withObject "ExecutionSnapshot" \fields -> do
     snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope" <*> fields .:? "inputBounds" <*> fields .:? "completion"
+    when (any (\case ContinuationTurn {} -> True; _ -> False) snapshot.initialContext.messages) (fail "continuations require settled execution evidence")
     unless (snapshot.format == V1 && snapshot.executionId == executionIdFor snapshot.selection.assignmentId && snapshot.selection.profile == (((.ref) . resolvedProfileView) <$> snapshot.sanctionedProfile)) (fail "unsupported execution snapshot version or identity")
     case snapshot.selection.effectiveOptions of
       Aeson.Object options -> unless (all (\key -> case KeyMap.lookup key options of Nothing -> True; Just Aeson.Null -> True; Just (Aeson.Object fields) -> KeyMap.null fields; _ -> False) ["headers", "metadata", "apiKey"]) (fail "execution snapshot contains unsupported private model options")
@@ -583,6 +586,8 @@ data OperationOutcome
   = ModelReturned !ReplayAssistant !(Maybe Aeson.Value)
   | ToolReturned ![ReplayBlock] !ToolResultState
   | RichToolReturned !ReplayToolResult
+  | RetainedResult !Page.Result
+  | ReadPage !Page.Cursor !Page.Page
   | OperationDenied !Text
   | OperationUnresolved !Text
   | TerminalResult !Aeson.Value
@@ -668,6 +673,7 @@ restoreContext context = do
   pure (Context.emptyContext & #systemPrompt .~ context.systemPrompt & #messages .~ Vector.fromList messages)
   where
     restore = \case
+      ContinuationTurn cursors -> restore (UserTurn [TextBlock (Page.notice cursors)] Nothing)
       RequestTurn blocks timestamp -> do
         content <- traverse user blocks
         pure (Message.UserMessage (Message.UserPayload (Vector.fromList content) timestamp))

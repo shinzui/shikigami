@@ -6,9 +6,11 @@ module Shikigami.DeclaredToolsSpec (tests) where
 import Data.Aeson (Value (..), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Shikigami.Agent.Decl (AgentDecl (..), requestedOverlays)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
@@ -23,6 +25,9 @@ import Shikigami.Capability.Mcp
 import Shikigami.Capability.Mcp.Local (mcpBindingRevision)
 import Shikigami.Capability.Overlay (CapabilityDescriptor (..), CapabilityOperationClass (..), capabilityIdText)
 import Shikigami.Capability.Provider (CapabilityRun (..), CapabilityScope (..))
+import Shikigami.Execution.Coordinate (executionIdentity)
+import Shikigami.Execution.Identity (parseOperationId)
+import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Record (memoryRecord, unspecifiedTier)
 import Shikigami.Trust.LocalOperator.Approvals (resolveProgram)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
@@ -33,7 +38,28 @@ tests :: TestTree
 tests =
   testGroup
     "declared tools"
-    [ testCase "a pattern admits its prefix and the trailing words it allows" do
+    [ testCase "pages reproduce retained UTF-8, including escaped text, without repairing lost suffixes" do
+        let raw = Text.replicate 4093 "x" <> Text.replicate 1500 "雪\n\"" <> "TAIL"
+            capture = Page.capture (Text.Encoding.encodeUtf8 raw) (Just 13)
+            retained = Page.retain (executionIdentity "execution:test") (either (error . show) id (parseOperationId "operation:test")) Page.Stdout capture
+            collect :: Page.Page -> IO Text
+            collect page = do
+              assertBool "truncated forever" (not page.complete)
+              case page.next of
+                Nothing -> pure page.text
+                Just cursor -> do
+                  Just next <- pure (Page.resume cursor retained)
+                  next.start @?= page.end
+                  (page.text <>) <$> collect next
+        Just first <- pure (Page.page 4096 retained 0)
+        first.end @?= 4093
+        collect first >>= (@?= raw)
+        let cut = Bytes.pack [97, 0xe9, 0x9b]
+        (Page.capture cut (Just 1)).encoding @?= Page.CutCharacter
+        (Page.capture cut (Just 0)).encoding @?= Page.InvalidEncoding
+        (Page.capture (Bytes.pack [255]) (Just 1)).encoding @?= Page.InvalidEncoding
+        Page.prefix 4096 (Text.replicate 4094 "a") @?= Text.replicate 4094 "a",
+      testCase "a pattern admits its prefix and the trailing words it allows" do
         matchesPattern (pat ["registry", "show"] AnyTrailing) ["registry", "show", "shinzui/keiro"] @?= True
         matchesPattern (pat ["docket", "status"] NoTrailing) ["docket", "status"] @?= True
         matchesPattern (pat ["docket", "status"] NoTrailing) ["docket", "status", "--all"] @?= False

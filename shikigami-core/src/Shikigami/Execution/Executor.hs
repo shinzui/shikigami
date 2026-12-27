@@ -19,14 +19,15 @@ import Baikai.Context qualified as Context
 import Baikai.Provider.Registry (newProviderRegistryFrom)
 import Baikai.Response (Response (..))
 import Baikai.StopReason (StopReason (ToolUse))
-import Baikai.Tool qualified as Tool
 import Control.Exception qualified as Exception
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Generics.Labels ()
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, sort)
+import Data.List (find)
+import Data.Text.Encoding qualified as Text
 import Data.Time (diffUTCTime)
 import Data.UUID.V4 qualified as UUID
 import Data.Vector qualified as Vector
@@ -45,11 +46,13 @@ import Shikigami.Execution.Instance (withExecutorInstance)
 import Shikigami.Execution.Policy
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Resources (Admission (..))
+import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Execution.Runner qualified as Runner
 import Shikigami.Execution.SelectionRuntime
 import Shikigami.Execution.SelectionRuntime qualified as SelectionRuntime
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Store qualified as Store
+import Shikigami.Execution.ToolMenu qualified as Menu
 import Shikigami.Execution.ToolPosition
 import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -64,7 +67,13 @@ data BoundTool
   | GuardedTool
       { binding :: !ToolBinding,
         tool :: !SomeTool,
+        captures :: !Bool,
         consumeRefusal :: !(IO (Maybe (Runner.DispatchContext, ToolBinding)))
+      }
+  | ReaderTool
+      { binding :: !ToolBinding,
+        tool :: !SomeTool,
+        authorizeRead :: !(ToolBinding -> IO Bool)
       }
 
 data ExecutionRuntime = ExecutionRuntime
@@ -230,7 +239,7 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
                     responseRef <- either (Exception.throwIO . userError . show) pure (Store.outcomeReference outcome)
                     let next = if operation.specification.kind == ModelSummary then summaryContinuation request else if not (null (toolInvocations (captureAssistant actual))) && (captureAssistant actual).stopReason == ToolUse then NeedTool responseRef firstToolPosition else NeedValidation responseRef
                     commit access lease (Attempt.AttemptResult outcome next (Just accounting)) >>= requireIO
-            let selectedRuntime = (env.selectionRuntime snapshot) {SelectionRuntime.authorize = dispatchAuthority access snapshot lease}
+            let selectedRuntime = (env.selectionRuntime snapshot) {SelectionRuntime.authorize = deliveryAuthority access snapshot lease operation}
             built <- buildPreparedExecutionEnv selectedRuntime snapshot.selection (PreparedSelectionCall receipt terminal)
             case built of
               Left _ -> denied access lease "pinned model binding is unavailable"
@@ -264,6 +273,27 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
         Right Runner.ToolPermissionNeeded -> denied access lease "tool permission is unavailable"
         Right (Runner.ToolReady request) -> case find (\bound -> bound.binding == request.input.binding) tools of
           Nothing -> denied access lease "pinned tool binding is unavailable"
+          Just ReaderTool {authorizeRead} -> do
+            response <- owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" request.input.response)
+            case response of
+              Right (ModelReturned assistant _) -> do
+                let refused = ToolReturned [TextBlock "Result unavailable."] ToolFailed
+                result <- case request.input.invocation.arguments of
+                  Aeson.Object fields
+                    | KeyMap.size fields == 1,
+                      Just value <- KeyMap.lookup "cursor" fields,
+                      Aeson.Success cursor <- Aeson.fromJSON value ->
+                        owned (Store.readResultPage access cursor authorizeRead) <&> either (const refused) (ReadPage cursor)
+                  _ -> pure refused
+                commit access lease (Attempt.AttemptResult result (toolContinuation request.input assistant) Nothing)
+              _ -> denied access lease "reader context unavailable"
+          Just bound | isJust snapshot.policy.discovery && bound.binding.name == executionCoordinate "search_tools" -> do
+            window <- owned (Store.loadModelReplayWindow access)
+            response <- owned (Store.readReplayPayload @OperationOutcome access "operation-outcome" request.input.response)
+            case (window, response) of
+              (Right (source, _, _), Right (ModelReturned assistant _)) ->
+                commit access lease (Attempt.AttemptResult (Menu.search snapshot source request.input.invocation.arguments) (toolContinuation request.input assistant) Nothing)
+              _ -> denied access lease "search context unavailable"
           Just bound | someToolName bound.tool == executionCoordinateText bound.binding.name && executionDigestFor "shikigami.tool-schema/1" (someToolSchema bound.tool) == bound.binding.schemaDigest -> do
             -- Nested LLM operations cannot escape root admission through the
             -- process-global provider registry. They require their own work.
@@ -280,9 +310,37 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
                   _ | refusal == Just (dispatchContext, request.input.binding) -> denied access lease "tool invocation refused"
                   Left _ -> markUnknown access lease
                   Right (Left err) -> commit access lease (Attempt.AttemptResult (ToolReturned [TextBlock (renderToolError err)] ToolFailed) next Nothing)
-                  Right (Right output) -> commit access lease (Attempt.AttemptResult (RichToolReturned (captureToolOutput output)) next Nothing)
+                  Right (Right output) -> do
+                    let captured = captureToolOutput output
+                        retain = Page.retain snapshot.executionId operation.specification.operationId
+                        outcome = case bound of
+                          GuardedTool {captures = True} -> case captured.blocks of
+                            [TextBlock body]
+                              | Just (code, timedOut, stdout, stderr) <- Aeson.decodeStrict (Text.encodeUtf8 body) ->
+                                  RetainedResult (Page.Result code timedOut [retain Page.Stdout stdout, retain Page.Stderr stderr])
+                            _ -> ToolReturned [TextBlock "Result unavailable."] ToolFailed
+                          _ -> RichToolReturned captured
+                    commit access lease (Attempt.AttemptResult outcome next Nothing)
               _ -> denied access lease "accepted tool response is unavailable"
           _ -> denied access lease "live tool schema differs from its immutable binding"
+    deliveryAuthority access snapshot lease operation = do
+      valid <- dispatchAuthority access snapshot lease
+      case valid of
+        Right () | isJust snapshot.policy.resultReader -> do
+          let context = Runner.OperationContext snapshot.executionId operation.specification.operationId operation.specification.operationId operation.fingerprint operation.specification.scopeDigest
+              dispatch = Runner.DispatchContext context lease.reference.attemptId lease.owner lease.generation
+              refuse = Left "Result unavailable."
+          pending <- owned (Store.pendingPages access)
+          case pending of
+            Right [] -> pure (Right ())
+            Right pages -> do
+              allowed <- withTools snapshot dispatch (Just (executionCoordinate "read_tool_result")) \tools ->
+                case [check | ReaderTool {authorizeRead = check} <- tools] of
+                  [check] -> and <$> traverse (\(cursor, page) -> (== Right page) <$> owned (Store.readResultPage access cursor check)) pages
+                  _ -> pure False
+              pure (if allowed == Right True then Right () else refuse)
+            _ -> pure refuse
+        _ -> pure valid
     dispatchAuthority access snapshot lease = do
       authority <- env.authorize snapshot
       case authority of
@@ -302,10 +360,9 @@ modelContext snapshot operation input = do
   unless (Lazy.length (Aeson.encode input.view.context) <= fromIntegral (policyNumber snapshot.policy.contextBytes)) (Left (ExecutionPolicyRefused "model context exceeds the pinned byte ceiling"))
   unless (contextRequest input.view.context.messages == contextRequest snapshot.initialContext.messages) (Left CorruptReplay)
   context <- restoreContext input.view.context
-  tools <- case Aeson.fromJSON snapshot.offeredTools of Aeson.Success value -> Right (value :: [Tool.Tool]); _ -> Left UnsupportedReplay
-  unless (length tools <= 128 && sort (map (\(tool :: Tool.Tool) -> tool.name) tools) == sort (map (\(binding :: ToolBinding) -> executionCoordinateText binding.name) snapshot.toolBindings) && all (\(tool :: Tool.Tool) -> any (\(binding :: ToolBinding) -> executionCoordinateText binding.name == tool.name && binding.schemaDigest == executionDigestFor "shikigami.tool-schema/1" tool.parameters) snapshot.toolBindings) tools) (Left UnsupportedReplay)
+  menu <- acceptedMenu snapshot operation.specification.kind input
   when (operation.specification.kind == ModelSummary && (isNothing snapshot.policy.summaryTokens || maybe True (\requested -> maybe True (\cap -> requested > cap) snapshot.policy.summaryTokens) input.maxOutputTokens)) (Left (ExecutionPolicyRefused "summary output exceeds the pinned ceiling"))
-  let request = context & #tools .~ if operation.specification.kind == ModelSummary then Vector.empty else Vector.fromList tools
+  let request = context & #tools .~ Vector.fromList menu.definitions
   unless (snapshot.inputBounds == ((.bounds) <$> input.coverage)) (Left CorruptReplay)
   forM_ snapshot.inputBounds \bounds -> checkRequestSize snapshot.policy bounds request
   pure request

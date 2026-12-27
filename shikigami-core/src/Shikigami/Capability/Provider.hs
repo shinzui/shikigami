@@ -24,6 +24,7 @@ module Shikigami.Capability.Provider
     mkCapabilityProviderRegistry,
     emptyCapabilityProviderRegistry,
     resolveProvider,
+    captureProviders,
     withCapabilityOverlays,
     DurableToolContract (..),
     DurableAdapter (..),
@@ -139,10 +140,24 @@ data CapabilityLease = CapabilityLease
   }
 
 -- | A factory for one exact immutable public descriptor.
-data CapabilityProvider = CapabilityProvider
-  { descriptor :: !CapabilityDescriptor,
-    acquire :: !(CapabilityScope -> IO (Either CapabilityAcquireError CapabilityLease))
-  }
+data CapabilityProvider
+  = CapabilityProvider
+      { descriptor :: !CapabilityDescriptor,
+        acquire :: !(CapabilityScope -> IO (Either CapabilityAcquireError CapabilityLease))
+      }
+  | CaptureProvider
+      { descriptor :: !CapabilityDescriptor,
+        acquire :: !(CapabilityScope -> IO (Either CapabilityAcquireError CapabilityLease)),
+        acquireCapture :: !(CapabilityScope -> IO (Either CapabilityAcquireError CapabilityLease))
+      }
+
+-- The alternate lease preserves evidence only for opted-in execution.
+captureProviders :: CapabilityProviderRegistry -> CapabilityProviderRegistry
+captureProviders (CapabilityProviderRegistry providers adapters) =
+  CapabilityProviderRegistry (fmap choose providers) adapters
+  where
+    choose CaptureProvider {descriptor, acquireCapture} = CapabilityProvider descriptor acquireCapture
+    choose other = other
 
 data CapabilityProviderRegistry
   = CapabilityProviderRegistry
@@ -206,7 +221,8 @@ mkCapabilityProviderRegistry ::
 mkCapabilityProviderRegistry providers =
   (\registry -> CapabilityProviderRegistry registry Map.empty) <$> foldl' addProvider (Right Map.empty) providers
   where
-    addProvider accumulated provider@CapabilityProvider {descriptor = CapabilityDescriptor {capability, revision}} = do
+    addProvider accumulated provider = do
+      let CapabilityDescriptor {capability, revision} = provider.descriptor
       registry <- accumulated
       case Map.lookup (capability, revision) registry of
         Just _ -> Left DuplicateCapabilityProvider {capability, revision}
@@ -225,9 +241,9 @@ resolveProvider ::
 resolveProvider (CapabilityProviderRegistry registry _) expected@CapabilityDescriptor {capability, revision} =
   case Map.lookup (capability, revision) registry of
     Nothing -> Left CapabilityProviderUnavailable {capability, revision}
-    Just provider@CapabilityProvider {descriptor = actual}
-      | actual == expected -> Right provider
-      | otherwise -> Left CapabilityProviderDescriptorMismatch {expected, actual}
+    Just provider
+      | provider.descriptor == expected -> Right provider
+      | otherwise -> Left CapabilityProviderDescriptorMismatch {expected, actual = provider.descriptor}
 
 -- | Acquire every pinned provider, compose a derived registry, run one callback,
 -- and release all successful acquisitions in LIFO order. Acquisition and

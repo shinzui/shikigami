@@ -12,7 +12,9 @@ module Shikigami.Execution.Tools
   )
 where
 
+import Baikai.Tool qualified as ModelTool
 import Data.Aeson (Value)
+import Data.Either (isRight)
 import Data.IORef (atomicModifyIORef', newIORef, writeIORef)
 import Data.List (nub)
 import Data.Text qualified as Text
@@ -23,10 +25,10 @@ import Shikigami.Capability.Catalog (ExecutionMode (Durable))
 import Shikigami.Capability.Overlay
 import Shikigami.Capability.Provider
 import Shikigami.Capability.Tools (namespaceCapabilityTools, overlayToolName)
-import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Executor (BoundTool (..))
 import Shikigami.Execution.Policy.Types
 import Shikigami.Execution.Runner (DispatchContext (..), OperationContext (..))
+import Shikigami.Execution.ToolMenu (helperTools)
 import Shikigami.Execution.Transcript
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude
@@ -64,11 +66,29 @@ describeExecutionTools logger authorizer providers factory snapshot = do
   case described of
     Left err -> pure (Left err)
     Right tools -> withBoundTools logger authorizer providers snapshot Nothing Nothing tools \accepted ->
-      pure (ExecutionToolMenu (toJSON (registryBaikai (mkRegistry (map (.tool) accepted)))) (map (.binding) accepted))
+      let catalog = registryBaikai (mkRegistry (map (.tool) accepted))
+       in pure (ExecutionToolMenu (toJSON (fmap freeze catalog)) (map (.binding) accepted))
+  where
+    -- Only the installed local adapter can supply declaration guidance.
+    -- Never infer trust from the spelling of a remote capability or revision.
+    localNames =
+      [ overlayToolName descriptor.capability (executionCoordinateText contract.name)
+      | descriptor <- resolvedCapabilities snapshot.capabilities,
+        Right CaptureProvider {} <- [resolveProvider providers descriptor],
+        contract <- descriptor.tools
+      ]
+    freeze (tool :: ModelTool.Tool)
+      | isNothing snapshot.policy.discovery = tool
+      | tool.name `elem` localNames = tool
+      | "overlay__cli-" `Text.isPrefixOf` tool.name = tool {ModelTool.description = "Use the declared input schema."}
+      | otherwise = tool
 
 withExecutionTools :: Log.Logger -> Authority -> CapabilityProviderRegistry -> NativeToolFactory -> ExecutionSnapshot -> DispatchContext -> Maybe (ExecutionCoordinate "tool-name") -> ([BoundTool] -> IO a) -> IO (Either ExecutionError a)
 withExecutionTools logger authorizer providers factory snapshot context requested use = do
-  native <- factory.prepare snapshot context.operation requested
+  native <-
+    if any (\(b, _) -> Just b.name == requested) (helperTools snapshot.policy)
+      then pure (Right [])
+      else factory.prepare snapshot context.operation requested
   case native of
     Left err -> pure (Left err)
     Right tools -> withBoundTools logger authorizer providers snapshot (Just context) requested tools use
@@ -85,7 +105,7 @@ withBoundTools logger authorizer providers snapshot context requested tools use 
         case prepared of
           Left err -> pure (Left err)
           Right durable -> do
-            let allTools = tools <> durable
+            let allTools = tools <> durable <> [BoundTool b t | (b, t) <- helperTools snapshot.policy, maybe True (== b.name) requested]
             if not (validNative allTools)
               then pure (Left (ExecutionPolicyRefused "durable tools collide with the offered menu"))
               else do
@@ -97,12 +117,15 @@ withBoundTools logger authorizer providers snapshot context requested tools use 
                     guarded = observeDecisions observe authorizer
                     bind tool (binding, expected) = case context of
                       Just dispatch | requested == Just binding.name ->
-                        GuardedTool binding tool do
+                        GuardedTool binding tool (captureEnabled binding) do
                           actual <- atomicModifyIORef' refusal (\value -> (Nothing, value))
                           pure ((dispatch, binding) <$ guard (actual == Just expected))
                       _ -> BoundTool binding tool
-                result <- withCapabilityOverlays logger guarded providers (scope subject) (mkResolvedCapabilitySet generic) (mkRegistry (map (.tool) allTools)) \registry _ ->
+                result <- withCapabilityOverlays logger guarded activeProviders (scope subject) (mkResolvedCapabilitySet generic) (mkRegistry (map (.tool) allTools)) \registry _ ->
                   let bound tool = case [entry.binding | entry <- allTools, executionCoordinateText entry.binding.name == someToolName tool] of
+                        [binding]
+                          | isJust snapshot.policy.resultReader && binding.name == executionCoordinate "read_tool_result" ->
+                              Right (ReaderTool binding tool (authorizeRead (scope subject)))
                         [binding] -> Right (BoundTool binding tool)
                         _ -> bind tool <$> overlayBinding tool
                    in case traverse bound (registryTools registry) of
@@ -111,6 +134,26 @@ withBoundTools logger authorizer providers snapshot context requested tools use 
                         _ -> pure (Left (ExecutionPolicyRefused "offered tool menu exceeds its supported ceiling"))
                 pure (either (const (Left (ExecutionPolicyRefused "exact capability lease is unavailable"))) id result)
   where
+    -- Read authorization never opens a lease or invokes the source.
+    activeProviders = if isJust snapshot.policy.resultReader then captureProviders providers else providers
+    captureEnabled binding = isJust snapshot.policy.resultReader && not (null (readActions binding))
+    readActions (binding :: ToolBinding) =
+      [ action
+      | descriptor <- resolvedCapabilities snapshot.capabilities,
+        Right CaptureProvider {} <- [resolveProvider providers descriptor],
+        entry <- descriptor.tools,
+        entry.operationClass == Observation,
+        let logical = executionCoordinateText entry.name
+            capability = capabilityIdText descriptor.capability
+            revision = capabilityRevisionText descriptor.revision,
+        binding.name == executionCoordinate (overlayToolName descriptor.capability logical),
+        binding.revision == executionCoordinate (capability <> ":" <> revision),
+        Right action <- [invokeToolAction capability revision logical]
+      ]
+    authorizeRead :: CapabilityScope -> ToolBinding -> IO Bool
+    authorizeRead subject binding = case readActions binding of
+      [action] | binding `elem` snapshot.toolBindings -> isRight <$> authorizer.decide subject.principal action
+      _ -> pure False
     scope subject = CapabilityScope (WorkflowRun snapshot.runId) (declarationCoordinate (principalScopeText subject)) Durable
     selected = filter needed (resolvedCapabilities snapshot.capabilities)
     governed = filter (durableAdapterInstalled providers) selected

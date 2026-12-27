@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T04:21:46Z
       mode: "update"
       note: "Reconciled accepted Plan 157 M3, assigned shared interfaces, and pinned combined compaction and restart acceptance."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T04:24:09Z
+      mode: "implement"
+      note: "Implement protected menu selection and qualify governed tool use"
 ---
 
 # Make governed tools easier for agents to use
@@ -68,8 +73,8 @@ boundary between model presentation and authority.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Offer relevant tools and trusted guidance within the model budget | [docs/plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) | Plan 157 M3 (accepted) | None | Not Started |
-| 2 | Read bounded tool results without repeating the operation | [docs/plans/162-read-bounded-tool-results-without-repeating-the-operation.md](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md) | None | None | Not Started |
+| 1 | Offer relevant tools and trusted guidance within the model budget | [docs/plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) | Plan 157 M3 (accepted) | None | In Progress |
+| 2 | Read bounded tool results without repeating the operation | [docs/plans/162-read-bounded-tool-results-without-repeating-the-operation.md](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md) | None | None | In Progress |
 
 
 ## Dependency Graph
@@ -119,7 +124,9 @@ same bounded refusal without result bytes. Record serialized request sizes and t
 
 ## Progress
 
-Both children are ready to start. Combined discovery, restart and paging qualification remains open.
+Both children are in qualification. The combined PostgreSQL run recovered the
+cursor after summary and executor restart and read the tail with one launch.
+The complete PostgreSQL suite and compatibility checks remain open.
 
 
 ## Surprises & Discoveries
@@ -139,5 +146,10 @@ constraints let both improvements reuse the original admission and avoid acciden
 owner, and made compaction of the original result group part of the combined gate. This checks that
 the continuation survives when the original tool message leaves the model context.
 
+
+2026-12-27. Run the independent capture work alongside menu qualification to
+test their common protected input boundary before closing either child.
+The two new core modules are additive on the provisional exposed-module
+surface. Reviewed the generated pin for just these additions.
 
 ## Outcomes & Retrospective

@@ -1,7 +1,9 @@
 module Shikigami.ExecutionPolicySpec (tests) where
 
 import Baikai.Api (Api (OpenAIResponses))
+import Baikai.Context qualified as Context
 import Baikai.StopReason (StopReason (Length, Stop, ToolUse))
+import Baikai.Tool qualified as Tool
 import Control.Lens ((%~), (&), (.~))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
@@ -12,6 +14,7 @@ import Data.Generics.Labels ()
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Vector qualified as Vector
 import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
 import Shikigami.Behavior.Provider.Coordinate qualified as ProviderValue
 import Shikigami.Execution.Coordinate qualified as ExecutionValue
@@ -32,7 +35,13 @@ tests :: TestTree
 tests =
   testGroup
     "ExecutionPolicy"
-    [ testCase "technical execution workflow identity has a stable separator-safe vector" do
+    [ testCase "the complete serialized request fits at the boundary and refuses one byte over" do
+        let request = Context.emptyContext & #tools .~ Vector.singleton (Tool.mkTool "example" "雪" (Aeson.object ["note" .= Text.replicate 10000 "\n雪"]))
+            size = fromIntegral (Lazy.length (Aeson.encode request))
+            bounds = InputBounds V1 Utf8BytePerTokenV1 (size + 256 + 512) 512
+        checkRequestSize defaultHarnessPolicy bounds request @?= Right ()
+        assertBool "over budget" (isLeft (checkRequestSize defaultHarnessPolicy (bounds & #windowTokens .~ (size + 256 + 511)) request)),
+      testCase "technical execution workflow identity has a stable separator-safe vector" do
         let workflow = executionWorkflowId (executionIdentity "execution:fixture")
         workflow.unWorkflowId @?= "89a70fa2-523e-5bf7-908c-2bdeb675badb"
         mkWorkflowId workflow.unWorkflowId @?= Right workflow,
@@ -89,7 +98,7 @@ tests =
       testCase "historical model input bytes omit the new provenance extension" do
         context <- expectRight (selectContextView defaultHarnessPolicy (ReplayContext LegacyContext Nothing [UserTurn [TextBlock "request"] Nothing]))
         let legacy = Aeson.object ["format" .= (1 :: Int), "view" .= context, "maxOutputTokens" .= (Nothing :: Maybe Int)]
-            input = ModelOperationInput V1 context Nothing Nothing Nothing
+            input = ModelOperationInput V1 context Nothing Nothing Nothing Nothing
         Aeson.fromJSON legacy @?= Aeson.Success input
         Aeson.toJSON input @?= legacy,
       testCase "an enabled summary refuses a source it cannot faithfully include" do
@@ -129,7 +138,7 @@ tests =
             ref = fixturePayloadRef "payload" ("sha256:" <> Text.replicate 64 "a") 1
             operation = Operation V1 execution (fixtureRevision 0) specification (ExecutionValue.executionDigest "fingerprint") ref (Just ref) (Just NeedModel) NotMarkedUncertain Nothing
         selected <- expectRight (selectContextView policy source)
-        let old = ModelOperationInput V1 selected (Just (fixturePolicy 64)) Nothing Nothing
+        let old = ModelOperationInput V1 selected (Just (fixturePolicy 64)) Nothing Nothing Nothing
         prepareModelOperationInput policy ModelTurn source Nothing (Just (operation, old, answer "accepted")) @?= Left UnsupportedReplay,
       testCase "declaration can only narrow operator ceilings and cannot enable summaries" do
         let base = defaultHarnessPolicy & #outputRepairs .~ (fixturePolicy 2) & #output .~ JsonFields (map ExecutionValue.executionCoordinate ["accepted"]) & #deniedTools .~ (map ExecutionValue.executionCoordinate ["delete"])

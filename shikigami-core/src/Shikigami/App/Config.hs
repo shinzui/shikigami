@@ -198,6 +198,7 @@ import Shikigami.Directory (DirectorySettings (..))
 import Shikigami.Duration
 import Shikigami.Execution.Capacity qualified as Capacity
 import Shikigami.Execution.Policy.Types qualified as Harness
+import Shikigami.FormatVersion qualified as Reader
 import Shikigami.Inspection.Settings (InspectionSettings (..))
 import Shikigami.Objective.Tracker.Config (TrackerSettings, defaultTrackerSettings)
 import Shikigami.Objective.Types (ObjectiveSettings, defaultObjectiveSettings)
@@ -672,8 +673,15 @@ harnessSetting :: Setting Harness.HarnessPolicy
 harnessSetting = publicSettingWithRenderer behaviorHarnessKey "Skill harness ceilings and restrictions" checked renderJson
   where
     checked = decoder \key raw -> do
-      options <- runDecoder jsonDecoder key raw
-      either (Left . decodeFailure key) Right (Harness.applyHarnessOptions Harness.defaultHarnessPolicy options)
+      value <- runDecoder jsonDecoder key raw
+      let parse = Aeson.withObject "operator harness" \fields -> do
+            discovery <- fields .:? "toolDiscovery"
+            reader <- fields .:? "readToolResult"
+            options <- Aeson.parseJSON (Aeson.Object (KeyMap.delete "readToolResult" (KeyMap.delete "toolDiscovery" fields)))
+            pure (Harness.applyHarnessOptions (Harness.defaultHarnessPolicy {Harness.discovery = discovery, Harness.resultReader = if reader == Just True then Just Reader.V1 else Nothing}) options)
+      case AesonTypes.parseMaybe parse value of
+        Nothing -> Left (decodeFailure key "invalid operator harness")
+        Just result -> either (Left . decodeFailure key) Right result
 
 decisionModelsConfig :: Config (Either DecisionFailure Decision.ModelCatalog)
 decisionModelsConfig =

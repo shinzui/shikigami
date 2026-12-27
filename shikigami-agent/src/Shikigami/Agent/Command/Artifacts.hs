@@ -140,10 +140,16 @@ askScope = \case
 
 renderArtifact :: RunArtifact -> Text
 renderArtifact artifact =
-  artifact.step <> "  " <> kindText artifact <> "  " <> Text.pack (show artifact.bytes) <> " bytes  " <> Text.pack artifact.path
+  artifact.step <> "  " <> kindText artifact <> "  " <> Text.pack (show artifact.bytes) <> " retained bytes  " <> completeness artifact <> "  " <> Text.pack artifact.path
 
 artifactValue :: RunArtifact -> Value
-artifactValue artifact = object ["step" .= artifact.step, "kind" .= kindText artifact, "bytes" .= artifact.bytes, "path" .= artifact.path]
+artifactValue artifact = object ["step" .= artifact.step, "kind" .= kindText artifact, "bytes" .= artifact.bytes, "completeness" .= completeness artifact, "path" .= artifact.path]
+
+-- A file listing knows retained size only. The gate owns capture loss.
+completeness :: RunArtifact -> Text
+completeness artifact = case artifact.kind of
+  ToolOutput -> "capture unknown"
+  FinalMessage -> "retained message"
 
 kindText :: RunArtifact -> Text
 kindText artifact = case (artifact.kind, takeFileName artifact.path) of

@@ -36,6 +36,7 @@ import Shikigami.Capability.Overlay (CapabilityDescriptor (..), CapabilityToolDe
 import Shikigami.Capability.Provider (CapabilityLease (..), CapabilityProvider (..), CapabilityRun (..), CapabilityScope (..))
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Coordinate (executionCoordinate)
+import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), TierLabel, mkRecordEntry, mkRecordKind)
 import Shikigami.Trust.LocalOperator.Approvals (ProgramPath, mkLaunchDeadline, mkOutputLimit, programPathText, resolveProgram)
 import Shikigami.Workspace.Launch (CapturedOutput (..), LaunchOutcome (..), LaunchRequest (..), LaunchResult (..), ProcessLauncher (..), renderLaunchRefusal, worktreeRoot)
@@ -86,18 +87,17 @@ data CliToolHost = CliToolHost
 
 cliToolProvider :: CliToolHost -> LocatedCliTool -> CapabilityProvider
 cliToolProvider toolHost located =
-  CapabilityProvider
-    { descriptor = located.descriptor,
-      acquire = \scope ->
-        pure
-          ( Right
-              CapabilityLease
-                { descriptor = located.descriptor,
-                  tools = [mkDynTool "run" (description located.decl) argumentSchema \input -> unsafeEff_ (call toolHost scope located input)],
-                  release = pure (Right ())
-                }
-          )
-    }
+  CaptureProvider located.descriptor (lease False) (lease True)
+  where
+    lease capture scope =
+      pure
+        ( Right
+            CapabilityLease
+              { descriptor = located.descriptor,
+                tools = [mkDynTool "run" (description located.decl) argumentSchema \input -> unsafeEff_ (call capture toolHost scope located input)],
+                release = pure (Right ())
+              }
+        )
 
 description :: CliToolDecl -> Text
 description tool =
@@ -116,18 +116,21 @@ argumentSchema =
       "additionalProperties" .= False
     ]
 
-call :: CliToolHost -> CapabilityScope -> LocatedCliTool -> Value -> IO (Either ToolError ToolOutput)
-call toolHost scope located input = case argumentsOf input of
+call :: Bool -> CliToolHost -> CapabilityScope -> LocatedCliTool -> Value -> IO (Either ToolError ToolOutput)
+call capture toolHost scope located input = case argumentsOf input of
   Nothing -> pure (Left (ToolArgsInvalid "run" "expected {\"args\": [string]}"))
   Just arguments ->
-    runCliTool toolHost scope located arguments <&> \case
+    runWithCapture capture toolHost scope located arguments <&> \case
       Left problem -> Left (ToolRunFailed "run" problem)
       Right result -> Right (textToolOutput (Text.Encoding.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode result))))
 
 -- | One call: refused unless a declared pattern matches, otherwise run with
 -- no shell under the call's limits. Either way one @tool.called@ entry.
 runCliTool :: CliToolHost -> CapabilityScope -> LocatedCliTool -> [Text] -> IO (Either Text Value)
-runCliTool toolHost scope located arguments = case decideCliArguments located.decl arguments of
+runCliTool = runWithCapture False
+
+runWithCapture :: Bool -> CliToolHost -> CapabilityScope -> LocatedCliTool -> [Text] -> IO (Either Text Value)
+runWithCapture capture toolHost scope located arguments = case decideCliArguments located.decl arguments of
   Left refusal -> do
     appendCalled toolHost scope located arguments (object ["decision" .= ("refused" :: Text), "reason" .= renderCliRefusal refusal])
     pure (Left (renderCliRefusal refusal))
@@ -152,17 +155,21 @@ runCliTool toolHost scope located arguments = case decideCliArguments located.de
                   Exited (ExitFailure code) -> Just code
                   DeadlineExpired -> Nothing
             appendCalled toolHost scope located arguments (object ["decision" .= ("admitted" :: Text), "exitCode" .= exitCode, "timedOut" .= (outcome == DeadlineExpired), "elapsedMs" .= elapsedMs])
-            pure
-              ( Right
-                  ( object
-                      [ "exitCode" .= exitCode,
-                        "timedOut" .= (outcome == DeadlineExpired),
-                        "stdout" .= stdout.text,
-                        "stderr" .= stderr.text,
-                        "truncated" .= (stdout.dropped > 0 || stderr.dropped > 0)
-                      ]
+            let stream output = Page.capture output.retained (if output.readComplete then Just output.dropped else Nothing)
+            if capture
+              then pure (Right (Aeson.toJSON (exitCode, outcome == DeadlineExpired, stream stdout, stream stderr)))
+              else
+                pure
+                  ( Right
+                      ( object
+                          [ "exitCode" .= exitCode,
+                            "timedOut" .= (outcome == DeadlineExpired),
+                            "stdout" .= stdout.text,
+                            "stderr" .= stderr.text,
+                            "truncated" .= (stdout.dropped > 0 || stderr.dropped > 0)
+                          ]
+                      )
                   )
-              )
       _ -> pure (Left "the declared limits are out of range")
 
 argumentsOf :: Value -> Maybe [Text]

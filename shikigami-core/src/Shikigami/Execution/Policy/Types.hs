@@ -53,6 +53,13 @@ instance FromJSON HarnessOverrides where
 emptyHarnessOverrides :: HarnessOverrides
 emptyHarnessOverrides = HarnessOverrides Nothing Nothing Nothing Nothing [] [] Nothing Nothing Nothing Nothing
 
+data Discovery = Discovery
+  { initial :: ![Text],
+    maxMatches :: !Int
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
 data HarnessPolicy = HarnessPolicy
   { format :: !(FormatVersion "harness-policy"),
     maxModelTurns :: !ModelTurnLimit,
@@ -64,13 +71,15 @@ data HarnessPolicy = HarnessPolicy
     permissionSeconds :: !PermissionLifetime,
     output :: !OutputRequirement,
     recoveryAttempts :: !RecoveryAttemptLimit,
-    summaryTokens :: !(Maybe SummaryTokenLimit)
+    summaryTokens :: !(Maybe SummaryTokenLimit),
+    discovery :: !(Maybe Discovery),
+    resultReader :: !(Maybe (FormatVersion "result-reader"))
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON HarnessPolicy where
   toJSON policy = case Aeson.genericToJSON Aeson.defaultOptions policy of
-    Aeson.Object fields -> Aeson.Object ((if policyNumber policy.recoveryAttempts == 0 then KeyMap.delete "recoveryAttempts" else id) ((if isNothing policy.summaryTokens then KeyMap.delete "summaryTokens" else id) fields))
+    Aeson.Object fields -> Aeson.Object $ (if isNothing policy.resultReader then KeyMap.delete "resultReader" else id) $ (if isNothing policy.discovery then KeyMap.delete "discovery" else id) $ ((if policyNumber policy.recoveryAttempts == 0 then KeyMap.delete "recoveryAttempts" else id) ((if isNothing policy.summaryTokens then KeyMap.delete "summaryTokens" else id) fields))
     value -> value
 
 instance FromJSON HarnessPolicy where
@@ -79,12 +88,13 @@ instance FromJSON HarnessPolicy where
     either (fail . Text.unpack) (const (pure policy)) (validateHarnessPolicy policy)
 
 defaultHarnessPolicy :: HarnessPolicy
-defaultHarnessPolicy = HarnessPolicy V1 defaultModelTurns defaultRepairs defaultContextBytes defaultRecentMessages [] [] defaultPermissionLifetime AnyReply defaultRecoveryAttempts Nothing
+defaultHarnessPolicy = HarnessPolicy V1 defaultModelTurns defaultRepairs defaultContextBytes defaultRecentMessages [] [] defaultPermissionLifetime AnyReply defaultRecoveryAttempts Nothing Nothing Nothing
 
 validateHarnessPolicy :: HarnessPolicy -> Either Text ()
 validateHarnessPolicy policy = do
   unless (policy.format == V1) (Left "unsupported harness policy version")
   unless (all validNames [policy.deniedTools, policy.humanTools]) (Left "invalid tool permission list")
+  forM_ policy.discovery \d -> unless (d.maxMatches >= 1 && d.maxMatches <= 8 && length d.initial <= 127 && nub d.initial == d.initial && all (\n -> not (Text.null n) && Text.length n <= 256) d.initial) (Left "invalid tool discovery limits")
   case policy.output of
     JsonFields names -> unless (validNames names) (Left "invalid output field list")
     _ -> Right ()

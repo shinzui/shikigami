@@ -31,6 +31,19 @@ leaves the protected operation evidence available to its replay owner under
 [ADR 53](0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md).
 
 
+The execution-helper/1 binding pins discovery semantics. The protected
+request stores the selected definitions, their ordered bindings and a digest
+of guidance. A committed search affects one ordinary request. Compaction
+and retry preserve that choice. A repair starts from the required and
+initial names. The reader follows the same binding cap as every other tool.
+
+A provider must explicitly supply a capture lease for paging. The execution
+owner records per-stream capture loss and keeps the latest cursors in the
+accepted context independently of the original result group. Only typed
+execution data can create these notices. At read and first delivery, the
+worker checks the original action on the live authority port. Terminal
+execution closes page access without deleting retained evidence.
+
 ## Alternatives rejected
 
 Validating calls against the entire admitted catalog would allow calls to hidden tools. Reconstructing

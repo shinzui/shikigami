@@ -13,7 +13,7 @@ import Control.Concurrent.Async (async, race, wait)
 import Control.Exception (IOException, SomeException, try)
 import Control.Monad (void)
 import Data.ByteString qualified as ByteString
-import Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (mapMaybe)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
@@ -82,12 +82,13 @@ launchOnHost LaunchRequest {program, arguments, directory, inherit, deadline, ou
 -- | Read a stream to its end, keeping the first @limit@ bytes.
 drain :: Int -> Handle -> IO CapturedOutput
 drain limit handle = do
+  complete <- newIORef True
   kept <- newIORef ByteString.empty
   dropped <- newIORef (0 :: Natural)
   let loop = do
         chunk <- try (ByteString.hGetSome handle 65536)
         case chunk of
-          Left (_ :: IOException) -> pure ()
+          Left (_ :: IOException) -> writeIORef complete False
           Right bytes
             | ByteString.null bytes -> pure ()
             | otherwise -> do
@@ -99,4 +100,5 @@ drain limit handle = do
                 loop
   loop
   void (try @IOException (hClose handle))
-  CapturedOutput <$> (Text.Encoding.decodeUtf8Lenient <$> readIORef kept) <*> readIORef dropped
+  raw <- readIORef kept
+  CapturedOutput (Text.Encoding.decodeUtf8Lenient raw) <$> readIORef dropped <*> pure raw <*> readIORef complete

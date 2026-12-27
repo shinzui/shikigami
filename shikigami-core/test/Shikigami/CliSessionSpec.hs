@@ -33,6 +33,8 @@ import Numeric (showHex)
 import Shikigami.Behavior.CliSession
 import Shikigami.Behavior.CliSession.Bridge
 import Shikigami.Behavior.CliSession.Vendor
+import Shikigami.Execution.Policy.Types (Discovery (..), defaultHarnessPolicy)
+import Shikigami.Execution.Start (checkSkillModel)
 import System.Directory (createDirectory, doesPathExist, getTemporaryDirectory, listDirectory, removePathForcibly)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath ((</>))
@@ -45,7 +47,13 @@ tests :: TestTree
 tests =
   testGroup
     "cli session"
-    [ testCase "renders the qualified Claude Code and Codex flag sets" renders,
+    [ testCase "discovery refuses a fixed CLI bridge before launch" do
+        let model = cliSessionModel (claudeSpec "unused")
+        checkSkillModel defaultHarnessPolicy model @?= Right ()
+        case checkSkillModel (defaultHarnessPolicy & #discovery .~ Just (Discovery [] 2)) model of
+          Left _ -> pure ()
+          Right () -> assertFailure "accepted discovery on a fixed bridge",
+      testCase "renders the qualified Claude Code and Codex flag sets" renders,
       testCase "a started-again context carries its whole history" restartedPrompt,
       testCase "one call is one turn, and its result reaches the CLI" oneCall,
       testCase "calls within the gather window are one turn, in order" gathered,

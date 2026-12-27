@@ -68,8 +68,9 @@ prepareAcceptedTool now stopped cutoff access operationId offered authorize = do
         Left err -> pure (Left err)
         Right tool -> do
           outcome <- Store.readReplayPayload @OperationOutcome access "operation-outcome" tool.response
+          producing <- Store.producingBindings access tool.response
           case outcome of
-            Right (ModelReturned assistant _) -> case validatePreparedTool now stopped cutoff snapshot state operation tool assistant offered of
+            Right (ModelReturned assistant _) -> case producing >>= \menu -> validatePreparedTool now stopped cutoff snapshot state operation tool assistant (filter (`elem` menu) offered) of
               Left err -> pure (Left err)
               Right ToolPermissionNeeded -> pure (Right ToolPermissionNeeded)
               Right ready@(ToolReady prepared) -> do
