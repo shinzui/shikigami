@@ -87,8 +87,8 @@ governs wait and usage reporting.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Bind reusable summaries to a verified prefix of Skill history | [docs/plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) | [Plan 157 M3](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) (accepted) | None | In Progress |
-| 2 | Run speculative summaries alongside foreground Skill work | [docs/plans/164-run-speculative-summaries-alongside-foreground-skill-work.md](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) | EP-1 | None | Not Started |
+| 1 | Bind reusable summaries to a verified prefix of Skill history | [docs/plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) | [Plan 157 M3](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) (accepted) | None | Complete |
+| 2 | Run speculative summaries alongside foreground Skill work | [docs/plans/164-run-speculative-summaries-alongside-foreground-skill-work.md](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) | EP-1 | None | In Progress |
 
 
 ## Dependency Graph
@@ -136,7 +136,7 @@ enabling background dispatch.
 
 ## Progress
 
-EP-1 is In Progress. EP-2 awaits EP-1. Final acceptance requires a held
+EP-1 passed synchronous replay and append verification. EP-2 is In Progress. Final acceptance requires a held
 summary concurrent with a committed foreground receipt, restart and one adoption without another
 summary call. With one slot the same script must retain synchronous behavior.
 

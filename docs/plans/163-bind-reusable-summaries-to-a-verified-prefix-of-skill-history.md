@@ -48,14 +48,14 @@ mode and a tested adoption function for a later background producer.
 ## Progress
 
 - [x] (2026-12-27 05:33Z) M1. All 988 core tests passed, including lossless append, broken chain, changed source, mandatory gap and escaped-byte boundary cases.
-- [ ] M2. A protected synchronous summary survives restart and covers the next input exactly once.
-- [ ] M3. A real stored result can be checked against a longer window without weakening legacy replay.
+- [x] (2026-12-27 05:43Z) M2. A protected synchronous summary survives restart and covers the next input exactly once.
+- [x] (2026-12-27 05:43Z) M3. A real stored result can be checked against a longer window without weakening legacy replay.
 
 
-The real replay cases pass independently for both modes. The extended window accepts a whole
-exchange at the charged byte limit and rejects one extra byte. The driver also committed two successive summaries around one tool exchange in four model
-turns. The second partition reaches the first through its predecessor. The kernel, workflow and
-24 API surfaces passed. Full PostgreSQL qualification is running.
+All 988 unit tests, 625 PostgreSQL tests, the additional two-cut driver case, 11 kernel checks,
+workflow conformance and 24 API surfaces passed. The full database rerun used four test threads.
+Both prefix cases also passed together with one thread. The original serial suite used the
+earlier overfull fixture.
 
 ## Surprises & Discoveries
 
@@ -80,6 +80,13 @@ The run and conversation branches choose their context at admission without chan
 step. Use the same receipt projection to build the replay window and to check appended groups.
 
 ## Outcomes & Retrospective
+
+Both the ordinary and prefix controls produced the same encoded request after restart as
+uninterrupted selection for their own mode. Each paid for one tool-free summary and one reply.
+Two successive summaries around a tool exchange spent four model turns and retained one label.
+The isolated append used the real stored answer and a synthetic lossless link. The next plan
+must supply the actual concurrent producer. The operator switch is off by default. Workflow
+steps did not change. No friction entries required triage.
 
 
 ## Context and Orientation
