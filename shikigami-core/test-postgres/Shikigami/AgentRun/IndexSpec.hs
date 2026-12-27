@@ -13,7 +13,9 @@ import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.PGMQ (Job (..), QueueRef (..))
 import Keiro.Workflow (WorkflowId (..), WorkflowName (..), WorkflowOutcome (..))
-import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
+import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
+import Keiro.Workflow.Child.Schema (registerChildTx)
+import Keiro.Workflow.Instance (WorkflowStatus (..), recordCrashTx, upsertInstanceTx)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
@@ -25,6 +27,7 @@ import Shikigami.Agent.Run.Key (parseRunKey)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), defaultAgentRunHooks, runAgentRunWorkflow)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Index
 import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.RequestKey (parseRequestKey)
@@ -51,6 +54,9 @@ tests fixture =
         admit store middle (Just beta)
         admit store newer (Just alpha)
         admit store older (Just beta)
+        original <- right =<< lookupAdmission store older
+        fmap fst original @?= Just alpha
+        Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.NotRetained)
         replicateM_ 1000 (append store newer (Just alpha) "authority.decided" (object ["decision" .= ("allowed" :: Text)]))
         append store newer (Just alpha) "authority.decided" (object [])
         append store middle (Just beta) "authority.decided" (object ["decision" .= ("denied" :: Text)])
@@ -103,6 +109,40 @@ tests fixture =
             assertPublicFields "running" (Aeson.String "parked") parked
             assertPublicFields "running" (Aeson.String "executing") executing
           _ -> assertFailure "expected three runs",
+      testCase "retry and terminal reads leave owner facts unchanged and exclude private errors" $ withFixture fixture \store -> do
+        let observe run = right =<< Explain.explainRun store run (pure job.occurredAt) Nothing
+        Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.MissingAdmission)
+        admit store older (Just job.agentName)
+        seedInstance store older WfRunning Nothing [("ingest-job", toJSON job)]
+        _ <- right =<< runStoreIO store (runTransaction (recordCrashTx older.unWorkflowId agentRunWorkflowName.unWorkflowName "private"))
+        retry <- observe older
+        map (.reason) retry.nodes @?= ["retrying"]
+        observe older >>= (@?= retry)
+        admit store middle (Just job.agentName)
+        seedInstance store middle WfCancelled Nothing [("ingest-job", toJSON job)]
+        terminal <- observe middle
+        terminal.edges @?= []
+        map (.action) terminal.nodes @?= [Nothing],
+      testCase "cycles, completed results and oversized child sets cannot authorize an action" $ withFixture fixture \store -> do
+        let name = agentRunWorkflowName.unWorkflowName
+            link parent child = registerChildTx child.unWorkflowId name parent.unWorkflowId name (childResultStepName child)
+            check run = do
+              view <- right =<< Explain.explainRun store run (pure job.occurredAt) Nothing
+              view.coverage @?= Explain.Partial
+              view.edges @?= []
+              map (.action) view.nodes @?= [Nothing]
+        forM_ [older, middle, newer] \run -> do
+          admit store run (Just job.agentName)
+          seedInstance store run WfSuspended Nothing ([("ingest-job", toJSON job), (childSpawnStepName run, Aeson.Null)] <> [(childResultStepName run, Aeson.Null) | run == middle])
+        right
+          =<< runStoreIO
+            store
+            ( runTransaction do
+                link older older
+                link middle middle
+                forM_ [1 .. 101 :: Int] (link newer . WorkflowId . Text.pack . show)
+            )
+        mapM_ check [older, middle, newer],
       testCase "checked limits and canonical cursor bounds" do
         assertBool "reject zero" (isLeft (mkRunIndexLimit 0))
         assertBool "reject 101" (isLeft (mkRunIndexLimit 101))
@@ -171,6 +211,7 @@ tests fixture =
         query store 10 Nothing Nothing >>= (@?= Left RunIndexStoreUnavailable)
         right =<< Pool.use store.pool (Session.script "DROP TABLE shikigami.action_record")
         query store 10 Nothing Nothing >>= (@?= Left RunIndexStoreUnavailable)
+        Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.Unavailable)
         runIndexFailureText RunIndexStoreUnavailable @?= "the run index is unavailable",
       testCase "real successful and permanently failed runs agree with the public reader" $ withShikigamiFreshDatabase fixture \connection -> do
         let settings = defaultConnectionSettings connection

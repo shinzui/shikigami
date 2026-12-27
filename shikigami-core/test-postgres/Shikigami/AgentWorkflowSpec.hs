@@ -75,6 +75,7 @@ import Shikigami.Agent.Run (AgentRunResult (..), recallAgentLearnings, recallPri
 import Shikigami.Agent.Run.Key (RunKey, parseRunKey, runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), AgentRunHooks (..), SinkIntent (..), agentRunFailureDetail, agentRunRegistry, agentRunWorkflow, agentRunWorkflowName, defaultAgentRunHooks, executionRuntime, noCodingAgents, noDeclaredTools, publishSinkIntent, runAgentRunWorkflow)
+import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.Status qualified as RunStatus
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
@@ -99,7 +100,7 @@ import Shikigami.Attestation.Profile
     unlimitedProfileLimits,
   )
 import Shikigami.Attestation.Resolve (ProfileResolutionError (..), ResolvedProfile, parseResolvedProfile, postgresProfileStore, resolveProfile)
-import Shikigami.Authority (allowAllForTests, recorded)
+import Shikigami.Authority (allowAllForTests, recorded, recordedIn)
 import Shikigami.Behavior.Error (TransientBehaviorFailure (..))
 import Shikigami.Behavior.Provider.Coordinate qualified as Coordinate
 import Shikigami.Behavior.Run (BehaviorEnv, newBehaviorEnv, newBehaviorEnvWithTraceSink)
@@ -1799,7 +1800,7 @@ tests databaseFixture =
                 behaviorEnv <- newBehaviorEnv
                 aidRef <- newIORef Nothing
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
-                    deps = testDepsWithApproval appEnv behaviorEnv defaultAgentRunHooks (approvalEnv aidRef)
+                    deps = (testDepsWithApproval appEnv behaviorEnv defaultAgentRunHooks (approvalEnv aidRef)) {actionAuthority = recordedIn Log.silentLogger Nothing kirokuStore.pool allowAllForTests}
 
                 parked <- runAgentRunWorkflow deps approvalJob
                 case parked of
@@ -1821,8 +1822,21 @@ tests databaseFixture =
                 protected <- runAppIO appEnv (Gc.listWorkflowGcCandidates (addUTCTime (91 * 86400) now) terminalWorkflowRetention)
                 assertEqual "even old live parent and approval child are not collectible" (Right []) protected
                 aid <- readCapturedAwakeable aidRef
+                readsRef <- newIORef (0 :: Int)
+                let observe at hint = either (assertFailure . show) pure =<< Explain.explainRun kirokuStore (runJobWorkflowId approvalJob) (pure at) hint
+                    matches = Just (\_ token -> modifyIORef' readsRef (+ 1) >> pure (aid == token))
+                    actions view = [action | n <- (view :: Explain.Explanation).nodes, Just action <- [n.action]]
+                local <- observe now matches
+                metadata <- observe now Nothing
+                assertEqual "one confirmed hint" 1 (length (actions local))
+                assertEqual "one dependency" 1 (length local.edges)
+                assertEqual "no inbox IO for metadata" 1 =<< readIORef readsRef
+                assertEqual "same owner evidence" metadata local {Explain.nodes = [n {Explain.action = Nothing} | n <- local.nodes]}
+                assertEqual "mismatched ask" [] . actions =<< observe now (Just (\_ _ -> pure False))
+                assertEqual "expired" [] . actions =<< observe (addUTCTime 10000 now) matches
                 resolved <- resolveApproval appEnv aid (Approved (object ["approved" .= True]))
                 assertBool "approval signal resolves the awakeable" resolved
+                assertEqual "a stale ask is no longer actionable" [] . actions =<< observe now matches
                 completedCount <- resumeApprovalToCompletion appEnv deps
                 assertEqual "resume passes complete child and parent" 2 completedCount
 

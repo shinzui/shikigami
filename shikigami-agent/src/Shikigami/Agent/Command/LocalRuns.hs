@@ -3,6 +3,7 @@ module Shikigami.Agent.Command.LocalRuns
   ( RunsQuery (..),
     RunsFormat (..),
     ArtifactsQuery (..),
+    renderExplanation,
     renderRunsText,
     renderRunsJson,
     runLocalRuns,
@@ -20,14 +21,17 @@ import Data.Maybe (isJust, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import Data.Time (diffUTCTime)
+import Data.Time (diffUTCTime, getCurrentTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Keiro.Workflow (WorkflowId (..), loadStepIndex)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
+import Shikigami.Agent.Approval (reviewRequestIdText)
+import Shikigami.Agent.Approval.LocalInbox (matchesPendingApproval)
 import Shikigami.Agent.Command.Artifacts (ArtifactScope (WholeRun), ArtifactSelection, ExportedMessage (..), exportMessages, renderArtifact, runArtifacts)
-import Shikigami.Agent.Command.Local (readLocalPendingApprovals)
+import Shikigami.Agent.Command.Local (approvalInboxDirectory, readLocalPendingApprovals)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Index qualified as Index
 import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
@@ -42,15 +46,17 @@ import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (stderr)
 import Text.Read (readMaybe)
 
-data RunsQuery = RunsQuery
-  { run :: !(Maybe Text),
-    limit :: !Text,
-    agent :: !(Maybe Text),
-    after :: !(Maybe Text),
-    json :: !RunsFormat,
-    -- | List one run's kept files instead of its record.
-    artifacts :: !(Maybe ArtifactsQuery)
-  }
+data RunsQuery
+  = RunsQuery
+      { run :: !(Maybe Text),
+        limit :: !Text,
+        agent :: !(Maybe Text),
+        after :: !(Maybe Text),
+        json :: !RunsFormat,
+        -- | List one run's kept files instead of its record.
+        artifacts :: !(Maybe ArtifactsQuery)
+      }
+  | ExplainRun Text RunsFormat
   deriving stock (Eq, Show)
 
 -- | Which kept files to list, and where to copy the coding agents' answers.
@@ -64,6 +70,21 @@ data RunsFormat = RunsText | RunsJson
   deriving stock (Eq, Show)
 
 runLocalRuns :: RunsQuery -> AppConfig -> IO ()
+runLocalRuns (ExplainRun identifier format) config = do
+  connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local runs explain" config
+  inbox <- approvalInboxDirectory config
+  result <- try @IOException do
+    verifyShikigamiMigrations connection
+    withStore (defaultConnectionSettings connection) \store ->
+      Explain.explainRun store (WorkflowId identifier) getCurrentTime (Just (matchesPendingApproval inbox))
+  case either (const (Left Explain.Unavailable)) id result of
+    Left Explain.MissingAdmission -> die 1 "no admission for this run"
+    Left Explain.NotRetained -> die 1 "run history is no longer retained"
+    Left Explain.InvalidHistory -> die 1 "invalid run history"
+    Left Explain.Unavailable -> die 1 "run store unavailable"
+    Right view -> case format of
+      RunsJson -> LazyChar8.putStrLn (Aeson.encode view)
+      RunsText -> TextIO.putStr (renderExplanation view)
 runLocalRuns RunsQuery {run, limit, agent, after, json, artifacts} config = case run of
   Just runId -> do
     when (isJust agent || isJust after || json == RunsJson) $
@@ -199,3 +220,19 @@ number = Text.pack . show
 
 die :: Int -> Text -> IO a
 die code message = getProgName >>= \program -> TextIO.hPutStrLn stderr (Text.pack program <> ": " <> message) >> exitWith (ExitFailure code)
+
+renderExplanation :: Explain.Explanation -> Text
+renderExplanation view =
+  Text.unlines $
+    (Status.lifecycleText view.lifecycle <> " (" <> number view.coverage <> ")")
+      : [ n.key.owner
+            <> " "
+            <> n.key.identifier
+            <> " generation "
+            <> number n.key.generation
+            <> "  "
+            <> n.reason
+            <> maybe "" ((" until " <>) . Text.pack . iso8601Show) n.deadline
+            <> maybe "" (\(Explain.InspectReview review) -> "\n  shikigami local approvals show " <> reviewRequestIdText review) n.action
+        | n <- view.nodes
+        ]

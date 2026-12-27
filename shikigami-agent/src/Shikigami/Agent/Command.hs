@@ -373,6 +373,7 @@ runsParser :: Parser RunsQuery
 runsParser =
   hsubparser
     ( command "list" (info listing (progDesc "List recent runs with outcome, decisions and report, newest first"))
+        <> command "explain" (info (ExplainRun <$> strArgument (metavar "RUN-ID") <*> format) (progDesc "Explain a run’s current dependencies"))
         <> command "show" (info showing (progDesc "Show one run's record and outputs"))
     )
     <|> (RunsQuery <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs")) <*> limitOption <*> agentOption <*> afterOption <*> format <*> artifactsOption)

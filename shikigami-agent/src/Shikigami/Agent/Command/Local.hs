@@ -15,6 +15,7 @@ module Shikigami.Agent.Command.Local
     ApprovalsFormat (..),
     runLocal,
     readLocalPendingApprovals,
+    approvalInboxDirectory,
   )
 where
 

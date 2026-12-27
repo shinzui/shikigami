@@ -72,6 +72,7 @@ library internal
     Shikigami.Agent.Workflow
     Shikigami.Agent.Workflow.Input
     Shikigami.Agent.Workflow.Name
+    Shikigami.AgentRun.Explanation
     Shikigami.AgentRun.Index
     Shikigami.AgentRun.Ledger
     Shikigami.AgentRun.Outcome
@@ -603,6 +604,7 @@ library
     Shikigami.Agent.Skill,
     Shikigami.Agent.Workflow,
     Shikigami.Agent.Workflow.Name,
+    Shikigami.AgentRun.Explanation,
     Shikigami.AgentRun.Index,
     Shikigami.AgentRun.Ledger,
     Shikigami.AgentRun.Outcome,

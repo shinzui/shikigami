@@ -98,6 +98,10 @@ tests =
                 "arg=--bash-completion-word",
                 "arg=sh"
               ],
+      testCase "run explanations complete offline" $ withFakes \run -> do
+        (exit, out, _) <- run [] (completion 3 ["shikigami", "local", "runs", "ex"])
+        exit @?= ExitSuccess
+        words out `sameSet` ["explain"],
       testCase "a completion request past the local plane is answered by its real parser" $ withFakes \run -> do
         (exit, out, _) <- run [] (completion 2 ["shikigami", "local", "ru"])
         exit @?= ExitSuccess

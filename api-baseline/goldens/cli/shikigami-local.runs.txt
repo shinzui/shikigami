@@ -22,4 +22,5 @@ Available options:
 Available commands:
   list                     List recent runs with outcome, decisions and report,
                            newest first
+  explain                  Explain a run’s current dependencies
   show                     Show one run's record and outputs

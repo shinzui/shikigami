@@ -13,6 +13,7 @@ module Shikigami.Agent.Approval.LocalInbox
     listPendingApprovals,
     readPendingApproval,
     inspectPendingApproval,
+    matchesPendingApproval,
     removePendingApproval,
     pendingToken,
     localInboxDirectory,
@@ -32,12 +33,13 @@ import Data.Time (UTCTime, addUTCTime, getCurrentTime)
 import Data.UUID qualified as UUID
 import GHC.Generics (Generic)
 import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdText)
-import Shikigami.Agent.Approval (ApprovalRequest (..), reviewRequestIdText)
+import Shikigami.Agent.Approval (ApprovalRequest (..), ReviewRequestId, reviewRequestIdText)
 import Shikigami.Agent.Approval.Workflow (ApprovalNotificationError (..), ApprovalNotifier (..))
 import Shikigami.Duration (durationTime)
 import Shikigami.Output.Local (boundedLocalText)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeFile, renameFile)
 import System.FilePath ((</>))
+import System.IO (IOMode (ReadMode), withBinaryFile)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (setFileMode)
 
@@ -142,3 +144,17 @@ localInboxDirectory stateDirectory = stateDirectory </> "approvals"
 
 pendingToken :: PendingApproval -> Maybe AwakeableId
 pendingToken pending = AwakeableId <$> UUID.fromText pending.token
+
+-- | An optional hint. Do not enumerate the directory or trust the file clock.
+matchesPendingApproval :: FilePath -> ReviewRequestId -> AwakeableId -> IO Bool
+matchesPendingApproval inbox review aid = do
+  let identifier = reviewRequestIdText review
+      path = inbox </> Text.unpack identifier <> ".json"
+      limit = 2 * 1024 * 1024
+  result <- try @IOException (withBinaryFile path ReadMode (\handle -> ByteString.hGet handle (limit + 1)))
+  pure case result of
+    Right bytes
+      | ByteString.length bytes <= limit,
+        Just ask <- Aeson.decodeStrict' bytes ->
+          ask.reviewId == identifier && pendingToken ask == Just aid
+    _ -> False

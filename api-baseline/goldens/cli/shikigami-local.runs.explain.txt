@@ -1,0 +1,7 @@
+Usage: shikigami-local runs explain RUN-ID [--json]
+
+  Explain a run’s current dependencies
+
+Available options:
+  --json                   Print one page as JSON
+  -h,--help                Show this help text

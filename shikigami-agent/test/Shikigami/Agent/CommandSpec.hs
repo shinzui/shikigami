@@ -249,6 +249,7 @@ localRunsTests =
         forM_
           [ ["runs"],
             ["runs", "--agent", "agent", "--limit", "5", "--after", "r18", "--json"],
+            ["runs", "explain", "full-id", "--json"],
             ["runs", "full-id", "--limit", "1000"]
           ]
           \args -> case parse args of

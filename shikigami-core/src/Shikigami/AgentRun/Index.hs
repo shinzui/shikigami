@@ -18,6 +18,7 @@ module Shikigami.AgentRun.Index
     RunIndexFailure (..),
     runIndexFailureText,
     readRunIndex,
+    lookupAdmission,
   )
 where
 
@@ -317,3 +318,20 @@ indexStatement =
         <*> text
         <*> (DecisionTally <$> count <*> count)
         <*> (RecordedDeliveries <$> locations <*> count <*> column (Decoders.listArray (Decoders.nonNullable Decoders.bool)) <*> locations <*> count)
+
+-- | The original admission is authoritative even if a duplicate was appended
+-- under another principal. Never filter the owner before choosing the row.
+lookupAdmission :: KirokuStore -> WorkflowId -> IO (Either RunIndexFailure (Maybe (AgentName, Text)))
+lookupAdmission store runId = do
+  result <- Pool.use store.pool (Session.statement runId.unWorkflowId statement)
+  pure do
+    row <- first (const RunIndexStoreUnavailable) result
+    forM row \(name, principal) -> case name >>= either (const Nothing) Just . mkAgentName of
+      Just agent | not (Text.null (Text.strip principal)) -> Right (agent, principal)
+      _ -> Left (RunIndexRecordInvalid runId.unWorkflowId)
+  where
+    statement =
+      preparable
+        "SELECT agent, principal FROM shikigami.action_record WHERE kind='run.admitted' AND run_id=$1 ORDER BY seq LIMIT 1"
+        (Encoders.param (Encoders.nonNullable Encoders.text))
+        (Decoders.rowMaybe ((,) <$> Decoders.column (Decoders.nullable Decoders.text) <*> Decoders.column (Decoders.nonNullable Decoders.text)))

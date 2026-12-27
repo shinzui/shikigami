@@ -219,6 +219,12 @@ it has been rehearsed on one Mac, including with Claude Code as the model.
 
 ## What you granted, and what happened
 
+Use `shikigami local runs explain RUN-ID` to see current dependencies, retries and deadlines.
+Add `--json` for the observed graph. A partial or stale observation can miss a wait.
+Follow the suggested `shikigami local approvals show REVIEW-ID` command to inspect a pending
+local ask. After a decision the suggestion disappears even if the run still awaits resume.
+
+
 ```bash
 shikigami local grants                    # the approvals file and every stored grant, with its placement
 shikigami local grants add <AGENT> --in <REPO> # confirm without a run (repeat --in; --payload JSON for a playbook; --placement in-place|separate-worktree, --site machines:<NAME>)

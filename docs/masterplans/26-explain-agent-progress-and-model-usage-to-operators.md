@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-26T21:29:34Z
       mode: "update"
       note: "Keep both children independent and assign admission, CLI, scripted approval and HTTP integration checks under proposed ADR 149."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T02:09:16Z
+      mode: "implement"
+      note: "Implement owner-backed operator reads and verify their command and workflow boundaries."
 ---
 
 # Explain agent progress and model usage to operators
@@ -74,8 +79,8 @@ separate serving work.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Explain which dependency is holding an agent run | [docs/plans/159-explain-which-dependency-is-holding-an-agent-run.md](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) | None | None | Not Started |
-| 2 | Report model usage and cost by run and conversation | [docs/plans/160-report-model-usage-and-cost-by-run-and-conversation.md](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) | None | None | Not Started |
+| 1 | Explain which dependency is holding an agent run | [docs/plans/159-explain-which-dependency-is-holding-an-agent-run.md](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) | None | None | In Progress |
+| 2 | Report model usage and cost by run and conversation | [docs/plans/160-report-model-usage-and-cost-by-run-and-conversation.md](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) | None | None | In Progress |
 
 
 ## Dependency Graph
@@ -146,7 +151,7 @@ billing and the production provider trial in
 
 ## Progress
 
-Both children remain Not Started and can begin. The shared approval and usage fixture, combined
+Plan 159 passed the local approval trial and awaits the combined checks. Plan 160 is in progress. The shared approval and usage fixture, combined
 command checks and HTTP compatibility checks remain open.
 
 

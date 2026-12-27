@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-26T21:29:34Z
       mode: "update"
       note: "Validate current wait paths, timer and permission expiry, stale inbox handling and read-only CLI behavior."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T02:09:16Z
+      mode: "implement"
+      note: "Implement owner-backed operator reads and verify their command and workflow boundaries."
 ---
 
 # Explain which dependency is holding an agent run
@@ -42,9 +47,11 @@ it. Existing status and list output stay compatible.
 
 ## Progress
 
-- [ ] M1. An exact parent link explains a pending review.
+- [x] 2026-12-27 UTC. M1. An exact parent link explains a pending review.
 - [ ] M2. The local command and a reader without inbox access agree on confirmed waits, retries and unresolved effects.
 
+
+The real Approval workflow test verifies a fixed-clock metadata read, mismatched and expired asks and resolution before resume. All ten RunIndex tests passed, including a cycle and an oversized page. The isolated stub trial reached success after the hint disappeared. The shared nested review fixture and combined compatibility checks remain open.
 
 ## Surprises & Discoveries
 

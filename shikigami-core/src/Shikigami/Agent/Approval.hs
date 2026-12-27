@@ -32,6 +32,7 @@ module Shikigami.Agent.Approval
     resolveApproval,
     approvalTimeoutFireAction,
     approvalTimeoutKind,
+    inspectDecisionTimer,
     armApprovalDeadline,
     retireApprovalDeadline,
   )
@@ -51,6 +52,7 @@ import Data.UUID.V5 qualified as UUID.V5
 import Effectful (Eff, IOE, (:>))
 import GHC.Records (HasField (..))
 import Keiro.Timer (TimerId (..), TimerRequest (..), TimerRow (..), cancelTimer, scheduleTimerOnceTx)
+import Keiro.Timer qualified as Timer
 import Keiro.Workflow
   ( StepName (..),
     Workflow,
@@ -384,3 +386,14 @@ parseApprovalTimeoutPayload value = do
 
 approvalTimeoutKind :: Text
 approvalTimeoutKind = "shikigami.approval-timeout"
+
+-- | Check the private decision binding here. Neither payload nor timer id
+-- belongs in an operator observation.
+inspectDecisionTimer :: (Store :> es) => WorkflowName -> WorkflowId -> Int -> AwakeableId -> Eff es (Maybe (Timer.TimerStatus, UTCTime))
+inspectDecisionTimer name wid generation aid = do
+  found <- Timer.lookupTimerInspection (approvalTimeoutTimerId name wid generation (StepName "decision"))
+  pure do
+    row <- (.timer) <$> found
+    guard (row.processManagerName == name.unWorkflowName && row.correlationId == wid.unWorkflowId)
+    guard (row.payload == Aeson.toJSON (approvalTimeoutPayload aid))
+    pure (row.status, row.fireAt)
