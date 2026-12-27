@@ -224,6 +224,7 @@ library internal
     Shikigami.Generated.Conformance
     Shikigami.Health.Ping
     Shikigami.Inspection.Aggregates
+    Shikigami.Inspection.Command
     Shikigami.Inspection.Settings
     Shikigami.Log
     Shikigami.Log.Correlation

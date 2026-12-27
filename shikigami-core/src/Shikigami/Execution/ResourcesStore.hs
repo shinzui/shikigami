@@ -19,6 +19,7 @@ module Shikigami.Execution.ResourcesStore
     reconcileSettlementTx,
     narrowAllocation,
     setRootControl,
+    setRootControlTx,
     inspectRoot,
     inspectRootTx,
     inspectAttempt,
@@ -368,7 +369,11 @@ finiteLimits Envelope {limits} = traverse finite limits
 -- | Policy revisions change only here. Usage recording remains permitted
 -- after cancellation/cutoff/revision changes; accepted work must drain truthfully.
 setRootControl :: (Store :> es) => ExecutionRootId -> StateRevision "execution-root" -> Cancellation -> Maybe ResourceAmount -> Eff es (Either ResourceError ())
-setRootControl root expected cancelled activeLimit = runTransaction $ withRoot root \state ->
+setRootControl root expected cancelled activeLimit = runTransaction (setRootControlTx root expected cancelled activeLimit)
+
+-- | Share the locked transition with the operator receipt transaction.
+setRootControlTx :: ExecutionRootId -> StateRevision "execution-root" -> Cancellation -> Maybe ResourceAmount -> Transaction (Either ResourceError ())
+setRootControlTx root expected cancelled activeLimit = withRoot root \state ->
   if expected /= state.revision
     then pure (Left RevisionConflict)
     else

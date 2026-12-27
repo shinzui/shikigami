@@ -64,6 +64,13 @@ Require matching agent, principal, run key and workflow identity. A repository
 or objective restriction needs an exact admitted binding. Refuse an unverified
 generation transition. Expired host-local handles require rediscovery.
 
+For a local root stop, publish the original operation reference, receipt
+and audit row in the resource transaction. Preserve the active cap. The
+receipt outlives the preview and binds the submitted request digest to the
+actor and deployment. For an external owner, a lost dispatch claim moves
+recovery to receipt lookup. Only a matching owner result can settle it.
+Neither a timeout nor an observed change of state proves that operation ran.
+
 ## Alternatives rejected
 
 Adding application logic to a generic console would couple the release and permission models

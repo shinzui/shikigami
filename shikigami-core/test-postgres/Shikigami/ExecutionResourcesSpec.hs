@@ -9,7 +9,7 @@ import Data.Int (Int64)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Text qualified
-import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
+import Data.Time (UTCTime (..), addUTCTime, fromGregorian, getCurrentTime)
 import Effectful (Eff)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
@@ -31,6 +31,7 @@ import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources
 import Shikigami.Execution.ResourcesStore
 import Shikigami.Fixture.ExecutionIdentity (fixtureAllocationId, fixtureAttemptId, fixtureOperationId, fixtureRootId)
+import Shikigami.Inspection.Command qualified as Command
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Test.Tasty (TestTree, testGroup)
@@ -226,6 +227,90 @@ tests fixture =
         snapshot.overage @?= OverageDetected
         Map.lookup Tokens snapshot.known @?= Just (fixtureAmount 11)
         run env (begin "b" "one") >>= (@?= Left OverageRecorded),
+      testCase "operator recovery fences the lost claimant and never redispatches uncertain work" $ withFixture fixture \env -> do
+        -- Synthetic owner with a separately committed intent and a lost reply.
+        run env (runTransaction (Tx.sql "INSERT INTO shikigami.operator_receipts(operation_ref,preview_ref,deployment,subject,key_digest,request_digest,policy_revision,command_kind,target_ref,reviewed,outcome) VALUES ('op','review','test','alice','key','input','7','cancel-worker','target','{}','accepted')"))
+        let takeClaim = run env (runTransaction (Command.claimExternalTx "test" "op"))
+            confirm claim result = run env (runTransaction (Command.finishExternalTx claim result))
+            permitted subject revision kind reviewed = pure (subject == "alice" && revision == "7" && kind == "cancel-worker" && reviewed == Aeson.object [])
+            authorized claim = run env (runTransaction (Command.mayDispatchTx claim permitted))
+        Nothing <- run env (runTransaction (Command.claimExternalTx "other" "op"))
+        Just first <- takeClaim
+        Nothing <- takeClaim
+        run env (runTransaction (Command.mayDispatchTx first (\_ _ _ _ -> pure False))) >>= (@?= False)
+        authorized first >>= (@?= True)
+        authorized first >>= (@?= False)
+        run env (runTransaction (Tx.sql "UPDATE shikigami.operator_receipts SET claim_until=clock_timestamp()-interval '1 second' WHERE operation_ref='op'"))
+        Just next <- takeClaim
+        authorized next >>= (@?= False)
+        Command.originalOperation next @?= Command.originalOperation first
+        confirm first (Command.OwnerAccepted "op") >>= (@?= False)
+        confirm next (Command.OwnerAccepted "wrong") >>= (@?= False)
+        confirm next Command.NoEvidence >>= (@?= True)
+        Just lastClaim <- takeClaim
+        authorized lastClaim >>= (@?= False)
+        confirm lastClaim (Command.OwnerAccepted "op") >>= (@?= True)
+        Nothing <- takeClaim
+        confirm lastClaim (Command.OwnerAccepted "op") >>= (@?= False),
+      testCase "operator root confirmation is atomic and replayable after preview cleanup" $ withFixture fixture \env -> do
+        seed env []
+        reserveModel env "one"
+        run env (begin "a" "one") >>= (@?= Right Accepted)
+        let cap = Just (fixtureAmount 0)
+        run env (setRootControl rid (fixtureRevision 0) ContinueWork cap) >>= (@?= Right ())
+        expiry <- addUTCTime 600 <$> getCurrentTime
+        let actor = Command.Actor "test" "alice" "7" expiry (\target -> pure (if target == rid then Just "reviewed-members" else Nothing)) (pure . (== rid))
+            preview = do
+              refs <- Command.newReferences
+              Right value <- run env (runTransaction (Command.previewStopTx actor refs rid "target_1"))
+              pure value
+            submit caller ref key decision reason = run env (runTransaction (Command.confirmStopTx caller ref key decision reason))
+            counts = run env (runTransaction (Tx.statement () (preparable "SELECT (SELECT count(*) FROM shikigami.operator_receipts), (SELECT count(*) FROM shikigami.operator_audit WHERE subject='alice' AND outcome='final')" E.noParams (D.singleRow ((,) <$> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.int8))))))
+        first <- preview
+        stale <- preview
+        let confirm key = submit actor first.reference key True "incident"
+        before <- root env
+        submit actor first.reference "key" False "incident" >>= (@?= Left Command.Invalid)
+        submit actor {Command.subject = "bob"} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
+        submit actor {Command.deployment = "other"} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
+        submit actor {Command.policyRevision = "8"} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
+        submit actor {Command.review = const (pure Nothing)} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
+        submit actor {Command.review = const (pure (Just "changed-members"))} first.reference "key" True "incident" >>= (@?= Left Command.Conflict)
+        submit actor {Command.validUntil = addUTCTime (-1200) expiry} first.reference "key" True "incident" >>= (@?= Left Command.Expired)
+        counts >>= (@?= (0, 0))
+        root env >>= (@?= before)
+        let denials = preparable "SELECT count(*) FROM shikigami.operator_audit WHERE outcome='refused' AND operation_ref IS NULL AND target_ref IS NULL" E.noParams (D.singleRow (D.column (D.nonNullable D.int8)))
+        run env (runTransaction (Tx.statement () denials)) >>= (@?= 7)
+        run env (runTransaction (Tx.sql "ALTER TABLE shikigami.operator_audit ADD CONSTRAINT refuse_audit CHECK (false) NOT VALID"))
+        rejected <- runAppIO env (runTransaction (Command.confirmStopTx actor first.reference "key" True "incident"))
+        case rejected of
+          Left _ -> pure ()
+          Right _ -> assertFailure "receipt survived audit failure"
+        run env (runTransaction (Tx.sql "ALTER TABLE shikigami.operator_audit DROP CONSTRAINT refuse_audit"))
+        counts >>= (@?= (0, 0))
+        root env >>= (@?= before)
+        (a, b) <- concurrently (confirm "key") (confirm "other-key")
+        (winner, receipt) <- case (a, b) of
+          (Right result, Left Command.Conflict) -> pure ("key", result)
+          (Left Command.Conflict, Right result) -> pure ("other-key", result)
+          other -> assertFailure (show other)
+        receipt.operation @?= first.operation
+        snapshot <- root env
+        snapshot.activeLimit @?= cap
+        snapshot.cancelled @?= StopWork
+        snapshot.revision @?= fixtureRevision 2
+        submit actor stale.reference "new" True "incident" >>= (@?= Left Command.Conflict)
+        run env (runTransaction (Tx.sql "DELETE FROM shikigami.operator_previews"))
+        replicateConcurrently 3 (confirm winner) >>= (@?= replicate 3 (Right receipt))
+        submit actor first.reference winner True "different" >>= (@?= Left Command.Conflict)
+        run env (runTransaction (Command.lookupReceiptTx actor first.operation)) >>= (@?= Just receipt)
+        run env (runTransaction (Command.lookupReceiptTx actor {Command.canInspect = const (pure False)} first.operation)) >>= (@?= Nothing)
+        counts >>= (@?= (1, 1))
+        run env (beginAttempt rid (fixtureRevision 2) (attempt "b" "one" 10) now) >>= (@?= Left RootCancelled)
+        settle env "a" 5
+        final <- root env
+        final.revision @?= fixtureRevision 2
+        Map.lookup Tokens final.known @?= Just (fixtureAmount 5),
       testCase "cancellation and cutoff deny admission but preserve recording" $ withFixture fixture \env -> do
         seed env []
         reserveModel env "one"

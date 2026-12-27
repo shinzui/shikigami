@@ -1,0 +1,340 @@
+{-# LANGUAGE DataKinds #-}
+
+-- | Transactional root-control owner. The host must provide both a current
+-- authority check and a complete locked membership proof. Never dispatch
+-- through this module using an operator-supplied description of the impact.
+module Shikigami.Inspection.Command
+  ( Actor (..),
+    Preview (..),
+    References,
+    newReferences,
+    Receipt (..),
+    Failure (..),
+    previewStopTx,
+    confirmStopTx,
+    lookupReceiptTx,
+    Claim,
+    claimExternalTx,
+    originalOperation,
+    mayDispatchTx,
+    OwnerResult (..),
+    finishExternalTx,
+  )
+where
+
+import Data.Aeson (Value, object, (.:), (.=))
+import Data.Aeson qualified as A
+import Data.Aeson.Types (parseMaybe)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Time (UTCTime)
+import Data.UUID qualified as UUID
+import Data.UUID.V4 qualified as UUID
+import Hasql.Decoders qualified as D
+import Hasql.Encoders qualified as E
+import Hasql.Statement (preparable)
+import Hasql.Transaction (Transaction)
+import Hasql.Transaction qualified as Tx
+import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Execution.Identity (ExecutionRootId)
+import Shikigami.Execution.Resources (Cancellation (..), Root (..))
+import Shikigami.Execution.ResourcesStore (inspectRootTx, setRootControlTx)
+import Shikigami.StateRevision (StateRevision)
+
+data Actor = Actor
+  { deployment :: !Text,
+    subject :: !Text,
+    policyRevision :: !Text,
+    validUntil :: !UTCTime,
+    -- The returned commitment must cover every affected member and generation.
+    review :: !(ExecutionRootId -> Transaction (Maybe Text)),
+    canInspect :: !(ExecutionRootId -> Transaction Bool)
+  }
+
+data References = References !Text !Text
+
+newReferences :: IO References
+newReferences = References <$> fresh "preview_" <*> fresh "operation_"
+  where
+    fresh prefix = (prefix <>) . UUID.toText <$> UUID.nextRandom
+
+data Preview = Preview
+  {reference :: !Text, operation :: !Text, expires :: !UTCTime, revision :: !(StateRevision "execution-root")}
+  deriving stock (Eq, Show)
+
+data Receipt = Receipt {operation :: !Text, target :: !Text, recordedAt :: !UTCTime}
+  deriving stock (Eq, Show)
+
+data Failure = Invalid | Missing | Expired | Conflict | Unavailable deriving stock (Eq, Show)
+
+type Revision = StateRevision "execution-root"
+
+binding :: Actor -> Text -> Value
+binding actor ref = object ["deployment" .= actor.deployment, "subject" .= actor.subject, "revision" .= actor.policyRevision, "ref" .= ref, "expires" .= actor.validUntil]
+
+json :: E.Params Value
+json = E.param (E.nonNullable E.jsonb)
+
+text :: D.Row Text
+text = D.column (D.nonNullable D.text)
+
+timestamp :: D.Row UTCTime
+timestamp = D.column (D.nonNullable D.timestamptz)
+
+previewStopTx :: Actor -> References -> ExecutionRootId -> Text -> Transaction (Either Failure Preview)
+previewStopTx actor (References ref operation) root target =
+  inspectRootTx root >>= \case
+    Left _ -> pure (Left Missing)
+    Right state ->
+      actor.review root >>= \case
+        Just impact | state.cancelled == ContinueWork && not (T.null impact) -> do
+          let reviewed = object ["root" .= root, "revision" .= state.revision, "impact" .= impact]
+              input = object ["actor" .= binding actor ref, "operation" .= operation, "target" .= target, "reviewed" .= reviewed]
+          expiry <- Tx.statement input insert
+          pure (maybe (Left Expired) (\end -> Right (Preview ref operation end state.revision)) expiry)
+        _ -> pure (Left Missing)
+  where
+    insert =
+      preparable
+        """
+        INSERT INTO shikigami.operator_previews
+          (preview_ref, operation_ref, deployment, subject, policy_revision, command_kind, target_ref, reviewed, expires_at)
+        SELECT a->>'ref', $1->>'operation', a->>'deployment', a->>'subject', a->>'revision',
+               'stop-root', $1->>'target', $1->'reviewed',
+               least((a->>'expires')::timestamptz,clock_timestamp()+interval '60 seconds')
+          FROM (SELECT $1::jsonb->'actor' a) b WHERE (a->>'expires')::timestamptz > clock_timestamp()
+        RETURNING expires_at
+        """
+        json
+        (D.rowMaybe timestamp)
+
+decodeReview :: Value -> Maybe (ExecutionRootId, Revision, Text)
+decodeReview = parseMaybe (A.withObject "root review" \fields -> (,,) <$> fields .: "root" <*> fields .: "revision" <*> fields .: "impact")
+
+receipt :: D.Row Receipt
+receipt = Receipt <$> text <*> text <*> timestamp
+
+-- | Caller and deployment are always derived from the current host scope.
+lookupReceiptTx :: Actor -> Text -> Transaction (Maybe Receipt)
+lookupReceiptTx actor operation = do
+  row <- Tx.statement (binding actor operation) query
+  case row of
+    Just (result, reviewed) | Just (root, _, _) <- decodeReview reviewed -> do
+      allowed <- actor.canInspect root
+      pure (if allowed then Just result else Nothing)
+    _ -> pure Nothing
+  where
+    query =
+      preparable
+        """
+        SELECT operation_ref, target_ref, recorded_at, reviewed FROM shikigami.operator_receipts
+         WHERE operation_ref=$1::jsonb->>'ref' AND subject=$1->>'subject' AND deployment=$1->>'deployment'
+           AND command_kind='stop-root' AND outcome='final' AND ($1->>'expires')::timestamptz>clock_timestamp()
+        """
+        json
+        (D.rowMaybe ((,) <$> receipt <*> D.column (D.nonNullable D.jsonb)))
+
+-- | At READ COMMITTED serialize both the idempotency coordinate and the
+-- preview. Recheck durable receipts after waiting. Cleanup cannot turn
+-- an already spent preview back into a new effect.
+confirmStopTx :: Actor -> Text -> Text -> Bool -> Text -> Transaction (Either Failure Receipt)
+confirmStopTx actor ref key decision reason = do
+  result <- confirm actor ref key decision reason
+  case result of
+    Right _ -> pure ()
+    Left _ -> Tx.statement (binding actor "") denial
+  pure result
+  where
+    -- Never persist a caller-supplied target, reason, or identifier on a
+    -- refusal. Invisible and nonexistent targets have the same audit shape.
+    denial =
+      preparable
+        """
+        INSERT INTO shikigami.operator_audit (deployment,subject,policy_revision,command_kind,outcome)
+        SELECT $1::jsonb->>'deployment',$1->>'subject',$1->>'revision','stop-root','refused'
+        """
+        json
+        D.noResult
+
+confirm :: Actor -> Text -> Text -> Bool -> Text -> Transaction (Either Failure Receipt)
+confirm actor ref key decision reason
+  | not decision || not (valid 128 key) || not (valid 512 reason) || not (valid 128 ref) = pure (Left Invalid)
+  | otherwise = do
+      Tx.statement input lockKey
+      candidate <- Tx.statement input lockPreview
+      previous <- Tx.statement input prior
+      case previous of
+        [(operation, same)] ->
+          lookupReceiptTx actor operation >>= \case
+            Just result | same -> pure (Right result)
+            Just _ -> pure (Left Conflict)
+            _ -> pure (Left Missing)
+        [] -> case candidate of
+          Nothing -> pure (Left Missing)
+          Just reviewed -> case decodeReview reviewed of
+            Nothing -> pure (Left Unavailable)
+            Just (root, revision, impact) ->
+              inspectRootTx root >>= \case
+                Left _ -> pure (Left Missing)
+                Right state ->
+                  actor.review root >>= \case
+                    Nothing -> pure (Left Missing)
+                    Just current
+                      | current /= impact || state.revision /= revision || state.cancelled /= ContinueWork -> pure (Left Conflict)
+                      | otherwise -> do
+                          result <- Tx.statement input publish
+                          case result of
+                            Nothing -> pure (Left Expired)
+                            Just accepted -> do
+                              Tx.statement input audit
+                              setRootControlTx root revision StopWork state.activeLimit >>= \case
+                                Left _ -> Tx.condemn >> pure (Left Conflict)
+                                Right () -> pure (Right accepted)
+        _ -> pure (Left Conflict)
+  where
+    valid limit value = not (T.null (T.strip value)) && T.length value <= limit
+    keyDigest = versionedDigest "shikigami.operator-key/1" (actor.deployment, actor.subject, key)
+    requestDigest = versionedDigest "shikigami.stop-root/1" (ref, keyDigest, decision, reason)
+    input = object ["actor" .= binding actor ref, "key" .= keyDigest, "request" .= requestDigest]
+    lockKey = preparable "SELECT pg_advisory_xact_lock(hashtextextended($1::jsonb->>'key',0))" json D.noResult
+    lockPreview =
+      preparable
+        """
+        SELECT reviewed FROM shikigami.operator_previews
+         WHERE preview_ref=$1::jsonb#>>'{actor,ref}' AND deployment=$1#>>'{actor,deployment}'
+           AND subject=$1#>>'{actor,subject}' AND policy_revision=$1#>>'{actor,revision}'
+           AND command_kind='stop-root' FOR UPDATE
+        """
+        json
+        (D.rowMaybe (D.column (D.nonNullable D.jsonb)))
+    prior =
+      preparable
+        """
+        SELECT operation_ref, request_digest=$1::jsonb->>'request' FROM shikigami.operator_receipts
+         WHERE deployment=$1#>>'{actor,deployment}' AND subject=$1#>>'{actor,subject}'
+           AND (key_digest=$1->>'key' OR preview_ref=$1#>>'{actor,ref}')
+        """
+        json
+        (D.rowList ((,) <$> text <*> D.column (D.nonNullable D.bool)))
+    publish =
+      preparable
+        """
+        INSERT INTO shikigami.operator_receipts
+          (operation_ref,preview_ref,deployment,subject,key_digest,request_digest,policy_revision,command_kind,target_ref,reviewed,outcome)
+        SELECT operation_ref,preview_ref,deployment,subject,$1::jsonb->>'key',$1->>'request',policy_revision,command_kind,target_ref,reviewed,'final'
+          FROM shikigami.operator_previews
+         WHERE preview_ref=$1#>>'{actor,ref}' AND expires_at>clock_timestamp()
+           AND ($1#>>'{actor,expires}')::timestamptz>clock_timestamp()
+        RETURNING operation_ref,target_ref,recorded_at
+        """
+        json
+        (D.rowMaybe receipt)
+    audit =
+      preparable
+        """
+        INSERT INTO shikigami.operator_audit (deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome)
+        SELECT deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome
+          FROM shikigami.operator_receipts WHERE preview_ref=$1::jsonb#>>'{actor,ref}'
+        """
+        json
+        D.noResult
+
+-- | A lease on one retained owner key. Only an accepted intent is eligible
+-- for initial dispatch. A lost claim can only inspect the owning receipt.
+data Claim = Claim !Text !Text !Text !Bool
+
+originalOperation :: Claim -> Text
+originalOperation (Claim _ operation _ _) = operation
+
+claimExternalTx :: Text -> Text -> Transaction (Maybe Claim)
+claimExternalTx deployment operation = do
+  let input = object ["deployment" .= deployment, "operation" .= operation]
+  Tx.statement input claim
+  where
+    claim =
+      preparable
+        """
+        WITH candidate AS (
+          SELECT operation_ref, outcome FROM shikigami.operator_receipts
+           WHERE deployment=$1::jsonb->>'deployment' AND operation_ref=$1->>'operation'
+             AND command_kind IN ('cancel-run','cancel-worker','reconcile-worker','decide-review')
+             AND outcome IN ('accepted','in_progress','unresolved')
+             AND (claim_until IS NULL OR claim_until<=clock_timestamp())
+           FOR UPDATE SKIP LOCKED
+        )
+        UPDATE shikigami.operator_receipts r
+           SET outcome='in_progress',claim_ref=gen_random_uuid()::text,
+               claim_until=clock_timestamp()+interval '30 seconds'
+          FROM candidate c WHERE c.operation_ref=r.operation_ref
+        RETURNING r.claim_ref, c.outcome='accepted'
+        """
+        json
+        (D.rowMaybe (Claim deployment operation <$> text <*> D.column (D.nonNullable D.bool)))
+
+claimKey :: Claim -> Text -> Value
+claimKey (Claim deployment operation token _) outcome =
+  object ["deployment" .= deployment, "operation" .= operation, "token" .= token, "outcome" .= outcome]
+
+-- | Recheck the exact actor, operation kind and reviewed owner coordinates.
+-- The owner must deduplicate on originalOperation, even across process loss.
+mayDispatchTx :: Claim -> (Text -> Text -> Text -> Value -> Transaction Bool) -> Transaction Bool
+mayDispatchTx claim@(Claim _ _ _ fresh) authorize
+  | not fresh = pure False
+  | otherwise = do
+      current <- Tx.statement (claimKey claim "") statement
+      case current of
+        Nothing -> pure False
+        Just (subject, revision, kind, reviewed) -> do
+          allowed <- authorize subject revision kind reviewed
+          if allowed then Tx.statement (claimKey claim "") spend else pure False
+  where
+    spend =
+      preparable
+        """
+        UPDATE shikigami.operator_receipts SET claim_ref='sent:'||claim_ref
+         WHERE deployment=$1::jsonb->>'deployment' AND operation_ref=$1->>'operation'
+           AND claim_ref=$1->>'token' AND claim_until>clock_timestamp() AND outcome='in_progress'
+        """
+        json
+        ((== 1) <$> D.rowsAffected)
+    statement =
+      preparable
+        """
+        SELECT subject, policy_revision, command_kind, reviewed
+          FROM shikigami.operator_receipts
+         WHERE deployment=$1::jsonb->>'deployment' AND operation_ref=$1->>'operation'
+           AND claim_ref=$1->>'token' AND claim_until>clock_timestamp() AND outcome='in_progress'
+         FOR UPDATE
+        """
+        json
+        (D.rowMaybe ((,,,) <$> text <*> text <*> text <*> D.column (D.nonNullable D.jsonb)))
+
+data OwnerResult = OwnerAccepted !Text | OwnerRefused !Text | NoEvidence
+
+-- | Only an owner receipt for the original operation can settle a claim.
+-- Missing evidence releases it for observation, never another dispatch.
+finishExternalTx :: Claim -> OwnerResult -> Transaction Bool
+finishExternalTx claim result =
+  case result of
+    OwnerAccepted key | key == originalOperation claim -> finish "final"
+    OwnerRefused key | key == originalOperation claim -> finish "refused"
+    NoEvidence -> finish "unresolved"
+    _ -> pure False
+  where
+    finish outcome = Tx.statement (claimKey claim outcome) statement
+    statement =
+      preparable
+        """
+        WITH settled AS (
+          UPDATE shikigami.operator_receipts
+             SET outcome=$1::jsonb->>'outcome', claim_until=NULL, claim_ref=NULL
+           WHERE deployment=$1->>'deployment' AND operation_ref=$1->>'operation'
+             AND claim_ref IN ($1->>'token','sent:'||($1->>'token'))
+             AND claim_until>clock_timestamp() AND outcome='in_progress'
+          RETURNING deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome
+        )
+        INSERT INTO shikigami.operator_audit (deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome)
+        SELECT deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome FROM settled
+        """
+        json
+        ((== 1) <$> D.rowsAffected)

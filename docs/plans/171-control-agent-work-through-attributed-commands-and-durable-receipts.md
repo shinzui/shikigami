@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Bind confirmations and guard cancellation and worker recovery against changed owners."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T19:09:48Z
+      mode: "implement"
+      note: "Prepare the locked root control transaction and durable operation receipts with writes disabled."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -52,6 +57,21 @@ effects are still unresolved.
 - [ ] M3. Eligible worker recovery and disabled controls are distinguishable to clients.
 
 
+2026-12-27. M1 is in progress. The owner transaction commits a final
+receipt, audit entry and root stop together. All 34 ExecutionResources
+PostgreSQL tests passed, including two competing keys, replay after preview
+cleanup, stale membership, redacted denial, failed audit, late settlement
+and a lost external dispatch claim. The synthetic owner uses a committed
+intent and a controlled authorization callback. The migration isolation
+check, 12 migration tests and 11 smoke cases passed after regenerating the
+schema snapshot for migration 0062.
+
+The transaction requires a trusted complete impact check under the root
+lock. The current test supplies it. Keep command routes disabled until a
+production owner can supply it, recheck the current grant and record any
+required kernel decision. The mounted preview, receipt history and audit
+client, authority races and attention integration remain open.
+
 ## Surprises & Discoveries
 
 `setRootControl` refuses a transition back from `StopWork`. The pinned workflow
@@ -66,6 +86,11 @@ also distinguishes `CancelWorker`, which carries a revision and ownership epoch,
 2026-12-27. Make an irreversible root stop, workflow cancellation and worker control distinct
 commands. A recorded request proves intent. The owning service determines the actual result.
 
+
+2026-12-27. Keep the receipt independent of preview cleanup. Serialize the
+deployment, actor and key before locking the preview. An expired external
+claim permits reconciliation only. A matching owner receipt must identify
+the original operation before a replacement claimant can settle it.
 
 ## Outcomes & Retrospective
 

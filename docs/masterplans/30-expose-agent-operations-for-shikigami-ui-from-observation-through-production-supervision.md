@@ -94,7 +94,7 @@ live reads. A stream of runtime events would expose internals and miss retained 
 | 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | In Progress |
 | 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | Not Started |
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | Not Started |
-| 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | Not Started |
+| 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | In Progress |
 | 6 | List and resolve pending agent approvals under operator authority | [docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) | EP-5 M1 | EP-4 | Not Started |
 | 7 | Qualify the shikigami-ui contract and production operating limits | [docs/plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md) | EP-1 through EP-6 complete | None | Not Started |
 
@@ -203,7 +203,10 @@ without relying on either UI repository.
 [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md)
 supplies verified scopes, admission-bound references, and a tested client on
 both hosts. The mounted regression and compatibility checks passed. EP-2
-is implementing the read-only inventory. EP-5 can start. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
+serves run discovery and detail. Fully set-based workflow reads remain
+open under [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
+EP-5 has a tested root and receipt transaction, including claim recovery.
+No command is mounted. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
 requires all six children, including proof of generation-safe cancellation,
 handoff recovery and one winning approval decision. Neither release is ready.
 
