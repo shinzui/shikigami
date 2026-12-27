@@ -48,7 +48,7 @@ whether resuming duplicated a review, commit, charge or output.
 ## Progress
 
 - [x] (2026-12-27 00:08Z) M1. The same campaign can be stopped on either side of one committed answer.
-- [ ] M2. The standalone campaign matrix detects duplicate effects and unfinished cleanup.
+- [x] (2026-12-27 00:39Z) M2. The standalone campaign matrix detects duplicate effects and unfinished cleanup.
 
 
 ## Surprises & Discoveries
@@ -107,6 +107,14 @@ FRIC-160 was accepted after the default parallel core run timed out in
 and the original deadlines. The focused permanent notification failure
 and both repair restarts passed. Each repair scenario settled three model
 attempts with zero active work and no held model attempts.
+
+The [standalone report](../evidence/campaign-recovery.md) records all
+84 transition points, both sides and the twelve controls and adverse
+cases. All 180 passed, with no skipped interruption. The ordinary suite
+passed all 610 PostgreSQL cases. The 38 API tests include an older
+reader receiving an opaque usage extension with and without an outcome.
+The schema pin, 11 kernel checks, workflow conformance and all 24 API
+surfaces passed.
 
 ## Context and Orientation
 

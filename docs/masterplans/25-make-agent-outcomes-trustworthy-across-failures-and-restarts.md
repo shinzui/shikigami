@@ -82,7 +82,7 @@ separate qualification.
 | 1 | Record denied tool calls as refused before dispatch | [docs/plans/155-record-denied-tool-calls-as-refused-before-dispatch.md](../plans/155-record-denied-tool-calls-as-refused-before-dispatch.md) | None | None | Complete |
 | 2 | Verify declared outcomes before completing agent runs | [docs/plans/156-verify-declared-outcomes-before-completing-agent-runs.md](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) | M3 requires EP-3 M2 (repair input and replay) | EP-1 | Complete |
 | 3 | Preserve context coverage and reject incomplete summaries | [docs/plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) | None | None | Complete |
-| 4 | Exercise gated campaigns at every durable restart boundary | [docs/plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) | EP-2 | None | In Progress |
+| 4 | Exercise gated campaigns at every durable restart boundary | [docs/plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) | EP-2 | None | Complete |
 
 
 ## Dependency Graph
@@ -145,16 +145,22 @@ ADRs. Apply [workflow versioning](../workflow-versioning.md) to changed workflow
 
 ## Progress
 
-EP-1, EP-2 and EP-3 are complete. The published declaration, the repair
-handoff, both journal corpora and the 27-case Linux workspace gate passed.
-EP-4 is exercising campaign recovery. The combined recovery run remains open.
+All four children are complete. The standalone 180-case campaign matrix
+and 610 PostgreSQL tests passed. The integrated repeat remains open.
 
 
 ## Surprises & Discoveries
 
-The execution store checks repair and completion independently of the driver. The current
-model input selector skips summaries for repairs. A driver-only change would leave both
-the store and the replay path unable to honor evidence repair.
+The store independently checks proposed repairs and completion. EP-3
+had to preserve the exact source and purpose through compaction before
+EP-2 could use that path for evidence repair. A summary returns to
+validation of the original response and leaves the repair debit unspent.
+
+EP-4 exposed effects that can outlive a missing journal entry. The
+approval child can register a token before the allocation step commits,
+and a run can save its learning before the record step commits. The
+owning workflows now converge on the retained token and a session-based
+learning id. An answered review also retires its deadline.
 
 
 ## Decision Log
@@ -167,6 +173,11 @@ distinguishable from evidence that an upgrade is safe.
 EP-2 consumes it. Separate campaign acceptance from the combined run so every child can
 finish once its declared prerequisites are met.
 
+
+2026-12-27. Qualify the campaign independently, then repeat it with the
+full PostgreSQL suite. Compare actual sends, reservations and the protected
+summary and repair inputs in the same source revision. Preserve the
+future usage field as an independent extension of the status reader.
 
 ## Outcomes & Retrospective
 
