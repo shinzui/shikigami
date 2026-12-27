@@ -185,6 +185,7 @@ tests fixture =
           requests <- calls
           map (map BaikaiTool.name . Vector.toList . Context.tools) requests @?= [["search_tools"], [], ["search_tools"]],
       testCase "governed search cannot authorize a sibling or substitute a producing input" (hiddenCase fixture),
+      testCase "governed escaped previews share a mandatory observation group" (groupCase fixture),
       testCase "governed fixed menu reads two pages across restart" (pageCase fixture False False),
       testCase "governed revocation after page commitment prevents first delivery" (pageCase fixture False True),
       testCase "governed discovery carries the cursor past summary and restart" (pageCase fixture True False),
@@ -2394,3 +2395,30 @@ hiddenCase fixture = withConfiguredResourceFixture fixture id (Map.insert R.Toke
   case Menu.search snapshot snapshot.initialContext (query "absent") of
     ToolReturned [TextBlock body] ToolSucceeded -> assertBool "no match" ("\"matches\":[]" `Text.isInfixOf` body)
     _ -> assertFailure "no-match search failed"
+
+-- The same reply requests two independent commands. Neither settled tail
+-- may escape via rich content when the group needs smaller previews.
+groupCase :: DatabaseFixture -> IO ()
+groupCase fixture = withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
+  withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+  (providers, capabilities, count) <- countingCli
+  let source = anotherSnapshot original "preview-group"
+      native = Tools.staticNativeTools (mkRegistry [])
+      policy = original.policy & #resultReader .~ Just V1 & #contextBytes .~ fixturePolicy 8200
+      assignment = Start.SkillAssignment Nothing source.runId source.agent source.identity source.sessionId source.selection Nothing capabilities (Right policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
+      call key = Content.AssistantToolCall (Content.ToolCall key "overlay__cli-verbose__run" (object ["args" .= ["雪\\n%010000d%s%s" :: Text, "0", "SEN", "TINEL"]]))
+      script 0 response = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.fromList [call "first", call "second"]
+      script _ response = response
+  (base, calls, _) <- scriptedDriverRuntime env False script
+  let executor = base {Executor.withTools = Tools.withExecutionTools Log.silentLogger allowAllForTests providers native}
+  _ <- expectRight =<< Start.admitSkillExecution executor (Tools.describeExecutionTools Log.silentLogger allowAllForTests providers native) assignment
+  result <- pumpDriver env executor source 25
+  assertBool (show result) (result.phase == Succeeded)
+  count >>= (@?= 2)
+  [_, request] <- calls
+  let bodies = [body | Message.ToolResultMessage tool <- Vector.toList request.messages, Content.ToolResultText (Content.TextContent body) <- Vector.toList tool.content]
+  length bodies @?= 2
+  forM_ bodies \body -> do
+    assertBool "bounded escaped preview" (Text.isInfixOf "雪" body && Lazy.length (Aeson.encode body) < 4096)
+    assertBool "continuation" (Text.isInfixOf "offset" body)
+  assertBool "no retained suffix" (not (Text.isInfixOf "SENTINEL" (Page.render request)))
