@@ -26,11 +26,13 @@ Shikigami.Agent.RunRecord
 Shikigami.Agent.Skill
 Shikigami.Agent.Workflow
 Shikigami.Agent.Workflow.Name
+Shikigami.AgentRun.Explanation
 Shikigami.AgentRun.Index
 Shikigami.AgentRun.Ledger
 Shikigami.AgentRun.Outcome
 Shikigami.AgentRun.RequestKey
 Shikigami.AgentRun.Status
+Shikigami.AgentRun.Usage
 Shikigami.App
 Shikigami.App.Cli
 Shikigami.App.Cli.Completions
@@ -126,6 +128,7 @@ Shikigami.Execution.Timer
 Shikigami.Execution.ToolPosition
 Shikigami.Execution.Tools
 Shikigami.Execution.Transcript
+Shikigami.Execution.Usage
 Shikigami.ExecutionDriver.Generated.WorkflowRuntime
 Shikigami.ExecutionLifecycle.Generated.Domain
 Shikigami.ExecutionLifecycle.Generated.EventStream

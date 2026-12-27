@@ -81,6 +81,8 @@ original outcome encoding in the absence of an observation. Use a repeatable-rea
 for authorization, membership and bounded pages of attempt facts. Verify recorded sessions
 through the memory owner. Keep coverage loss for opaque coding-agent work monotonic.
 
+2026-12-27. Expose `Shikigami.AgentRun.Usage` for authorized and local readers and `Shikigami.Execution.Usage` for their typed observations and membership fixtures. The provisional core export list gained only the three reviewed operator modules. Existing exports and the pack SDK stayed unchanged.
+
 ## Outcomes & Retrospective
 
 

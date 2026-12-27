@@ -73,6 +73,8 @@ grammar. Scan at most 100 child rows in total, check the generation-qualified aw
 step when present and recheck each link, instance, permission and timer after local IO.
 A partial or changing observation cannot supply a hint.
 
+2026-12-27. Expose `Shikigami.AgentRun.Explanation` from the main core library so the local operator and future metadata consumers use the same owner checks. The provisional core export list gained only the three reviewed operator modules. Existing exports and the pack SDK stayed unchanged.
+
 ## Outcomes & Retrospective
 
 
