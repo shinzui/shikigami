@@ -26,7 +26,7 @@ data Summary = Summary !Text !Text !(Maybe Text) deriving stock (Eq, Show)
 instance FromJSON Summary where
   parseJSON = withObject "summary" \item -> Summary <$> item .: "id" <*> item .: "retention" <*> item .:? "activity"
 
-discoverRun :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Text -> IO Text
+discoverRun :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Text -> IO (Text, IO ())
 discoverRun store manager port auth other raw = do
   let path = "/v1/shikigami/ops/runs"
       fetch credential suffix = Client.fetch manager port methodGet (path <> suffix) [credential]
@@ -108,7 +108,8 @@ discoverRun store manager port auth other raw = do
     lookup hContentType (Http.responseHeaders response) @?= Just "application/problem+json"
     Just (Object issue) <- pure (decode (Http.responseBody response))
     Keys.lookup "code" issue @?= Just (String "invalid_filter")
-  forM_ [9 .. 23 :: Int] (seed "portable-note")
-  check "?activity=waiting" 0 0 "partial"
-  check "?activity=waiting" 1 1 complete
-  pure ref
+  let afterCompletion = do
+        forM_ [9 .. 23 :: Int] (seed "portable-note")
+        check "?lifecycle=succeeded" 0 0 "partial"
+        check "?lifecycle=succeeded" 1 0 complete
+  pure (ref, afterCompletion)

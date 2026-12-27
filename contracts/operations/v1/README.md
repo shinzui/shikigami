@@ -87,6 +87,15 @@ snapshot. On a gap, stale notice, resync, error or disconnect, invalidate the vi
 and resubscribe for a fresh snapshot. Unsubscribe when the panel closes. The
 [socket schema](socket.schema.json) defines messages independently of HTTP.
 
+For `fleet` or `overview`, send a subscription with the view name and
+a `filters` object. Use the same string values as the HTTP query or an
+empty object. Each `replacement` carries the full first 20 rows or the
+overview with its coverage and observation time. Replace the entire panel.
+A row leaving a page does not establish termination. On resync, restart
+the subscription or fetch the corresponding HTTP view. Each distinct
+authorized selection polls at the inspection refresh interval. Viewers
+with identical grants, subject, view and filters share those reads.
+
 Each socket uses one writer and shares the inspection connection and read budgets.
 Pending and in-flight frames count toward the same byte and frame caps. The server
 checks authority before sampling and sending and polls idle sessions every 250 ms.

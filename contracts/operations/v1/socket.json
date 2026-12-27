@@ -77,5 +77,79 @@
       "type": "unsubscribed",
       "id": "panel"
     }
+  ],
+  "fleet": [
+    {
+      "version": 1,
+      "id": "fleet",
+      "type": "subscribe",
+      "view": "fleet",
+      "filters": {
+        "activity": "executing"
+      }
+    },
+    {
+      "version": 1,
+      "id": "fleet",
+      "type": "ack"
+    },
+    {
+      "version": 1,
+      "id": "fleet",
+      "type": "replacement",
+      "view": "fleet",
+      "stream": "08019284-942b-4f33-b58e-23f0163ccdd1",
+      "sequence": 1,
+      "observedAt": "2026-12-27T18:55:01Z",
+      "coverage": "admissions-and-own-receipts",
+      "body": {
+        "edges": [],
+        "pageInfo": {
+          "hasNextPage": false,
+          "hasPreviousPage": false,
+          "startCursor": null,
+          "endCursor": null
+        }
+      }
+    }
+  ],
+  "overview": [
+    {
+      "version": 1,
+      "id": "overview",
+      "type": "subscribe",
+      "view": "overview",
+      "filters": {
+        "activity": "waiting"
+      }
+    },
+    {
+      "version": 1,
+      "id": "overview",
+      "type": "ack"
+    },
+    {
+      "version": 1,
+      "id": "overview",
+      "type": "replacement",
+      "view": "overview",
+      "stream": "b35a733c-3e97-49fb-9276-55c677be9077",
+      "sequence": 1,
+      "observedAt": "2026-12-27T18:55:01Z",
+      "coverage": "admissions-and-own-receipts",
+      "body": {
+        "observedAt": "2026-12-27T18:55:01Z",
+        "coverage": "admissions-and-own-receipts",
+        "total": 1,
+        "active": 1,
+        "waiting": 1,
+        "failed": 0,
+        "terminal": 0,
+        "pending": 0,
+        "unknown": 0,
+        "visibleAgents": 1,
+        "availableAgents": 0
+      }
+    }
   ]
 }

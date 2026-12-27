@@ -4,6 +4,7 @@ import Control.Concurrent.MVar
 import Control.Exception (try)
 import Control.Monad (forM_, when)
 import Data.Aeson
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as Keys
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as Lazy
@@ -33,7 +34,7 @@ import Shikigami.Inspection.Operations.Reference qualified as Ref
 import Shikigami.Inspection.Runtime (GraphHooks (..), InspectionRuntime (..), ServerInputs (..), defaultGraphHooks, inspectionFeedConfig, inspectionHttpConfig, withServerOperations)
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.Store (withObservedStore)
-import Shikigami.InspectionHttpSpec (Parked (..), profile, readCredential, withParked)
+import Shikigami.InspectionHttpSpec (Parked (..), inspectionLimit, profile, readCredential, withParked)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.OperationsFleetSpec qualified as Fleet
@@ -61,14 +62,18 @@ tests fixture =
         Just pos@(Client.Position stream _) <- pure (Client.advance Nothing snapshot)
         Client.advance (Just pos) update @?= Just (Client.Position stream 2)
         Client.advance (Just (Client.Position stream 3)) update @?= Nothing
-        Client.advance Nothing update @?= Nothing,
+        Client.advance Nothing update @?= Nothing
+        forM_ ["fleet", "overview"] \view -> do
+          Just (Success [_, _, sample]) <- pure (fromJSON <$> Keys.lookup (Key.fromText view) examples)
+          Just _ <- pure (Client.replacement view sample)
+          Client.replacement "unknown" sample @?= Nothing,
       testCase "scoped capabilities on loopback" (scenario fixture Loopback),
       testCase "scoped capabilities on inspection" (scenario fixture Mounted)
     ]
 
 scenario :: DatabaseFixture -> Host -> Assertion
 scenario fixture host = withSystemTempDirectory "operator" \dir -> do
-  let native = profile False
+  let native = (profile False) {refreshMillis = inspectionLimit 200}
       path = dir <> "/grants"
       settings = OperationsSettings "test" path True False native.allowedOrigins
       config = native {operations = Just settings}
@@ -91,7 +96,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         renameFile (path <> ".new") path
   publish "test" 1 [alice, bob, entry "reviewer" reviewer 300 ["graph.read", "reviews.read", "evidence.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
-  let load path = loadAgent ((if atRoot then "" else "../") <> path) >>= either (assertFailure . show) pure
+  let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
   hiddenAgent <- load "agents/heartbeat.dhall"
   let catalog = AgentCatalog (Map.fromList [(decl.name, decl) | decl <- [note, hiddenAgent]]) 0
@@ -124,7 +129,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                   manager <- Http.newManager Http.defaultManagerSettings
                   caps <- Client.discover manager port first
                   caps.disabled @?= [("graph.read", "unavailable")]
-                  caps.feeds @?= []
+                  caps.feeds @?= ["fleet", "overview"]
                 testHost config providers use
       serve \port -> do
         manager <- Http.newManager Http.defaultManagerSettings
@@ -143,7 +148,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         a <- Client.discover manager port first
         b <- Client.discover manager port second
         a.deployment @?= "test"
-        a.feeds @?= ["graph"]
+        a.feeds @?= ["graph", "fleet", "overview"]
+        b.feeds @?= ["fleet"]
         a.disabled @?= []
         b.disabled @?= [("commands.submit", "unavailable")]
         forM_ [[], [auth, auth], [(hAuthorization, readCredential)]] (expect status401)
@@ -193,7 +199,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         withParked connection \parked -> do
           let wid = WorkflowId parked.runId
           callProcess "bash" [(if root then "" else "../") <> "tests/operations/run.sh", "http://127.0.0.1:" <> show port, dir <> "/secrets"]
-          discovered <- Fleet.discoverRun store manager port auth (hAuthorization, "Bearer " <> second) parked.runId
+          (discovered, afterCompletion) <- Fleet.discoverRun store manager port auth (hAuthorization, "Bearer " <> second) parked.runId
           Right ref <- Ref.issueRun refs store aliceScope Operations.ReadGraph wid
           let raw = Ref.referenceText ref
           raw @?= discovered
@@ -242,6 +248,42 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                 visible view @?= visible graph
                 Just position <- pure (Client.advance Nothing initial)
                 pure position
+              watchSelection conn view = do
+                WS.sendTextData conn (encode (Client.watchSelection view view (object ["activity" .= String "waiting"])))
+                frameType conn "ack"
+              replacement conn view = do
+                frame <- readFrame conn
+                Just (position, Object body) <- pure (Client.replacement view frame)
+                let endpoint = if view == "fleet" then "runs" else "overview"
+                fresh <- Client.fetch manager port methodGet ("/v1/shikigami/ops/" <> endpoint <> "?activity=waiting") [auth]
+                Just (Object currentBody) <- pure (decode (Http.responseBody fresh))
+                visible body @?= visible currentBody
+                pure (position, body)
+          socket \panel -> do
+            WS.sendTextData panel (encode (Client.watchSelection "bad" "fleet" (object ["subject" .= String "bob"])))
+            frameType panel "error"
+            watchSelection panel "overview"
+            (initial, _) <- replacement panel "overview"
+            socket \joined -> do
+              watchSelection joined "overview"
+              (shared, _) <- replacement joined "overview"
+              initial @?= shared
+              writeIORef current Directory.Active
+              Right () <- Directory.refreshDirectory directory
+              changed@(_, body) <- replacement joined "overview"
+              Keys.lookup "availableAgents" body @?= Just (Number 1)
+              replacement panel "overview" >>= (@?= changed)
+            writeIORef current Directory.Paused
+            Right () <- Directory.refreshDirectory directory
+            (_, paused) <- replacement panel "overview"
+            Keys.lookup "availableAgents" paused @?= Just (Number 0)
+          connect (hAuthorization, "Bearer " <> second) \limited -> do
+            WS.sendTextData limited (encode (Client.watchSelection "bad" "overview" (object [])))
+            frameType limited "error"
+            watchSelection limited "fleet"
+            frame <- readFrame limited
+            Just _ <- pure (Client.replacement "fleet" frame)
+            pure ()
           socket \peer -> do
             firstPosition <- watch peer
             WS.sendTextData peer (encode (Client.subscribe "panel" raw))
@@ -282,22 +324,65 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
               visible following @?= visible graph
               WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "ping"]))
               frameType peer "pong"
-            socket \held -> do
-              WS.sendTextData held (encode (Client.subscribe "held" raw))
+            WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "panel"]))
+            frameType peer "unsubscribed"
+            watchSelection peer "fleet"
+            (_, waiting) <- replacement peer "fleet"
+            Just (Success [_ :: Value]) <- pure (fromJSON <$> Keys.lookup "edges" waiting)
+            parked.resume
+            (_, finished) <- replacement peer "fleet"
+            Keys.lookup "edges" finished @?= Just (toJSON ([] :: [Value]))
+            WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "fleet"]))
+            frameType peer "unsubscribed"
+            afterCompletion
+            socket \heldGraph -> socket \held -> do
+              WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
+              frameType heldGraph "ack"
+              Just () <- timeout 3000000 (takeMVar blocked)
+              WS.sendTextData held (encode (Client.watchSelection "held" "overview" (object [])))
               frameType held "ack"
               Just () <- timeout 3000000 (takeMVar blocked)
               published <- getCurrentTime
               publish "test" 2 []
               putMVar release ()
-              forM_ [held, peer] \conn -> do
+              putMVar release ()
+              forM_ [heldGraph, held, peer] \conn -> do
                 closed <- timeout 2000000 (try @WS.ConnectionException (WS.receiveDataMessage conn))
                 case closed of
                   Just (Left _) -> pure ()
                   _ -> assertFailure "revoked subscription delivered data or remained active"
               elapsed <- diffUTCTime <$> getCurrentTime <*> pure published
               assertBool "revocation bound" (elapsed < 2)
+          short <- UUID.toASCIIBytes <$> UUID.nextRandom
+          long <- UUID.toASCIIBytes <$> UUID.nextRandom
+          elapsed <- flip diffUTCTime now <$> getCurrentTime
+          let permissions = ["agents.list", "runs.list", "overview.read"]
+              open token = connect (hAuthorization, "Bearer " <> token)
+              startOverview conn = do
+                WS.sendTextData conn (encode (Client.watchSelection "overview" "overview" (object ["activity" .= String "waiting"])))
+                frameType conn "ack"
+                initial <- readFrame conn
+                Just (position, _) <- pure (Client.replacement "overview" initial)
+                pure position
+          publish "test" 3 [entry "short" short (elapsed + 2) permissions, entry "long" long 300 permissions]
+          open long \retained -> open short \expiring -> do
+            pos <- startOverview retained
+            otherPos <- startOverview expiring
+            assertBool "distinct subjects have distinct streams" (pos /= otherPos)
+            let waitForClose =
+                  try @WS.ConnectionException (WS.receiveDataMessage expiring) >>= \case
+                    Left _ -> pure ()
+                    Right _ -> waitForClose
+            Just () <- timeout 3500000 waitForClose
+            writeIORef current Directory.Active
+            Right () <- Directory.refreshDirectory directory
+            let seeActive = do
+                  next <- readFrame retained
+                  Just (_, Object active) <- pure (Client.replacement "overview" next)
+                  when (Keys.lookup "availableAgents" active /= Just (Number 1)) seeActive
+            timeout 3000000 seeActive >>= (@?= Just ())
         expect status401 [auth]
-        publish "test" 3 [entry "other" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read", "overview.read"]]
+        publish "test" 4 [entry "other" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read", "overview.read"]]
         expect status503 [auth]
         publish "test" 1 [alice]
         expect status503 [auth]
@@ -305,7 +390,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         expect status503 [auth]
         publish "test" 3 [alice, entry "native" (BS.drop 7 readCredential) 300 []]
         expect status503 [auth]
-        publish "test" 3 [entry "alice" first (-1) []]
+        publish "test" 4 [entry "alice" first (-1) []]
         expect status401 [auth]
         BS.writeFile path "{"
         expect status503 [auth]

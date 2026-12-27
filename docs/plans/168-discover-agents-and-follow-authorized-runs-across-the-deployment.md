@@ -80,6 +80,15 @@ cross-filter cursor reuse and distinguish a malformed interval from a
 pagination error. The newer fixtures are retained admissions without
 instances. Measuring completed-run churn and live delivery remains open.
 
+2026-12-27. Both hosts passed all three operations scenarios after
+adding fleet and overview subscriptions. Matching viewers shared a stream
+and compared each replacement with GET. A directory refresh changed the
+available count. Completing a parked workflow evicted it from a waiting
+selection. Revocation discarded a held graph and a held overview and
+disconnected an idle client within two seconds. Expiring one grant left
+another viewer able to receive a directory change. The independent client
+read both new socket sequences. All four contract comparisons passed.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
@@ -121,6 +130,13 @@ directory counts unless agent listing is also permitted. Use 422 for
 filter errors so the Relay 400 remains unambiguous. The contract comparator
 classified the new queries, response and operation as compatible. Refresh
 the operations HTTP pin with the examples.
+
+2026-12-27. Use full first-page replacements for inventory, sharing
+one polling worker per authorized query until the last detach. Reuse the
+inspection writer, frame limits and read budget. Directory counts and run
+selection have no guaranteed wake source. Treat poll failure as resync.
+The socket comparator reported two added examples. Refresh that pin and
+preserve the original graph sequence.
 
 ## Outcomes & Retrospective
 

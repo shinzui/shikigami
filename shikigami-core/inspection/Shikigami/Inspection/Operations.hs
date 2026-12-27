@@ -97,9 +97,9 @@ application live native handle verify hooks providers catalog inventory request 
       Left fault -> reject fault
       Right () | requestMethod request == methodOptions -> send (responseLBS status204 [] "")
       Right () | pathInfo request == ["v1", "shikigami", "ops", "ws"] ->
-        case providers.graphs of
-          Nothing -> reject Missing
-          Just sample
+        case (providers.graphs, inventory) of
+          (Nothing, Nothing) -> reject Missing
+          (sample, _)
             | requestMethod request == methodGet,
               WaiSocket.isWebSocketsReq request -> do
                 let headers = credentials request
@@ -114,8 +114,8 @@ application live native handle verify hooks providers catalog inventory request 
                   Left _ -> reject Busy
                   Right (Left fault) -> reject fault
                   Right (Right scope)
-                    | granted scope ReadGraph ->
-                        WaiSocket.websocketsOr socketOptions (upgrade live sample hooks native handle scope (revalidate verify headers scope)) (\_ reply -> reply (failure Invalid)) request send
+                    | (isJust sample && granted scope ReadGraph) || (isJust inventory && granted scope ListRuns) ->
+                        WaiSocket.websocketsOr socketOptions (upgrade live sample inventory catalog hooks native handle scope (revalidate verify headers scope)) (\_ reply -> reply (failure Invalid)) request send
                   Right (Right _) -> reject Forbidden
           _ -> reject Invalid
       Right () | WaiSocket.isWebSocketsReq request -> reject Invalid
@@ -194,7 +194,7 @@ routes native settings providers catalog inventory scope request =
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
               enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
-          pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) ["graph" | ReadGraph <- enabled] limits disabled)),
+          pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled]) limits disabled)),
         catalog = Agents.handlers (isJust inventory) catalog,
         overview = Fleet.overview inventory catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),

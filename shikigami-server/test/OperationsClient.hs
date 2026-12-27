@@ -1,5 +1,5 @@
 -- | Frozen first consumer. No server types or domain codecs.
-module OperationsClient (Capabilities (..), discover, fetch, Position (..), advance, subscribe) where
+module OperationsClient (Capabilities (..), discover, fetch, Position (..), advance, subscribe, watchSelection, replacement) where
 
 import Control.Monad (unless)
 import Data.Aeson
@@ -66,6 +66,33 @@ advance previous =
             unless (previous == Just (Position stream base) && serial == base + 1) (fail "resync required")
             pure (Position stream serial)
           _ -> fail "expected a graph frame"
+    )
+
+watchSelection :: Text -> Text -> Value -> Value
+watchSelection name view filters = object ["version" .= Number 1, "type" .= String "subscribe", "id" .= name, "view" .= view, "filters" .= filters]
+
+replacement :: Text -> Value -> Maybe (Position, Value)
+replacement view =
+  parseMaybe
+    ( withObject "replacement" \fields -> do
+        version <- fields .: "version"
+        kind <- fields .: "type"
+        actual <- fields .: "view"
+        coverage <- fields .: "coverage"
+        _ <- fields .: "observedAt" :: Parser UTCTime
+        stream <- fields .: "stream"
+        serial <- fields .: "sequence"
+        unless (version == (1 :: Int) && kind == ("replacement" :: Text) && actual == view && serial > 0 && coverage `elem` ["partial", "admissions-and-own-receipts" :: Text]) (fail "invalid replacement")
+        body <- fields .: "body"
+        case view of
+          "overview" -> do
+            _ <- body .: "total" :: Parser Int
+            pure ()
+          "fleet" -> do
+            _ <- body .: "edges" :: Parser [Value]
+            pure ()
+          _ -> fail "unknown view"
+        pure (Position stream serial, Object body)
     )
 
 subscribe :: Text -> Text -> Value

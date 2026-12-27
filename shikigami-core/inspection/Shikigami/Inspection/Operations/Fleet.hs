@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 
-module Shikigami.Inspection.Operations.Fleet (Source, newSource, handlers, overview) where
+module Shikigami.Inspection.Operations.Fleet (Source, newSource, handlers, overview, Filters, filtered, list, totals) where
 
 import Control.Concurrent.STM
 import Control.Monad (guard)

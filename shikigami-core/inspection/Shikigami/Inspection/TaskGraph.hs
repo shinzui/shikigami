@@ -1,6 +1,6 @@
 -- | Administrative graphs are only ever built with the dedicated inspection
 -- store. No credentials or inbox reader enter this module.
-module Shikigami.Inspection.TaskGraph (withGraphs, SocketProtocol (..), connectionLoop, GraphHooks (..), defaultGraphHooks, GraphStats (..)) where
+module Shikigami.Inspection.TaskGraph (withGraphs, SocketProtocol (..), AttachView, connectionLoop, GraphHooks (..), defaultGraphHooks, GraphStats (..)) where
 
 import Control.Concurrent.Async (race_)
 import Control.Concurrent.MVar
@@ -177,7 +177,7 @@ upgrade settings handle hooks stats registry pending = do
       _ -> reject 503 "unavailable"
   maybe (reject 503 "connection_limit") pure slot
 
-data Command = Subscribe !Text !WorkflowId | Unsubscribe !Text | Ping
+data Command = Subscribe !Text !WorkflowId | SubscribeView !Text !Text !Aeson.Object | Unsubscribe !Text | Ping
 
 parseCommand :: Int -> Value -> Maybe Command
 parseCommand cap (Object fields) = do
@@ -190,6 +190,10 @@ parseCommand cap (Object fields) = do
   case (get "type", KeyMap.size fields) of
     (Just (String "ping"), 2) -> Just Ping
     (Just (String "unsubscribe"), 3) -> Unsubscribe <$> identifier
+    (Just (String "subscribe"), 5) -> do
+      String view <- get "view"
+      Object filters <- get "filters"
+      SubscribeView <$> identifier <*> pure view <*> pure filters
     (Just (String "subscribe"), 4) -> do
       String raw <- get "run"
       Subscribe <$> identifier <*> runKey cap raw
@@ -269,7 +273,29 @@ finish box (Just p) = do
 
 -- | Both protocols keep the same byte accounting and cancellation path.
 -- The operations registry is separately scoped and resolves opaque handles.
-data SocketProtocol = Native | Operations !(Text -> Bool)
+type AttachView = (Maybe Value -> IO ()) -> IO (IO ())
+
+data SocketProtocol = Native | Operations !(Text -> Bool) !(Text -> Aeson.Object -> Maybe AttachView)
+
+-- Replacements share the graph writer and all its in-flight reservations.
+-- A failed sample invalidates the subscription instead of publishing zero.
+replacement :: Outbox -> Text -> Token -> Maybe Value -> IO ()
+replacement box name token message = do
+  let stop notice = do
+        purge box token
+        offerControl box (Packet name (Just token) True (Lazy.toStrict (encode (tag name notice))))
+        writeTVar token False
+      ifActive action = atomically (readTVar token >>= \active -> when active action)
+  case message of
+    Nothing -> ifActive (stop (control "resync"))
+    Just value ->
+      Budget.encodeBounded box.frameCap (tag name value) >>= \case
+        Nothing -> ifActive (stop (problem "frame_too_large"))
+        Just body -> do
+          payload <- evaluate (Lazy.toStrict body)
+          ifActive do
+            accepted <- offer box (Packet name (Just token) False payload)
+            unless accepted (stop (control "resync"))
 
 sinkFor :: SocketProtocol -> Outbox -> Text -> Token -> W.Sink
 sinkFor protocol box name token = W.Sink prepare invalidate
@@ -285,8 +311,8 @@ sinkFor protocol box name token = W.Sink prepare invalidate
                 problem
                   ( case protocol of
                       Native -> reason why
-                      Operations _ | why == E.Unavailable -> "unavailable"
-                      Operations _ -> "not_found"
+                      Operations _ _ | why == E.Unavailable -> "unavailable"
+                      Operations _ _ -> "not_found"
                   )
               W.TooLarge -> problem "frame_too_large"
               _ -> control "resync"
@@ -325,10 +351,10 @@ connectionLoop protocol settings handle hooks stats registry connection = do
       remove name expected = modifyMVarMasked_ entries \current -> case Map.lookup name current of
         Just (token, subscription) | maybe True (== token) expected -> do
           atomically (writeTVar token False >> purge box token)
-          W.release subscription
+          subscription
           pure (Map.delete name current)
         _ -> pure current
-      subscribe name wid = modifyMVarMasked_ entries \current ->
+      subscribe name attach = modifyMVarMasked_ entries \current ->
         if Map.member name current || Map.size current >= inspectionLimitInt settings.maxViews
           then send (tag name (problem "subscription_limit")) >> pure current
           else do
@@ -337,8 +363,8 @@ connectionLoop protocol settings handle hooks stats registry connection = do
             -- still reject the selection or fail to produce the first view.
             case protocol of
               Native -> pure ()
-              Operations _ -> send (tag name (control "ack"))
-            W.attach registry wid (sinkFor protocol box name token) >>= \case
+              Operations _ _ -> send (tag name (control "ack"))
+            attach token >>= \case
               Nothing -> send (tag name (problem "view_limit")) >> pure current
               Just sub -> pure (Map.insert name (token, sub) current)
       reader = forever do
@@ -351,8 +377,11 @@ connectionLoop protocol settings handle hooks stats registry connection = do
           Just Ping -> send (control "pong")
           Just (Unsubscribe name) -> remove name Nothing >> send (tag name (control "unsubscribed"))
           Just (Subscribe name wid) -> case protocol of
-            Operations valid | not (valid wid.unWorkflowId) -> send (tag name (problem "invalid_request"))
-            _ -> subscribe name wid
+            Operations valid _ | not (valid wid.unWorkflowId) -> send (tag name (problem "invalid_request"))
+            _ -> subscribe name (\token -> fmap W.release <$> W.attach registry wid (sinkFor protocol box name token))
+          Just (SubscribeView name view filters) -> case protocol of
+            Operations _ prepare | Just attach <- prepare view filters -> subscribe name (\token -> Just <$> attach (replacement box name token))
+            _ -> send (problem "invalid_request")
       writer = do
         again <- bracket (atomically (takePacket handle box)) (atomically . finish box) \case
           Nothing -> safe (deliver (WS.sendClose connection ("resync" :: Text))) >> pure False
@@ -370,5 +399,5 @@ connectionLoop protocol settings handle hooks stats registry connection = do
           used <- readTVar box.used
           charge box (negate (Seq.length q.pending + fromEnum (isJust q.flying))) (negate used)
           writeTVar box.queue emptyQueue {closed = True}
-        mapM_ (W.release . snd) current
+        mapM_ snd current
   (race_ reader writer `catch` (\(_ :: WS.ConnectionException) -> pure ())) `finally` cleanup

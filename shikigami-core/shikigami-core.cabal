@@ -897,6 +897,7 @@ library inspection
     Shikigami.Inspection.Operations.Fleet
     Shikigami.Inspection.Operations.Live
     Shikigami.Inspection.Operations.Selection
+    Shikigami.Inspection.Operations.Views
     Shikigami.Inspection.TaskGraph
 
   exposed-modules:

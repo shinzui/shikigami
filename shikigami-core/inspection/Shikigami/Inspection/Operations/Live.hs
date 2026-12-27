@@ -21,8 +21,11 @@ import Network.WebSockets qualified as WS
 import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.TaskGraph qualified as G
 import Shikigami.AgentRun.Watch qualified as Watch
+import Shikigami.Inspection.Operations.Agents qualified as Agents
 import Shikigami.Inspection.Operations.Authority
+import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Reference
+import Shikigami.Inspection.Operations.Views qualified as Views
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph
 import System.Timeout (timeout)
@@ -66,14 +69,14 @@ restrict scope facts alias e = do
 
 data Group = Group !Int !Watch.Registry !(Async ())
 
-newtype Live = Live (MVar (Map.Map Scope Group))
+data Live = Live !(MVar (Map.Map Scope Group)) !Views.Views
 
 newLive :: IO Live
-newLive = Live <$> newMVar Map.empty
+newLive = Live <$> newMVar Map.empty <*> Views.newViews
 
 -- Registry lifetime follows the last socket, including interrupted upgrades.
 withGroup :: Live -> Scope -> Watch.Limits -> Watch.Source -> Watch.Budget -> (Watch.Registry -> IO ()) -> IO ()
-withGroup (Live groups) scope limits source budget = bracket acquire release
+withGroup (Live groups _) scope limits source budget = bracket acquire release
   where
     acquire = modifyMVarMasked groups \current -> case Map.lookup scope current of
       Just (Group count registry thread) -> pure (Map.insert scope (Group (count + 1) registry thread) current, registry)
@@ -89,15 +92,15 @@ withGroup (Live groups) scope limits source budget = bracket acquire release
       Just (Group count registry thread) -> pure (Map.insert scope (Group (count - 1) registry thread) current)
       Nothing -> pure current
 
-upgrade :: Live -> GraphProvider -> GraphHooks -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO (Either Fault ()) -> WS.ServerApp
-upgrade live provider hooks settings handle scope current pending = do
+upgrade :: Live -> Maybe GraphProvider -> Maybe Fleet.Source -> Agents.Catalog -> GraphHooks -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO (Either Fault ()) -> WS.ServerApp
+upgrade live@(Live _ replacements) provider inventory catalog hooks settings handle scope current pending = do
   let deliver :: IO a -> IO a
       deliver = Budget.withInspectionDelivery (inspectionLimitInt settings.deliveryDeadlineSeconds)
       valid = (== Just (Right ())) <$> timeout 500000 current
       observe (WorkflowId raw) = do
         allowed <- valid
-        case parseReference raw of
-          Just ref | allowed -> provider scope ref
+        case (provider, parseReference raw) of
+          (Just sample, Just ref) | allowed && granted scope ReadGraph -> sample scope ref
           _ -> pure (Left E.MissingAdmission)
       source = Watch.Source G.Inspection observe hooks.clock (pure Wake.neverWake) hooks.beforeSample
       views = inspectionLimitInt settings.maxViews
@@ -116,6 +119,7 @@ upgrade live provider hooks settings handle scope current pending = do
               ok <- valid
               unless ok (fail "operator grant changed")
           }
+      protocol = Operations (\raw -> isJust provider && granted scope ReadGraph && isJust (parseReference raw)) (Views.prepare replacements inventory catalog settings handle scope valid)
       monitor = do
         remaining <- diffUTCTime scope.expires <$> getCurrentTime
         if remaining <= 0
@@ -128,7 +132,7 @@ upgrade live provider hooks settings handle scope current pending = do
     stats <- newTVarIO (GraphStats 0 0 0 0 0 0)
     withGroup live scope limits source budget \registry -> do
       conn <- deliver (WS.acceptRequest pending)
-      race_ monitor (connectionLoop (Operations (isJust . parseReference)) settings handle fenced stats registry conn)
+      race_ monitor (connectionLoop protocol settings handle fenced stats registry conn)
   case admitted of
     Just () -> pure ()
     Nothing -> deliver (WS.rejectRequestWith pending WS.defaultRejectRequest {WS.rejectCode = 429, WS.rejectMessage = "Busy"})

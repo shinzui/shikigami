@@ -45,7 +45,7 @@ if check-jsonschema --schemafile "$work/200.json" "$work/invalid.json" >/dev/nul
   exit 1
 fi
 jq '{ "$defs": ."$defs", type: "array", items: {oneOf} }' "$root/socket.schema.json" > "$work/sequence.json"
-jq '.observe' "$root/socket.json" > "$work/observe.json"
+jq '.observe + .fleet + .overview' "$root/socket.json" > "$work/observe.json"
 check-jsonschema --schemafile "$work/sequence.json" "$work/observe.json"
 jq '.observe[0] + {subject:"forged"}' "$root/socket.json" > "$work/bad-command.json"
 if check-jsonschema --schemafile "$root/socket.schema.json" "$work/bad-command.json" >/dev/null; then
