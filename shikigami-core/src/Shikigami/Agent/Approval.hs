@@ -33,6 +33,7 @@ module Shikigami.Agent.Approval
     approvalTimeoutFireAction,
     approvalTimeoutKind,
     armApprovalDeadline,
+    retireApprovalDeadline,
   )
 where
 
@@ -49,7 +50,7 @@ import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUID.V5
 import Effectful (Eff, IOE, (:>))
 import GHC.Records (HasField (..))
-import Keiro.Timer (TimerId (..), TimerRequest (..), TimerRow (..), scheduleTimerOnceTx)
+import Keiro.Timer (TimerId (..), TimerRequest (..), TimerRow (..), cancelTimer, scheduleTimerOnceTx)
 import Keiro.Workflow
   ( StepName (..),
     Workflow,
@@ -351,6 +352,14 @@ armApprovalDeadline stepName aid deadline = do
   -- approval deadline is idempotent by construction (the timer id is derived
   -- from the workflow, generation, and step), so either answer is correct here.
   void (runTransaction (scheduleTimerOnceTx request))
+
+-- | The durable answer has already won. Re-entering this cleanup after a
+-- crash is harmless even when the timer worker delivered the answer.
+retireApprovalDeadline :: (Workflow :> es, Store :> es) => StepName -> Eff es ()
+retireApprovalDeadline stepName = do
+  (name, wid) <- currentWorkflow
+  generation <- currentRunGeneration
+  void (cancelTimer (approvalTimeoutTimerId name wid generation stepName))
 
 approvalTimeoutTimerId :: WorkflowName -> WorkflowId -> Int -> StepName -> TimerId
 approvalTimeoutTimerId (WorkflowName workflowName) (WorkflowId workflowId) generation (StepName stepName) =

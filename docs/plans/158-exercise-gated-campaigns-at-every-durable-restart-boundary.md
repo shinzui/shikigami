@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-26T21:26:53Z
       mode: "update"
       note: "Test gate replay across actual writes, count logical effects separately and document the combined closure run."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T23:59:27Z
+      mode: "implement"
+      note: "Implement and qualify the campaign interruption matrix and integrated recovery checks."
 ---
 
 # Exercise gated campaigns at every durable restart boundary
@@ -42,17 +47,29 @@ whether resuming duplicated a review, commit, charge or output.
 
 ## Progress
 
-- [ ] M1. The same campaign can be stopped on either side of one committed answer.
+- [x] (2026-12-27 00:08Z) M1. The same campaign can be stopped on either side of one committed answer.
 - [ ] M2. The standalone campaign matrix detects duplicate effects and unfinished cleanup.
 
 
 ## Surprises & Discoveries
+
+Both answered approvals initially retained a scheduled deadline. A global timer
+count also included unrelated memory extraction jobs. The fixture checks the
+approval owner and the run's child links independently.
 
 The gate computes its verdict on replay and has no separate write. An inline output
 adapter can be called again if its effect succeeds before the enclosing step commits.
 
 
 ## Decision Log
+
+2026-12-27. Intercept transactions only in the fixture. Observe a chosen
+journal entry using the exported lookup inside the committing transaction.
+For the before case condemn the transaction. For the after case discard its
+acknowledgement. Verify visibility through a fresh pool before restarting.
+
+2026-12-27. Retire the deadline idempotently when the approval child consumes
+a decision. This preserves every declared label, branch and stored value.
 
 2026-12-26. Use the real PostgreSQL workflow and observable effects. Keep deterministic test barriers in
 fixture adapters and disposable runner processes. A separate in-memory implementation of workflow
@@ -63,6 +80,10 @@ recover an existing effect without creating a second output.
 
 
 ## Outcomes & Retrospective
+
+M1 passed the approved control and the two first-answer interruptions. Both
+worktrees each contained one README commit. Eight keyed children settled, two
+failed gates were overridden and no review deadline or pending promise remained.
 
 
 ## Context and Orientation
@@ -87,7 +108,7 @@ for a pinned bundle and fresh driver. In
 `shikigami-core/src/Shikigami/Agent/Approval/Workflow.hs` follow the child from
 `ingest-approval` through notification, deadline and decision. In
 `shikigami-core/src/Shikigami/Output.hs` inline delivery is idempotent by run and ordinal.
-[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) defines
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) defines
 the bounded terminal outcome to compare.
 
 

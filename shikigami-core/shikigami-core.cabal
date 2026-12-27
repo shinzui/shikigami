@@ -1246,6 +1246,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.AgentWorkflowSpec
     Shikigami.AppSpec
     Shikigami.ApprovalObservationSpec
+    Shikigami.CampaignRecoverySpec
     Shikigami.CodingAgentFlowSpec
     Shikigami.DecisionEvidenceSpec
     Shikigami.DecisionExecutionSpec
@@ -1280,6 +1281,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.ObjectiveWorkflowSpec
     Shikigami.PlaybookAdmissionSpec
     Shikigami.ProfileResolutionSpec
+    Shikigami.RecoveryBoundary
     Shikigami.RemoteMcpSpec
     Shikigami.RemoteMcpWorkflowSpec
     Shikigami.RepositoryEvidenceSpec

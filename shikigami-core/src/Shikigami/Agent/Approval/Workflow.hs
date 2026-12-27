@@ -48,6 +48,7 @@ import Shikigami.Agent.Approval
     ReviewRequestId,
     approvalWorkflowId,
     armApprovalDeadline,
+    retireApprovalDeadline,
     reviewRequestIdFor,
   )
 import Shikigami.App (AppEffects)
@@ -138,7 +139,9 @@ approvalWorkflow ApprovalWorkflowEnv {notifier} mInput = do
     ApprovalNotificationPermanentFailure detail -> pure (ApprovalNotificationFailed detail)
     ApprovalNotificationSent -> do
       armApprovalDeadline (StepName "decision") awakeableId ((.deadline) input)
-      ApprovalResolved <$> awaitDecision
+      decision <- awaitDecision
+      retireApprovalDeadline (StepName "decision")
+      pure (ApprovalResolved decision)
 
 approvalRegistry :: ApprovalWorkflowEnv -> WorkflowRegistry AppEffects
 approvalRegistry env =

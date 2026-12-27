@@ -8,6 +8,7 @@ import Shikigami.AgentRun.LedgerSpec qualified as LedgerSpec
 import Shikigami.AgentWorkflowSpec qualified as AgentWorkflowSpec
 import Shikigami.AppSpec qualified as AppSpec
 import Shikigami.ApprovalObservationSpec qualified as ApprovalObservationSpec
+import Shikigami.CampaignRecoverySpec qualified as Campaign
 import Shikigami.CodingAgentFlowSpec qualified as CodingAgentFlowSpec
 import Shikigami.DecisionEvidenceSpec qualified as DecisionEvidenceSpec
 import Shikigami.DecisionExecutionSpec qualified as DecisionExecutionSpec
@@ -58,7 +59,8 @@ main = do
     _ -> suite
 
 suite :: IO ()
-suite = withShikigamiMigratedSuite \databaseFixture ->
+suite = withShikigamiMigratedSuite \databaseFixture -> do
+  campaign <- Campaign.tests databaseFixture
   defaultMain
     ( testGroup
         "shikigami postgres"
@@ -93,6 +95,7 @@ suite = withShikigamiMigratedSuite \databaseFixture ->
           DirectoryStoreSpec.tests databaseFixture,
           FlowLifecycleSpec.tests databaseFixture,
           CodingAgentFlowSpec.tests databaseFixture,
+          campaign,
           PlaybookAdmissionSpec.tests databaseFixture,
           DeclaredToolFlowSpec.tests databaseFixture,
           RemoteMcpWorkflowSpec.tests databaseFixture,

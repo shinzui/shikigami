@@ -301,6 +301,13 @@ before playbook admission and `run-outcome` before recording or delivering
 the result. Pre-patch generations retain their old completion behavior.
 Deploy readers that understand the contract before the patched writer.
 
+## Approval cleanup
+
+After consuming the durable decision, the approval child cancels its own
+deadline by the same timer identity used at first arm. This is idempotent
+cleanup for active instances. No step, await, payload or patch changes.
+A fired timer stays fired. Terminal workflows do not reopen for cleanup.
+
 ## The rules
 
 ### The one pre-v1 baseline exception
