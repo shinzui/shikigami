@@ -53,16 +53,17 @@ Prove that another operator cannot inherit this view.
 ## Progress
 
 - [x] 2026-12-27. M1. An independent client discovers its own permissions and validates the contract.
-- [ ] M2. A real server streams only authorized graphs and revocation stops delivery.
+- [x] 2026-12-27. M2. A real server streams only authorized graphs and revocation stops delivery.
 
 The [independent contract](../../contracts/operations/v1/README.md) and
 `just operations-contract` passed on loopback and the production listener.
 Both hosts rejected reassignment of an unexpired bearer, dropped a pending
 snapshot on revocation and closed the idle socket within two seconds. A
 reviewer recovered a dropped change on reconnect while the restricted
-observer's graph stayed unchanged. Seven focused core cases, twelve PostgreSQL
-index cases, 120 server cases, 38 public API cases and 50 comparator cases
-passed. The full worker and compatibility checks are running for M2.
+observer's graph stayed unchanged. The focused core and PostgreSQL suites passed, along
+with 120 server, 314 worker, 38 public API, 50 comparator and 11 kernel cases.
+The separate operations HTTP and socket surfaces, public HTTP API and native
+graph examples all compared cleanly at `23f4ae29`.
 The first growing list and batch will exercise the shared HTTP rules in
 [Plan 168](168-discover-agents-and-follow-authorized-runs-across-the-deployment.md).
 
@@ -93,6 +94,14 @@ Reuse the inspection graph writer and byte accounting with separate registries
 per operator scope. Revalidate after any writer delay.
 
 ## Outcomes & Retrospective
+
+The server and test application serve the same discovery and graph protocol.
+Native authentication stays separate. The first client uses a disposable
+gateway credential per identity, including requests with browser Origin.
+An external browser gateway, full fleet discovery and production qualification
+remain separate integration work. Keep IR-31 open.
+[FRIC-164](../friction-log/164-local-workflow-instance-fields-differ-from-the-released-cohort.md)
+was accepted with a release-tag lookup for the selected owner library.
 
 
 ## Context and Orientation

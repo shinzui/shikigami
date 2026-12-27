@@ -90,8 +90,8 @@ live reads. A stream of runtime events would expose internals and miss retained 
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Serve a versioned operator contract and scoped live graphs | [docs/plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) | None for M1. [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) accepted for M2 | None | In Progress |
-| 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | Not Started |
+| 1 | Serve a versioned operator contract and scoped live graphs | [docs/plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) | None for M1. [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) accepted for M2 | None | Complete |
+| 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | In Progress |
 | 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | Not Started |
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | Not Started |
 | 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | Not Started |
@@ -201,9 +201,9 @@ without relying on either UI repository.
 
 2026-12-27. Observe is In Progress.
 [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md)
-M1 supplies verified scopes, admission-bound references, and a tested client on
-both hosts. The remaining listener regression checks are running. EP-2 and
-EP-5 can start. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
+supplies verified scopes, admission-bound references, and a tested client on
+both hosts. The mounted regression and compatibility checks passed. EP-2
+is implementing the read-only inventory. EP-5 can start. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
 requires all six children, including proof of generation-safe cancellation,
 handoff recovery and one winning approval decision. Neither release is ready.
 
