@@ -1,0 +1,47 @@
+# 0151. Summary settlement and context adoption are separate decisions
+
+Date: 2026-12-27
+
+Status: Proposed under [MasterPlan 28](../masterplans/28-compact-durable-skill-context-in-the-background.md).
+The synchronous rules in [ADR 56](0056-context-summaries-are-accepted-accounted-model-operations.md)
+remain in effect.
+
+## Context
+
+A worker may finish summarizing older messages after a tool exchange has committed or the run
+has ended. The provider attempt still costs resources. Only the foreground driver knows which
+messages and tool definitions the next request must include.
+
+## Decision
+
+For opted-in durable Skills, bind each summary to the exact protected request and its original
+history. Reuse requires proof that the current history descends from that source, preserves the
+covered groups and retained tail, and has crossed no repair or intervening compaction. The current
+input has its own digest and coverage. Derive its menu and page notices from accepted owner facts
+under [ADR 150](0150-model-facing-tool-views-carry-no-authority.md). Summary text supplies no
+authority and cannot satisfy [repair or completion](0148-execution-owns-evidence-for-repair-and-completion.md).
+
+Accept background work separately from the ordinary cursor. Charge the same model-turn allowance,
+assignment and resource root, and use the same [capacity control](0109-runtime-capacity-admission-shares-accepted-attempt-fences.md).
+Settle the exact fenced attempt even if adoption becomes impossible. Preserve uncertain charges
+until the owner reconciles them. Only a recorded foreground wait can receive a wake for its
+generation or appear as a dependency under [ADR 149](0149-operator-reads-follow-owner-evidence-and-visibility.md).
+
+Only foreground admission may consume a ready result. Recheck the source, current request bounds
+and execution state under lock. Commit the result reference, current coverage, input and consumption
+together under [ADR 53](0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md).
+Replay returns that input without another debit.
+
+## Alternatives rejected
+
+Comparing only the original whole-window digest rejects every append. Ignoring it allows changed
+history to pass. A second ordinary operation at the same position competes for the driver's cursor.
+Dropping a stale attempt from accounting understates spend.
+
+## Consequences
+
+Deploy compatible readers before enabling writers. Keep existing snapshots on their original
+selection rules. [Plan 163](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md)
+must prove the prefix and replay contract synchronously.
+[Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) must prove
+independent settlement, bounded waits and single adoption under restart and contention.

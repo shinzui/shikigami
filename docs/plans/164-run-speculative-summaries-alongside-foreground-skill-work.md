@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T21:25:22Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:18:37Z
+      verdict: "changes-requested"
+      note: "Separate foreground submission from optional admission and specify capacity priority, wait recovery and candidate attribution in existing readers."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:23:33Z
+      mode: "update"
+      note: "Define post-submission admission, separate candidate fences, bounded recovery, usage joins and migration checks."
 ---
 
 # Run speculative summaries alongside foreground Skill work
@@ -37,6 +49,13 @@ Operators can distinguish useful work, wasted work and outstanding charges.
 
 ## Surprises & Discoveries
 
+The driver accepts a foreground operation and submits its attempt in different generations.
+Only submission reserves a selection call. The local foreground runner also invokes the same
+workflow. Entering the driver alone proves neither spare budget nor worker availability.
+
+The usage query falls back to `ModelTurn` for a selection call without a transcript operation.
+A candidate needs an explicit purpose mapping or a discarded summary looks like an answer.
+
 
 ## Decision Log
 
@@ -51,11 +70,15 @@ Default the feature off because even unused calls can cost money.
 ## Context and Orientation
 
 Complete [Plan 163](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md)
-before starting. Its frontier is the first group retained verbatim and its verifier proves whether a
-later history still contains the summarized prefix. In `shikigami-core/src/Shikigami/Execution/Store.hs`
-an ordinary operation requires an active execution with no active operation. Its id derives from the
-cursor. Settlement clears that slot and advances the continuation. Two ordinary operations at this
-position cannot overlap safely.
+before starting. Its planner returns a protected description of the oldest complete groups,
+including the first retained group (the frontier). Its verifier checks the chain of accepted
+inputs, the unchanged groups and the current request budget. Use it with a settled candidate
+in place of the blocking result. In `shikigami-core/src/Shikigami/Execution/Store.hs` an ordinary
+operation owns the execution's active slot and its id derives from the cursor. A candidate is
+separate accepted summary work with its own identity and protected payload. A claim authorizes
+one worker generation to execute that work. Settlement records what happened. Adoption consumes
+its result in a later ordinary input, as proposed in
+[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
 
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) and
 [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) require protected,
@@ -74,126 +97,223 @@ capacity and [ADR 132](../adr/0132-a-stopped-process-instance-releases-its-runti
 distinguishes stop acknowledgement from usage settlement. Read
 [execution resources](../operations/execution-resources.md) before changing those transactions.
 
-
-Expose the held-provider fixture to
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) reserves repair and
+completion decisions for the execution owner. [ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md)
+keeps the selected menu and latest page notices separate from generated text.
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) requires positive
+evidence for waits and usage. The readers from
 [Plan 159](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) and
-[Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md). When available, assert
-that only a recorded foreground wait for the matching generation produces a blocking edge. A pending
-candidate alone has none. Check that the summary attempt carries its purpose and execution identity. A
-discarded dispatch counts once, a withdrawn unsent candidate counts zero and adoption adds no call. A
-late receipt may improve usage coverage without changing terminal status.
+[Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) are available.
+Test them through the same persisted execution as the worker.
+
 
 ## Plan of Work
 
 ### M1. An eligible worker run accepts one candidate without occupying the foreground slot.
 
-Define a disabled default and an opt-in policy with a checked lead margin, minimum newly coverable
-history and bounded wait. Freeze it in `shikigami-core/src/Shikigami/Execution/Start.hs` alongside the
-budget in `shikigami-core/src/Shikigami/Execution/Transcript.hs`. In
-`shikigami-core/src/Shikigami/Execution/Driver.hs` evaluate at a stable pre-dispatch boundary after
-choosing the foreground input and reserving its needs. Trigger while the full request still fits but
-remaining headroom falls below the margin in a pinned unit. Respect independent byte and model limits,
-output reserve and menu cost. Use
-[Plan 163](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) to find a
-productive prefix. Require a newer frontier before trying again after rejection or waste. Never launch
-from replay, a repair, an ephemeral loop, `shikigami-core/src/Shikigami/Execution/Foreground.hs` or a
-binding with shared session state.
+Extend `harnessSetting` in `shikigami-core/src/Shikigami/App/Config.hs` with optional
+`backgroundSummary` settings. Require Plan 163's prefix switch and a summary output limit.
+Check positive lead bytes, minimum net bytes saved and wait seconds. Bound byte settings by
+the context ceiling and cap the wait at any earlier assignment or root cutoff. Freeze the
+narrowed policy in
+`shikigami-core/src/Shikigami/Execution/Policy/Types.hs`,
+`shikigami-core/src/Shikigami/Execution/Start.hs` and
+`shikigami-core/src/Shikigami/Execution/Transcript.hs`. Absence disables speculation.
+Require explicit worker support in the execution runtime. Disable new launches in
+`shikigami-core/src/Shikigami/Execution/Foreground.hs`, conversation admissions, ephemeral
+execution and replay. Verify a stateless binding through `resolvePinnedEnv` in
+`shikigami-core/src/Shikigami/Execution/SelectionRuntime.hs`. Skip CLI sessions and bindings
+whose concurrent use is unknown. Recheck support at dispatch.
 
-In `shikigami-core/src/Shikigami/Execution/Store.hs` add a separate durable candidate record and
-protected payload. Use an identity distinct from `operationIdFor`, scoped to execution, source proof and
-attempt generation. Under the current cursor and source fence, atomically accept the work, reserve the
-model turn and root budget, retain its capacity ticket and publish the opaque job reference. Keep this
-optional admission independent so a losing or unavailable candidate cannot roll back foreground work.
-Recheck the foreground state if it committed in between. Enforce a single unresolved candidate across
-replicas and prevent reissue for the same frontier. Add an additive migration under
-`shikigami-migrations` with old rows representing no candidate.
+In `shikigami-core/src/Shikigami/Execution/Driver.hs` use the successful fresh `submit` of an
+ordinary `ModelTurn` as the trigger. The earlier `admitModel` only accepts an operation.
+After `submitExecutionAttemptWith` commits, try a separate short transaction. Require the
+same live foreground operation, attempt and accepted input with full coverage and no omissions,
+repair or compaction. Skip if it has already advanced. Compute remaining bytes under the
+smaller of the context and pinned model allowances after the actual menu, framing and response
+reserve. Trigger below the lead margin only if the shared planner finds the required saving.
+An optional refusal or failed enqueue must leave the original observation and delivery intact.
+A crash between transactions simply misses this opportunity.
 
-Use `shikigami-core/src/Shikigami/Execution/ResourcesStore.hs`,
-`shikigami-core/src/Shikigami/Execution/SelectionStore.hs` and
-`shikigami-core/src/Shikigami/Execution/Capacity.hs` to require spare room after reserving foreground
-continuation and repair allowances. Skip at capacity one. Recheck spare capacity under the global lock
-at claim, preserve ready-root fairness, and prevent a waiting speculative ticket from blocking ordinary
-work. Expire optional undispatched work safely if headroom disappears. Test two racing producers, a
-waiting ordinary ticket, disabled policy and insufficient budget in
-`shikigami-core/test-postgres/Shikigami/ExecutionResourcesSpec.hs`. Assert one or zero candidates as
-appropriate and unchanged ordinary cursor, input and continuation.
+Add candidate storage under `shikigami-migrations/sql-migrations/`. In `Store.hs`, give the
+logical summary a distinct `OperationId` derived from execution and source proof. Keep that id
+stable across delivery and recovery. Allocate a separate `AttemptId` for each actual attempt and
+fence claims by owner and generation. Keep candidates out of `execution_transcript_operations`,
+which has a unique execution and position pair. Under the execution lock enforce one outstanding
+candidate including ready and uncertain work. Retain a record of the last attempted frontier
+so duplicates and discarded results cannot launch another call for the same coverage. Require
+a strictly later frontier for new work.
+
+Define a versioned, opaque candidate reference beside `JobReference` in
+`shikigami-core/src/Shikigami/Execution/Attempt.hs`. Carry only execution, operation and attempt
+identities and a distinct version tag. Keep the producer inactive outside fixtures until the worker
+and recovery paths are ready. Check global capacity before spending. At capacity one skip admission
+entirely, even if the single slot is idle.
+
+Atomically persist the protected request, debit one model turn, reserve the prepared call with
+`reserveSelectionCallTx` in `shikigami-core/src/Shikigami/Execution/SelectionStore.hs`, register
+the capacity ticket and enqueue the opaque reference. That reservation already calls
+`shikigami-core/src/Shikigami/Execution/ResourcesStore.hs` for a bound root. Never reserve it
+twice. Lock the root first when present and advance the execution revision for the turn debit.
+If the foreground claim wins the revision race, skip optional admission. If it loses, reload and
+retry its existing reference. Leave the cursor, active operation,
+input, continuation and repair count unchanged. Allow for at least the next answer and remaining
+repair allowance under model turns, assignment limits and any finite root limits. Skip if that
+headroom cannot be established. Test assignment and root concurrency separately from runtime slots.
+
+In `shikigami-core/src/Shikigami/Execution/Capacity.hs` distinguish optional tickets in the
+existing global control. Prioritize waiting ordinary tickets across roots before choosing optional
+work. Preserve least-recently-admitted root and oldest ticket ordering within each class. Under the
+control lock at claim, count active permits across replicas and keep at least one slot for
+ordinary work. With two slots a running foreground call already occupies that reserved slot,
+so one candidate can overlap. A second candidate cannot take both slots. Test a reduction after
+enqueue. Withdraw ineligible unsent work under its dispatch fence with a refused receipt and
+release its exact ticket. Preserve the accepted turn debit.
+
+In `shikigami-core/test-postgres/Shikigami/ExecutionResourcesSpec.hs` race producers and inject
+an enqueue failure after reservation. Check one committed candidate and debit for the winner,
+zero partial writes on rollback and a usable foreground reference in both cases. Verify no launch
+at capacity one, for a disabled policy, local drive, unsupported binding or insufficient budget.
+Extend `shikigami-workers/test/Shikigami/ExecutionCapacitySpec.hs` with a waiting ordinary root
+and two replicas. Prove an optional ticket cannot block the ordinary claim.
+
 
 ### M2. A real worker settles a tool-free summary while ordinary work can complete independently.
 
-Extend `shikigami-core/src/Shikigami/Execution/Attempt.hs` and
-`shikigami-core/src/Shikigami/Agent/RunJob.hs` with a versioned opaque reference routed through
-`ExecutionOperationRoute`. Preserve old job decoding. Update
-`shikigami-workers/src/Shikigami/Agent/RunJob/Worker.hs` and
-`shikigami-core/src/Shikigami/Execution/Executor.hs` to load trusted input by reference. Use the same
-claim, generation, permission, selection, dispatch, lease, validation and receipt rules as the blocking
-model path. Authorize only the accepted tool-free summary with its pinned model. Do no external I/O
-under database locks. Before dispatch recheck cancellation, candidate generation and execution
-eligibility.
+Route the M1 reference through the existing `ExecutionOperationRoute`
+in `shikigami-core/src/Shikigami/Agent/RunJob.hs`. Decode at
+`shikigami-workers/src/Shikigami/Agent/RunJob/Worker.hs` and follow `executeAcceptedOperation`
+in `shikigami-core/src/Shikigami/Agent/Workflow.hs` to
+`shikigami-core/src/Shikigami/Execution/Executor.hs`. Preserve the V1 ordinary path and reject
+unknown or ambiguous references. Verify identity, accepted source, generation and owner in the
+store. Ordinary claim and settlement currently require `activeOperation` equality. Give candidates
+their own checks without relaxing those guards.
 
-Settle by candidate identity and exact owner, without depending on an unchanged ordinary cursor. Commit
-protected result or refusal, actual attempt accounting and capacity settlement together. A ready result
-alone cannot advance the execution, replace an input, cancel a wait or wake an unrelated generation.
-Reclaim only provably stopped permits. Keep unknown usage held. Support delivery repair and
-reconciliation even after the foreground run terminates. Retain sufficient protected data and root
-identity until settlement. Terminal cleanup invalidates adoption and withdraws undispatched work under
-its fence.
+Reuse the pinned request builder, bound checks, fresh authorization, dispatch fence, lease,
+receipt validation and tool-free summary path. Recheck cancellation, cutoff and eligibility
+before dispatch. Perform provider I/O outside locks. Give accepted candidates a bounded delivery
+deadline and a worker recovery pass independent of the foreground driver. Republish only the
+same undispatched reference, withdraw it on expiry and mark expired dispatches uncertain.
+Test loss of queue delivery with no foreground wait.
 
-In `shikigami-core/test-postgres/Shikigami/ExecutionSelectionWorkflowSpec.hs` hold the summary provider
-at a barrier. Drive an ordinary tool exchange to a committed receipt before releasing the barrier.
-Inspect the actual request, operation cursor and ledger from another connection. Repeat with summary
-first, duplicate delivery and a stopped worker. Cover queue decoding and routing through the worker
-suite. No timing sleeps can substitute for the observed overlap.
+In one transaction settle the exact candidate attempt, protected result or refusal, selection and
+root accounting and permit. Use `validateSummary` before marking a result ready.
+A malformed reply still counts as a sent call. Preserve uncertain
+usage and reclaim only provably stopped permits, including candidate tickets in
+`reclaimStoppedPermits`. Duplicate delivery observes the same attempt. Recover an undispatched
+claim only under its prior fence. Never resend an uncertain dispatch as delivery repair.
+
+Foreground completion invalidates adoption and withdraws unsent work. Keep dispatched work
+reconcilable after terminal state. In `Store.hs` check `rootExecutionsSettledTx` against outstanding
+candidate receipts before releasing a root. Keep this separate from the ordinary
+`pendingReceipts` check that gates completion. Retain protected payloads and ownership until
+settlement. Test a late receipt after termination with no change to the foreground verdict.
+
+Extend `usageSql` in `shikigami-core/src/Shikigami/AgentRun/Usage.hs` to identify `ModelSummary`
+from a unique candidate mapping for the same assignment, operation and attempt. Preserve ordinary
+and decision attribution, visibility and pagination. Reject conflicting ownership. Use the existing
+selection observation transaction in `shikigami-core/src/Shikigami/Execution/Usage.hs`. Check
+`readRunUsage` with the `usageOwner` and `recordUsageOwner` fixtures. A discarded send contributes
+one sent summary, an unsent withdrawal contributes zero sends and a refusal, and a late receipt
+can replace uncertainty without adding an attempt.
+
+In `shikigami-core/test-postgres/Shikigami/ExecutionSelectionWorkflowSpec.hs` hold the foreground
+provider until the summary has entered its own barrier. Release only the foreground call and drive
+its tool exchange to a committed receipt before releasing the summary. Inspect the request, cursor and
+ledger from a second connection. Repeat with summary first, duplicate delivery and a stopped
+worker. In `shikigami-workers/test/Shikigami/Agent/RunJob/WorkerSpec.hs` drive the accepted
+reference through real worker dispatch, including a legacy job and a wrong-owner refusal.
+Use observed events to demonstrate overlap. Elapsed time alone cannot prove it.
+
 
 ### M3. The next turn adopts once or reaches a bounded safe outcome after failure and restart.
 
-At the next model boundary use current history and
-[Plan 163](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) in the
-foreground admission transaction. Continue unmodified while it fits. When compaction is needed, consume
-a valid ready result with the accepted input, preserving the entire suffix. Mark stale results unusable.
-Respect repair boundaries. A hard limit with matching work in flight joins that work through a durable
-wait with an absolute deadline and generation-specific notification in
-`shikigami-core/src/Shikigami/Execution/Timer.hs` and the driver. Register and recheck atomically to
-handle completion just before waiting. Repeat the readiness check on timeout or rotation. The wait holds
-no executor slot.
+At `NeedModel`, continue unchanged while the full request fits. At pressure, have the driver
+propose the ready reference. Under the foreground admission lock, reload current history, enforce
+Plan 163's proof and budget and commit consumption with the new input. Losing proposals reload.
+Replay of the accepted input incurs no further call. Discard stale or oversized candidates and
+invalidate on repair, another compaction, cancellation or terminal state. A ready result on its
+own cannot change the cursor, continuation or workflow generation.
 
-When no eligible result exists, use normal blocking selection only if an independent safe call fits the
-remaining allowance and no matching dispatch is outstanding or uncertain. A definitive refusal can
-follow normal retry policy. At the deadline fence any undispatched attempt. Return a bounded pending
-reconciliation or explicit refusal for an unresolved dispatch. Never send an over-limit request or
-charge twice for the same delivery. Accept late receipts for accounting alone when authority to adopt
-has expired.
+For matching work still in flight at pressure, record a wait tied to the candidate, execution
+revision, generation and protected wake token. Register and recheck readiness atomically to avoid
+losing a concurrent completion. In `shikigami-core/src/Shikigami/Execution/Timer.hs` preserve
+ordinary observation behavior. Keep the existing V1 `JobReference` wake payload by using the
+candidate's three ids for notification only. Distinguish the wait in the driver's recorded action
+and verify it against the stored candidate. Never route that wake as an ordinary queue job.
+The ordinary timer fires 60 seconds after arming. Persist the candidate's absolute deadline on
+first join, capped by applicable cutoffs. Rotation may replace the wake token but must preserve
+the deadline. Completion and timeout race to notify only that wait.
+Recheck the durable result and deadline on every resume. Release the wait on consumption,
+invalidation or timeout. Hold no executor slot while waiting.
 
-Extend `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` with restart before dispatch,
-during overlap, after readiness and after adoption. Exercise cancellation, changed history, rotation,
-malformed result, terminal cleanup, deadline and late settlement. Publish bounded reason codes, counts
-of starts, skips, hits, waits and discards, and attributable attempt usage through
-`shikigami-core/src/Shikigami/Execution/Observation.hs`. Keep text and digests private. Document
-controls and recovery in [durable execution](../operations/durable-execution.md) and capture the
-settlement and cursor boundaries in an ADR.
+Before fallback fence any undispatched matching work. Allow ordinary blocking selection only
+when no matching dispatch remains outstanding or uncertain and a separate safe call fits the
+remaining allowances. Apply ordinary retry limits after a definitive refusal. At expiry with an
+unresolved dispatch, refuse the foreground request explicitly and retain accounting authority
+for reconciliation alone. Late delivery cannot resurrect adoption or dispatch an over-limit input.
+
+Publish bounded counts of starts, skips, hits, waits and discards and reason codes through
+`shikigami-core/src/Shikigami/Execution/Observation.hs`. In
+`shikigami-core/src/Shikigami/AgentRun/Explanation.hs` verify the active wait and generation in
+`traceWait`. Show a dependency only while that wait holds up progress. Report no dependency for
+a running or ready candidate by itself. Keep payloads, wake tokens and digests private.
+
+Extend `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` with restart before
+dispatch, during overlap, after readiness and after adoption. Race adoption, timeout, cancellation
+and rotation, including completion just before wait registration, a lost notification and a stale
+timer. Verify one winner, the original deadline, no stale edge and no extra debit. Include a
+changed retained group, malformed reply, new search menu and advanced page cursor. Use
+`shikigami-core/test-postgres/Shikigami/CampaignRecoverySpec.hs` from
+[Plan 158](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) as the
+regression control for ordinary effects and cleanup. Document controls and recovery in
+[durable execution](../operations/durable-execution.md) and add evidence to
+[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
+before changing its status.
 
 
 ## Concrete Steps
 
-From the repository root, initialize the schema if empty and enter the development shell. Run the
-relevant suite after each milestone and all suites below for acceptance. Register new test modules in
-their suite’s Cabal stanza and Main module. The PostgreSQL suite uses `withShikigamiMigratedSuite` in
-`shikigami-migrations/test-support/Shikigami/Migrations/TestSupport.hs` for an isolated database per
-example. Use the test fixture and disposable inputs throughout.
+From the repository root, initialize the schema if empty, enter the development shell and
+scaffold the migration once. On resume reuse the existing manifest entry.
 
 ```bash
 git submodule update --init
 nix develop
+just new-migration background-skill-summaries
+```
+
+Qualify new objects with `shikigami`. Preserve old rows as having no candidate. Include the
+candidate uniqueness constraint and an index for outstanding work. Append the new SQL file's
+SHA-256 checksum, two spaces and filename to `shikigami-migrations/sql-migrations/migrations.lock`.
+Refresh `shikigami-migrations/expected-schema.txt` once, review only the intended changes and
+rebuild before rerunning without the flag. The refresh can fail against the previous embedded
+snapshot. The unflagged run must pass.
+
+```bash
+SHIKIGAMI_REGENERATE_EXPECTED_SCHEMA=1 cabal test shikigami-migrations-smoke --test-show-details=direct
+just migration-schema-isolation
+cabal test shikigami-migrations-test shikigami-migrations-smoke --test-show-details=direct --test-options='--num-threads=1'
+```
+
+Run the three suites after each milestone. Register any new modules in the owning Cabal stanza
+and test Main. Use disposable databases with `withShikigamiMigratedSuite` from
+`shikigami-migrations/test-support/Shikigami/Migrations/TestSupport.hs`. Run the full campaign
+control and compatibility gates for final acceptance.
+
+```bash
 cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-workers-test --test-show-details=direct --test-options='--num-threads=1'
+SHIKIGAMI_CAMPAIGN_FULL=1 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1 -p CampaignRecovery'
 just kernel-fitness
 just keiro-gate api-baseline-v1
 just api-baseline
 ```
 
-Run the core and database suites for M1 and add the workers suite from M2. Expect `PASS` for all three
-suites and successful gates. Record the event order of the held-call fixture and before/after accounting
-in this plan. Follow [workflow versioning](../workflow-versioning.md) for changes under Agent or Flow.
+Record passing suites, barrier order, usage before and after adoption and the timeout outcome.
+Apply [workflow versioning](../workflow-versioning.md) to the driver and Agent workflow.
+Check the declared observation await and action codec in `domain/shikigami/execution-driver.keiro`.
 Declare a permanent patch in `domain/shikigami` for changed step shapes, retain the old branch and test
 a suspended pre-change journal alongside a fresh run. Preserve absent-field encoding and old result
 readers. Apply
@@ -204,8 +324,9 @@ compatibility gates on the committed candidate with a clean core tree.
 
 ## Validation and Acceptance
 
-Compare the same scripted history with the option off, with one slot, and with two available slots and
-budget for both calls. The first two use only blocking compaction. In the third observe summary
+Keep prefix summaries enabled. Compare the same script with background work off, with one slot,
+and with two slots and enough allowance for the summary, foreground turn and continuation.
+The first two use only blocking compaction. In the third observe summary
 dispatch, foreground receipt, summary readiness, restart, then one accepted smaller input retaining that
 receipt. Count one paid summary and zero additional summary calls on the critical path. Compare the
 resulting messages with synchronous selection at the same frontier. A separate test with the provider
@@ -230,7 +351,8 @@ EP-2 depends on all of
 proof and verifier are the only adoption path. Own the new candidate state, opaque job variant and
 bounded policy in Shikigami. Use the installed model adapter and durable queue. Check supported provider
 capabilities in `shikigami-core/src/Shikigami/Execution/SelectionRuntime.hs` and skip unsupported
-bindings. Publish declaration changes through
-[schema publication](../architecture/schema-publication.md) when applicable. Coordinate attempt totals
-with [Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) without depending
-on its renderer.
+bindings. Keep activation operator-only. Deploy the additive schema and compatible queue, replay,
+timer and reporting readers before enabling any producer.
+
+Revision (2026-12-27). Moved the trigger to committed foreground submission and added checks for
+capacity, generation deadlines, root settlement and usage attribution against the existing readers.

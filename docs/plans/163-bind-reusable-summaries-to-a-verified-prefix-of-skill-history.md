@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T21:25:22Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:18:37Z
+      verdict: "changes-requested"
+      note: "A valid append changes the immediate predecessor and source digest. Specify how to verify ancestry and current coverage with menu and cursor changes."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:23:33Z
+      mode: "update"
+      note: "Specify protected ancestry, separate source and adoption digests, and test real menu, page and repair paths."
 ---
 
 # Bind reusable summaries to a verified prefix of Skill history
@@ -37,6 +49,10 @@ mode and a tested adoption function for a later background producer.
 
 ## Surprises & Discoveries
 
+The V1 input decoder equates the consumed summary's source digest with the current coverage
+digest. A real append changes the latter. Also, `modelReplayWindow` replaces the predecessor
+on each ordinary turn and rebuilds page notices from accepted outcomes.
+
 
 ## Decision Log
 
@@ -50,19 +66,22 @@ whole input.
 
 ## Context and Orientation
 
-Start after [Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3.
-That work distinguishes incomplete summaries from clean text, tracks which source positions the next
-request covers, protects corrections to invalid responses and freezes the model budget. A prefix is the
+[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3 is accepted
+(`22246aa8`, evidence in `02e1c183`). Its protected coverage partitions source positions, its validator
+rejects incomplete summaries and its snapshot fixes the model window and output reserve. A prefix is the
 contiguous oldest sequence of complete, replaceable groups in this history. A group can contain an
 assistant call and all matching tool results. A frontier marks the first group left out of the summary.
 The suffix starts there and can grow.
 
-In `shikigami-core/src/Shikigami/Execution/Policy.hs` follow `selectContextView` and
-`prepareModelOperationInput`. A selection of recent messages can omit nonadjacent groups. Its complement
-need not be a prefix. `shikigami-core/src/Shikigami/Execution/Store.hs` reconstructs a replay window
-from the latest ordinary accepted model input and subsequent results. A replay window can have different
-relative offsets after compaction. `shikigami-core/src/Shikigami/Execution/Transcript.hs` defines the
-durable identities.
+Start at `prepareSnapshotInput` in `shikigami-core/src/Shikigami/Execution/Policy.hs`.
+New snapshots use `prepareCoveredInput` with `inputBounds`. Only snapshots without pinned limits
+use `prepareModelOperationInput`. The newest-first selection in `selectWithin` can skip a large
+group and retain an older small one. Its omissions need not form a prefix.
+In `shikigami-core/src/Shikigami/Execution/Store.hs`, `modelReplayWindow` starts from the last
+settled turn or repair's accepted context, adds the reply and tool results and projects the latest
+page cursors. A cursor identifies the next position in retained output. The execution cursor instead
+identifies the next ordinary operation. Keep both separate from message offsets.
+
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) requires
 protected inputs and lifecycle to commit together.
 [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) preserves mandatory
@@ -72,76 +91,111 @@ policy stable across resume and shares the ordinary rules with ephemeral executi
 [ADR 52](../adr/0052-assignments-pin-whole-run-selection-and-account-every-provider-attempt.md) fixes
 the binding for the assignment.
 
-
-[Proposed ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) assigns repair
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) assigns repair
 eligibility to the execution store. Keep purpose, trusted evidence and allowance checks there. A
 reusable summary cannot authorize a repair or complete a run.
+[ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) requires the accepted menu
+and typed page notices to survive compaction. This plan supplies the synchronous proof for
+[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
+
 
 ## Plan of Work
 
 ### M1. A prefix proof distinguishes an append from a changed source.
 
 In `shikigami-core/src/Shikigami/Execution/Policy/Types.hs` and
-`shikigami-core/src/Shikigami/Execution/Policy.hs` add a pure planner and verifier. Identify positions
-by durable lineage and group identity, including the prior adopted summary and its coverage, even across
-a rebased replay window. Bind the execution, history origin, prior adoption, ordered covered identities
-and content digests, frontier, mandatory instructions and anchor, policy, model binding, estimator and
-budget version. Bind the summary request to its exact source, instructions and output bound. Keep the
-full original selection digest and an ordered commitment to the retained tail for checking that existing
-history grew only by appending. Keep all of this in protected data.
+`shikigami-core/src/Shikigami/Execution/Policy.hs` extend the existing pure selector with a prefix planner
+and verifier. Use `messageGroups` and the mandatory rules of `selectWithin`. Keep the original
+instructions and initial request intact. Locate the anchor with `contextRequest`. It can follow
+initial history. Start at the oldest group, skipping the anchor only when it comes first.
+Stop before an interior anchor, mandatory recent group, signed or opaque continuation, page
+notice or incomplete exchange. Never jump across one. For blocking work choose the shortest
+nonempty prefix that leaves the full suffix and label reserve within the ordinary allowance and
+whose tool-free summary request also fits. For an early request expose the same search with a
+minimum saving in encoded bytes after the reserve. Use the existing quarter of available bytes,
+capped at 4096, for the encoded label and text. Keep the ordinary covered path if no cut works.
 
-Choose a boundary with a complete retained tail and enough room for a labeled summary. Preserve
-immutable instructions, the initial request, required opaque or signed continuations and every
-unresolved exchange. Refuse a cut through a required group or a gap in the covered range. Use the
-ordinary blocking policy where no safe prefix exists. Keep repair turns on the dedicated protected path
-from [Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md). A changed
-correction or intervening repair invalidates a pending candidate.
+Identify original positions by snapshot and index, new replies and results by their accepted
+operation and position within it. Carry those identities through retained groups. Bind the
+descriptor to the execution, immutable snapshot, prior adoption, ordered group identities and
+content digests, frontier, original source digest and retained tail. Include the exact summary
+request, instructions, binding, estimator, limits and output cap in the verification. Preserve
+the prior summary's coverage through its protected reference. Keep the proof bounded by using
+references to earlier accepted partitions instead of copying full history into each request.
 
-Add examples to `shikigami-core/test/Shikigami/ExecutionPolicySpec.hs`. Use groups A, B, C with B a tool
-exchange. Summarize A and B, retain C, append D. Accept C and D exactly once. Reject a missing result,
-reordered C, modified A, different execution, replaced predecessor, changed binding, unknown encoding or
-incomplete model finish. Test repeated identical messages at distinct positions.
+Check the chain of accepted inputs back to the recorded base. Allow intervening lossless ordinary
+turns with matching predecessors. Reject missing links, substitutions, reordered or changed groups,
+a new compaction or any repair. Recompute the current page notice from trusted operations separately
+from the group comparison. A changed notice needs a matching result or page receipt. Preserve
+committed preview bytes. Never infer group identity or page authority from generated text.
+
+Add examples to `shikigami-core/test/Shikigami/ExecutionPolicySpec.hs`. After the anchor, summarize
+A and B where B is a complete tool exchange. Retain C and append D through a new ordinary input.
+Accept C and D exactly once despite the changed immediate predecessor. Reject a missing result,
+modified A or C, broken chain, changed binding, different execution, forged notice, unknown version
+or incomplete finish. Test history before a request, identical messages at distinct positions, a
+mandatory gap and the smallest fitting cut on either side of an escaped-byte boundary.
 
 ### M2. A protected synchronous summary survives restart and covers the next input exactly once.
 
-Select the new format explicitly on fresh durable admissions through
-`shikigami-core/src/Shikigami/Execution/Start.hs` and
-`shikigami-core/src/Shikigami/Execution/Transcript.hs`. Preserve old absent fields and digest bytes.
-Keep the feature disabled by default. Use the same policy encoder and result validator as
-[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md). Store the
-descriptor with the accepted `ModelSummary` input and bind the successful protected result to that
-operation. Keep its ordinary cursor, continuation and accounting rules.
+Add an operator-only `prefixSummaries` switch, off by default, to `harnessSetting` in
+`shikigami-core/src/Shikigami/App/Config.hs`. Follow the existing `toolDiscovery` split from
+`HarnessOverrides`. Require enabled `summaryTokens`, respect narrowing to zero and test decoding
+in `shikigami-core/test/Shikigami/AppConfigSpec.hs`. Pass eligibility explicitly from Skill run
+admission in `shikigami-core/src/Shikigami/Agent/Workflow.hs` through
+`shikigami-core/src/Shikigami/Execution/Start.hs`. Freeze an optional marker in
+`shikigami-core/src/Shikigami/Execution/Transcript.hs`. Leave conversation and ephemeral inputs on
+their existing rules. No declaration change is needed.
 
-Pass the accepted result from `loadModelReplayWindow` through
-`shikigami-core/src/Shikigami/Execution/Driver.hs`. At `checkedOperationInput` in
-`shikigami-core/src/Shikigami/Execution/Store.hs` independently verify the current history with the
-shared function. Rebuild retained groups from the current window. Require exact disjoint coverage of old
-and new positions, expanding earlier summaries transitively. Check actual encoded bytes and pinned model
-units including the actual menu, mandatory context and response reserve. If the remaining suffix is too
-large, refuse adoption and ask the ordinary policy for a new valid selection or an explicit refusal.
-Never truncate or summarize the same failed call again implicitly.
+Extend the single `ModelOperationInput` codec in `Policy.hs` with a versioned protected extension.
+Omit absent fields. Keep V1 digest equality and exact request matching on all unmarked inputs,
+including covered snapshots with no prefix marker. Bind the summary reference to the original
+source and accepted outcome. On adoption bind the new view and coverage to the current source.
+Require the verified extension to relate those two digests. Reject missing or conflicting proof.
+Store the descriptor on the blocking `ModelSummary` input and retain its ordinary turn charge,
+cursor and `NeedModel` continuation. Repairs still use the existing `NeedValidation` path.
 
-Commit the chosen result reference, frontier, new coverage and final input together under the expected
-cursor and predecessor. A repeated delivery returns the original accepted bytes. A competing adoption
-loses the compare-and-set. Make later reconstruction use the accepted input without reading current
-policy. In `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` run the existing blocking
-summary fixture in both modes. Restart after summary settlement and again after next-input acceptance.
-Compare the dispatched request and operation count with an uninterrupted control.
+Use `loadModelReplayWindow` in `shikigami-core/src/Shikigami/Execution/Driver.hs` for the proposal.
+At `checkedOperationInput` in `Store.hs` independently reload the protected result and source,
+verify its ownership and run the same selector under lock. Validate the reply with `validateSummary`.
+Place the label once at the cut and preserve the entire current suffix in order. Require disjoint
+coverage with exact union, including the earlier summary's underlying positions. Keep the current
+predecessor. Reject an invalid blocking result explicitly without resampling. Return a typed stale
+or too-large decision for an optional candidate so its caller can try ordinary selection. Corrupt
+protected data always fails closed.
+
+Compute the foreground menu from the current source before replacement via
+`shikigami-core/src/Shikigami/Execution/ToolMenu.hs`. A committed search selects one request.
+A summary uses no tools and consumes no search. Keep the latest typed notice from
+`shikigami-core/src/Shikigami/Execution/ResultPage.hs`. Run the same fit check during the store's
+preview sizing loop and at admission. Charge the escaped label, rendered notice, selected schemas,
+guidance, framing and output reserve. Verify the assembled request again in `modelContext` in
+`shikigami-core/src/Shikigami/Execution/Executor.hs`.
+
+Commit the chosen reference, frontier, coverage and input together under the expected execution
+revision, cursor and predecessor. Duplicate delivery returns the same accepted bytes. A competing
+proposal must reload after losing that revision. Extend the recorded summary test using
+`summaryConfiguration` in `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs`.
+Run the original and prefix modes, restarting after summary settlement and after input acceptance.
+Compare each with its uninterrupted control and verify one summary debit.
 
 ### M3. A real stored result can be checked against a longer window without weakening legacy replay.
 
-In the same PostgreSQL suite load the real M2 result through the production reader. Supply a
-reconstructed extended window from the fixture with one complete later exchange, using the production
-verifier before submission. Verify the exact new model input and run the negative controls with a
-changed retained group and a one-byte overflow. Keep this test independent of a second producer. Actual
-simultaneous writes are covered in
-[Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md).
+Read the actual M2 operation, protected input and outcome through the production reader. Pair
+them with a fixture history extended by one lossless model turn and complete tool exchange.
+Exercise the same verifier used at admission before submitting anything. Compare against a
+hand-checked message order and coverage. Mutate a retained group, remove a link and exceed the
+final allowance by one byte. Each must refuse reuse. This fixture tests the verifier in isolation.
+[Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) supplies
+the concurrent database writes.
 
-Exercise two compactions in succession, stale predecessor replay, catalog changes and the protected
-repair fixture. Confirm the old full-digest reader rejects an altered source. Record the format,
-retained lineage and compatibility decision in a new ADR alongside
-[ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) and document
-activation and refusal reasons in [durable execution](../operations/durable-execution.md).
+Run two successive compactions and verify earlier coverage is counted once. Extend `menuCase`
+and `pageCase` in the same suite with a search or page advance after the cut. Verify that restart
+preserves the selected menu and latest cursor, a hidden tool stays unavailable and revoked page
+authority still refuses delivery. Exercise both format and evidence repair, a changed catalog and
+the legacy full-digest rejection. Record the compatibility evidence in
+[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
+and document activation and refusal reasons in [durable execution](../operations/durable-execution.md).
 
 
 ## Concrete Steps
@@ -196,6 +250,7 @@ This is EP-1 of the linked MasterPlan. It requires
 the prefix descriptor, summary result reference and prepare/verify functions internal to the execution
 policy. Return a checked model input or a typed refusal.
 [Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) must use the same
-verifier at the store boundary. Keep Haskell record fields unprefixed. Any published Dhall option
-follows [schema publication](../architecture/schema-publication.md) with a separate schema commit and
-submodule update.
+verifier at the store boundary. Keep Haskell record fields unprefixed.
+
+Revision (2026-12-27). Rebased on accepted coverage and governed tools. Distinguish the original
+summary source from the current request so a genuine append can pass without accepting substitutions.

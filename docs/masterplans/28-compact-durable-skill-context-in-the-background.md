@@ -10,6 +10,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T21:25:22Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:18:37Z
+      verdict: "changes-requested"
+      note: "Plan 157 M3 has passed. Reconcile shared codec, menu, replay and reporting ownership with the completed plans."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:23:33Z
+      mode: "update"
+      note: "Mark Plan 157 M3 accepted and identify owners and controls for prefix replay, worker handoff and operator reads."
 ---
 
 # Compact durable Skill context in the background
@@ -39,8 +51,14 @@ exercises that proof through real blocking compaction. EP-2 adds a durable produ
 the same proof. Simply ignoring a changed input digest could lose new tool results. Using the foreground
 operation slot for both calls could advance the driver twice.
 
-The early trigger and retained boundary in `mori://earendil-works/pi` at `8af3093bee` motivate the
-feature. [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) makes a
+The early trigger and retained boundary in `mori://earendil-works/pi` at `8af3093bee` motivated
+this work. A prefix covers the oldest consecutive replaceable groups while preserving the initial
+request. The frontier is the first group left verbatim. Adoption means committing the verified
+summary and the entire remaining history in a new foreground input. Settlement records the result
+and cost of an attempt. These can happen at different times, as described in
+[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
+
+[ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) makes a
 summary an accepted model operation.
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) binds replay
 data to lifecycle changes and
@@ -54,61 +72,75 @@ driver rotation.
 [ADR 60](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md) and
 [ADR 109](../adr/0109-runtime-capacity-admission-shares-accepted-attempt-fences.md) require accounted,
 fenced calls under shared capacity even when the answer becomes useless.
+[ADR 148](../adr/0148-execution-owns-evidence-for-repair-and-completion.md) keeps repair decisions in
+the store. [ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) governs the selected
+menu and page notices. [ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
+governs wait and usage reporting.
 
 
 ## Exec-Plan Registry
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Bind reusable summaries to a verified prefix of Skill history | [docs/plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) | None | None | Not Started |
+| 1 | Bind reusable summaries to a verified prefix of Skill history | [docs/plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md) | [Plan 157 M3](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) (accepted) | None | Not Started |
 | 2 | Run speculative summaries alongside foreground Skill work | [docs/plans/164-run-speculative-summaries-alongside-foreground-skill-work.md](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) | EP-1 | None | Not Started |
 
 
 ## Dependency Graph
 
-EP-1 has an external prerequisite. Wait for
-[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) through M3 to
-establish complete coverage, repair handling and frozen size limits. Then finish EP-1 before starting
-EP-2. Its accepted prefix format and restart proof are the contract for concurrent production. No
-changes in [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md) or
-[Plan 161](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) are
-prerequisites. Run their repair and menu fixtures when available. The live graph work has no dependency
-on this initiative.
+[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3 is complete.
+The protected coverage, repair continuation and pinned limits are in the tree. Start EP-1 now.
+EP-2 requires all of EP-1, including the stored-result check against a longer history in M3.
+The live graph work can proceed independently.
 
 
 ## Integration Points
 
-EP-1 owns the protected prefix descriptor, history partition, policy version and adoption check in
-`shikigami-core/src/Shikigami/Execution/Policy.hs`,
-`shikigami-core/src/Shikigami/Execution/Transcript.hs` and
-`shikigami-core/src/Shikigami/Execution/Store.hs`. Its integration tests must round-trip a real summary
-through PostgreSQL and apply it to a longer history with an intact tool exchange. EP-2 plugs a separate
-producer into that exact consumer. Only the foreground admission transaction may record adoption.
+EP-1 owns the operator opt-in in `shikigami-core/src/Shikigami/App/Config.hs` and its frozen
+representation in `Execution/Policy/Types.hs`, `Execution/Start.hs` and `Execution/Transcript.hs`
+under `shikigami-core/src/Shikigami/`. EP-1 passes run eligibility through `Agent/Workflow.hs`.
+EP-2 adds optional trigger and wait settings and extends that module's worker entry point.
+With background work disabled, prefix mode supplies the synchronous control for EP-2.
 
-EP-2 owns side work, recovery, eligibility and settlement in the execution store, worker and capacity
-paths. Reuse the resource root and provider attempt ledger. Verify that
-[Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) includes these calls
-once when its usage reader is available. Extend the restart scenarios from
-[Plan 158](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) when available.
-Neither reporting nor the campaign suite gates the core race tests.
+In `shikigami-core/src/Shikigami/Execution/`, EP-1 extends the codec and selector in `Policy.hs`,
+the replay reader and admission check in `Store.hs`, the driver proposal in `Driver.hs` and dispatch
+checks in `Executor.hs`. EP-2 supplies a settled candidate to that verifier and records consumption
+in the foreground acceptance transaction. A candidate never occupies an ordinary transcript position.
+Test the common path first in
+`shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs`. EP-1 proves the protected
+round trip, including [repair](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md),
+[menu selection](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md)
+and [page continuity](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md).
+EP-2 extends that fixture with a real competing producer and a restart.
 
-EP-1 records the accepted extension to
-[ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md) and its migration
-boundary in an ADR. EP-2 records the distinction between settling a paid attempt and consuming a
-summary, how it survives rotation, and why the ordinary cursor still has one owner. Resolve changes to
-[ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) or
-[ADR 109](../adr/0109-runtime-capacity-admission-shares-accepted-attempt-fences.md) before enabling the
-new path.
+EP-2 owns candidate admission, queue delivery, capacity, settlement, waits and recovery. Verify the
+existing [explanation](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) and
+[usage](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) readers against the
+held provider. Reuse the restart checks from
+[Plan 158](../plans/158-exercise-gated-campaigns-at-every-durable-restart-boundary.md) for committed
+effects and cleanup. The standalone campaign is a regression control. The worker fixture must
+demonstrate overlap itself.
+
+EP-1 documents synchronous activation and compatibility in
+[durable execution](../operations/durable-execution.md). EP-2 extends it with rollout, wait and
+settlement behavior. Record each child's evidence in
+[proposed ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md).
+Keep it proposed until both contracts pass, reconciling any changes to ADRs 53, 56 and 109 before
+enabling background dispatch.
 
 
 ## Progress
 
-Both children are planned. EP-1 awaits the coverage and sizing work. Final acceptance requires a blocked
-summary concurrent with observable foreground progress, restart and single adoption without another
-blocking call, plus a one-slot control with identical synchronous behavior.
+Both children are Not Started. EP-1 is ready. EP-2 awaits EP-1. Final acceptance requires a held
+summary concurrent with a committed foreground receipt, restart and one adoption without another
+summary call. With one slot the same script must retain synchronous behavior.
 
 
 ## Surprises & Discoveries
+
+A settled ordinary turn supplies the next replay base. Its predecessor and full digest can change on
+a valid append. A new page notice can also replace the old one. EP-1 must prove continuity of
+the underlying groups before EP-2 can safely reuse a result.
 
 
 ## Decision Log
@@ -117,5 +149,12 @@ blocking call, plus a one-slot control with identical synchronous behavior.
 existing synchronous path. Make speculative spending explicit because a run may finish without consuming
 the result.
 
+2026-12-27. Keep the two-child order. A blocking producer can exercise the verifier independently.
+Only a worker can demonstrate that a paid result remains accounted when foreground admission loses
+a race or the run ends.
+
 
 ## Outcomes & Retrospective
+
+Revision (2026-12-27). Cleared the stale prerequisite and assigned the integration checks against
+the completed execution, operator and tool changes in MasterPlans 25–27.
