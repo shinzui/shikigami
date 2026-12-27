@@ -114,6 +114,17 @@ reference once without changing the receipt. The isolated PostgreSQL test
 also runs the full workflow from queue acceptance to completion.
 Remaining gates include FRIC-165 and measurements under completed-run churn.
 
+2026-12-27. On disposable PostgreSQL, seed one executing workflow
+behind 21 newer completed workflows through the instance and step owners.
+The first scan found 20 successes and correctly reported a partial zero
+for executing work. The second found the executing row. The two executing
+overview requests together took 28 ms on loopback and 27 ms on the
+mounted listener. These are fixture observations only. The scans still
+reread individual owners, including earlier rows when extending coverage.
+The full PostgreSQL run passed 644 cases before the later worker guard,
+which has separate focused coverage. Do not treat this as qualification
+of owner query counts or production refresh capacity.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)

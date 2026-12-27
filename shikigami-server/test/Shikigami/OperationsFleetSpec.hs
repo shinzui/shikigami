@@ -1,7 +1,7 @@
 -- | The database seed uses the action owner. All observations go over HTTP.
 module Shikigami.OperationsFleetSpec (discoverRun) where
 
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
 import Data.Aeson
 import Data.Aeson.KeyMap qualified as Keys
 import Data.ByteString qualified as BS
@@ -25,6 +25,7 @@ import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity, identityText)
 import Shikigami.Agent.Run.Key (runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..))
+import Shikigami.Agent.Workflow (StepResult (..))
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.RequestKey (parseRequestKey)
@@ -97,12 +98,13 @@ discoverRun store manager port auth other raw = do
   wrong <- fetch auth ("?activity=waiting&first=1&after=" <> T.unpack (cursorToText cursor))
   Http.responseStatus wrong @?= status400
   let overview credential suffix = Client.fetch manager port methodGet ("/v1/shikigami/ops/overview" <> suffix) [credential]
-      check suffix total waiting coverage = do
+      check suffix total waiting = checkActivity suffix total waiting waiting
+      checkActivity suffix total active waiting coverage = do
         response <- overview auth suffix
         Http.responseStatus response @?= status200
         Just (Object summary) <- pure (decode (Http.responseBody response))
         Keys.lookup "total" summary @?= Just (Number total)
-        Keys.lookup "active" summary @?= Just (Number waiting)
+        Keys.lookup "active" summary @?= Just (Number active)
         Keys.lookup "waiting" summary @?= Just (Number waiting)
         Keys.lookup "coverage" summary @?= Just (String coverage)
       complete = "admissions-and-own-receipts"
@@ -121,9 +123,13 @@ discoverRun store manager port auth other raw = do
     Keys.lookup "code" issue @?= Just (String "invalid_filter")
   let afterCompletion = do
         admitBetweenPages store manager port auth
-        forM_ [9 .. 23 :: Int] (seed "portable-note")
-        check "?lifecycle=succeeded" 0 0 "partial"
-        check "?lifecycle=succeeded" 1 0 complete
+        check "?lifecycle=succeeded" 20 0 "partial"
+        check "?lifecycle=succeeded" 22 0 complete
+        start <- getCurrentTime
+        checkActivity "?activity=executing" 0 0 0 "partial"
+        checkActivity "?activity=executing" 1 1 0 complete
+        elapsed <- flip diffUTCTime start <$> getCurrentTime
+        putStrLn ("Two overview scans with 21 newer completed workflows took " <> show elapsed)
   pure (ref, afterCompletion)
 
 -- Seed a real retained HTTP request. Install the corresponding workflow
@@ -154,21 +160,26 @@ admitBetweenPages store manager port auth = do
   Keys.lookup "commands" fields @?= Just (toJSON ([] :: [Value]))
   Keys.lookup "graphAvailable" fields @?= Just (Bool False)
   fetch ("/" <> T.unpack ref <> "/graph") >>= \response -> Http.responseStatus response @?= status404
-  let WorkflowName workflow = agentRunWorkflowName
-      WorkflowId wid = receipt.runId
-  stamp <- getCurrentTime
-  Right () <-
-    runStoreIO
-      store
-      ( runTransaction do
-          upsertInstanceTx wid workflow 0 WfRunning Nothing
-          recordStepTx WorkflowStepRow {workflowId = wid, workflowName = workflow, generation = 0, stepName = "ingest-job", result = toJSON job, recordedAt = stamp}
-      )
-  Right kind <- pure (mkRecordKind "run.admitted")
-  Right principal <- pure (identityText identity)
-  Right entry <- pure (mkRecordEntry kind (object ["trigger" .= String "event", "idempotencyKey" .= runKeyText job.idempotencyKey]))
-  admitted <- getCurrentTime
-  Right () <- (postgresRecord store.pool).append (RecordEvent admitted (Just receipt.runId) principal unspecifiedTier (Just agent) entry)
+  let install status (row :: Ledger.RunRequestRow, input :: RunJob) = do
+        let WorkflowName workflow = agentRunWorkflowName
+            WorkflowId wid = row.runId
+        stamp <- getCurrentTime
+        Right () <-
+          runStoreIO
+            store
+            ( runTransaction do
+                upsertInstanceTx wid workflow 0 status Nothing
+                let step name value = recordStepTx WorkflowStepRow {workflowId = wid, workflowName = workflow, generation = 0, stepName = name, result = value, recordedAt = stamp}
+                step "ingest-job" (toJSON input)
+                when (status == WfCompleted) (step "complete" (toJSON (StepProduced ())))
+            )
+        Right kind <- pure (mkRecordKind "run.admitted")
+        Right principal <- pure (identityText identity)
+        Right entry <- pure (mkRecordEntry kind (object ["trigger" .= String "event", "idempotencyKey" .= runKeyText input.idempotencyKey]))
+        admitted <- getCurrentTime
+        Right () <- (postgresRecord store.pool).append (RecordEvent admitted (Just row.runId) principal unspecifiedTier (Just agent) entry)
+        pure ()
+  install WfRunning (receipt, job)
   forM_ [("?first=1&after=", newer.cursor), ("?last=1&before=", older.cursor)] \(query, key) -> do
     result <- fetch (query <> T.unpack (cursorToText key))
     Http.responseStatus result @?= status400
@@ -181,3 +192,4 @@ admitBetweenPages store manager port auth = do
   assertBool "admission replaces the pending handle" (current /= ref)
   length [() | Summary _ "pending" _ <- map (.node) fresh.edges] @?= 1
   Ledger.lookupRunRequest store.pool agent receipt.runId >>= (@?= Right (Just receipt))
+  forM_ [1 .. 21 :: Int] \i -> enqueue ("completed-" <> T.pack (show i)) >>= install WfCompleted
