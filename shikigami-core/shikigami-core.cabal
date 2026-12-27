@@ -891,6 +891,7 @@ library inspection
   autogen-modules: Paths_shikigami_core
   other-modules:
     Paths_shikigami_core
+    Shikigami.Inspection.Operations.Agents
     Shikigami.Inspection.Operations.Authority
     Shikigami.Inspection.Operations.Contract
     Shikigami.Inspection.Operations.Fleet

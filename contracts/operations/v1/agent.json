@@ -1,0 +1,10 @@
+{
+  "id": "catalog_15d44e82-876a-4a27-ae75-3bbe2f46aacd",
+  "name": "portable-note",
+  "enabled": true,
+  "trigger": "manual",
+  "behavior": "skill",
+  "lifecycle": "paused",
+  "admissionAvailable": false,
+  "directory": "current"
+}

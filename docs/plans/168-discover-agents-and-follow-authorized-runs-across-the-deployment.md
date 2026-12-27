@@ -65,6 +65,13 @@ pending receipt by one verified workflow without changing its ledger row.
 M1 remains open for fully set-based owner reads, selection expiry and restart
 coverage, and the remaining trigger and membership races.
 
+2026-12-27. M2 directory list, detail and batch pass all nine combined
+Hurl requests on both mounts. The fixture follows a declaration with
+an explicit principal whose handle differs from the agent name through
+unavailable, active and paused directory snapshots. It checks hidden
+membership, withheld detail and duplicate references. Overview,
+filters, navigation and live replacements remain open.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
@@ -93,6 +100,11 @@ represent an unknown deadline as JSON null. The comparator flags the change
 from a timestamp reference to a union. Validate the same example against
 the generated HTTP schema and refresh only the operations HTTP pin.
 The native graph and public HTTP contracts are unchanged.
+
+2026-12-27. Mint catalog references once per host lifetime. Batch
+reads use one directory snapshot and the same principal lookup as
+admission. Refresh the provisional HTTP pin for the compatible agent
+routes. The four HTTP and socket comparisons passed after the refresh.
 
 ## Outcomes & Retrospective
 

@@ -7,6 +7,8 @@ import Data.Aeson
 import Data.Aeson.KeyMap qualified as Keys
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as Lazy
+import Data.IORef
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as Text
@@ -21,9 +23,11 @@ import Network.HTTP.Types
 import Network.Wai.Handler.Warp (testWithApplication)
 import Network.WebSockets qualified as WS
 import OperationsClient qualified as Client
-import Shikigami.Agent.Catalog (emptyCatalog)
+import Shikigami.Agent.Catalog (AgentCatalog (..))
+import Shikigami.Agent.Decl (AgentDecl (..), declarationCoordinate)
+import Shikigami.Agent.Loader (loadAgent)
 import Shikigami.App (noopTracer)
-import Shikigami.Directory (disabledDirectoryHandle)
+import Shikigami.Directory qualified as Directory
 import Shikigami.Inspection.Operations qualified as Operations
 import Shikigami.Inspection.Operations.Reference qualified as Ref
 import Shikigami.Inspection.Runtime (GraphHooks (..), InspectionRuntime (..), ServerInputs (..), defaultGraphHooks, inspectionFeedConfig, inspectionHttpConfig, withServerOperations)
@@ -80,12 +84,20 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             "operations" .= (permissions :: [Text]),
             "restrictions" .= object ["agent" .= String "portable-note", "repository" .= Null, "objective" .= Null, "run" .= Null]
           ]
-      alice = entry "alice" first 300 ["graph.read", "runs.list", "runs.read"]
+      alice = entry "alice" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read"]
       bob = entry "bob" second 300 ["commands.submit", "runs.list"]
       publish deployment revision operators = do
         encodeFile (path <> ".new") (object ["deployment" .= (deployment :: Text), "revision" .= (revision :: Int), "operators" .= operators])
         renameFile (path <> ".new") path
   publish "test" 1 [alice, bob, entry "reviewer" reviewer 300 ["graph.read", "reviews.read", "evidence.read"]]
+  atRoot <- doesFileExist "agents/proof/portable-note.dhall"
+  let load path = loadAgent ((if atRoot then "" else "../") <> path) >>= either (assertFailure . show) pure
+  note <- load "agents/proof/portable-note.dhall"
+  hiddenAgent <- load "agents/heartbeat.dhall"
+  let catalog = AgentCatalog (Map.fromList [(decl.name, decl) | decl <- [note, hiddenAgent]]) 0
+      record lifecycle = Directory.PrincipalRecord (declarationCoordinate "agent_01h000000000000000portable") (declarationCoordinate "other-handle") lifecycle
+  current <- newIORef Directory.Active
+  directory <- Directory.newDirectoryHandle (readIORef current >>= \state -> Directory.staticDirectorySource [record state])
   refs <- Ref.newReferences
   verify <- Operations.fileVerifier config settings
   withShikigamiFreshDatabase fixture \connection -> do
@@ -95,8 +107,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       blocked <- newEmptyMVar
       release <- newEmptyMVar
       let hooks = defaultGraphHooks {beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
-          providers = Operations.Providers emptyCatalog disabledDirectoryHandle [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
-          inputs = ServerInputs emptyCatalog disabledDirectoryHandle [] refs
+          providers = Operations.Providers catalog directory [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
+          inputs = ServerInputs catalog directory [] refs
           serve use = case host of
             Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
               Nothing -> assertFailure "inspection did not start"
@@ -151,6 +163,28 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
           case fromJSON @Client.Capabilities (Object bad) of
             Error _ -> pure ()
             Success _ -> assertFailure "incompatible capabilities decoded"
+        let lifecycle expected available = do
+              page <- Client.fetch manager port methodGet "/v1/shikigami/ops/agents" [auth]
+              Http.responseStatus page @?= status200
+              Just (Object body) <- pure (decode (Http.responseBody page))
+              Just (Success [Object edge]) <- pure (fromJSON <$> Keys.lookup "edges" body)
+              Just (Object item) <- pure (Keys.lookup "node" edge)
+              Keys.lookup "name" item @?= Just (String "portable-note")
+              Keys.lookup "directory" item @?= Just (String expected)
+              Keys.lookup "admissionAvailable" item @?= Just (Bool available)
+              Just (String key) <- pure (Keys.lookup "id" item)
+              let url' = "/v1/shikigami/ops/agents/" <> T.unpack key
+              detail <- Client.fetch manager port methodGet url' [auth]
+              decode (Http.responseBody detail) @?= Just (Object item)
+              denied <- Client.fetch manager port methodGet url' [(hAuthorization, "Bearer " <> second)]
+              Http.responseStatus denied @?= status404
+              pure key
+        agent <- lifecycle "unavailable" False
+        Right () <- Directory.refreshDirectory directory
+        lifecycle "current" True >>= (@?= agent)
+        writeIORef current Directory.Paused
+        Right () <- Directory.refreshDirectory directory
+        lifecycle "current" False >>= (@?= agent)
         root <- doesFileExist "tests/operations/run.sh"
         BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\n")
         Right aliceScope <- verify (snd auth)
@@ -262,7 +296,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
               elapsed <- diffUTCTime <$> getCurrentTime <*> pure published
               assertBool "revocation bound" (elapsed < 2)
         expect status401 [auth]
-        publish "test" 3 [entry "other" first 300 ["graph.read", "runs.list", "runs.read"]]
+        publish "test" 3 [entry "other" first 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read"]]
         expect status503 [auth]
         publish "test" 1 [alice]
         expect status503 [auth]

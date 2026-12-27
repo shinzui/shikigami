@@ -51,6 +51,7 @@ import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Flow.Pack (ObservationProvider)
+import Shikigami.Inspection.Operations.Agents qualified as Agents
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
@@ -82,11 +83,12 @@ commandTargets settings providers scope run
 operationsApplication :: InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application
 operationsApplication native handle verify hooks providers = do
   live <- newLive
+  catalog <- Agents.newCatalog providers.catalog providers.directory
   inventory <- traverse Fleet.newSource providers.inventory
-  pure (application live native handle verify hooks providers inventory)
+  pure (application live native handle verify hooks providers catalog inventory)
 
-application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Maybe Fleet.Source -> Application
-application live native handle verify hooks providers inventory request respond = do
+application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Application
+application live native handle verify hooks providers catalog inventory request respond = do
   requestId <- UUID.toASCIIBytes <$> UUID.nextRandom
   let send = respond . mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>)
       reject = send . failure
@@ -124,7 +126,7 @@ application live native handle verify hooks providers inventory request respond 
           let serveRequest = do
                 authenticate verify (credentials request) >>= \case
                   Left fault -> putMVar ready (failure fault) >> takeMVar delivered
-                  Right scope -> routes native settings providers inventory scope request \response -> do
+                  Right scope -> routes native settings providers catalog inventory scope request \response -> do
                     bounded <- capture (inspectionLimitInt native.maxResponseBytes) response
                     fresh <- revalidate verify (credentials request) scope
                     putMVar ready (either failure (const bounded) fresh)
@@ -154,11 +156,11 @@ checkRequest native settings request = do
       maximumBytes = inspectionLimitInt native.maxRequestBytes
       size = BS.length (rawPathInfo request) + BS.length (rawQueryString request) + sum (map (BS.length . snd) headers)
   unless (size <= maximumBytes && case requestBodyLength request of KnownLength n -> n <= fromIntegral maximumBytes; ChunkedBody -> False) (Left TooLarge)
-  let batch = path == ["v1", "shikigami", "ops", "runs", "batch"] && requestMethod request == methodPost
+  let batch = batchPath path && requestMethod request == methodPost
       query = queryString request
       keys = map fst query
       paging =
-        path == ["v1", "shikigami", "ops", "runs"]
+        path `elem` [["v1", "shikigami", "ops", domain] | domain <- ["agents", "runs"]]
           && requestMethod request == methodGet
           && all (\(key, value) -> key `elem` ["first", "last", "after", "before"] && isJust value) query
           && length keys == Set.size (Set.fromList keys)
@@ -170,8 +172,12 @@ checkRequest native settings request = do
     [origin] | origin `elem` map (T.encodeUtf8 . inspectionOriginText) settings.origins -> pure ()
     _ -> Left Forbidden
 
-routes :: InspectionSettings -> OperationsSettings -> Providers -> Maybe Fleet.Source -> Scope -> Application
-routes native settings providers inventory scope request =
+batchPath :: [T.Text] -> Bool
+batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs"]
+batchPath _ = False
+
+routes :: InspectionSettings -> OperationsSettings -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Scope -> Application
+routes native settings providers catalog inventory scope request =
   serveWithContext
     (Proxy @API)
     (auth :. formatters :. EmptyContext)
@@ -179,9 +185,10 @@ routes native settings providers inventory scope request =
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
           pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) ["graph" | ReadGraph <- enabled] limits disabled)),
+        catalog = Agents.handlers catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),
         graph = \ref current -> case providers.graphs of
           Just sample | granted current ReadGraph -> do
@@ -205,7 +212,7 @@ routes native settings providers inventory scope request =
           -- A failed capture must not outrank the literal batch route's
           -- method, media type or negotiation failure.
           urlParseErrorFormatter = \_ _ _ ->
-            if pathInfo request == ["v1", "shikigami", "ops", "runs", "batch"]
+            if batchPath (pathInfo request)
               then serverError Missing
               else serverError Invalid,
           headerParseErrorFormatter = \_ _ _ -> serverError Invalid,

@@ -16,8 +16,10 @@ import Data.OpenApi qualified as O
 import Data.Proxy (Proxy (..))
 import Data.SOP (I (..), NP (..), NS (..))
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.Encoding qualified as Text
 import Data.Time (UTCTime)
+import Data.UUID qualified as UUID
 import GHC.Generics (Generic)
 import Network.HTTP.Media ((//))
 import Network.HTTP.Types hiding (Header)
@@ -243,8 +245,12 @@ instance A.FromJSON RunIds where
 instance O.ToSchema RunIds where
   declareNamedSchema _ = do
     item <- O.declareSchemaRef (Proxy @RunReference)
-    let ids = mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiArray & O.items ?~ O.OpenApiItemsObject item & O.minItems ?~ 1 & O.maxItems ?~ 100
-    pure (O.NamedSchema (Just "RunIds") (mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiObject & O.required .~ ["ids"] & O.properties .~ Map.singleton "ids" (O.Inline ids) & O.additionalProperties ?~ O.AdditionalPropertiesAllowed False))
+    pure (batchSchema "RunIds" item)
+
+batchSchema :: Text -> O.Referenced O.Schema -> O.NamedSchema
+batchSchema name item =
+  let ids = mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiArray & O.items ?~ O.OpenApiItemsObject item & O.minItems ?~ 1 & O.maxItems ?~ 100
+   in (O.NamedSchema (Just name) (mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiObject & O.required .~ ["ids"] & O.properties .~ Map.singleton "ids" (O.Inline ids) & O.additionalProperties ?~ O.AdditionalPropertiesAllowed False))
 
 data RunBatch = RunBatch {runs :: ![RunDetail], missing :: ![RunReference]}
   deriving stock (Generic)
@@ -257,8 +263,66 @@ data FleetRoutes mode = FleetRoutes
   }
   deriving stock (Generic)
 
+newtype AgentReference = AgentReference UUID.UUID deriving stock (Eq, Ord)
+
+instance ToHttpApiData AgentReference where
+  toUrlPiece (AgentReference value) = "catalog_" <> UUID.toText value
+
+instance FromHttpApiData AgentReference where
+  parseUrlPiece raw = case T.stripPrefix "catalog_" raw >>= UUID.fromText of
+    Just uuid | toUrlPiece (AgentReference uuid) == raw -> Right (AgentReference uuid)
+    _ -> Left "invalid agent reference"
+
+instance A.FromJSON AgentReference where
+  parseJSON = A.withText "agent reference" (either (fail . T.unpack) pure . parseUrlPiece)
+
+instance A.ToJSON AgentReference where toJSON = A.String . toUrlPiece
+
+instance O.ToParamSchema AgentReference where
+  toParamSchema _ = O.toParamSchema (Proxy @Text) & O.pattern ?~ "^catalog_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+instance O.ToSchema AgentReference where
+  declareNamedSchema _ = pure (O.NamedSchema (Just "AgentReference") (O.paramSchemaToSchema (Proxy @AgentReference)))
+
+data AgentDetail = AgentDetail
+  { id :: !AgentReference,
+    name :: !Text,
+    enabled :: !Bool,
+    trigger :: !Text,
+    behavior :: !Text,
+    lifecycle :: !Text,
+    admissionAvailable :: !Bool,
+    directory :: !Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+newtype AgentIds = AgentIds [AgentReference] deriving stock (Generic)
+
+instance A.FromJSON AgentIds where
+  parseJSON = A.withObject "batch" \fields -> do
+    ids <- fields .: "ids"
+    if Keys.size fields == 1 && not (null ids) && length ids <= 100 then pure (AgentIds ids) else fail "expected 1 to 100 agent ids"
+
+instance O.ToSchema AgentIds where
+  declareNamedSchema _ = do
+    item <- O.declareSchemaRef (Proxy @AgentReference)
+    pure (batchSchema "AgentIds" item)
+
+data AgentBatch = AgentBatch {agents :: ![AgentDetail], missing :: ![AgentReference]}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data AgentRoutes mode = AgentRoutes
+  { listAgents :: mode :- Operator :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses AgentDetail) (PageResult AgentDetail),
+    batchGetAgents :: mode :- "batch" :> Operator :> Description "Read only and retry safe. Each batch observes a single directory snapshot." :> ReqBody '[JSON] AgentIds :> MultiVerb 'POST '[JSON] (Responses AgentBatch) (Result AgentBatch),
+    getAgent :: mode :- Capture "agent" AgentReference :> Operator :> MultiVerb 'GET '[JSON] (Responses AgentDetail) (Result AgentDetail)
+  }
+  deriving stock (Generic)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
+    catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
     graph :: mode :- "runs" :> Capture "run" RunReference :> "graph" :> Operator :> Description "Operator-only live observation of one run. Exempt from entity batch lookup because this is a fresh graph snapshot." :> MultiVerb 'GET '[JSON] (Responses RunGraph) (Result RunGraph)
   }
@@ -290,12 +354,15 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.post
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/agents/batch" -> "batchGetAgents"
                 "/v1/shikigami/ops/runs/batch" -> "batchGetRuns"
                 _ -> error "missing operations id"
             )
         & O.get
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/agents" -> "listAgents"
+                "/v1/shikigami/ops/agents/{agent}" -> "getAgent"
                 "/v1/shikigami/ops/runs" -> "listRuns"
                 "/v1/shikigami/ops/runs/{run}" -> "getRun"
                 "/v1/shikigami/ops/capabilities" -> "getCapabilities"

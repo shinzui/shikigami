@@ -49,6 +49,7 @@ module Shikigami.Directory
     lookupPrincipal,
     directoryPrincipals,
     readDirectorySnapshot,
+    snapshotPrincipal,
     readDirectoryStatus,
     renderDirectorySourceKind,
   )
@@ -575,6 +576,17 @@ readDirectorySnapshot (ConfiguredDirectory sourceKind bound _ stateRef) = do
               version = directorySnapshotVersion sourceKind "available" principals,
               principals
             }
+
+-- | Build both lookup indexes once per immutable snapshot. Like lookupIn,
+-- a declared principal never falls back to the current holder of a handle.
+snapshotPrincipal :: DirectorySnapshot -> Maybe (DeclarationCoordinate "principal") -> Text -> Maybe PrincipalRecord
+snapshotPrincipal (DirectoryConfiguredSnapshot _ _ records) =
+  let ids = Map.fromList [(record.principalId, record) | record <- records]
+      handles = Map.fromList [(normalizeHandle (principalHandle record), record) | record <- records]
+   in \declared handle -> case declared of
+        Just identifier -> Map.lookup identifier ids
+        Nothing -> Map.lookup (normalizeHandle handle) handles
+snapshotPrincipal _ = \_ _ -> Nothing
 
 -- | A configured handle's state for an operator: what is published and how
 -- old it is. Disabled mode has none.

@@ -15,6 +15,17 @@ change of target. [Capabilities](capabilities.json) shows an operator whose grap
 provider is unavailable. Enabled operations are the intersection of the deployed
 providers and that operator's current grants.
 
+With `agents.list`, page through `GET /v1/shikigami/ops/agents`. For
+`agents.read`, use `GET /v1/shikigami/ops/agents/{agent}` or the read-only
+`POST /v1/shikigami/ops/agents/batch` with 1–100 `ids`. Each batch uses one
+directory snapshot. Use the opaque `catalog_` handle from discovery and
+rediscover after restart. [Agent detail](agent.json) separates declaration
+enablement, trigger and behavior from directory lifecycle. An unavailable
+directory prevents admission. Disabled directory integration permits
+compatibility identities and reports an unverified lifecycle.
+`admissionAvailable` describes the declaration and identity checks. It
+confers no operator permission to launch work.
+
 Use `GET /v1/shikigami/ops/runs?first=20` with `runs.list` to discover runs.
 Each edge contains a node and an exclusive cursor. Supply `first` and `after`
 to continue forward or `last` and `before` to go backwards. Use 1–100 rows.
@@ -94,7 +105,7 @@ just operations-contract
 
 Use `bash tests/operations/run.sh "$FIXTURE_URL" "$SECRETS_FILE"` to rerun the
 read-only Hurl cases. Supply an absolute path to a private Hurl secrets file
-containing the disposable variable `operator`. Seed at least one visible run and grant both `runs.list` and `runs.read`. Never commit the file.
+containing the disposable variable `operator`. Seed at least one visible run and grant `agents.list`, `agents.read`, `runs.list` and `runs.read` for that agent. Never commit the file.
 
 ## Server configuration
 
