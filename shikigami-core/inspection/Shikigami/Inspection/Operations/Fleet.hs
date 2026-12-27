@@ -43,11 +43,8 @@ type Query a = Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Tex
 
 filtered :: (Filters -> a) -> (Problem -> a) -> Query a
 filtered accept reject agent trigger objective lifecycle activity start end =
-  let stamp = parseTimeM True defaultTimeLocale "%FT%T%QZ" . T.unpack
-      valid = do
-        lower <- traverse stamp start
-        upper <- traverse stamp end
-        guard (and [lo < hi | Just lo <- [lower], Just hi <- [upper]])
+  let valid = do
+        (lower, upper) <- Selection.interval start end
         guard (all (\t -> not (T.null (T.strip t)) && T.length t <= 512) [t | Just t <- [agent, objective]])
         guard (all (`elem` ["event", "stream", "schedule", "delegation", "operator"]) trigger)
         guard (all (`elem` ["accepted", "running", "succeeded", "failed", "cancelled"]) lifecycle)

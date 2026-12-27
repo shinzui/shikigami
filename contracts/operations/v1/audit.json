@@ -1,0 +1,8 @@
+{
+  "operation": null,
+  "subject": "operator",
+  "policyRevision": "1",
+  "kind": "stop-root",
+  "outcome": "denied",
+  "recordedAt": "2026-06-01T15:00:00Z"
+}

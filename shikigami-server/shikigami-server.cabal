@@ -153,6 +153,7 @@ test-suite shikigami-server-test
     Shikigami.Objective.TrackerHandlerSpec
     Shikigami.OperationsFixture
     Shikigami.OperationsFleetSpec
+    Shikigami.OperationsHistorySpec
     Shikigami.Server.AgentsSpec
     Shikigami.Server.CommandSpec
     Shikigami.Server.DispatchSpec

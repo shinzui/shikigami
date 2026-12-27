@@ -38,6 +38,7 @@ import Shikigami.InspectionHttpSpec (Parked (..), inspectionLimit, profile, read
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.OperationsFleetSpec qualified as Fleet
+import Shikigami.OperationsHistorySpec qualified as History
 import Shikigami.Runtime (registerRuntimeCatalog)
 import System.Directory (doesFileExist, renameFile)
 import System.IO.Temp (withSystemTempDirectory)
@@ -79,6 +80,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       config = native {operations = Just settings}
   first <- UUID.toASCIIBytes <$> UUID.nextRandom
   second <- UUID.toASCIIBytes <$> UUID.nextRandom
+  receiptToken <- UUID.toASCIIBytes <$> UUID.nextRandom
+  auditor <- UUID.toASCIIBytes <$> UUID.nextRandom
   reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
   now <- getCurrentTime
   let entry subject token seconds permissions =
@@ -94,7 +97,10 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       publish deployment revision operators = do
         encodeFile (path <> ".new") (object ["deployment" .= (deployment :: Text), "revision" .= (revision :: Int), "operators" .= operators])
         renameFile (path <> ".new") path
-  publish "test" 1 [alice, bob, entry "reviewer" reviewer 300 ["graph.read", "reviews.read", "evidence.read"]]
+      unrestricted subject token permission = case entry subject token 300 [permission] of
+        Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= Null, "objective" .= Null, "run" .= Null]) fields)
+        _ -> error "expected an operator"
+  publish "test" 1 [alice, bob, unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["graph.read", "reviews.read", "evidence.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
   let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
@@ -193,7 +199,9 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         Right () <- Directory.refreshDirectory directory
         lifecycle "current" False >>= (@?= agent)
         root <- doesFileExist "tests/operations/run.sh"
-        BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\n")
+        let bearer token = (hAuthorization, "Bearer " <> token)
+        History.history store manager port (bearer receiptToken) (bearer auditor) auth
+        BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\nreceipts=" <> receiptToken <> "\nauditor=" <> auditor <> "\n")
         Right aliceScope <- verify (snd auth)
         Right bobScope <- verify ("Bearer " <> second)
         withParked connection \parked -> do

@@ -103,6 +103,32 @@ The verifier has a 500 ms socket deadline. Expiry shortens the idle interval.
 Lost authority ends the connection and discards pending work. The loopback test
 requires disconnect within two seconds, including a writer held before delivery.
 
+## Recover a retained receipt
+
+With deployment-wide `receipts.read`, use `GET /v1/shikigami/ops/commands`
+to rediscover your own retained stop-root operations. Look up a
+[receipt](receipt.json) by its opaque `operation_` reference at
+`GET /v1/shikigami/ops/commands/{id}`. A missing receipt cannot establish
+that a submission failed. Use the read-only, retry-safe
+`POST /v1/shikigami/ops/commands/batch` with 1–100 `ids` to fetch distinct
+references in one request. Other subjects' operations count as missing.
+These reads never submit, retry or confirm work. A final stop closes new
+admissions and permits accepted work to settle.
+
+Deployment-wide `audit.read` separately enables `GET /v1/shikigami/ops/audit`
+for retained stop-root [decisions](audit.json) across subjects. A denial
+can have a null operation. Neither grant enables submission. Redacted
+records cannot establish narrower resource membership, so the host
+withholds both histories under resource restrictions.
+
+Both lists accept the Relay parameters and inclusive `from` and exclusive
+`until` UTC recording times. They use the same 32-selection, two-minute
+limits as run discovery. Each selection holds at most 1,024 identities.
+On 413 narrow the time interval. The `retained` coverage header describes
+only records available in the store. If retention removes a selected row,
+discard that cursor and refresh. Audit orders by newest decision and
+receipts by descending recording time with a stable reference tie-break.
+
 ## Wire conventions
 
 [OpenAPI](openapi.json) describes the HTTP reads. Times are UTC. Graph coverage
@@ -131,7 +157,10 @@ just operations-contract
 
 Use `bash tests/operations/run.sh "$FIXTURE_URL" "$SECRETS_FILE"` to rerun the
 read-only Hurl cases. Supply an absolute path to a private Hurl secrets file
-containing the disposable variable `operator`. Seed at least one visible run and grant `agents.list`, `agents.read`, `overview.read`, `runs.list` and `runs.read` for that agent. Never commit the file.
+containing disposable variables `operator`, `receipts` and `auditor`. Give
+`receipts` only unrestricted `receipts.read` with a retained stop-root
+receipt. Give `auditor` unrestricted `audit.read` with at least one
+retained decision. Seed at least one visible run for `operator` and grant `agents.list`, `agents.read`, `overview.read`, `runs.list` and `runs.read` for that agent. Never commit the file.
 
 ## Server configuration
 

@@ -53,6 +53,7 @@ import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Flow.Pack (ObservationProvider)
 import Shikigami.Inspection.Operations.Agents qualified as Agents
 import Shikigami.Inspection.Operations.Authority
+import Shikigami.Inspection.Operations.Commands qualified as Commands
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Live
@@ -85,10 +86,11 @@ operationsApplication native handle verify hooks providers = do
   live <- newLive
   catalog <- Agents.newCatalog providers.catalog providers.directory
   inventory <- traverse Fleet.newSource providers.inventory
-  pure (application live native handle verify hooks providers catalog inventory)
+  history <- Commands.newHistory (snd <$> providers.inventory)
+  pure (application live native handle verify hooks providers catalog inventory history)
 
-application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Application
-application live native handle verify hooks providers catalog inventory request respond = do
+application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Commands.History -> Application
+application live native handle verify hooks providers catalog inventory history request respond = do
   requestId <- UUID.toASCIIBytes <$> UUID.nextRandom
   let send = respond . mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>)
       reject = send . failure
@@ -126,7 +128,7 @@ application live native handle verify hooks providers catalog inventory request 
           let serveRequest = do
                 authenticate verify (credentials request) >>= \case
                   Left fault -> putMVar ready (failure fault) >> takeMVar delivered
-                  Right scope -> routes native settings providers catalog inventory scope request \response -> do
+                  Right scope -> routes native settings providers catalog inventory history scope request \response -> do
                     bounded <- capture (inspectionLimitInt native.maxResponseBytes) response
                     fresh <- revalidate verify (credentials request) scope
                     putMVar ready (either failure (const bounded) fresh)
@@ -162,6 +164,7 @@ checkRequest native settings request = do
       filters = ["agent", "trigger", "objective", "lifecycle", "activity", "from", "until"]
       pages = ["first", "last", "after", "before"]
       allowed = case path of
+        ["v1", "shikigami", "ops", name] | name `elem` ["commands", "audit"] -> pages <> ["from", "until"]
         ["v1", "shikigami", "ops", "agents"] -> pages
         ["v1", "shikigami", "ops", "overview"] -> filters
         ["v1", "shikigami", "ops", "runs"] -> pages <> filters
@@ -180,11 +183,11 @@ checkRequest native settings request = do
     _ -> Left Forbidden
 
 batchPath :: [T.Text] -> Bool
-batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs"]
+batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs", "commands"]
 batchPath _ = False
 
-routes :: InspectionSettings -> OperationsSettings -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Scope -> Application
-routes native settings providers catalog inventory scope request =
+routes :: InspectionSettings -> OperationsSettings -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Commands.History -> Scope -> Application
+routes native settings providers catalog inventory history scope request =
   serveWithContext
     (Proxy @API)
     (auth :. formatters :. EmptyContext)
@@ -192,9 +195,10 @@ routes native settings providers catalog inventory scope request =
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadOverview | granted current ListRuns]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> Commands.enabled current <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
           pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled]) limits disabled)),
+        history = Commands.handlers history,
         catalog = Agents.handlers (isJust inventory) catalog,
         overview = Fleet.overview inventory catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),

@@ -69,8 +69,17 @@ schema snapshot for migration 0062.
 The transaction requires a trusted complete impact check under the root
 lock. The current test supplies it. Keep command routes disabled until a
 production owner can supply it, recheck the current grant and record any
-required kernel decision. The mounted preview, receipt history and audit
-client, authority races and attention integration remain open.
+required kernel decision. The mounted preview, confirmation, authority
+races and attention integration remain open.
+
+2026-12-27. Both hosts now serve the caller's retained stop-root receipts,
+including a set-based batch, and a separately granted deployment audit.
+All 16 Hurl checks and three operations scenarios passed on migrated
+databases. The history fixtures seed outcomes directly. They verify tied
+times and bidirectional pagination, a removed record between pages,
+another subject and deployment, duplicate and invisible references,
+missing audit permission and redaction. These tests do not qualify live
+submission, a retention job or recovery from a lost HTTP confirmation.
 
 ## Surprises & Discoveries
 
@@ -91,6 +100,14 @@ commands. A recorded request proves intent. The owning service determines the ac
 deployment, actor and key before locking the preview. An expired external
 claim permits reconciliation only. A matching owner receipt must identify
 the original operation before a replacement claimant can settle it.
+
+2026-12-27. Keep receipt and audit reads independent of submission.
+Until the owner can reconstruct historical resource membership, require
+deployment-wide read grants and filter receipts by verified subject even
+then. Freeze at most 1,024 keys per time interval and recheck retained
+membership on each page. The comparator classified the new history
+operations as compatible. Refresh the HTTP pin with the new examples.
+All four HTTP and socket comparisons passed.
 
 ## Outcomes & Retrospective
 

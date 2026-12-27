@@ -357,8 +357,66 @@ data AgentRoutes mode = AgentRoutes
   }
   deriving stock (Generic)
 
+newtype CommandReference = CommandReference UUID.UUID deriving stock (Eq, Ord)
+
+instance ToHttpApiData CommandReference where
+  toUrlPiece (CommandReference value) = "operation_" <> UUID.toText value
+
+instance FromHttpApiData CommandReference where parseUrlPiece = parseCommandReference
+
+parseCommandReference :: Text -> Either Text CommandReference
+parseCommandReference raw = case T.stripPrefix "operation_" raw >>= UUID.fromText of
+  Just uuid | toUrlPiece (CommandReference uuid) == raw -> Right (CommandReference uuid)
+  _ -> Left "invalid operation reference"
+
+instance A.FromJSON CommandReference where
+  parseJSON = A.withText "operation reference" (either (fail . T.unpack) pure . parseCommandReference)
+
+instance A.ToJSON CommandReference where toJSON = A.String . toUrlPiece
+
+instance O.ToParamSchema CommandReference where
+  toParamSchema _ = O.toParamSchema (Proxy @Text) & O.pattern ?~ "^operation_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+instance O.ToSchema CommandReference where
+  declareNamedSchema _ = pure (O.NamedSchema (Just "CommandReference") (O.paramSchemaToSchema (Proxy @CommandReference)))
+
+data CommandReceipt = CommandReceipt {id :: !CommandReference, kind :: !Text, outcome :: !Text, recordedAt :: !UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data AuditEntry = AuditEntry {operation :: !(Maybe CommandReference), subject :: !Text, policyRevision :: !Text, kind :: !Text, outcome :: !Text, recordedAt :: !UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+newtype CommandIds = CommandIds [CommandReference] deriving stock (Generic)
+
+instance A.FromJSON CommandIds where
+  parseJSON = A.withObject "batch" \fields -> do
+    ids <- fields .: "ids"
+    if Keys.size fields == 1 && not (null ids) && length ids <= 100 then pure (CommandIds ids) else fail "expected 1 to 100 operation ids"
+
+instance O.ToSchema CommandIds where
+  declareNamedSchema _ = do
+    item <- O.declareSchemaRef (Proxy @CommandReference)
+    pure (batchSchema "CommandIds" item)
+
+data CommandBatch = CommandBatch {commands :: ![CommandReceipt], missing :: ![CommandReference]}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+type HistoryPage a = Operator :> QueryParam "from" Text :> QueryParam "until" Text :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (FilterResponses (PageResponses a)) (FilterResult (PageResult a))
+
+data CommandRoutes mode = CommandRoutes
+  { listCommands :: mode :- "commands" :> HistoryPage CommandReceipt,
+    batchGetCommands :: mode :- "commands" :> "batch" :> Operator :> Description "Read only and retry safe. Looks up the caller's retained receipts without dispatch." :> ReqBody '[JSON] CommandIds :> MultiVerb 'POST '[JSON] (Responses CommandBatch) (Result CommandBatch),
+    getCommand :: mode :- "commands" :> Capture "id" CommandReference :> Operator :> MultiVerb 'GET '[JSON] (Responses CommandReceipt) (Result CommandReceipt),
+    listAudit :: mode :- "audit" :> HistoryPage AuditEntry
+  }
+  deriving stock (Generic)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
+    history :: mode :- NamedRoutes CommandRoutes,
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
@@ -377,6 +435,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.info . O.version .~ "1.0.0"
         & nullable "PageInfo" ["startCursor", "endCursor"]
         & nullable "RelayPageError" ["parameter"]
+        & nullable "AuditEntry" ["operation"]
         & nullable "Overview" ["visibleAgents", "availableAgents"]
         & nullable "AgentDetail" ["recentRuns"]
         & nullable "VisibleNode" ["deadline"]
@@ -394,6 +453,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.post
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/commands/batch" -> "batchGetCommands"
                 "/v1/shikigami/ops/agents/batch" -> "batchGetAgents"
                 "/v1/shikigami/ops/runs/batch" -> "batchGetRuns"
                 _ -> error "missing operations id"
@@ -401,6 +461,9 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.get
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/commands" -> "listCommands"
+                "/v1/shikigami/ops/commands/{id}" -> "getCommand"
+                "/v1/shikigami/ops/audit" -> "listAudit"
                 "/v1/shikigami/ops/overview" -> "getOverview"
                 "/v1/shikigami/ops/agents" -> "listAgents"
                 "/v1/shikigami/ops/agents/{agent}" -> "getAgent"

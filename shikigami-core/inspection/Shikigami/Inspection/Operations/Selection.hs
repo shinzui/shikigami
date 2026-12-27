@@ -1,11 +1,12 @@
 -- | Bounded, immutable membership. The only key sent to a caller is a
 -- fresh random handle. It has no reuse across selections or processes.
-module Shikigami.Inspection.Operations.Selection (Cache, newCache, freeze, resume, pageError) where
+module Shikigami.Inspection.Operations.Selection (Cache, newCache, freeze, resume, pageError, interval) where
 
 import Control.Concurrent.STM
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Time
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
@@ -13,6 +14,15 @@ import Relay.Pagination
 import Relay.Pagination.Hasql qualified as SQL
 import Relay.Pagination.Servant (RelayPageError (..))
 import Shikigami.Inspection.Operations.Authority (Scope (..))
+
+interval :: Maybe Text -> Maybe Text -> Maybe (Maybe UTCTime, Maybe UTCTime)
+interval start end = do
+  let stamp = parseTimeM True defaultTimeLocale "%FT%T%QZ" . T.unpack
+  lower <- traverse stamp start
+  upper <- traverse stamp end
+  case (lower, upper) of
+    (Just lo, Just hi) | lo >= hi -> Nothing
+    _ -> Just (lower, upper)
 
 data Entry a = Entry !UUID.UUID !a
 

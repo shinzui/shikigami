@@ -893,6 +893,7 @@ library inspection
     Paths_shikigami_core
     Shikigami.Inspection.Operations.Agents
     Shikigami.Inspection.Operations.Authority
+    Shikigami.Inspection.Operations.Commands
     Shikigami.Inspection.Operations.Contract
     Shikigami.Inspection.Operations.Fleet
     Shikigami.Inspection.Operations.Live

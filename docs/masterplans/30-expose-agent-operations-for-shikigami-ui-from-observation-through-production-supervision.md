@@ -208,7 +208,8 @@ replacements on both hosts. Trigger and subscriber isolation checks pass.
 Fully set-based workflow reads remain
 open under [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
 EP-5 has a tested root and receipt transaction, including claim recovery.
-No command is mounted. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
+Both hosts expose independently authorized receipt and audit reads.
+No command submission is mounted. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7
 requires all six children, including proof of generation-safe cancellation,
 handoff recovery and one winning approval decision. Neither release is ready.
 
