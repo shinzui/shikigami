@@ -67,7 +67,9 @@ send. The stopped-worker case retained the unknown charge across success,
 blocked root release, then reconciled the original receipt after termination.
 The capacity reduction produced one refusal and zero summary sends.
 Assignment concurrency, root capacity and repair headroom each have separate
-controls.
+controls. A worker integration case read both jobs from the generated PGMQ
+queue, dispatched them through the agent worker entry points, rejected a
+different identity and redelivered the same candidate without resampling.
 
 The M3 cases compare the protected messages with blocking selection at the
 same frontier. Two proposers produced one consumption. The usage reader saw

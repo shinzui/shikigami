@@ -1,4 +1,4 @@
-module Shikigami.WorkspaceWorkflowSpec (tests) where
+module Shikigami.WorkspaceWorkflowSpec (tests, withWorkflow, run, right) where
 
 import Baikai.Content qualified as Content
 import Baikai.Context qualified as Context

@@ -2,10 +2,11 @@
 
 module Shikigami.Agent.RunJob.WorkerSpec (tests) where
 
+import Baikai.Options (emptyOptions)
 import Control.Concurrent (threadDelay)
 import Control.Exception (Exception)
 import Control.Exception qualified as Exception
-import Control.Lens ((&), (.~))
+import Control.Lens ((&), (.~), (^.))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Foldable (for_)
@@ -14,7 +15,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (UTCTime (..), fromGregorian)
+import Data.Time (UTCTime (..), fromGregorian, getCurrentTime)
 import Effectful (liftIO, runEff)
 import Keiro.PGMQ
   ( DlqEntry (..),
@@ -43,9 +44,11 @@ import Keiro.PGMQ
     runJobWorkers,
     withJobRuntime,
   )
-import Keiro.Workflow (WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..), runWorkflow)
+import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Connection qualified as StoreConnection
+import Kiroku.Store.Transaction (runTransaction)
 import Shibuya.App (ShutdownConfig (..), SupervisionStrategy (IgnoreFailures), stopAppGracefully)
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Conversation qualified as Conversation
@@ -58,18 +61,34 @@ import Shikigami.Agent.Run.Key (RunKey, parseRunKey, runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..))
 import Shikigami.Agent.RunJob.Worker (DrainAdmission (..), RunRoute (..), admitRunJobWith, agentJobOutcome, conversationJobOutcome, drainAdmissionOutcome, routeErrorJobOutcome, routeRunJob, runJob, transientBehaviorJobOutcome, withVisibilityHeartbeatEvery)
 import Shikigami.Agent.Workflow qualified as AgentWorkflow
+import Shikigami.App (AppEnv (..))
 import Shikigami.Behavior.Error (TransientBehaviorFailure (..))
+import Shikigami.Behavior.StubProvider (stubModel)
+import Shikigami.Capability.Overlay (emptyResolvedCapabilitySet)
+import Shikigami.Decision.ModelCatalog (modelCatalog)
 import Shikigami.Directory (DirectoryHandle, Lifecycle (..), PrincipalRecord (..), newDirectoryHandle, refreshDirectory, staticDirectorySource)
 import Shikigami.Directory.Store qualified as DirectoryStore
 import Shikigami.Execution.AssignmentKey (assignmentIdFor)
 import Shikigami.Execution.Attempt qualified as Attempt
+import Shikigami.Execution.Capacity qualified as Capacity
+import Shikigami.Execution.Coordinate (executionCoordinate)
+import Shikigami.Execution.Driver qualified as Driver
+import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Identity (newAttemptId, parseOperationId)
+import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
+import Shikigami.Execution.Policy.Types (BackgroundSummary (..), defaultHarnessPolicy)
+import Shikigami.Execution.Selection (defaultBinding, resolveExecutionSelection)
+import Shikigami.Execution.SelectionRuntime (pinnedInputBounds)
+import Shikigami.Execution.Store qualified as Store
 import Shikigami.Execution.Transcript (executionIdFor)
+import Shikigami.Execution.Transcript qualified as Transcript
+import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue qualified as Enqueue
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.WorkspaceWorkflowSpec qualified as Fixture
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
@@ -131,6 +150,56 @@ tests databaseFixture =
       -- by trying to decode the payload as an addressed message, so a schedule
       -- job whose payload happened to look addressed ran as a conversation and a
       -- genuinely addressed payload that failed to decode ran as an agent run.
+      testCase "worker consumes an ordinary delivery and its separate background summary" $
+        Fixture.withWorkflow databaseFixture \env _ job _ deps observed -> do
+          let assignment = assignmentIdFor "summary-worker"
+              execution = executionIdFor assignment
+              driver = AgentWorkflow.executionRuntime deps
+              number :: (PolicyNumber n) => Integer -> n
+              number = either (error . show) id . parsePolicyNumber
+              policy = defaultHarnessPolicy & #contextBytes .~ number 2300 & #keepRecentMessages .~ number 1 & #summaryTokens .~ Just (number 128) & #prefixSummaries .~ Just V1 & #backgroundSummary .~ Just (BackgroundSummary 1800 1 10)
+              user text = Transcript.UserTurn [Transcript.TextBlock text] Nothing
+              context = Transcript.ReplayContext Transcript.LegacyContext (Just "system") [user "request", user (Text.replicate 1200 "x"), user "recent"]
+              drive = Fixture.run env (runWorkflow Generated.workflowName (Transcript.executionWorkflowId execution) (Driver.workerExecutionWorkflow driver (Just (Driver.ExecutionStart execution))))
+          now <- getCurrentTime
+          session <- genSessionId
+          catalog <- Fixture.right (modelCatalog [])
+          selection <- Fixture.right (resolveExecutionSelection assignment catalog (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing job.executionRootId now)
+          let initial = Transcript.ExecutionSnapshot V1 execution (WorkflowId "summary-worker") job.agentName job.identity session selection Nothing (Transcript.SkillInstructions (executionCoordinate "worker") "system" "request") context emptyResolvedCapabilitySet (Aeson.toJSON ([] :: [Text])) policy [] Nothing Nothing Nothing Nothing
+          bounds <- Fixture.right (pinnedInputBounds (driver.selectionRuntime initial) selection)
+          let snapshot = initial & #inputBounds .~ Just bounds
+          slots <- Fixture.right (Capacity.parseCapacityLimit 2)
+          current <- Fixture.right =<< Fixture.run env (runTransaction Capacity.inspectTx)
+          Fixture.run env (runTransaction (Capacity.reconfigureTx current.revision slots)) >>= (@?= Right ())
+          _ <- Fixture.right =<< Fixture.run env (Store.admitExecution snapshot)
+          drive >>= (@?= ContinuedAsNew)
+          drive >>= (@?= Suspended)
+          Just accepted <- Fixture.right =<< Fixture.run env (Store.inspectCandidate execution)
+          let key = Attempt.candidateReference accepted
+              other = compatibilityIdentity (fixtureAgentName "different")
+          received <- newIORef []
+          runDb (env.connectionSettings ^. #connString) \runtime -> runJobEff runtime do
+            let consume = runJobOnce 1 runJob \delivery -> do
+                  liftIO do
+                    delivery.identity @?= job.identity
+                    case routeRunJob delivery of
+                      ExecutionRoute legacy -> do
+                        modifyIORef' received (<> ["foreground" :: Text])
+                        AgentWorkflow.executeAcceptedOperation deps delivery.identity legacy >>= (@?= Right Executor.ExecutorDone)
+                      SummaryRoute ref -> do
+                        ref @?= key
+                        modifyIORef' received (<> ["summary"])
+                        AgentWorkflow.executeAcceptedSummary deps other ref >>= (@?= Right Executor.ExecutorInvalidReference)
+                        AgentWorkflow.executeAcceptedSummary deps delivery.identity ref >>= (@?= Right Executor.ExecutorDone)
+                        AgentWorkflow.executeAcceptedSummary deps delivery.identity ref >>= (@?= Right Executor.ExecutorDone)
+                      route -> assertFailure (showRoute route)
+                  pure Done
+            consume
+            consume
+          readIORef received >>= (@?= ["foreground", "summary"])
+          length <$> readIORef observed >>= (@?= 2)
+          Just ready <- Fixture.right =<< Fixture.run env (Store.inspectCandidate execution)
+          ready.status @?= Attempt.Ready,
       testCase "legacy and summary execution jobs have distinct strict routes" do
         attempt <- newAttemptId
         let execution = executionIdFor (assignmentIdFor "worker-route")
