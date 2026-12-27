@@ -360,7 +360,9 @@ with the end excluded. Copy a non-null `next` object unchanged into the
 is null. The most recent outstanding cursors survive compaction. Earlier
 issued cursors work while that execution is active and still authorized.
 
-The host capture limit still applies. A stream with `complete: false` can
+The host capture limit still applies. The two streams together can retain
+up to 1,000,000 JSON-encoded bytes of text so the receipt fits the 1 MiB
+protected payload limit. Any extra loss counts toward the dropped bytes. A stream with `complete: false` can
 have readable pages. Reading them all cannot recover a discarded suffix,
 repair invalid text or satisfy a check that needs complete output. A null
 dropped count means loss is unknown. Malformed input has a loss-marked

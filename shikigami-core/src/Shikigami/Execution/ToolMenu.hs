@@ -11,6 +11,7 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isAlphaNum)
 import Data.List (nub, sortOn)
 import Data.Ord (Down (..))
+import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
 import Shikigami.Decision.Contract (versionedDigest)
@@ -92,11 +93,13 @@ search snapshot source arguments
     let terms = wordsOf query,
     not (null terms),
     Right tools <- catalog snapshot =
-      let score (tool :: Tool.Tool) = sum [(if term `elem` wordsOf tool.name then 4 else 0) + (if term `elem` wordsOf tool.description then 1 else 0) | term <- terms] :: Int
+      let score (tool :: Tool.Tool) =
+            4 * Set.size (Set.intersection terms (wordsOf tool.name))
+              + Set.size (Set.intersection terms (wordsOf tool.description))
           ranked = map snd (sortOn id [(Down points, t.name) | t <- tools, t.name `notElem` initialNames snapshot.policy, executionCoordinate t.name `notElem` snapshot.policy.deniedTools, let points = score t, points > 0])
           result = A.object ["matches" A..= take settings.maxMatches ranked, "limited" A..= (length ranked > settings.maxMatches)]
        in ToolReturned [TextBlock (T.decodeUtf8 (Lazy.toStrict (A.encode result)))] ToolSucceeded
   | otherwise = refuse "Expected one nonempty keyword query of at most 256 characters."
   where
-    wordsOf = nub . T.words . T.map (\c -> if isAlphaNum c then c else ' ') . T.toCaseFold
+    wordsOf = Set.fromList . T.words . T.map (\c -> if isAlphaNum c then c else ' ') . T.toCaseFold
     refuse reason = ToolReturned [TextBlock reason] ToolFailed

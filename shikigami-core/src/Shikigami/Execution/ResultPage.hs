@@ -45,6 +45,29 @@ capture bytes dropped =
   where
     make text encoding = Capture text encoding (BS.length bytes) dropped
 
+-- The protected store allows 1 MiB per receipt, including the result,
+-- references and continuation. Share one million encoded bytes between
+-- stream bodies, lending unused space to the longer stream. Compute loss
+-- in raw UTF-8 bytes, never in escaped JSON bytes.
+fitCapturePair :: Capture -> Capture -> (Capture, Capture)
+fitCapturePair out err = (fit (budget - min half errSize) outSize out, fit (budget - min half outSize) errSize err)
+  where
+    budget = 1000000
+    half = budget `div` 2
+    outSize = fromIntegral (Lazy.length (A.encode out.body))
+    errSize = fromIntegral (Lazy.length (A.encode err.body))
+    fit :: Int -> Int -> Capture -> Capture
+    fit limit size original
+      | size <= limit = original
+      | otherwise =
+          let body = prefix limit original.body
+              removed = BS.length (T.encodeUtf8 original.body) - BS.length (T.encodeUtf8 body)
+              droppedBytes = case original.encoding of
+                Utf8 -> (+ fromIntegral removed) <$> original.droppedBytes
+                CutCharacter -> (+ fromIntegral removed) <$> original.droppedBytes
+                _ -> Nothing
+           in original {body, droppedBytes}
+
 data Reference = Reference
   { format :: !(FormatVersion "tool-result"),
     execution :: !ExecutionId,

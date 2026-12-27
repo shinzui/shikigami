@@ -156,8 +156,9 @@ runWithCapture capture toolHost scope located arguments = case decideCliArgument
                   DeadlineExpired -> Nothing
             appendCalled toolHost scope located arguments (object ["decision" .= ("admitted" :: Text), "exitCode" .= exitCode, "timedOut" .= (outcome == DeadlineExpired), "elapsedMs" .= elapsedMs])
             let stream output = Page.capture output.retained (if output.readComplete then Just output.dropped else Nothing)
+                (out, err) = Page.fitCapturePair (stream stdout) (stream stderr)
             if capture
-              then pure (Right (Aeson.toJSON (exitCode, outcome == DeadlineExpired, stream stdout, stream stderr)))
+              then pure (Right (Aeson.toJSON (exitCode, outcome == DeadlineExpired, out, err)))
               else
                 pure
                   ( Right

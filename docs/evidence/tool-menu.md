@@ -30,6 +30,14 @@ includes search, so 127 source tools is the largest paired comparison.
 | 127 | Discovery | 3 | 181, 920, 1713 | 256, 590, 256 | 516, 1589, 2048 | 4153 | 4921 |
 | 128 | Fixed | 2 | 181, 974 | 31852, 31852 | 32112, 32905 | 65017 | 65529 |
 
+At a 4,096-byte input allowance after framing and reserved output, the
+127-tool fixed request was refused before a provider call. The discovery
+request fit. For both arms the exact recorded size passed and one byte
+less refused with zero sends. An additional one-tool run with 3,000
+history characters and a 3,900-byte context ceiling sent 3,620, 3,666,
+1,835 and 2,294 bytes. Its second call summarized with an empty menu.
+The third offered the CLI selected by the single search.
+
 Discovery adds one round trip. At 127 tools the whole task used about
 94% fewer serialized bytes. The fixed one-tool task cost less than even
 the three calls of the small discovery menu. Keep discovery opt-in.

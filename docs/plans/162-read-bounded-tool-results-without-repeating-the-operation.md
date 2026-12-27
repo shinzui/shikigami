@@ -63,6 +63,11 @@ result. Invalid byte provenance and per-stream loss must be captured before the 
 is built. The replay store retains accepted operation payloads and has no automatic deletion path.
 
 
+The launcher permits four MiB per stream but protected receipts permit
+one MiB. Two streams share a million encoded bytes, lending slack to each
+other. The host ceiling remains unchanged and the preview reports the
+additional irreversible loss in UTF-8 bytes where known.
+
 ## Decision Log
 
 2026-12-26. Keep the original host capture ceiling. Introduce a smaller model preview and a protected

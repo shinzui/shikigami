@@ -58,6 +58,11 @@ tests =
         (Page.capture cut (Just 1)).encoding @?= Page.CutCharacter
         (Page.capture cut (Just 0)).encoding @?= Page.InvalidEncoding
         (Page.capture (Bytes.pack [255]) (Just 1)).encoding @?= Page.InvalidEncoding
+        let large = Page.capture (Text.Encoding.encodeUtf8 (Text.replicate 200000 "雪\n")) (Just 2)
+            (out, err) = Page.fitCapturePair large large
+        assertBool "escaped streams leave room for the receipt" (LazyByteString.length (Aeson.encode (out, err)) < 1048576)
+        out.droppedBytes @?= Just (2 + fromIntegral (large.capturedBytes - Bytes.length (Text.Encoding.encodeUtf8 out.body)))
+        assertBool "retention limit is permanent loss" (out.droppedBytes > Just 2)
         Page.prefix 4096 (Text.replicate 4094 "a") @?= Text.replicate 4094 "a",
       testCase "a pattern admits its prefix and the trailing words it allows" do
         matchesPattern (pat ["registry", "show"] AnyTrailing) ["registry", "show", "shinzui/keiro"] @?= True
