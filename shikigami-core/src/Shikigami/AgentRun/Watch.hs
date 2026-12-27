@@ -242,7 +242,7 @@ produce r wid members = do
               Live -> s.invalidate Stale
               Invalid -> pure ()
             writeTVar members (later <> M.map (\(_, s) -> (Invalid, s)) (M.filter ((/= Pending) . fst) present))
-          Left err -> mapM_ (refuse err) current >> writeTVar members M.empty
+          Left err -> mapM_ (refuse err) present >> writeTVar members later
           Right (fresh, end, offers) -> do
             writeTVar cache fresh
             kept <-
@@ -252,8 +252,9 @@ produce r wid members = do
                     pure (if ok && not end then Just (Live, s) else Nothing)
                 )
                 present
-            when end (mapM_ (refuse E.Unavailable) later)
-            writeTVar members (if end then M.empty else later <> kept)
+            -- A join during a terminal read still needs its own fresh sample.
+            -- Only the viewers in this batch have received a final verdict.
+            writeTVar members (later <> kept)
   Stream.fold Fold.drain (Stream.mapM publish (Stream.unfoldrM step True))
 
 -- A local queue has a separate control slot. Overflow makes it permanently

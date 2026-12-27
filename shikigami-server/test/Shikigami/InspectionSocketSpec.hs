@@ -64,6 +64,8 @@ tests fixture =
                   forM_ [parked.review, "inspectReview", "PRIVATE_GRAPH", "/approvals/", "approvalToken"] \secret ->
                     assertBool "private data in socket" (not (secret `Text.isInfixOf` Text.decodeUtf8 (Lazy.toStrict (Aeson.encode frame))))
                   pure frame
+            assertEqual "no initial graph work" (GraphStats 0 0 0 0 0 0) =<< runtime.graphStats
+            assertEqual "idle feed" (Feed.FeedStats 0 0 False) =<< Feed.feedStats runtime.feeds
             before <- poll
             example parked "get" before
             (initial, refs) <- inspect G.emptyAliases
@@ -71,6 +73,7 @@ tests fixture =
               (streamId, previous) <- socket runtime "/shikigami/ws" \other -> do
                 mapM_ watch [peer, other]
                 waitGraphs runtime 1 2
+                assertEqual "two sockets and no native driver" (Feed.FeedStats 0 2 False) =<< Feed.feedStats runtime.feeds
                 sample
                 first <- readFrame peer
                 assertType "snapshot" first

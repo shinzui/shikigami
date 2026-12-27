@@ -105,6 +105,22 @@ tests =
               Just (Deliver G.Snapshot {} True _) <- next peer
               Just (Deliver G.Update {} True _) <- next first
               pure (),
+      testCase "joining during a terminal read gets a fresh terminal snapshot" $ bounded do
+        started <- newEmptyMVar
+        replies <- newEmptyMVar
+        let src = source {observe = \_ -> putMVar started () >> takeMVar replies}
+        withRegistry (Limits 1 2 1000 2000) src localBudget \registry ->
+          withViewer registry localQueue runId \first -> do
+            takeMVar started
+            withViewer registry localQueue runId \late -> do
+              putMVar replies (Right final)
+              Just (Deliver G.Snapshot {} True _) <- next first
+              takeMVar started
+              counts registry >>= (@?= (1, 1))
+              let later = final {E.observedAt = addUTCTime 1 now}
+              putMVar replies (Right later)
+              Just (Deliver (G.Snapshot _ graph) True _) <- next late
+              G.view graph @?= later,
       testCase "cancel joins a blocked read and releases capacity" $ bounded do
         started <- newEmptyMVar
         stopped <- newEmptyMVar
