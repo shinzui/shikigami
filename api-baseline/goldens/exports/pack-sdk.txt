@@ -104,6 +104,16 @@ Shikigami.Pack.Sdk IOE
 Shikigami.Pack.Sdk Logger
 Shikigami.Pack.Sdk MonadIO|
 Shikigami.Pack.Sdk MonadIO|.liftIO
+Shikigami.Pack.Sdk ObservationKind
+Shikigami.Pack.Sdk ObservationKind.CommandOutcome
+Shikigami.Pack.Sdk ObservationKind.MachineWait
+Shikigami.Pack.Sdk ObservationKind.PendingReview
+Shikigami.Pack.Sdk ObservationKind.WatchdogFinding
+Shikigami.Pack.Sdk ObservationProvider
+Shikigami.Pack.Sdk ObservationProvider.observe
+Shikigami.Pack.Sdk ObservationResult
+Shikigami.Pack.Sdk ObservationResult.Observed
+Shikigami.Pack.Sdk ObservationResult.SourceUnavailable
 Shikigami.Pack.Sdk OperationContext
 Shikigami.Pack.Sdk OperationContext.executionId
 Shikigami.Pack.Sdk OperationContext.fingerprint
@@ -115,6 +125,10 @@ Shikigami.Pack.Sdk PackGauge.name
 Shikigami.Pack.Sdk PackGauge.sample
 Shikigami.Pack.Sdk PackMetrics
 Shikigami.Pack.Sdk PackMetrics.count
+Shikigami.Pack.Sdk PackObservation
+Shikigami.Pack.Sdk PackObservation.kind
+Shikigami.Pack.Sdk PackObservation.observedAt
+Shikigami.Pack.Sdk PackObservation.runId
 Shikigami.Pack.Sdk PackSecret
 Shikigami.Pack.Sdk PackSetting
 Shikigami.Pack.Sdk PackSetting.description

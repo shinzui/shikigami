@@ -100,6 +100,12 @@ from a timestamp reference to a union. Validate the same example against
 the generated HTTP schema and refresh only the operations HTTP pin.
 The native graph and public HTTP contracts are unchanged.
 
+2026-12-27. Refresh the additive flow and pack SDK export baselines.
+The former gained the observation service constructor. The latter gained
+the observation provider, result and fact vocabulary. The full comparison
+reported additions only and passed across all 27 surfaces after updating
+those two export lists. The v1 pack constructor stays unchanged.
+
 ## Outcomes & Retrospective
 
 The server and test application serve the same discovery and graph protocol.

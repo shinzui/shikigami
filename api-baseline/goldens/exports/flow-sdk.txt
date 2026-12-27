@@ -341,6 +341,7 @@ Shikigami.Flow.Sdk PackFlow.definition
 Shikigami.Flow.Sdk PackFlow.run
 Shikigami.Flow.Sdk PackService
 Shikigami.Flow.Sdk PackService.DirectoryService
+Shikigami.Flow.Sdk PackService.ObservationService
 Shikigami.Flow.Sdk PackService.WorkspaceSiteService
 Shikigami.Flow.Sdk RepositoryEvidence
 Shikigami.Flow.Sdk SignalImportance
