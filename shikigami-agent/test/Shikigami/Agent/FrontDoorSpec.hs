@@ -196,6 +196,7 @@ tests =
           R.Accepted <- right =<< right =<< runStoreIO store (runTransaction (Calls.finishSelectionCallTx first (outcome (Just 999)) <* Tx.condemn))
           rolledBack <- right =<< Usage.readRunUsage store wid 0
           rolledBack.summary.uncertain @?= 1
+          rolledBack.summary.sent @?= Nothing
           finish first (Just 100)
           reserve assignment >>= \r -> finish r (Just 40)
           reserve assignment >>= \r -> finish r Nothing

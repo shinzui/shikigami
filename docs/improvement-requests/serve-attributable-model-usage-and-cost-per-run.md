@@ -2,7 +2,10 @@
 type: Improvement Request
 title: "Serve attributable model usage and cost per run"
 description: "Expose model choice, observed token categories and cost basis for ordinary runs and conversations."
-status: proposed
+status: completed
+completedAt: "2026-12-27T02:45:34Z"
+targetPlan: docs/plans/160-report-model-usage-and-cost-by-run-and-conversation.md
+resolution: "Plan 160 delivers run and conversation usage, separate reported and estimated amounts and an optional authorized HTTP summary. Live invoice qualification remains with Plan 86."
 origin: mori://shinzui/kikan
 timestamp: "2026-12-03T23:19:12Z"
 requestId: IR-32
@@ -35,6 +38,15 @@ reviews:
 # Serve attributable model usage and cost per run
 
 At a31caeaa, `shikigami-core/src/Shikigami/Execution/SelectionRuntime.hs` distinguishes provider-reported cost from estimates when settling resource bounds. Extend attribution to ordinary run and turn reads. Preserve the selection and attempt identities and carry unavailable categories explicitly. Trusted billing and the actual-provider trial remain under [Plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md).
+
+## Implementation
+
+[Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) exercised real attempt receipts and Kioku sessions.
+The CLI and authorized reader agreed on three dispatches and 140 known tokens from
+two observations. The HTTP fixture also separated a provider-reported zero from a
+rate estimate, excluded a hidden child and denied a different caller replaying the
+request. See [local usage](../user/local-operator.md#inspect-model-usage) and
+[HTTP grants](../user/http-api.md#read-usage-on-a-run).
 
 ## Acceptance
 

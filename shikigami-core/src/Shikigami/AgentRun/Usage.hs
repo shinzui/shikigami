@@ -115,7 +115,7 @@ aggregate covered rows =
       models = Set.toAscList (Set.fromList [maybe d.selectedModel id d.observedModel | d <- calls])
    in Summary
         (covered && uncertain == 0)
-        (if covered || count > 0 then Just count else Nothing)
+        (if (covered && uncertain == 0) || count > 0 then Just count else Nothing)
         uncertain
         refused
         (measure (.input))
@@ -137,12 +137,13 @@ combine left right =
       plus a b = Just (maybe 0 id a + maybe 0 id b)
       add (Measurement a b c) (Measurement x y z) = Measurement (plus a x) (b + y) (c + z)
       total = add left.total right.total
+      complete = left.inventoryComplete && right.inventoryComplete
       groups = Map.fromListWith add [((g.basis, g.revision, g.reasons), g.amount) | g <- left.costs <> right.costs]
       costs = [CostGroup "USD" "millionth" basis revision reasons (amount {eligible = total.eligible}) | ((basis, revision, reasons), amount) <- take 100 (Map.toAscList groups)]
       models = Set.fromList (left.models <> right.models)
    in Summary
-        (left.inventoryComplete && right.inventoryComplete)
-        (plus left.sent right.sent)
+        complete
+        (if complete || total.eligible > 0 then Just total.eligible else Nothing)
         (left.uncertain + right.uncertain)
         (left.refused + right.refused)
         (add left.input right.input)

@@ -2,7 +2,7 @@
 
 Date: 2026-12-26
 
-Status: Proposed under [MasterPlan 26](../masterplans/26-explain-agent-progress-and-model-usage-to-operators.md).
+Status: Accepted 2026-12-27 under [MasterPlan 26](../masterplans/26-explain-agent-progress-and-model-usage-to-operators.md).
 
 ## Context
 
@@ -18,6 +18,12 @@ whole dependency path, including the pending decision and a matching local ask. 
 or changing path supplies no action. The public review id can lead to inspection. Only the
 approval owner may use the private token to resolve it.
 
+A running child link alone cannot identify the current generation. Require the current
+spawn record, absence of the child result and matching workflow identities. Respect any
+recorded awaited step. For a parked execution also require the active operation and its
+unresolved permission. Recheck the path after local IO and use the earlier permission or
+decision deadline. Unknown siblings and missing history cannot justify an action.
+
 A metadata-only caller supplies no local inbox reader. The explanation still reports confirmed
 dependencies and their generations, with no filesystem lookup or local action. A background
 operation becomes a wait only when its owner confirms that foreground progress depends on it.
@@ -30,11 +36,21 @@ Discarding a result leaves its attempt in the totals. Reusing the result adds no
 A complete inventory with no calls establishes a zero attempt count. Its token and cost
 measurements remain absent. Historical gaps cannot establish even the attempt count.
 
+Record the admitted run or turn before dispatch. Keep the precise assignment, workflow
+generation, message and session where applicable. Never reconstruct historical turn
+ownership from the current session. A decision can have its own selected assignment.
+Use the mapped selection receipt once, or the separate root receipt or unassigned call
+identity. A late receipt can extend the observations only through accepted settlement.
+Rate estimates stay separate from provider reports, with per-call rounding and explicit
+coverage. Reasoning tokens form a subset of output.
+
 Local reads use the local operator's authority. For HTTP, [ADR 47](0047-public-api-authentication-is-a-verifier-at-the-vertical-mount.md)
 supplies identity. Require a configured run-read grant for the verified caller and agent,
 and a matching original request owner for that run. Exclude anonymous admissions. Apply the
 same check to each separately owned run before including its attempts. All subtotals,
-coverage, groups and completeness claims describe the visible scope alone.
+coverage, groups and completeness claims describe the visible scope alone. Read the
+request ownership, membership and receipt pages under one repeatable-read snapshot.
+Aggregate the whole authorized scope even when the local operator requests a later page.
 
 ## Alternatives rejected
 

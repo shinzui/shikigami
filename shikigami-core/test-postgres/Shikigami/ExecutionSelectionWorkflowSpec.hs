@@ -648,24 +648,25 @@ withHttpFrames failResponse reportedTokens interrupted use = do
     use bindings (readIORef requests)
   where
     frames :: Lazy.ByteString
-    frames | interrupted = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"stopped\"}}\n\n"
-    frames = case reportedTokens of
-      Nothing -> defaultFrames
-      Just tokens ->
-        "data: "
-          <> encode
-            ( object
-                [ "type" .= ("response.completed" :: Text),
-                  "response"
-                    .= object
-                      [ "id" .= ("fixture-call" :: Text),
-                        "model" .= ("served-model" :: Text),
-                        "output" .= [object ["id" .= ("message" :: Text), "type" .= ("message" :: Text), "role" .= ("assistant" :: Text), "content" .= [object ["type" .= ("output_text" :: Text), "text" .= ("marker" :: Text)]]]],
-                        "usage" .= object ["input_tokens" .= tokens, "output_tokens" .= (0 :: Integer), "input_tokens_details" .= object ["cached_tokens" .= (0 :: Integer), "cache_write_tokens" .= (0 :: Integer)], "output_tokens_details" .= object ["reasoning_tokens" .= (0 :: Integer)]]
-                      ]
-                ]
-            )
-          <> "\n\n"
+    frames
+      | interrupted = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"stopped\"}}\n\n"
+      | otherwise = case reportedTokens of
+          Nothing -> defaultFrames
+          Just tokens ->
+            "data: "
+              <> encode
+                ( object
+                    [ "type" .= ("response.completed" :: Text),
+                      "response"
+                        .= object
+                          [ "id" .= ("fixture-call" :: Text),
+                            "model" .= ("served-model" :: Text),
+                            "output" .= [object ["id" .= ("message" :: Text), "type" .= ("message" :: Text), "role" .= ("assistant" :: Text), "content" .= [object ["type" .= ("output_text" :: Text), "text" .= ("marker" :: Text)]]]],
+                            "usage" .= object ["input_tokens" .= tokens, "output_tokens" .= (0 :: Integer), "input_tokens_details" .= object ["cached_tokens" .= (0 :: Integer), "cache_write_tokens" .= (0 :: Integer)], "output_tokens_details" .= object ["reasoning_tokens" .= (0 :: Integer)]]
+                          ]
+                    ]
+                )
+              <> "\n\n"
     defaultFrames :: Lazy.ByteString
     defaultFrames = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"fixture-call\",\"model\":\"served-model\",\"output\":[{\"id\":\"message\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"marker\"}]}]}}\n\n"
 

@@ -79,7 +79,23 @@ publish namespace attempt owner facts =
   Tx.statement
     (object ["namespace" .= namespace, "attempt" .= attempt, "owner" .= owner, "facts" .= facts])
     ( preparable
-        "INSERT INTO shikigami.usage_observations(namespace,attempt_id,owner_id,facts) VALUES ($1->>'namespace',$1->>'attempt',$1->>'owner',$1->'facts') ON CONFLICT (namespace,attempt_id) DO UPDATE SET facts=EXCLUDED.facts WHERE shikigami.usage_observations.owner_id=EXCLUDED.owner_id AND jsonb_strip_nulls(shikigami.usage_observations.facts) <@ jsonb_strip_nulls(EXCLUDED.facts) RETURNING true"
+        """
+        -- The selection owner already publishes a mapped decision in this
+        -- transaction. Root-only and evidence-only calls have no such owner.
+        WITH mapped AS (
+          SELECT true FROM shikigami.decision_resource_calls
+          WHERE $1->>'namespace' = 'decision' AND call_id = $1->>'attempt' AND receipt ? 'assignmentId'
+        ), published AS (
+          INSERT INTO shikigami.usage_observations AS o (namespace,attempt_id,owner_id,facts)
+          SELECT $1->>'namespace',$1->>'attempt',$1->>'owner',$1->'facts'
+          WHERE NOT EXISTS (SELECT FROM mapped)
+          ON CONFLICT (namespace,attempt_id) DO UPDATE SET facts=EXCLUDED.facts
+          WHERE o.owner_id=EXCLUDED.owner_id
+            AND jsonb_strip_nulls(o.facts) <@ jsonb_strip_nulls(EXCLUDED.facts)
+          RETURNING true
+        )
+        SELECT * FROM published UNION ALL SELECT * FROM mapped
+        """
         (E.param (E.nonNullable E.jsonb))
         (D.singleRow (D.column (D.nonNullable D.bool)))
     )

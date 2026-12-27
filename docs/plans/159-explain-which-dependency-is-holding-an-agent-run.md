@@ -89,7 +89,7 @@ separates public review ids from private wake tokens.
 `mori://shinzui/keiro/okf/adrs/concepts/ADR-28` require supported owner reads.
 [ADR 145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md) specifies the
 local command grammar. [ADR 146](../adr/0146-shell-completion-is-offline-bounded-and-routed-through-the-front-door.md)
-keeps completion offline. [Proposed ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
+keeps completion offline. [ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
 requires evidence for every edge leading to an action.
 
 `shikigami-core/src/Shikigami/Agent/Approval/Workflow.hs` records the parent in

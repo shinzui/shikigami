@@ -61,7 +61,7 @@ defines lifecycle precedence.
 distinguish reservations from actual calls.
 [ADR 145](../adr/0145-one-front-door-routes-planes-and-each-plane-keeps-its-executable.md) keeps each
 local verb in its owning command plane.
-[Proposed ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) defines which
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) defines which
 owner facts can support an action or enter a visible total. [ADR 47](../adr/0047-public-api-authentication-is-a-verifier-at-the-vertical-mount.md)
 provides caller identity at the HTTP boundary.
 
@@ -144,7 +144,7 @@ EP-2 checks one attempt while parked, two after resume and still two after repla
 declared approval before any model call. EP-1 must explain the wait and EP-2 must report zero
 attempts for a complete inventory. In the server fixture EP-2 compares the
 same receipt facts for an authorized scope and checks the denied response discloses no totals.
-Record the combined results here and revisit proposed ADR 149 against them. Keep actual
+Record the combined results here and revisit ADR 149 against them. Keep actual
 billing and the production provider trial in
 [Plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md).
 

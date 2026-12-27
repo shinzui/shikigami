@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-27
+
+* IR-32 completed under [Plan 160](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md). Run and conversation reports retain partial coverage. HTTP readers need both a grant and original ownership.
+
 ## 2026-12-26
 
 * IR-22 completed under [Plan 156](../plans/156-verify-declared-outcomes-before-completing-agent-runs.md). The public status reports the retained verdict for stopped playbooks and Skills requiring a validated commit.

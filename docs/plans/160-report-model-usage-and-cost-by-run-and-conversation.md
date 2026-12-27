@@ -105,7 +105,7 @@ alone cannot account for older conversation turns. [ADR 58](../adr/0058-conversa
 keeps the accepted message and workflow generation together. [ADR 43](../adr/0043-decision-provider-wrappers-own-actual-attempt-boundaries.md)
 places each real decision call inside the provider wrapper. [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md)
 includes model summaries in the same accounting path. [ADR 47](../adr/0047-public-api-authentication-is-a-verifier-at-the-vertical-mount.md)
-identifies the caller. [Proposed ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
+identifies the caller. [ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
 limits totals to authorized attempts.
 
 
