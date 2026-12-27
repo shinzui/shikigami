@@ -29,8 +29,8 @@ import Shikigami.Inspection.Operations.Selection qualified as Selection
 
 data History = History !(Maybe KirokuStore) !(Selection.Cache CommandReference) !(Selection.Cache Int64)
 
-newHistory :: Maybe KirokuStore -> IO History
-newHistory store = History store <$> Selection.newCache <*> Selection.newCache
+newHistory :: IO UTCTime -> Maybe KirokuStore -> IO History
+newHistory clock store = History store <$> Selection.newCache clock <*> Selection.newCache clock
 
 enabled :: Scope -> [Operation]
 enabled scope = [op | op <- [ReadReceipt, ReadAudit], permits scope op (Target Nothing Nothing Nothing Nothing)]

@@ -117,7 +117,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       registerRuntimeCatalog store
       blocked <- newEmptyMVar
       release <- newEmptyMVar
-      let hooks = defaultGraphHooks {beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
+      offset <- newIORef 0
+      let hooks = defaultGraphHooks {clock = addUTCTime <$> readIORef offset <*> getCurrentTime, beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
           providers = Operations.Providers catalog directory [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
           inputs = ServerInputs catalog directory [] refs
           serve use = case host of
@@ -137,8 +138,29 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                   caps.disabled @?= [("graph.read", "unavailable")]
                   caps.feeds @?= ["fleet", "overview"]
                 testHost config providers use
+          firstPage manager port = do
+            page <- Client.fetch manager port methodGet "/v1/shikigami/ops/agents?first=1" [(hAuthorization, "Bearer " <> first)]
+            Http.responseStatus page @?= status200
+            Just (Object fields) <- pure (decode (Http.responseBody page))
+            Just (Object info) <- pure (Keys.lookup "pageInfo" fields)
+            Just (String cursor) <- pure (Keys.lookup "endCursor" info)
+            pure cursor
+          rejectCursor manager port cursor = do
+            page <- Client.fetch manager port methodGet ("/v1/shikigami/ops/agents?first=1&after=" <> T.unpack cursor) [(hAuthorization, "Bearer " <> first)]
+            Http.responseStatus page @?= status400
+            Just (Object fields) <- pure (decode (Http.responseBody page))
+            Keys.lookup "code" fields @?= Just (String "invalid_cursor")
+      priorCursor <- newEmptyMVar
       serve \port -> do
         manager <- Http.newManager Http.defaultManagerSettings
+        cursor <- firstPage manager port
+        writeIORef offset 121
+        rejectCursor manager port cursor
+        writeIORef offset 0
+        firstPage manager port >>= putMVar priorCursor
+      serve \port -> do
+        manager <- Http.newManager Http.defaultManagerSettings
+        takeMVar priorCursor >>= rejectCursor manager port
         let url = "/v1/shikigami/ops/capabilities"
             auth = (hAuthorization, "Bearer " <> first)
             fetch = Client.fetch manager port methodGet url

@@ -23,10 +23,10 @@ import Shikigami.Inspection.Operations.Selection qualified as Selection
 
 data Catalog = Catalog !(Map.Map AgentReference Decl.AgentDecl) !Directory.DirectoryHandle !(Selection.Cache AgentReference)
 
-newCatalog :: AgentCatalog -> Directory.DirectoryHandle -> IO Catalog
-newCatalog catalog directory = do
+newCatalog :: IO UTCTime -> AgentCatalog -> Directory.DirectoryHandle -> IO Catalog
+newCatalog clock catalog directory = do
   entries <- traverse (\decl -> (,decl) . AgentReference <$> UUID.nextRandom) (Map.elems catalog.declarations)
-  Catalog (Map.fromList entries) directory <$> Selection.newCache
+  Catalog (Map.fromList entries) directory <$> Selection.newCache clock
 
 handlers :: Bool -> Catalog -> AgentRoutes AsServer
 handlers hasRuns source@(Catalog catalog _ cache) =

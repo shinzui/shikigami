@@ -92,8 +92,8 @@ data Progress = Progress !UTCTime !F.Scan !Bool ![F.Row]
 
 data Source = Source !References !KirokuStore !(Selection.Cache RunReference) !(TVar (Map.Map (Scope, Filters) Progress))
 
-newSource :: (References, KirokuStore) -> IO Source
-newSource (refs, store) = Source refs store <$> Selection.newCache <*> newTVarIO Map.empty
+newSource :: IO UTCTime -> (References, KirokuStore) -> IO Source
+newSource clock (refs, store) = Source refs store <$> Selection.newCache clock <*> newTVarIO Map.empty
 
 handlers :: Maybe Source -> Bool -> (Scope -> VerifiedRun -> IO [CommandTarget]) -> FleetRoutes AsServer
 handlers source graphs targets =

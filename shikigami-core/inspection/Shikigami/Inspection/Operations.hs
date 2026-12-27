@@ -59,7 +59,7 @@ import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Live
 import Shikigami.Inspection.Operations.Reference (References, VerifiedRun, ownerTarget)
 import Shikigami.Inspection.Settings
-import Shikigami.Inspection.TaskGraph (GraphHooks)
+import Shikigami.Inspection.TaskGraph (GraphHooks (..))
 
 -- | A registration is an owner implementation, never an implicit grant.
 -- Batch handlers are reads even though their transport method is POST.
@@ -84,9 +84,9 @@ commandTargets settings providers scope run
 operationsApplication :: InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application
 operationsApplication native handle verify hooks providers = do
   live <- newLive
-  catalog <- Agents.newCatalog providers.catalog providers.directory
-  inventory <- traverse Fleet.newSource providers.inventory
-  history <- Commands.newHistory (snd <$> providers.inventory)
+  catalog <- Agents.newCatalog hooks.clock providers.catalog providers.directory
+  inventory <- traverse (Fleet.newSource hooks.clock) providers.inventory
+  history <- Commands.newHistory hooks.clock (snd <$> providers.inventory)
   pure (application live native handle verify hooks providers catalog inventory history)
 
 application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Commands.History -> Application

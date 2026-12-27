@@ -96,6 +96,15 @@ lifecycle. A single ledger query now loads the retained receipts for all
 admitted agent and workflow pairs, including when the HTTP caller differs.
 FRIC-165 remains open for the separate workflow and associated owner calls.
 
+2026-12-27. All three operations scenarios passed with sixteen HTTP
+requests on each host. The shared selection cache rejected an agent cursor
+after a 121-second clock advance and another after restarting the listener
+with identical authority. Both used the same invalid-cursor response as
+an evicted row. The complete core, public API and server suites passed
+1,001, 38 and 120 cases respectively before the clock injection. Pending
+admission between HTTP pages, completed-run load measurements and fully
+batched owner facts are outstanding.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)

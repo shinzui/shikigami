@@ -30,17 +30,17 @@ data Entry a = Entry !UUID.UUID !a
 -- Use Relay's connection semantics with opaque per-row cursor values.
 data Frozen a = Frozen !Scope !Text !UTCTime !Text !(Map.Map Cursor Int) !(Map.Map Int (Entry a))
 
-newtype Cache a = Cache (TVar [Frozen a])
+data Cache a = Cache !(IO UTCTime) !(TVar [Frozen a])
 
-newCache :: IO (Cache a)
-newCache = Cache <$> newTVarIO []
+newCache :: IO UTCTime -> IO (Cache a)
+newCache clock = Cache clock <$> newTVarIO []
 
 handles :: SQL.SortSpec (Entry a)
 handles = SQL.SortSpec (SQL.KeyColumn "handle" SQL.Asc (\(Entry key _) -> key) SQL.uuidKey :| [])
 
 freeze :: (Eq a) => Cache a -> Scope -> Text -> Text -> [a] -> PageRequest -> IO (Connection a)
-freeze (Cache cache) scope filters coverage rows request = do
-  now <- getCurrentTime
+freeze (Cache clock cache) scope filters coverage rows request = do
+  now <- clock
   entries <- traverse (\row -> flip Entry row <$> UUID.nextRandom) rows
   let table = Map.fromAscList (zip [0 ..] entries)
       keys = Map.fromList [(SQL.mintCursor handles entry, rank) | (rank, entry) <- Map.toList table]
@@ -61,8 +61,8 @@ freeze (Cache cache) scope filters coverage rows request = do
   pure (window request chosen)
 
 resume :: Cache a -> Scope -> Text -> PageRequest -> IO (Maybe (Text, Connection a))
-resume (Cache cache) scope filters request = do
-  now <- getCurrentTime
+resume (Cache clock cache) scope filters request = do
+  now <- clock
   selections <- readTVarIO cache
   pure case [ (coverage, table, rank)
             | Frozen owner query end coverage keys table <- selections,
