@@ -38,8 +38,17 @@ read-only WebSocket upgrade and its message schemas separate.
 Owners supply facts and accept commands. Apply [ADR 149](0149-operator-reads-follow-owner-evidence-and-visibility.md) to current observations and [ADR 123](0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md) to
 decisions before effects. Preserve original public caller restrictions. Any additional administrative
 display requires explicit scoped policy. Keep historical evidence separate from current waits.
-Use bounded authoritative reads to recover from dropped frames. Retain an attributed command
-receipt across disconnects and check the actual owner outcome before claiming success.
+Use bounded authoritative reads to recover from dropped frames. Resource observations
+must leave admission locks available to workers. Keep the HTTP compatibility check
+independent of the public agent schema and the native graph examples.
+
+A visible page can omit affected work. Require the command owner to verify the full
+affected scope and its generations at commitment, including any transfer identity.
+One confirmed preview yields at most one operation. Retain an attributed receipt across
+disconnects and check the actual owner outcome before claiming success. For bound
+reviews, remote decisions, local resolution and timeout share a single winning transition.
+Use the original resolver only for proven legacy waits. A missing or unreadable binding
+for a new wait must fail closed.
 A stopped resource root can still have outstanding effects under [ADR 82](0082-root-control-decisions-and-execution-termination-have-distinct-types.md).
 
 ## Alternatives rejected
@@ -53,6 +62,6 @@ revocation and attribution. Reconstructing truth from a stream would leave gaps 
 The server must demonstrate a standalone consumer against the packaged contract and gateway.
 The browser project can build and release separately. Pack-specific observations remain optional
 through typed registrations under [ADR 143](0143-keep-the-v1-flow-pack-constructor-stable.md). Deployments can enable observation with every write
-disabled. Approval and cancellation remain unavailable wherever their owner cannot enforce
+disabled. Approval, cancellation and handoff recovery remain unavailable wherever the owner cannot enforce
 the reviewed target, current authority and durable outcome. Revisit this proposal with the
 cross-role, restart and upgrade evidence from [Plan 173](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md).

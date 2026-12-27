@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Specify bounded aggregate reads, paginated attention and usage breakdowns."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Replace locking observations with read-only snapshots and intersect attention and review permissions."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked root and capacity lock isolation, bounded aggregation and provider visibility."
 ---
 
 # Report live resource use and surface work needing attention
@@ -44,6 +55,10 @@ an absent source without presenting an empty healthy result.
 
 A resource root can span several runs. A late provider receipt can change spend after a
 run ends. A quiet watchdog can indicate that its own observation stopped.
+
+`ResourcesStore.inspectRootTx` calls `withRoot` and `Capacity.inspectTx` calls `control`.
+Both select rows for update. They compete with admission and cannot run in the read-only
+transaction used by `AgentRun/Usage.hs`.
 
 
 ## Decision Log
@@ -92,8 +107,17 @@ in OpenAPI. Serve growing provider/model breakdowns as a Relay connection at
 `GET /resources/groups` with an authorized scope selector. Use Relay for attention.
 Test equal urgency across page boundaries and prevent hidden groups affecting totals.
 
-Use `inspectRootTx`, `shikigami-core/src/Shikigami/Execution/RootObservation.hs` and `inspectTx` from the capacity
-owner. Report allocated, reserved, settled, held unknown, remaining and exhausted amounts
+Use `observeRoots` in `shikigami-core/src/Shikigami/Execution/RootObservation.hs` for
+bounded metadata. Add nonlocking balance and capacity reads in `ResourcesStore.hs` and
+`Capacity.hs`, reusing their checked decoders and arithmetic. Keep the locking paths for
+mutations. In a second connection hold uncommitted changes to the root and capacity
+rows. Require an authorized read-only poll to return the prior committed snapshot
+within its deadline while both locks are held. Commit, refresh and compare with owner
+state. Limit total pages of attempts examined per refresh, marking incomplete coverage
+when the limit is reached. A per-query row limit alone cannot bound the existing
+`readMember` loop.
+
+Report allocated, reserved, settled, held unknown, remaining and exhausted amounts
 by dimension with explicit limits or unbounded state. Include time cutoff, active work,
 waiting tickets, retry pressure and separate provider/model groups where evidenced.
 Do not label total execution capacity as a provider quota. Group exact reported costs
@@ -127,8 +151,11 @@ inside the pack using a service registration under [ADR 143](../adr/0143-keep-th
 last completed sweep, findings and incomplete coverage under a verified read scope.
 Test the stock host without the pack and the Kikan distribution with an overdue completion
 using `packs/kikan-shikigami/test/Kikan/WatchdogQualificationSpec.hs`. Accept typed provider
-rows for decisions and reviews. Until installed, use test providers and report unavailable
-capabilities. Never manufacture a pending review from an approval-shaped graph node.
+rows for decisions and reviews. A review row requires both attention and review access.
+Check that losing either removes it from the feed and that a viewer without review
+access sees no change in counts. Until installed, use test providers and report unavailable
+capabilities. Repeat against each real provider when both sides are present.
+Never manufacture a pending review from an approval-shaped graph node.
 
 
 ## Concrete Steps
@@ -195,3 +222,6 @@ host first. If the M2 production mount is already present, repeat there before a
 Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
 
 Revision 2026-12-27. Specify bounded aggregate reads, paginated attention and usage breakdowns. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Avoid locking admission rows during live observation and prove
+that a viewer cannot learn about a restricted review through attention counts.

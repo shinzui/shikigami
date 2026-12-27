@@ -16,6 +16,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Apply the shared HTTP standards across the operations contract and release gate."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Coordinate early fixtures, verified delegation evidence and cross-feature checks before qualification."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Verified seven child registrations, milestone order, ownership and mounted release gates."
 ---
 
 # Expose agent operations for shikigami-ui from observation through production supervision
@@ -78,7 +89,7 @@ live reads. A stream of runtime events would expose internals and miss retained 
 | 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | Not Started |
 | 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | Not Started |
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | Not Started |
-| 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 | EP-2 | Not Started |
+| 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | Not Started |
 | 6 | List and resolve pending agent approvals under operator authority | [docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) | EP-5 M1 | EP-4 | Not Started |
 | 7 | Qualify the shikigami-ui contract and production operating limits | [docs/plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md) | EP-1 through EP-6 complete | None | Not Started |
 
@@ -92,15 +103,18 @@ to that listener and proves graph recovery.
 
 EP-2 and EP-5 can start after EP-1 M1 using the same test host. EP-2 M1 provides verified
 run lookup and bounded selection for EP-3 and EP-4, which can then proceed independently.
-EP-4 can use EP-3 links when present. EP-5 uses owner coordinates directly and benefits from
+EP-4 can use EP-3 links when present. EP-5 M1 uses owner coordinates directly and benefits from
 EP-2's discovery examples. EP-5 M1 supplies preview, admission, audit and receipt lookup for
-EP-6. EP-6 can test its own list before integrating with EP-4's attention view.
+EP-6, including recovery after interrupted dispatch. EP-6 can test its own list before
+integrating with EP-4's attention view. EP-5 M2 also needs EP-3 M1's verified parent and
+child generations. EP-6 can proceed even if cancellation is blocked.
 
-Prefer completing Observe first, then Supervise. Use the M1 host for eligible owner work
+Prefer completing Observe first, then Supervise. Use the EP-1 M1 host for eligible owner work
 while EP-1 M2 integrates the listener. Prove all registered routes on the production mount
-before declaring either release ready. EP-1 M2 reconciles any features already accepted on
-the test host. Later features run the same tests on the mounted server as they land. EP-7 requires all six children complete. It owns the
-combined production rehearsal. Keep any real managed deployment a separately evidenced decision.
+before declaring either release ready. EP-1 M2 runs the accumulated checks on the
+listener. Each feature accepted later repeats its checks there. The last participant
+to land runs each paired check below. EP-7 requires all six children complete and owns
+the combined production rehearsal. Keep any real managed deployment a separately evidenced decision.
 
 
 ## Integration Points
@@ -118,6 +132,11 @@ their schemas and examples into a standalone release artifact, inventories it in
 `api-baseline/surfaces.dhall` under [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md) and owns compatibility checks. EP-7 verifies the
 artifact from outside the process. No generic inspection credential reaches the new routes.
 
+EP-1 M1 creates `tests/operations/`, the contract recipe in `justfile`, the independent
+client and the shared fixture in `shikigami-server/test/`. Each feature extends the typed
+tree, client and HTTP cases together. EP-1 M2 adds separate HTTP and socket baseline
+checks. EP-7 adds the gateway runner and qualification recipe, then reuses the same cases.
+
 Apply `mori://shinzui/haskell-jitsurei/docs/api-overview` across EP-1 through EP-7.
 Generate OpenAPI 3.1 from the served Servant records. EP-1 supplies the common HTTP
 rules for every child. Require Relay connections for growing lists, matching batch
@@ -131,19 +150,38 @@ timeline and evidence references. EP-4 owns usage projections and the attention 
 EP-6 contributes authorized review rows and EP-5 contributes command outcomes through
 registered providers. EP-1 owns the provider interface and shared registrations in Cabal
 and test entry points. Keep optional pack implementations in their packs under [ADR 143](../adr/0143-keep-the-v1-flow-pack-constructor-stable.md).
-EP-2 takes a parked approval from list to detail. EP-3 compares its confirmed wait with
-EP-1's graph. EP-4 verifies that a hidden child cannot change visible counts or costs.
+EP-1 M1 owns the optional observation service in `shikigami-core/src/Shikigami/Flow/Pack.hs`
+and passes registrations, catalog and directory from server boot at M2. EP-3 supplies machine
+observations and EP-4 supplies watchdog observations. EP-2 follows a parked run from list
+to detail. EP-3 compares execution and approval waits with EP-1's graph. EP-4 verifies
+that a hidden child cannot change visible counts or costs. Test EP-4 with EP-5 and EP-6
+providers for removal, expired grants and unavailable sources.
+
+EP-3 M1 owns verified delegation links in `shikigami-core/src/Shikigami/AgentRun/Relations.hs`.
+EP-5 M2 consumes the owner evidence before display filtering and adds the guard against new
+children at commit. Test that a hidden affected child prevents cancellation without
+disclosing its identity.
 
 **Writes.** EP-5 owns the command protocol and receipt storage. EP-6 owns review-specific
 evidence, decision races and notification deduplication. EP-5 verifies a lost reply after
 a committed root stop before EP-6 attempts the same recovery with a parked review. Each
 owner adds its own migration once. EP-5 coordinates manifest, lock and expected schema
-merges in `shikigami-migrations/`. Follow [workflow versioning](../workflow-versioning.md)
-for any changed durable step. Never edit published migrations or a running journal.
+merges in `shikigami-migrations/`. Earlier plans can land independent migrations first.
+Allocate each number against the latest manifest and regenerate on the merged schema.
+Follow [workflow versioning](../workflow-versioning.md) for any changed durable step.
+Never edit published migrations or a running journal.
+
+EP-5 owns the command target links supplied through EP-1's provider interface. EP-2
+includes eligible root and run targets in admitted detail, EP-3 includes worker targets
+in authorized relations and EP-6 supplies its own review targets. Test navigation from
+a real detail response to preview without guessing identifiers. Recheck the full scope
+on confirmation.
 
 EP-5 and EP-6 must prove the owner can enforce a generation check or single winning
 decision at commit. If an owner primitive is missing, keep the affected control disabled
-and the milestone open. The remaining independent work can continue. General retry,
+and the milestone open. EP-6 owns the decision check for a cancelled approval. Whichever
+of EP-5 M2 and EP-6 M2 lands second races both commands against the same wait and verifies
+the receipts against the owner. The remaining independent work can continue. General retry,
 pause and resume are outside the initial command set.
 
 **Release evidence.** EP-7 owns the operating guide, compatibility matrix and integrated
@@ -156,9 +194,13 @@ without relying on either UI repository.
 
 ## Progress
 
-2026-12-27. All seven children are planned. Start [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1 now.
-Plan 29 is complete. Its authenticated listener satisfies the prerequisite for EP-1 M2.
-No browser work or operational qualification is claimed.
+2026-12-27. All seven children are Not Started. Begin Observe with
+[Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1.
+[Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md)
+completed all three listener milestones. EP-2 and EP-5 await the scoped host. EP-3, EP-4
+and EP-6 await their owner interfaces. EP-7 remains gated on all six, including proof of
+generation-safe cancellation, handoff recovery and one winning approval decision. Neither
+release has passed its mounted checks.
 
 
 ## Surprises & Discoveries
@@ -178,7 +220,14 @@ runtime UI independent. A contract client can validate the backend before the br
 see that a run needs review without discovering the private request or gaining authority
 to decide it. Only advertise recovery operations their owners can fence and reconcile.
 
+2026-12-27. Share verified delegation facts between investigation and cancellation.
+The command owner must account for hidden and newly admitted children even when the
+operator can see only one page. Keep root stop and approvals independent of that gate.
+
 
 ## Outcomes & Retrospective
 
 Revision 2026-12-27. Apply the shared HTTP standards across the operations contract and release gate. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Move shared fixtures to the first consumer and make delegation proof
+an explicit cancellation prerequisite so each milestone has a runnable acceptance path.

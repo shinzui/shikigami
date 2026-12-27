@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Add receipt recovery after reload, batch receipt reads and paginated audit."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Bind confirmations and guard cancellation and worker recovery against changed owners."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked single-use preview, owner evidence and disabled controls pending generation and transfer proofs."
 ---
 
 # Control agent work through attributed commands and durable receipts
@@ -45,7 +56,9 @@ effects are still unresolved.
 
 `setRootControl` refuses a transition back from `StopWork`. The pinned workflow
 cancellation operation takes a name and id and can follow a generation change.
-A preview followed by an unchecked call cannot fence the target.
+A preview followed by an unchecked call cannot fence the target. The worker owner
+also distinguishes `CancelWorker`, which carries a revision and ownership epoch, from
+`ReconcileWorker`, which names only a session.
 
 
 ## Decision Log
@@ -62,6 +75,9 @@ commands. A recorded request proves intent. The owning service determines the ac
 Start after [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1 supplies operator scope, isolated route and provider registration and
 a real test client. [Plan 168](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) discovery links improve navigation but the first proof uses an
 owner-provided target fixture. No target may be inferred from client-provided scope.
+M2 additionally requires [Plan 169](169-trace-delegated-work-and-inspect-retained-execution-timelines.md)
+M1's verified delegation links, paired generations and coverage. M1 releases the command
+protocol to approvals independently of this dependency.
 
 `shikigami-core/src/Shikigami/Execution/ResourcesStore.hs` checks an expected root revision under lock.
 [ADR 82](../adr/0082-root-control-decisions-and-execution-termination-have-distinct-types.md) distinguishes stopping admission from termination and [ADR 51](../adr/0051-resource-roots-own-conservative-reservations-and-actual-attempts.md) preserves settlement.
@@ -82,7 +98,11 @@ deployment, grant revision and permitted resources. Recheck it before returning 
 ### M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
 
 Create `shikigami-core/src/Shikigami/Inspection/Command.hs` and `shikigami-core/inspection/Shikigami/Inspection/Operations/Commands.hs`.
-Default writes off. Publish `POST /commands/preview`, `POST /commands`,
+Default writes off. Supply the host's target provider with authorized root and run
+references from admitted run detail, adding worker targets for relations at M3.
+Exercise the provider directly until those views land. Follow a real link to preview
+as soon as both sides exist. Check grants again even if the target came from a link.
+Publish `POST /commands/preview`, `POST /commands`,
 `GET /commands/{id}` and scoped `GET /audit`. Define a closed set of command kinds.
 The preview has no domain effect. Resolve the actor, target, current revision, ownership,
 affected descendants and irreversible consequences server-side. Return a short-lived
@@ -100,10 +120,17 @@ audit access and after grant loss. Keep `GET /audit` independently paginated.
 Pair receipt lookup with `POST /commands/batch` (`batchGetCommands`). Test that
 `preview` and `batch` reach separate handlers and a batch never executes a command.
 
-Scope durable uniqueness to deployment, caller and key. Bind the normalized command and
-reviewed target to it. A replay with identical input and current receipt permission
+Enforce uniqueness on both the preview's operation reference and the tuple of deployment,
+caller and key. Bind the reviewed target, arguments, decision and reason to that pair.
+Lock the preview on first confirmation. A second key cannot spend the same preview again.
+Retain the request fingerprint with the receipt so replay can compare inputs after
+preview cleanup. Test concurrent submissions with the same key and with different keys.
+A replay with identical input and current receipt permission
 returns the same operation, including after the preview expires. Changed input conflicts.
 On initial execution recheck grant, expiry, exact resource and owner revision at commitment.
+Keep the operator grant distinct from any required kernel action decision. Use the recorded
+authority in `shikigami-core/src/Shikigami/Authority.hs` for those actions and retain its
+decision reference. An operator receipt alone cannot bypass a denied owner action.
 Reserve the key, record the authorized decision and fail closed on audit failure. Record
 denials safely without exposing target existence. Keep request, actor, time, policy revision,
 redacted target, owner operation key and outcome. Give audit data an independent read grant,
@@ -111,7 +138,10 @@ retention policy and cursor. Exclude credentials, protected inputs and unbounded
 
 First support `stop-root`. Factor the existing locked `setRootControl` transition into
 an owner transaction reusable by the current wrapper. Commit its receipt and root change
-together while preserving the active limit. Use bounded mutation capacity separate from
+together while preserving the active limit. Require root-wide control. Recompute the
+reviewed impact under the lock and refuse a changed revision or membership. Test a
+shared root with one unauthorized member. A refusal must leave the root unchanged.
+Use bounded mutation capacity separate from
 inspection reads and worker dispatch. After a simulated lost reply, retry the same request
 and observe a single revision increase. Prove accepted work can still settle and fresh
 admission fails. No command is allowed through the WebSocket.
@@ -125,8 +155,12 @@ synthetic interrupted owner in the real receipt store before releasing this adap
 
 ### M2. A run and its eligible descendants can be cancelled without touching a successor.
 
-Add `cancel-run`. Resolve generation, verified children, worker sessions, root sharing
-and accepted operations. Reject unsupported owners, stale or partial evidence and missing
+Add `cancel-run`. Read the owner facts from `shikigami-core/src/Shikigami/AgentRun/Relations.hs`
+before display filtering. Resolve generation, verified children, worker sessions, root sharing
+and accepted operations. Test a hidden child beyond the first page and a child admitted
+after preview. In both cases refuse the changed or unauthorized set before any effect
+without returning hidden identities, counts or reasons.
+Reject unsupported owners, stale or partial evidence and missing
 descendant grants before issuing cancellation. Never stop a shared root implicitly.
 Use `Keiro.Workflow.Instance` from `mori://shinzui/keiro/packages/keiro`. Prove an
 expected-generation guard with a real rotation between preview and confirmation.
@@ -135,7 +169,15 @@ owner operation or a Shikigami-owned cooperative cancellation checked by the exa
 generation at its durable transition. If a framework primitive is missing, record the
 upstream prerequisite and keep this milestone open. No direct framework table updates.
 
-Serialize cancellation against new child admission. Record per-target outcomes including
+Serialize cancellation against new child admission. In
+`shikigami-core/src/Shikigami/Agent/Delegate.hs` test the gap between reserving a slot,
+spawning the child and admitting input. Require each racing spawn to be rejected or
+covered by freshly reviewed scope. A reservation alone is insufficient proof of a child.
+If [Plan 172](172-list-and-resolve-pending-agent-approvals-under-operator-authority.md)
+M2 has landed, race a review decision against cancellation and verify both receipts
+against the same wait. Otherwise register that scenario for the review owner.
+
+Record per-target outcomes including
 already completed and unconfirmed downstream effects. Reconcile partial completion instead
 of issuing a new blanket cancellation. Test direct, delegated and nested approval waits,
 completion racing cancellation, restart midway and an accepted external effect whose
@@ -144,9 +186,15 @@ durable body or journal change and test both sides of each required patch.
 
 ### M3. Eligible worker recovery and disabled controls are distinguishable to clients.
 
-Expose revision- and ownership-checked `CancelWorker` and retained handoff
-`ReconcileWorker` via the same protocol. Preserve current worker authority and use the
-owner operation id. Verify fresh, stale and duplicate cases in `shikigami-core/test-postgres/Shikigami/WorkerSessionSpec.hs`.
+Route `CancelWorker` through the existing revision and owner epoch checks.
+For handoff recovery, `resumeHandoff` in
+`shikigami-core/src/Shikigami/WorkerSession/Handoff.hs` loads the current transfer.
+Add a guarded owner entry through the same command authority. Bind the preview to the
+session, revision, owner epoch and retained transfer operation id. Check these inside
+the owner's transition before any new fencing or publication. Retain the existing
+transfer identity through recovery. Race a replacement handoff after preview and require
+no effect on the successor. Keep reconciliation disabled and M3 open until this passes.
+Verify fresh, stale and duplicate cases in `shikigami-core/test-postgres/Shikigami/WorkerSessionSpec.hs`.
 Publish safe receipts through the attention provider when installed. Test an operator with
 audit access but no command rights and another with the opposite permissions.
 
@@ -208,7 +256,10 @@ and any outstanding limitations here. Use only disposable credentials and migrat
 
 ## Validation and Acceptance
 
-Exercise the client against the real listener and migrated store. Test wrong principal,
+Use the listening fixture and migrated store for M1, then rerun on the production mount
+when available. Include read-only receipt cases and isolated command cases in
+`tests/operations/`. Test that the attention provider withholds receipts without current
+receipt access, using the combined feed once installed. Test wrong principal,
 cross-deployment replay, stale revision, expiry, missing confirmation, conflicting reuse,
 revocation after preview, audit-store failure and simultaneous submissions. Interrupt before
 and after owner commit. Require one effect, a recoverable id and correct attribution.
@@ -239,3 +290,6 @@ host first. If the M2 production mount is already present, repeat there before a
 Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
 
 Revision 2026-12-27. Add receipt recovery after reload, batch receipt reads and paginated audit. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Bind confirmation to one preview and require owner checks for
+delegation and handoff changes. The existing session-only recovery can select a successor.

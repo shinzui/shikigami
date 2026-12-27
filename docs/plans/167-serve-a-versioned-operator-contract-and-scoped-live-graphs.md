@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Define the typed HTTP contract, generated OpenAPI, error formats, pagination and batch rules."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Supply the shared host and provider fixtures early and isolate operations schema checks."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked inspection routing, admission identity, graph projection and independent contract checks."
 ---
 
 # Serve a versioned operator contract and scoped live graphs
@@ -44,6 +55,8 @@ Prove that another operator cannot inherit this view.
 
 The existing host accepts a read or write bearer for metadata. Neither identifies the
 person behind a gateway. HTTP Origin response headers alone cannot reject an unsafe request.
+The server uses `withServerRuntime` and the worker uses the shared inspection component.
+Registering ordinary extra surfaces puts them behind native authentication.
 
 
 ## Decision Log
@@ -61,8 +74,10 @@ M1 can start independently. M2 builds on the accepted [Plan 166](166-serve-live-
 implementation, including the scoped server mount, graph projection, read admission,
 teardown and authenticated listener proof.
 
-Read `shikigami-core/inspection/Shikigami/Inspection/Runtime.hs` for `withInspectionRuntime`, `authorizeInspection` and
-the separate companion budget. `shikigami-core/src/Shikigami/Inspection/Settings.hs` validates secret host settings.
+Read `shikigami-core/inspection/Shikigami/Inspection/Runtime.hs` for `withServerRuntime`,
+`withSurfaces` and `authorizeFor`. The native feeds and graph share a feed handle.
+The companion budget is separate.
+`shikigami-core/src/Shikigami/Inspection/Settings.hs` validates secret host settings.
 `shikigami-server/src/Shikigami/Server/Boot.hs` allocates the catalog, directory and store
 before `shikigami-server/src/Shikigami/Inspection/Server.hs` starts inspection.
 `shikigami-server/src/Shikigami/Caller/Verifier.hs` shows the separate public caller model
@@ -93,7 +108,7 @@ Bind each credential to one subject, deployment, grant version and expiry. Load 
 replaceable grant snapshot. Deny expired, revoked, unknown, stale or unavailable authority.
 Check each verb and exact target against agent, repository, objective and run restrictions
 where applicable. Reject a missing required binding. Separate list, detail, evidence, usage,
-review, command and audit grants. Use 401 for invalid identity, indistinguishable 404 for
+attention, review, command, receipt and audit grants. Use 401 for invalid identity, indistinguishable 404 for
 missing or invisible resources, 403 for denied actions on visible targets, 409 for conflicts,
 and bounded 413, 429 and 503 errors for size, rate and availability. Return a safe code,
 request id and retry guidance. Never reflect a secret or internal exception.
@@ -101,15 +116,25 @@ request id and retry guidance. Never reflect a secret or internal exception.
 Start with `GET /capabilities`. Return deployment identity, protocol major, server time,
 enabled operations, supported feeds, per-view limits and scoped reasons for disabled
 actions. Do not enumerate hidden resources. Add typed registration for read handlers,
-optional pack providers and command handlers. Write the minimal authenticated loopback
+optional pack providers and command handlers. Classify by operation, since read-only
+batch lookups use POST even with mutations disabled. Include a typed provider for
+command targets that takes verified scope and owner facts. Return no links when absent.
+
+Write the minimal authenticated loopback
 fixture in `shikigami-server/test/Shikigami/OperationsFixture.hs` using a temporary grant source and real migrated
 store. Before expanding, exercise two identities and one denied request over HTTP.
 
 Define the common resource reference format and a checked, exact run resolver using
-`lookupAdmission` in `shikigami-core/src/Shikigami/AgentRun/Index.hs`. A reference binds
-the deployment and resource kind. Resolve the current owner and check access each time.
-Reject reused identities where the admission or generation no longer matches. Keep a
-stable navigation reference separate from a view's short-lived graph aliases.
+`lookupAdmission` in `shikigami-core/src/Shikigami/AgentRun/Index.hs`. It returns only the first
+agent and principal. Add an owner read for the first admission sequence and verify current
+generation through the workflow owner. Resolve any required repository or objective
+binding from admitted facts, failing closed on gaps. Prove a duplicate admission cannot
+change the owner. A reference binds the deployment, resource kind and durable identity.
+Resolve the current owner and check access each time.
+Bind navigation to the original admission. A verified continuation of that admission
+can advance the generation. Expire old previews and resnapshot the live view in that
+case. Refuse identity reuse or an unproven continuation. Keep view-local graph aliases
+separate from navigation references.
 
 Define subscribe and unsubscribe with connection-local ids, acknowledgement, stream id,
 sequence, full snapshot, exact-base updates, stale notice, resync, error and close.
@@ -122,6 +147,16 @@ the stream and join readers. Define the maximum revocation delay and measure it.
 
 Exercise the socket contract on the loopback host with a controlled provider. Test a
 sequence gap and a permission change before releasing M1 to downstream feature authors.
+Give the fixture two modes with the same scenario inputs. M1 runs a listening test
+application. M2 runs the production listener and replays all registered scenarios.
+
+Define the observation provider types on the domain side, reachable from the pack SDK.
+Add a `PackService` case and a total collector in `shikigami-core/src/Shikigami/Flow/Pack.hs`.
+Keep Servant, socket types and the route registry in the inspection component. Pass the
+catalog, directory handle and collected providers into the host. Test a v1 pack with no
+services and a service returning one authorized row. Distinguish absent, failed and empty
+sources. Define the registration for attention rows and command outcomes here so those
+features can test independently.
 
 #### Shared HTTP requirements for all operations slices
 
@@ -150,7 +185,11 @@ keyset selection. Use the core, Servant, Hasql and conformance packages, a trust
 non-null indexed `SortSpec` with unique final key, opaque scope-bound continuations
 and frozen membership. Exercise all six conformance properties in both directions
 through Warp and a test database with ties crossing a page. Never encode private
-keys in reversible client cursors. Document hard bounds for whole snapshots.
+keys in reversible client cursors. Use a bounded server-side selection with opaque row
+handles. Bind each continuation to the selection, direction-compatible sort, filters,
+deployment, subject and grant revision. Recheck visibility on read. Reject expired or
+invalidated selections with the same cursor error. Document lifetime, eviction and
+space limits. Test a revoked item between pages and loss of the selection on restart.
 
 Use `mori://shinzui/haskell-jitsurei/docs/api-batch-lookups` for agent, run, command
 and review details. Pair each with a read-only retry-safe collection `POST /batch`
@@ -160,7 +199,11 @@ Use set-based reads. Return 200 with the collection of single-lookup DTOs and
 missing. Reject invalid requests with 400 and whole-request failures as problems.
 Test parity, permissions, duplicates, cap, schema bounds and shared item references.
 Document every operator-only single-target exemption in its OpenAPI description.
-Each slice adds real HTTP cases under `tests/operations/` as specified in [Plan 173](173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md).
+Start `tests/operations/` with a capabilities Hurl file and a runner taking a fixture
+URL and disposable credentials. Run it on the listening fixture in M1. Each feature adds
+resource-specific Hurl cases alongside its handlers. Keep mutation cases opt-in.
+[Plan 173](173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md)
+reuses them through the gateway.
 
 Generate the HTTP artifact per `mori://shinzui/haskell-jitsurei/docs/api-openapi-from-types`.
 Use one `toOpenApi` module over the served records, `openapi-hs` and `servant-openapi-hs`,
@@ -183,13 +226,27 @@ in `shikigami-server/test/OperationsClient.hs` with its own decoders and no impo
 server handlers or domain encoders. Prove decoding with an added field and rejection of a
 missing required field. Provide a repeatable export and comparison through a new
 `just operations-contract` recipe. Test this recipe independently of Plan 166 in M1.
-In M2 register the standalone artifact in `api-baseline/surfaces.dhall` using the
-inspection comparison delivered by Plan 166.
+Freeze that capabilities client for the first upgrade trial.
+
+At M2 inventory the HTTP schema and socket examples separately in `api-baseline/surfaces.dhall`.
+Use `JsonExamples` from Plan 166 for normalized socket sequences. The `OpenApi` branches
+of `tools/api-baseline/src/ApiBaseline/Run.hs` always render the public agent API.
+Add an operations-specific check and pin path in that module, its sibling `Types.hs`
+and `api-baseline/Surface.dhall`. Compare the regenerated operations document to its own
+frozen copy with the existing OpenAPI comparator. Remove one operations response in a
+fixture in `tools/api-baseline/test/Main.hs` and require a breaking finding while the
+public and native graph pins stay byte-identical. Exercise both check and pin against
+disposable copies.
 
 ### M2. A real server streams only authorized graphs and revocation stops delivery.
 
-After the prerequisite, dispatch the exact operations prefix to its verifier on the
-server-only path before native authorization. No fallback between credential types.
+Wire the secret settings through `shikigami-core/src/Shikigami/App/Config.hs`. Pass the
+server inputs from `withServerInspection` into a server-only runtime constructor. Inside
+`withSurfaces`, use the same inspection store and feed handle as `withGraphs`. Dispatch
+the exact operations prefix before `authorizeFor`, including upgrades and preflight.
+Keep the full versioned path for the typed router. Preserve the existing worker entry point.
+Reject fallback between credential types. Refuse any operator credential that also
+authenticates to the native listener, including during rotation.
 Test the full paths `GET /v1/shikigami/ops/capabilities` and `GET /v1/shikigami/ops/ws`.
 Assert every generated path begins with `/v1/shikigami/ops/`. Reject unversioned,
 suffix-versioned and unknown-major mounts without redirects or credential fallback.
@@ -197,9 +254,12 @@ Share the dedicated inspection store, read budget and connection limits from Pla
 Preserve existing public, worker and native routes. Use `GET /runs/{run}/graph` and
 `GET /ws` for the first production subscription. Resolve the run against admitted identity
 and scope before sampling. Reuse `shikigami-core/src/Shikigami/AgentRun/TaskGraph.hs` and `shikigami-core/src/Shikigami/AgentRun/Watch.hs`
-with the inspection policy. Apply the operator's visibility rules before computing counts,
-edges or differences. Replace raw root identifiers with the authorized run reference and
-use view-local aliases consistently for visible children in snapshots and edits. If the
+with the inspection policy. Its projection aliases children but retains the root.
+Supply a scope-specific `Watch.Source` that filters the owner explanation before projection
+and substitutes the opaque root in every key and edge. Recompute visible reasons and
+deadlines and remove disconnected descendants before comparing snapshots. Never share
+a native registry with this source. Document the single-run graph exemption from batch
+lookup in OpenAPI. Use view-local aliases consistently for visible children in snapshots and edits. If the
 source cannot provide enough evidence to scope a change, invalidate the view and require
 a fresh authorized snapshot. Never relay a broader bearer-authenticated response unchecked.
 
@@ -220,6 +280,10 @@ git submodule update --init
 nix develop
 ```
 
+Register the host and the direct HTTP, Relay and OpenAPI dependencies in the `inspection`
+library of `shikigami-core/shikigami-core.cabal`. Expose the host interface to the server.
+Keep the domain library independent of transport. Follow the emitter pattern in
+`shikigami-api/shikigami-api.cabal` for a separate operations executable.
 Register tests in `shikigami-server/test/Main.hs` and `shikigami-server/shikigami-server.cabal`.
 Use `withShikigamiMigratedSuite` in `shikigami-migrations/test-support/Shikigami/Migrations/TestSupport.hs`.
 Run server and contract checks after M1 and all suites after M2.
@@ -233,8 +297,8 @@ just kernel-fitness
 ```
 
 Run the new recipe from M1 onward. It must validate the standalone artifact, replay positive
-and negative examples and report unreviewed drift. At M2 reuse Plan 166's inspection corpus
-comparison without changing the public agent OpenAPI pin.
+and negative examples, run the read-only Hurl cases and fail on unreviewed drift.
+At M2 compare both operations artifacts without changing the public agent OpenAPI pin.
 
 ```bash
 just operations-contract
@@ -269,3 +333,6 @@ services in `shikigami-core/src/Shikigami/Flow/Pack.hs` additive. Use the releas
 The consumer is a test tool for the future UI and ships no UI runtime.
 
 Revision 2026-12-27. Define the typed HTTP contract, generated OpenAPI, error formats, pagination and batch rules. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Separate operations compatibility from the public API pin. Supply
+the test runner, scope checks and pack interface before feature work begins.

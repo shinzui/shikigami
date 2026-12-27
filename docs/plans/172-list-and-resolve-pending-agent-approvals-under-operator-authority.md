@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Require Relay inbox pages and scope-preserving review batch reads."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Separate review eligibility from decision admission and guard all resolution paths."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked timer and CLI races, legacy waits, replay checks and the single-winner gate."
 ---
 
 # List and resolve pending agent approvals under operator authority
@@ -36,7 +47,7 @@ cannot list requests, see protected context or submit decisions.
 
 ## Progress
 
-- [ ] M1. Only the right approver sees a current request and an actionable notification.
+- [ ] M1. Only the right approver sees a current request and its notification.
 - [ ] M2. Approval, rejection, timeout and retries converge on one attributable owner outcome.
 
 
@@ -60,8 +71,11 @@ Keep the public review reference, decision receipt and private wake token distin
 
 Require [Plan 171](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) M1, including the [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) M1 scoped host, preview binding, command key,
 transactional receipts, fail-closed audit and interrupted-owner reconciliation.
-[Plan 170](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) is an integration partner. Publish actionable rows through the registered source
-interface even when the combined attention view is absent.
+[Plan 170](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) is an integration partner.
+Publish eligible rows through the registered source
+interface even when the combined attention view is absent. M1 proves eligibility
+and a notification that opens the current review. Advertise decision submission only
+after M2 proves the owner guard and only when mutations are enabled.
 
 `shikigami-core/src/Shikigami/Agent/Approval/Workflow.hs` admits through `requestBoundApproval` and journals
 ingestion, notification and a decision. The awakeable is a one-use promise that wakes the
@@ -83,7 +97,7 @@ deployment, grant revision and permitted resources. Recheck it before returning 
 
 ## Plan of Work
 
-### M1. Only the right approver sees a current request and an actionable notification.
+### M1. Only the right approver sees a current request and its notification.
 
 Add `shikigami-core/src/Shikigami/Approval/Review.hs` and `shikigami-core/inspection/Shikigami/Inspection/Operations/Approvals.hs`.
 Publish `GET /approvals`, `GET /approvals/{review}` and the `approvals` feed.
@@ -97,9 +111,17 @@ Use Plan 167's Relay contract for the inbox and release `POST /approvals/batch`
 revocation and deadline changes. Test backward traversal across tied deadlines.
 Neither batch reads nor previews resolve a review.
 
-Persist the exact parent and child coordinates and generations, permission or output
-binding, committed decision identity and owner evidence for new reviews. Detect changed
-inputs on replay. Fail closed on older ambiguous records. Reuse the path checks in
+Extend the transaction in `requestBoundApproval` that pairs `recordApprovalAssociationTx`
+with the child's ingest journal entry. Bind the exact parent and child generations,
+permission or output identity and immutable input for new reviews. Verify the stored
+input on `JournalAlreadyPresent`. Roll back a mismatch. The decision wait is created
+later. Bind its private wake identity when committed and require a matching live timer
+before listing the item. Check the earlier of the permission and decision deadlines
+again before delivery. Pause between notification and timer arming to prove the ask
+alone cannot produce an actionable row. Apply [workflow versioning](../workflow-versioning.md)
+from M1 for any changed step and test replay with an existing parked child.
+
+Fail closed on older ambiguous records. Reuse the path checks in
 `shikigami-core/src/Shikigami/AgentRun/Explanation.hs` and the private timer check `inspectDecisionTimer`.
 Do not require a local inbox. Return the safe operation, requesting agent, target,
 consequences, current deadline and bounded context sufficient to decide. When the
@@ -107,9 +129,10 @@ authorized context is insufficient, disable the decision. No raw tool parameters
 prompt, local path or token belongs in these responses.
 
 In `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs` park a real output approval, restart and redeliver
-notification. Observe one actionable item through the client. Page past a hidden review
-between two visible ones. Project the same episode into the attention provider without
-additional grants. Preserve existing adapters in
+notification. Observe one item linking to current detail through the client. Page past a hidden review
+between two visible ones. Project the same episode into attention only for a viewer with both
+grants. Test the provider directly until the combined feed exists. Losing review access
+must remove the row even if the viewer retains attention access. Preserve existing adapters in
 `packs/kikan-shikigami-binding/src/Kikan/Shikigami/Binding/Approval.hs`. Verify the logical
 notification identity across retries in
 `packs/kikan-shikigami-binding/test/Kikan/Shikigami/Binding/ApprovalNotificationSpec.hs`.
@@ -124,6 +147,13 @@ or a browser-supplied awakeable. Under the owner guard revalidate current eligib
 the active operation, unresolved permission, deadline and caller authority. Reserve the
 command identity and record the authorization before acting.
 
+Both `shikigami-agent/src/Shikigami/Agent/Command/Local.hs` and
+`shikigami-server/src/Shikigami/Server/Command/ResolveApproval.hs` call `resolveApproval`.
+The scheduler in `shikigami-workers/src/Shikigami/Trigger/Scheduler.hs` dispatches
+`approvalTimeoutFireAction` independently. Route both functions in `Agent/Approval.hs`
+through the same guard for bound waits. Test the local inbox and administrative CLI.
+Preserve the timer's event id contract. Use a recorded workflow version or patch
+to identify legacy waits. Missing data on a new wait must never select that path.
 First race a remote decision against the real timeout and a local resolver. Require a
 single winner and durable evidence of which request won. Use one guarded owner transition
 for all contenders. Bind the winning decision and attribution to the stored decision
@@ -131,7 +161,10 @@ identity. Recover interrupted publication using the same winning receipt and wak
 A separate pre-check followed by an unconditional signal cannot establish this.
 Inspect `Keiro.Workflow.Awakeable` in `mori://shinzui/keiro/packages/keiro`. Its Boolean
 return alone cannot prove the winner. Where the public owner API cannot supply the
-required atomic guard, obtain a supported primitive before enabling decisions. Do not
+required atomic guard, keep M2 open and obtain a supported primitive before enabling
+decisions. Test an interruption after recording the winner but before wake publication
+if those commits are separate. A losing timer or CLI retry must observe the original
+winner. Never fall back to legacy resolution on a failed binding read. Do not
 write framework tables or infer attribution from equal payloads. Protect durable step
 changes under [workflow versioning](../workflow-versioning.md), including retained waits.
 
@@ -141,6 +174,9 @@ Repeat with the parked tool in `shikigami-core/test-postgres/Shikigami/Execution
 through the owner, observe removal before the worker resumes, then prove rejection
 dispatches no protected action. Approval still requires fresh downstream authorization.
 Use `GET /commands/{id}` to distinguish a decision from eventual parent completion.
+When Plan 171 M2 is present, race cancellation against approval and compare both receipts
+to the winning owner transition. A cancelled wait cannot accept a later decision.
+If cancellation is pending, leave this paired test registered for that milestone.
 
 
 ## Concrete Steps
@@ -183,6 +219,7 @@ just operations-contract
 cabal test shikigami-server-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
+cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-workers-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test kikan-shikigami-binding-test --test-show-details=direct --test-options='--num-threads=1'
 just kernel-fitness
@@ -225,3 +262,6 @@ host first. If the M2 production mount is already present, repeat there before a
 Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
 
 Revision 2026-12-27. Require Relay inbox pages and scope-preserving review batch reads. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Distinguish notification, committed wait and enabled decision.
+Include local and timer resolvers in the same race and preserve legacy replay.

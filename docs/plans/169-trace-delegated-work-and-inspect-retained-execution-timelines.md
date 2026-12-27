@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Specify paginated relationships, history and evidence with scoped drill-downs."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Expose verified owner links for cancellation and separate parallel waits from foreground graphs."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked delegation evidence, scope filtering, bounded history and the cancellation handoff."
 ---
 
 # Trace delegated work and inspect retained execution timelines
@@ -81,8 +92,18 @@ Add `shikigami-core/src/Shikigami/AgentRun/Relations.hs` and `shikigami-core/ins
 Expose `GET /runs/{run}/relations` and a `relations` subscription. Test one admitted
 coordinator with two children in `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs`. Confirm both
 delegations from retained spawn and child records. With one awaited child, report only
-the confirmed blocking edge. Never treat a parent id, deterministic candidate key or
-shared root as proof of waiting. Check each generation and recheck revisions on change.
+the confirmed blocking edge. In `Relations.hs` return verified owner links, parent and
+child generations and coverage separately from display rows. Use the paged child
+inventory, current-generation spawn and result checks and instance rechecks from
+`traceWait` in `AgentRun/Explanation.hs`. For parallel children require the parent's
+recorded awaited step to select a unique unresolved child. With no unique proof, show
+the delegations and an unknown wait. Test both cases and a child rotating during a read.
+[Plan 171](171-control-agent-work-through-attributed-commands-and-durable-receipts.md)
+M2 needs these facts even for branches omitted from display. If current links cannot
+be proved with existing reads, add and test the required owner bindings in M1.
+Never treat a parent id, deterministic candidate key or shared root as proof of waiting.
+When the host command provider is installed, attach its separately authorized worker
+targets and test a preview from the selected worker. No alias can substitute for one.
 
 Apply Plan 167's Relay contract to relations, timeline and evidence. Page typed
 relationship rows carrying authorized endpoints and stable row identity. Assemble the
@@ -103,8 +124,10 @@ references, never raw private child keys. Visit each typed identity and generati
 Start with at most 100 visible nodes, 200 edges and eight levels per expanded selection,
 with separate scan, query, byte and time caps. Omit dangling edges, flag incomplete coverage
 and allow bounded continuation. Replace the visible selection on changed generation, gap
-or partial refresh. Compare the foreground subset against the owner explanation and, once
-available, the scoped graph client. A live relation may vanish without erasing history.
+or partial refresh. Compare only the execution and approval waits supported by
+`TaskGraph.project` with the owner explanation and scoped graph client. Test delegated
+agent waits separately. Keep the three-node foreground format unchanged.
+A live relation may vanish without erasing history.
 
 ### M2. A retained timeline survives restart and explains verified outcomes and gaps.
 
@@ -112,7 +135,11 @@ Add `shikigami-core/src/Shikigami/AgentRun/Timeline.hs` and `shikigami-core/insp
 Expose `GET /runs/{run}/timeline` and `GET /runs/{run}/evidence`. Use `shikigami-core/src/Shikigami/Record.hs`
 for admissions, decisions and deliveries, `shikigami-core/src/Shikigami/Execution/Transcript.hs` and owner reads
 for attempts, tools, summary joins and receipts, and `shikigami-core/src/Shikigami/RunEvidence/Query.hs` for
-eligible evidence. Include approval state transitions, retries, handoffs, checkpoints,
+eligible evidence. The current `findRunTransaction` fetches all calls and protected
+values. Add a bounded metadata query at that owner and apply the exact evidence grant
+before selecting rows. Test a run with more calls than the page limit and verify the
+response and database read stay bounded.
+Include approval state transitions, retries, handoffs, checkpoints,
 verification and final outcome where retained. Project evidence kind, time, verifier,
 safe verdict and bounded artifact metadata only with explicit evidence permission.
 Exclude raw journals, arguments, content, local paths, private digests and workspace credentials.
@@ -207,3 +234,6 @@ host first. If the M2 production mount is already present, repeat there before a
 Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
 
 Revision 2026-12-27. Specify paginated relationships, history and evidence with scoped drill-downs. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Make the delegation proof reusable by cancellation and test parallel
+waits separately from the smaller foreground graph. Bound evidence reads at source.

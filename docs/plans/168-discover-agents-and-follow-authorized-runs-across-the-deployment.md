@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Align fleet pages, partial coverage and batch lookups with the shared API standards."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Distinguish queued receipts from admitted work and freeze scoped page membership."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked original admission precedence, read-only status, batch parity and page transitions."
 ---
 
 # Discover agents and follow authorized runs across the deployment
@@ -85,18 +96,30 @@ deployment-bound run reference for links. Resolve and reauthorize every direct l
 including descendants. Never reconstruct ownership from a client tag, session or name.
 
 In `shikigami-core/inspection/Shikigami/Inspection/Operations/Fleet.hs` serve `GET /runs` and `GET /runs/{run}`.
-Adapt `indexStatement` and `lookupAdmission` with the owner. Use `gatherAdmittedRunFacts`
-and `classifyRun` without queue leases or reconciliation. Keep waiting, executing,
+Add the selection read beside the private `indexStatement` in `AgentRun/Index.hs`.
+Select the first admission per workflow before filtering even if a later duplicate would
+be visible. Reuse the host resolver for direct access. Use `gatherAdmittedRunFacts` and
+`classifyRun` as the read-only reference for lifecycle. Project safe fields explicitly,
+excluding session identifiers, payloads, raw reasons and report locations. Keep waiting, executing,
 unknown history, absent instance, malformed history and unavailable store distinct.
 Show HTTP receipts awaiting workflow admission separately and merge once by verified
-run identity. Label pre-admission coverage honestly for triggers without a durable
-receipt. Retain schedule, event, stream, manual and delegated admissions. Expose
+run identity. In `AgentRun/Ledger.hs` use retained acceptance and disposition only.
+Do not call `refreshRunDisposition`. Tag queued entries separately and authorize against
+the receipt's agent and caller. Omit them when a required binding is missing. Allow
+receipt detail only, without graph or command targets, until the first admission proves
+the owning principal. On refresh replace the queued row with the admitted one only after
+checking both identities and the current scope. Include eligible command targets in admitted
+detail through the host provider when available. Test an absent provider and follow a
+real root target into preview when the command handler lands.
+
+Label pre-admission coverage honestly for triggers without a durable receipt.
+Retain schedule, event, stream, manual and delegated admissions. Expose
 conversation-linked work only with a recorded association and separate permission.
 Never turn an unattached conversation turn into an admitted run.
 
-Use the common HTTP requirements in Plan 167 for both lists and detail pairs. Include
-`POST /runs/batch` and `POST /agents/batch` alongside their respective detail routes.
-Use `batchGetRuns` and `batchGetAgents`. Batch the facts for all visible IDs without
+Use the host's Relay connection and error rules for growing lists. Ship
+`POST /runs/batch` (`batchGetRuns`) with run detail in M1 and `POST /agents/batch`
+(`batchGetAgents`) with agent detail in M2. Batch the facts for all visible IDs without
 mutating queue state. With the same grants, test a hidden sibling, missing ID and
 duplicate against single lookups. Test bidirectional Relay walks with tied sort keys.
 
@@ -107,7 +130,10 @@ an older retained admission. Use a stable high-water mark and last examined key 
 bounded traversal. Bind opaque continuations to caller, policy revision, filters and
 deployment. Cap a page at 100. Keep the last examined scan position server-side.
 When a bounded scan exhausts its budget, expose partial coverage and resume building
-the authorized selection on the server. Refresh the first page to pick up new coverage.
+a new selection on the server. Freeze membership and sort keys of every issued page
+sequence, including partial ones. Refresh the first page to pick up new coverage.
+Admit the queued request between pages and walk both directions. The old sequence must
+retain its original membership or explicitly expire. A fresh sequence shows one run.
 Never mint a phantom Relay edge or imply an empty partial result is definitive.
 
 ### M2. The agent directory and fleet overview show live, permission-filtered changes.
@@ -211,3 +237,6 @@ host first. If the M2 production mount is already present, repeat there before a
 Otherwise register the same checks for the host's M2 integration run. Keep console code and UI dependencies outside the server.
 
 Revision 2026-12-27. Align fleet pages, partial coverage and batch lookups with the shared API standards. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Separate queued receipt access from admitted runs and keep each
+page sequence stable when admission or scan coverage changes.

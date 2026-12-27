@@ -17,6 +17,17 @@ provenance:
       at: 2026-12-27T16:29:29Z
       mode: "update"
       note: "Gate release on HTTP conformance, Hurl, telemetry and probe checks."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      mode: "update"
+      note: "Reuse early contract cases and separate legacy upgrade from populated candidate recovery."
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T17:18:44Z
+      verdict: "approved"
+      note: "Checked six prerequisites, gateway and replica tests, first-release fixtures and restore evidence."
 ---
 
 # Qualify the shikigami-ui contract and production operating limits
@@ -84,7 +95,8 @@ deployment, grant revision and permitted resources. Recheck it before returning 
 
 ### M1. A client built from the published contract can observe and supervise through the gateway.
 
-Create `tests/operations/` and a `just operations-qualify` recipe. Use Haskell for
+Extend the Hurl runner and cases in `tests/operations/` from Plan 167. Add the
+`just operations-qualify` recipe to run those cases through the gateway. Use Haskell for
 the scenario driver. Keep shell glue to role startup and cleanup and use a minimal
 browser harness for browser-only cookie, Origin, cross-site request and socket behavior.
 Use temporary loopback ports, distinct disposable identities and a private migrated
@@ -115,12 +127,19 @@ independent client from `shikigami-server/test/OperationsClient.hs`. Test a view
 and controller with overlapping and disjoint scopes. Revoke one session with buffered
 frames, change target and rotate credentials while another remains live.
 
+First enable reads with mutations disabled. Confirm an authorized batch POST succeeds
+while a direct command fails without an owner effect. Repeat with mutations enabled
+and only the controller's write grant revoked. Run the remaining scenarios with fresh grants.
+
 Start at capabilities, discover a run without knowing its id, follow a delegated child,
 cross a page boundary, inspect safe evidence, see an uncertain charge and a pending review.
 Drop an update and reconnect. Deny the viewer, allow the approver, lose the confirmation
 response and recover the same receipt. Verify the inbox clears, the worker resumes, the
 parent reaches its actual verdict and the eventual charge settles once. Separately cancel
-eligible work and check descendant and root outcomes. Save sanitized client transcripts,
+eligible work and check descendant and root outcomes. Race a replacement handoff and a
+new child against old previews. Verify a refused command leaves the new work untouched.
+After losing a successful reply, reload without the preview or key and recover the
+receipt from the caller's history. Save sanitized client transcripts,
 including negative paths, under `docs/evidence/operations/`.
 
 ### M2. Measured limits protect normal work during overload, revocation and failure.
@@ -146,18 +165,29 @@ logs, spans, wire examples and metrics for planted secrets. In
 `shikigami-server/test/Shikigami/Server/TelemetrySpec.hs` and `shikigami-server/test/Shikigami/Server/RequestLogSpec.hs` check public
 instrumentation still works. Kill only fixture-owned processes by recorded pid. Interrupt
 a worker after owner acceptance and restart the server with an open socket. Reconnect
-through a second replica using the same durable store and policy. Check revocation
+through a second replica using the same durable store and policy. Submit a command
+before the restart and recover its original receipt on the second replica. Present a cursor whose selection was evicted and recover from the
+documented pagination error by loading the first page. Check revocation
 propagation, per-replica limits and total database capacity. Schema drift, an unavailable
 verifier, missing pack, expired grant and unavailable audit storage must fail safely.
 
 ### M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
 
-Install the prior supported candidate and populate active workflows, pending reviews,
-historical receipts and uncertain charges. Capture a restorable backup, binaries, settings
-and baseline counts. Quiesce writers, upgrade that copy and apply migrations twice. Check
-schema and preserved data. Resume work and replay a prior compatible contract client.
-For the first v1 release freeze the initial capabilities client and check older public and
-native clients independently. Reject incompatible protocol versions and missing selections.
+Record the exact prior and candidate revisions, role binaries, settings and migration
+heads. For the first release use a pre-operations build for the upgrade. Seed active
+workflows, a parked legacy review, public admission receipts and an uncertain charge.
+Quiesce writers, take a restorable backup with baseline counts and upgrade an isolated
+copy. Apply migrations twice. Verify ownership, journal replay and counts. Complete the
+legacy wait through its existing resolver. A missing generation must never become a
+new remote approval grant.
+
+A pre-operations build has no command receipts or operations client. On the upgraded
+copy use the frozen Plan 167 capabilities client and test the older public and native
+clients separately. Create a new review, a settled command and an interrupted intent.
+Back up this populated candidate and restore it under matching binaries. Verify one
+outcome per operation, retained audit and safe reconciliation after restart. For later
+releases seed operations receipts before upgrade too and replay the prior supported
+client. Reject incompatible protocol versions and recover lost selections by polling.
 
 Close command admission, drain workers and sockets within configured deadlines, and rehearse
 restoring the matching prior data, configuration and binaries on another isolated copy.
@@ -183,7 +213,7 @@ git submodule update --init
 nix develop
 ```
 
-Implement the new recipes in `justfile`. Give the qualification recipe `smoke`,
+Extend `justfile` without replacing the contract recipe. Give the qualification recipe `smoke`,
 `load` and `recovery` modes. Each must bracket its processes and connections and clean up
 on failure. Run on the clean candidate. Use local Apple containers for Linux qualification
 on macOS, a configured builder when compilation requires it, and record the actual runtime
@@ -197,7 +227,11 @@ just operations-qualify load
 just operations-qualify recovery
 ```
 
-Run smoke first at M1, load at M2 and recovery at M3. For the compatibility checks, build
+Run smoke first at M1, load at M2 and recovery at M3. Resolve the packaged executables
+from the exact build outputs, record their versions and fail if any role is missing.
+Bundle the standalone driver, frozen client, Hurl cases, browser probe, gateway setup
+and disposable fixture instructions with the kit. Test smoke outside the source tree
+using only that kit and its declared runtime prerequisites. For the compatibility checks, build
 the binaries first and link the front door. Run the following from the development shell.
 
 ```bash
@@ -249,3 +283,6 @@ one shared schema. Keep [native inspection](../operations/inspection.md) indepen
 No live infrastructure, browser repository or runtime dashboard release is a prerequisite.
 
 Revision 2026-12-27. Gate release on HTTP conformance, Hurl, telemetry and probe checks. This keeps the UI and server on one HTTP contract.
+
+Revision 2026-12-27. Reuse the feature suites and separate the first legacy upgrade
+from recovery of commands created only after the new schema exists.
