@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:24:32Z
+      verdict: "changes-requested"
+      note: "Trace direct, prepared and decision attempts through their distinct transactions and authorize each included run before aggregation."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-26T21:29:34Z
+      mode: "update"
+      note: "Specify transaction-safe attempt attribution, scoped totals and authorization, legacy compatibility and end-to-end checks."
 ---
 
 # Report model usage and cost by run and conversation
@@ -37,6 +49,11 @@ run must learn nothing about its spend.
 
 ## Surprises & Discoveries
 
+The ordinary provider wrapper can commit directly or hand its result to an execution attempt.
+An uncertain attempt can retain a late response before reconciliation accepts it. Decision
+accounting can also run without a selection assignment. Reading only selection rows loses work,
+and summing both ledgers counts some work twice.
+
 
 ## Decision Log
 
@@ -58,11 +75,18 @@ attempts. [ADR 51](../adr/0051-resource-roots-own-conservative-reservations-and-
 each actual dispatch to be accounted once.
 [ADR 99](../adr/0099-assignment-call-readers-preserve-corruption-and-transaction-ownership.md) refuses
 corrupt assignment data inside its transaction.
-[ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) forbids using
-reconstructed model history to estimate actual spend.
+[ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) keeps
+protected replay and lifecycle changes atomic. [ADR 60](../adr/0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md)
+preserves the original attempt's receipt when recovery issues a replacement. A replayed transcript
+cannot establish actual spend.
 `shikigami-core/src/Shikigami/Agent/Conversation/SessionIndex.hs` links a conversation to a session,
 whose identity must be checked through `mori://shinzui/kioku/packages/kioku-core`. The latest index
-alone cannot account for older conversation turns.
+alone cannot account for older conversation turns. [ADR 58](../adr/0058-conversation-acceptance-and-wakes-retain-their-generation.md)
+keeps the accepted message and workflow generation together. [ADR 43](../adr/0043-decision-provider-wrappers-own-actual-attempt-boundaries.md)
+places each real decision call inside the provider wrapper. [ADR 56](../adr/0056-context-summaries-are-accepted-accounted-model-operations.md)
+includes model summaries in the same accounting path. [ADR 47](../adr/0047-public-api-authentication-is-a-verifier-at-the-vertical-mount.md)
+identifies the caller. [Proposed ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
+limits totals to authorized attempts.
 
 
 ## Plan of Work
@@ -76,46 +100,135 @@ dimensions. Persist it with the existing actual receipt in the same transaction,
 late-reconciliation path. Keep observable estimates out of the trusted budget settlement fields. Link
 agent, run or conversation turn, session, assignment, operation, attempt, selected and observed model,
 purpose and evidence revision. Record unknown fields explicitly. Keep legacy outcome decoding,
-absent-field encoding and request fingerprints stable. Use an additive indexed projection in the
-Shikigami schema when associations cannot be looked up with a bounded query.
+absent-field encoding and request fingerprints stable. Add indexed Shikigami-owned membership
+and observation rows in a new migration. Use
+`shikigami-migrations/sql-migrations/0017-execution-selection-call-facts.sql` as a reference.
+Key membership by the admitted owner and assignment when present, and an observation by the owning
+attempt. Index both directions. A missing observation must leave the attempt visible.
+
+Start at `reserveSelectionCallTx` and `finishTerminal` in the selection store and runtime.
+Bind the attempt to the recorded run and session before provider IO. Capture normalized evidence
+from blocking and streaming terminals before `outcomeFor` drops category and estimate detail.
+For direct calls commit with `finishSelectionCallTx`. For prepared calls follow `dispatchModel` in
+`shikigami-core/src/Shikigami/Execution/Executor.hs` through `AttemptResult` in
+`shikigami-core/src/Shikigami/Execution/Attempt.hs` into `completeExecutionAttempt` in
+`shikigami-core/src/Shikigami/Execution/Store.hs`. Carry optional versioned facts through the
+protected receipt, preserving old bytes when absent. Publish only inside the accepting transaction.
+For uncertain attempts `recordLateExecutionReceipt` can stage a result. Publish on
+`settleRetainedReceipt` during reconciliation or superseded settlement, preserving the replacement's
+logical outcome. Never perform an independent write from the provider callback.
 
 First round-trip one scripted ordinary call through
 `shikigami-core/test-postgres/Shikigami/ExecutionSelectionWorkflowSpec.hs` and compare the observation
 after replay. Use the accepted usage availability and cost basis from
 `mori://shinzui/baikai/packages/baikai`. Keep input, output, cache read and cache write disjoint.
 Reasoning tokens are an output subset. A synthetic zero or inconsistent usage conveys no measured total.
+Use the pinned 0.11.0.0 availability annotation to distinguish missing categories from measured zero.
+Test a dropped stream, a restarted prepared call and a forced transaction rollback. Require the
+same attempt id and one observation on replay, no observation after rollback, and unchanged
+settlement compared with the existing fixture.
 
 ### M2. Run and conversation totals reconcile across retries and child work.
 
 Add `shikigami-core/src/Shikigami/AgentRun/Usage.hs` with bounded indexed owner reads and a pure
-aggregation function. Include generation, summary, repair and linked child attempts. Join
-`shikigami-core/src/Shikigami/Decision/Evidence.hs` by its actual call identity where the same call has
-two representations. Record authoritative membership at admission for conversations across turns and
-rotations. Deduplicate by owned attempt identity, keep retry as a separate attribute, exclude proven
-pre-send refusals from sent counts and identify unknown dispatch separately. An unresolved attempt
-retains partial coverage until its own receipt settles.
+aggregation function. For local runs add or reuse the first `run.admitted` lookup by ascending sequence
+for the exact run id in `shikigami-core/src/Shikigami/AgentRun/Index.hs`. Check the recorded agent and
+principal against the membership. Follow `assignmentIdFor` in `shikigami-core/src/Shikigami/Agent/Workflow.hs`
+and `admitConversationExecution` in `shikigami-core/src/Shikigami/Agent/Conversation.hs`. Persist
+the original conversation id, epoch, workflow id, generation, message and session with the accepted
+turn's assignment before its first call. Reuse `conversationAssignmentIdFor` from
+`shikigami-core/src/Shikigami/Execution/AssignmentKey.hs`. Replaying the same message must converge.
+Exercise inline and durable turns across rotation and a new epoch. Use the recorded Kioku session
+in its memory space for verification. Never recover membership from an id prefix or latest session.
+Persist exact parent and child coordinates at accepted delegation. Traverse those links once per
+visible owner and deduplicate shared attempts. Preserve a gap for missing historical membership
+and for providers that cannot report individual calls. Only a complete inventory can prove no calls.
+Record coverage from admission onward, including an owner with no attempts. For a covered run
+parked before its first call return zero sent attempts, zero eligible measurements and null
+measurement totals. For an older run lacking inventory evidence return unknown coverage and
+no assertion of zero calls. A measured zero has a positive observed count.
+
+For decisions use `decisionCallHooksWithAccounting` in
+`shikigami-core/src/Shikigami/Decision/Evidence.hs` and the call-to-receipt mapping in
+`shikigami-core/src/Shikigami/Decision/Accounting.hs`. With `accountedDecisionHooks` use the mapped
+selection attempt once. With `rootAccountedDecisionHooks` use the mapped root attempt even without
+an assignment. For an evidence-only call use its owned decision call id in a distinct namespace.
+Validate the retained preparation and run binding before merging. A provider id, request digest
+or logical operation alone cannot identify an attempt. Count model generation, summaries, repairs
+and linked child work once per attempt, retaining retry and purpose when known. Keep pre-send
+refusals outside sent counts, uncertain dispatch separate and unresolved coverage partial.
 
 Aggregate integer amounts by currency, unit, basis and pricing or evidence revision. Use checked
 conversions and preserve reported, estimated and unavailable amounts separately. Return category totals
 with observed and eligible counts, and null when no value is known. Test two turns, an internal retry, a
 repeated receipt, a superseded late response and a summary. Count a shared child once. Bound response
 groups and page drill-down deterministically without presenting a partial page as the aggregate.
+Use one consistent read of the authorized membership and attempts. Aggregate over all matching
+attempts before limiting detail. Test over 100 calls since `inspectSelection` caps inspection there.
+Cap detail at 100 per page in stable owner and attempt order. Cap summary groups at 100, signal
+truncation and preserve full coverage counts. Refuse corrupt rows inside the transaction.
+
+For the pinned cost format convert nonnegative USD to integer millionths with explicit per-call
+rounding up, checked before accumulation. Preserve basis and estimation reasons. Require an explicit
+provider-total source with no estimation reasons even for zero. Keep rate-derived amounts
+estimated and leave empty or ambiguous bases unknown. Never reprice historical calls from
+today's catalog.
+
+Exercise a summary whose result never enters the foreground history. Count its dispatch once
+even after discard. Reuse of a ready result adds no attempt. A candidate withdrawn before
+dispatch adds no sent call. If [Plan 164](164-run-speculative-summaries-alongside-foreground-skill-work.md)
+is available, repeat these assertions in its held-provider fixture. Use the candidate's actual
+attempt receipt and purpose. Never add the execution observation's summary counters to that
+receipt. After the foreground run ends, accept a late receipt for that attempt and verify that
+only its missing measurements and coverage change. Replay must preserve both the totals and
+the terminal lifecycle. Plan 164 owns the worker and candidate state.
+
+In ExecutionSelectionWorkflowSpec add a scripted Skill whose first call requests a gated tool.
+Use the real permission path from `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs`
+and a local test inbox. Reopen the store while parked, approve, resume and replay. Expect one
+attempt before approval and exactly two after resume and replay. When the explanation read is
+available, verify the nested review appears while parked and disappears on resolution before
+resume. Keep the usage assertions runnable independently. Repeat with a declared approval before
+any model call and compare the complete empty inventory with a legacy run lacking coverage.
 
 ### M3. Authorized users can inspect totals without reading a transcript.
 
 Add `shikigami local runs usage RUN-ID [--json]` and
 `shikigami local conversations usage CONVERSATION-ID [--json]` in
 `shikigami-agent/src/Shikigami/Agent/Command.hs` alongside `runsParser`, with a new
-`shikigami-agent/src/Shikigami/Agent/Command/Usage.hs`. For HTTP add an optional usage summary on run
-detail through `shikigami-api/src/Shikigami/AgentRun/Api.hs` and
-`shikigami-server/src/Shikigami/AgentRun/Handler.hs`. The current show handler looks up a run by agent
-and id. Enforce a verified caller's explicit run-read permission before loading usage. Initially
-restrict access to a verified matching request owner under configured policy, omit it under disabled
-authentication or absent ownership and leave denied callers with no cost details. No inference from a
-submitted identity. Test mismatched callers and agent ids through the server seam and typed client.
+`shikigami-agent/src/Shikigami/Agent/Command/Usage.hs`. Add a usage constructor to `RunsQuery` in
+`shikigami-agent/src/Shikigami/Agent/Command/LocalRuns.hs` and dispatch it separately from show,
+which rejects JSON. Register conversations in `localOperatorCommands`. Extend `localVerbs` in
+`api-baseline/surfaces.dhall` and cover parsing, text, JSON and offline completion in CommandSpec
+and FrontDoorSpec under `shikigami-agent/test/Shikigami/Agent/`. Use local operator authority
+and the configured store. A supplied session id grants no access.
 
-Refresh `docs/api/openapi.json`, [HTTP usage](../user/http-api.md) and the local guide. Address IR-32's
-three criteria without claiming
+For HTTP add an optional usage summary on run detail through
+`shikigami-api/src/Shikigami/AgentRun/Api.hs` and
+`shikigami-server/src/Shikigami/AgentRun/Handler.hs`. The current show handler looks up a run by agent
+and id. Keep that lifecycle path. Add a separate authorized reader to `ServerEnv` in
+`shikigami-server/src/Shikigami/Server/Seam.hs` wired to the existing store in
+`shikigami-server/src/Shikigami/Server/Boot.hs`. Use the verified caller from
+`shikigami-server/src/Shikigami/Caller/Verifier.hs`. Introduce an explicit, default-empty set
+of caller and agent pairs allowed to read run usage via `shikigami-core/src/Shikigami/App/Config.hs`.
+Require bearer mode, a matching grant and a non-anonymous original `requestedBy` matching the
+caller from `lookupRunRequestTx` in `shikigami-core/src/Shikigami/AgentRun/Ledger.hs`.
+Test a replay by a different caller by reopening the same fixture under a second bearer identity.
+The static verifier admits one configured identity at a time. Request data and the current
+credential label alone confer no ownership. Keep issuer verification outside this work.
+
+Apply that policy to each independently owned child before loading its usage. Internal operations
+of the authorized assignment share its scope. Hidden children must affect no count, coverage,
+group, flag or cursor. Compare the response with and without a hidden child. Omit the usage key
+entirely on denial, disabled auth or missing ownership. For authorized reads distinguish a measured
+zero, no calls and missing evidence. Handle store failure and corruption through the existing
+unavailable and internal errors respectively. Preserve lifecycle precedence and existing errors.
+Extend the custom `AgentRunStatus` encoder to omit each absent optional extension independently,
+preserving existing nulls. Test every combination with `repositoryEvidence` and any accepted
+outcome extension. Decode old responses and verify the new OpenAPI field remains optional.
+
+Refresh `docs/api/openapi.json`, [HTTP usage](../user/http-api.md) and the
+[local guide](../user/local-operator.md). Address IR-32's three criteria without claiming
 [IR-31](../improvement-requests/verify-shomei-callers-on-the-agent-and-approval-api.md) or live invoice
 qualification under [Plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md).
 
@@ -126,11 +239,18 @@ From the repository root, initialize the schema if empty and enter the developme
 relevant suite after each milestone and all suites below for acceptance. Register new test modules in
 their suite’s Cabal stanza and Main module. The PostgreSQL suite uses `withShikigamiMigratedSuite` in
 `shikigami-migrations/test-support/Shikigami/Migrations/TestSupport.hs` for an isolated database per
-example. Use the test fixture and disposable inputs throughout.
+example. Use the test fixture and disposable inputs throughout. Scaffold the migration once in M1
+and reuse the resulting manifest entry on subsequent runs.
 
 ```bash
 git submodule update --init
 nix develop
+just new-migration attributable-model-usage
+```
+
+Run these checks inside that shell.
+
+```bash
 cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
 cabal run shikigami-openapi
@@ -140,18 +260,37 @@ cabal test shikigami-server-test --test-show-details=direct --test-options='--nu
 cabal test shikigami-client-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
 just migration-schema-isolation
+cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding
 just cli-bin
+just user-docs-validate
 just kernel-fitness
 just keiro-gate api-baseline-v1
 just api-baseline
 ```
 
-Test the HTTP contract in `shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs`. With the fixture
-identifiers and matching local test configuration, compare these outputs.
+Review the findings before refreshing changed surfaces. Confirm the diff contains only the intended
+additions and repeat the gates on the combined candidate.
 
 ```bash
-build/cli-bin/shikigami local runs usage "$RUN_ID" --json
-build/cli-bin/shikigami local conversations usage "$CONVERSATION_ID" --json
+just api-baseline-pin cli-shikigami-local
+just api-baseline-pin http-api
+git diff -- api-baseline docs/api/openapi.json
+just api-baseline
+```
+
+In `shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs` extend `withRunServerStore` to
+exercise the real verifier and reader for disabled, ungranted, wrong-agent, wrong-owner and
+authorized requests. Assert denied paths make zero usage queries. Exercise the typed show call
+from `shikigami-client/src/Shikigami/Client.hs` against that server with test-only dependencies.
+For the CLI add `shikigami-migrations:test-support` to the agent test suite. Keep
+`withShikigamiFreshDatabase` open while invoking the front door supplied by Cabal through
+the test's PATH. Set PG_CONNECTION_STRING to the fixture's connection and use its ids for
+RUN_ID and CONVERSATION_ID. Supply a run with an HTTP acceptance and equal visible scope,
+plus a separate two-turn conversation.
+
+```bash
+shikigami local runs usage "$RUN_ID" --json
+shikigami local conversations usage "$CONVERSATION_ID" --json
 ```
 
 Expect each result to match the corresponding fixture receipts. The authorized run detail must agree
@@ -169,14 +308,18 @@ Expect three attempts, 140 known tokens and coverage two of three, unchanged by 
 estimated and a provider-reported amount separately. Prove a genuine reported zero remains visible,
 legacy absence stays unknown, and late evidence fills exactly one gap. No read may change balances.
 Include conversation rotation, an unlinked historical turn and a hidden child whose cost cannot be
-disclosed.
+disclosed. Verify a decision with both records counts once, a root-only decision counts once,
+and distinct retries with identical input remain distinct. Check the same totals through text,
+JSON and authorized HTTP where applicable. Exclude prompts, tool arguments, keys and raw evidence.
 
 
 ## Idempotence and Recovery
 
 Apply additive migrations twice to a scratch database. Preserve old rows. Rebuild summaries only from
-retained ownership and receipt facts. A conflict aborts the transaction. A failed read returns
-unavailable. Remove new readers before disabling new writes and preserve already captured evidence.
+retained ownership and receipt facts. A conflict aborts the transaction. Roll out the additive
+schema and compatible readers before writers. If publication fails, roll back the coupled write,
+retain prior receipts and retry through the owner. Disable new writes before retiring readers.
+Keep readers for any retained formats already written and preserve captured evidence.
 
 
 ## Interfaces and Dependencies
@@ -193,3 +336,11 @@ pre-change journal alongside a fresh run. Preserve absent-field encoding and old
 [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
 and [the baseline policy](../architecture/api-baseline.md) to reviewed surface changes. Run the
 compatibility gates on the committed candidate with a clean core tree.
+
+2026-12-26 revision. Follow each receipt through its accepting transaction, prove turn membership
+and filter before aggregation. These changes prevent missed attempts, duplicate spend and leakage
+through coverage counts.
+
+2026-12-26 follow-up. Distinguish a complete empty inventory from missing history and measured
+zero. Test unused summary work against its dispatch receipt because consumption can end before
+the provider reports usage.
