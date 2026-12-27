@@ -10,6 +10,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-27T04:16:43Z
+      verdict: "changes-requested"
+      note: "Original draft had a stale prerequisite and left shared execution ownership and the combined restart gate underspecified."
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-27T04:21:46Z
+      mode: "update"
+      note: "Reconciled accepted Plan 157 M3, assigned shared interfaces, and pinned combined compaction and restart acceptance."
 ---
 
 # Make governed tools easier for agents to use
@@ -27,8 +39,9 @@ interaction with the original full menu. Discovery and paging cannot widen autho
 source effect.
 
 The deferred tool search, tool instructions and actionable truncation notices reviewed in
-`mori://earendil-works/pi` at `8af3093bee` motivate the design. Ambient shell access, arbitrary
-extension loading, unbounded output retention and new platform permissions are outside this initiative.
+`mori://earendil-works/pi` at `8af3093bee` motivate the design. Both features are opt-in. Ambient shell
+access, arbitrary extension loading, unbounded output retention and new platform permissions are
+outside this initiative.
 
 
 ## Decomposition Strategy
@@ -47,61 +60,84 @@ replay. [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-wh
 incomplete gate evidence.
 [ADR 140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)
 limits what a CLI bridge may expose.
+[Proposed ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) records the common
+boundary between model presentation and authority.
 
 
 ## Exec-Plan Registry
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Offer relevant tools and trusted guidance within the model budget | [docs/plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) | Plan 157 M3 | None | Not Started |
+| 1 | Offer relevant tools and trusted guidance within the model budget | [docs/plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) | Plan 157 M3 (accepted) | None | Not Started |
 | 2 | Read bounded tool results without repeating the operation | [docs/plans/162-read-bounded-tool-results-without-repeating-the-operation.md](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md) | None | None | Not Started |
 
 
 ## Dependency Graph
 
 EP-2 ([Plan 162](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md)) can begin
-immediately using the existing menu. EP-1
-([Plan 161](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md)) requires
-acceptance of [Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3
-in [MasterPlan 25](25-make-agent-outcomes-trustworthy-across-failures-and-restarts.md), including the
-shared model sizing and replay contract. The two children have an integration dependency. Once its
-prerequisites are met, each can exercise its own feature against an ordinary fixture binding.
+using the existing fixed menu. EP-1
+([Plan 161](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md)) required
+the pinned model sizing and replay checks from
+[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3. That milestone
+is accepted and [MasterPlan 25](25-make-agent-outcomes-trustworthy-across-failures-and-restarts.md)
+is complete. Both children can start. Each can qualify independently using a declared local CLI
+observation. Their integration gate requires EP-1's per-request menu and trusted guidance and EP-2's
+protected page reader, so run it after both children pass their acceptance checks.
 
 
 ## Integration Points
 
-EP-1 owns selection, guidance, input versioning and validation against the menu sent to the model. EP-2
-owns protected result references, page cursors, retention and the reader binding. Both touch
-`shikigami-core/src/Shikigami/Execution/Tools.hs`,
-`shikigami-core/src/Shikigami/Execution/Transcript.hs` and
-`shikigami-core/src/Shikigami/Execution/Executor.hs`. Keep the immutable catalog common. EP-1 selects
-from that catalog on the model path. EP-2 captures on the result path. Integrate optional fields with
-legacy byte tests and keep one registry entry per helper. EP-1 coordinates
-[declared tools](../user/declared-tools.md) and shared compatibility checks. EP-2 supplies the paging
+EP-1 owns the immutable catalog and required-helper registration contract in
+`shikigami-core/src/Shikigami/Execution/Tools.hs`. EP-2 supplies the schema, binding and handler for
+`read_tool_result` through that existing registry. EP-2 can register the reader in a fixed-menu run.
+With discovery enabled, EP-1 includes the admitted reader in every ordinary and repair menu and charges
+it against both the binding cap and request budget. Summaries carry an empty menu.
+
+EP-1 owns the common harness configuration in `Execution/Policy/Types.hs` and `App/Config.hs`
+under `shikigami-core/src/Shikigami/`. EP-2 adds its own optional reader setting through that decoder
+and freezes it at admission. Either option works independently in its supported host composition.
+
+For `Policy.hs`, `Transcript.hs`, `Store.hs` and `Executor.hs` under
+`shikigami-core/src/Shikigami/Execution/`, EP-1 owns the accepted model-input encoding, request sizing,
+and validation against the menu that produced the response. EP-2 owns the result-outcome encoding,
+protected stream access, and bounded observation projection supplied to context selection. The shared
+sizing path counts both the rendered observation and the actual selected schemas, including guidance.
+The two encodings keep absent fields byte-compatible. EP-1 owns the combined regression in
+`shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` and coordinates
+[declared tools](../user/declared-tools.md). EP-2 supplies the counting launcher fixture and the paging
 examples.
 
-Before expanding adapter coverage, EP-1 sends a small menu and invokes a selected CLI observation. EP-2
-demonstrates a second page in a fixed-menu run. At integration, search for a verbose tool, invoke once,
-compact and restart before reading the tail. Assert that the reader stays available within the cap, the
-original command ran once, the cursor cannot cross runs and a revoked grant prevents further access.
-Measure combined request size and extra model calls. Adopt an ADR for the distinction between admitted
-and visible tools, and document the separate capture and preview bounds.
+Before expanding adapter coverage, EP-1 sends a small menu through a scripted API model provider and
+invokes a selected declared CLI tool. EP-2 demonstrates a second page using that class of tool in a
+fixed-menu run. For combined acceptance, search for a verbose tool, invoke it once, force compaction
+to omit the original result group, and restart after summary commitment. The next ordinary request
+must carry a usable continuation and the required reader. Read the correct tail with a single source
+launch across the restart. A second execution's cursor and a revoked source grant must produce the
+same bounded refusal without result bytes. Record serialized request sizes and total model calls in
+`docs/evidence/tool-menu.md` for the combined path and the available fixed-menu controls.
 
 
 ## Progress
 
-EP-2 is ready. EP-1 awaits
-[Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3. Combined
-discovery, restart and paging qualification remains open.
+Both children are ready to start. Combined discovery, restart and paging qualification remains open.
 
 
 ## Surprises & Discoveries
+
+The execution store independently checks both model and tool admissions. The menu check must hold at
+that boundary as well as in the driver and at dispatch. The local launcher currently decodes captured
+bytes with replacement, and protected replay payloads have no automatic deletion path. The child
+plans now identify the capture boundary and define reader expiry separately from physical retention.
 
 
 ## Decision Log
 
 2026-12-26. A successful search changes future presentation only. Only retained data can be paged. These
 constraints let both improvements reuse the original admission and avoid accidental authority expansion.
+
+2026-12-27. Review update. Marked the sizing prerequisite accepted, assigned each shared interface an
+owner, and made compaction of the original result group part of the combined gate. This checks that
+the continuation survives when the original tool message leaves the model context.
 
 
 ## Outcomes & Retrospective

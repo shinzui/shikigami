@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T20:41:42Z
+  reviews:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-27T04:16:43Z
+      verdict: "changes-requested"
+      note: "Original draft relied on capture and retention behavior the current runtime does not provide."
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-27T04:21:46Z
+      mode: "update"
+      note: "Specified capture provenance, deterministic preview sizing, fresh page delivery authorization, and continuation recovery."
 ---
 
 # Read bounded tool results without repeating the operation
@@ -37,6 +49,10 @@ incomplete log cannot pass a completeness-dependent gate.
 
 ## Surprises & Discoveries
 
+`Workspace.Local.Launcher` decodes captured bytes leniently before `Declared.Local` assembles its
+result. Invalid byte provenance and per-stream loss must be captured before the legacy JSON output
+is built. The replay store retains accepted operation payloads and has no automatic deletion path.
+
 
 ## Decision Log
 
@@ -44,17 +60,24 @@ incomplete log cannot pass a completeness-dependent gate.
 read of retained bytes. A continuation is a position within one immutable result. It confers no read
 authority.
 
+2026-12-27. Review update. Distinguish active page access from replay retention and keep its latest
+continuation available when context compaction drops a tool message. Authorize each delivery against
+the original source binding, including retries that have a retained page.
+
 
 ## Outcomes & Retrospective
 
 
 ## Context and Orientation
 
-`shikigami-core/local-host/Shikigami/Capability/Declared/Local.hs` returns captured stdout, stderr and a
-truncation flag. `shikigami-core/src/Shikigami/Execution/Transcript.hs` stores a rich tool response.
-`shikigami-core/src/Shikigami/Execution/Store.hs` refuses mandatory observations that exceed the context
-ceiling. `shikigami-agent/src/Shikigami/Agent/Command/Artifacts.hs` separately lists local files. Those
-paths are host data.
+`shikigami-core/local-host/Shikigami/Workspace/Local/Launcher.hs` bounds stdout and stderr before
+decoding. `shikigami-core/local-host/Shikigami/Capability/Declared/Local.hs` exposes the decoded streams
+and one combined truncation flag in its legacy JSON output.
+`shikigami-core/src/Shikigami/Execution/Executor.hs` commits the rich result, and
+`shikigami-core/src/Shikigami/Execution/Store.hs` rebuilds model observations from
+`Transcript.observationBlocks`. The store rejects a group of required observations larger than the
+context ceiling. `shikigami-agent/src/Shikigami/Agent/Command/Artifacts.hs` separately lists local files.
+Those paths are host data.
 [ADR 53](../adr/0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md) keeps full
 replay bodies protected,
 [ADR 127](../adr/0127-declared-tools-carry-their-authority-and-reach-each-host-through-one-decision.md)
@@ -62,6 +85,8 @@ bounds CLI calls and
 [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md) requires
 complete evidence for content checks. `shikigami-core/src/Shikigami/Workspace/Process.hs` already
 distinguishes a captured stream's digest, size and truncation.
+[Proposed ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) distinguishes result
+presentation, source evidence and access authority.
 
 
 ## Plan of Work
@@ -69,38 +94,64 @@ distinguishes a captured stream's digest, size and truncation.
 ### M1. The first preview describes exactly what can be read.
 
 Add `shikigami-core/src/Shikigami/Execution/ResultPage.hs` with a versioned result reference scoped to
-execution, operation, stream, digest and retained length. Define a page with bounded text, actual
-encoded byte interval, retained bytes, source completeness, known dropped bytes when reported and an
-optional next cursor. Report unknown original length when a provider supplies only a boolean. Split on
-valid UTF-8 boundaries and explicitly label invalid or lossy input. Keep exit, timeout, stderr and error
-information separate. Set an initial preview target of 4096 encoded bytes per stream, narrowed by the
-remaining request allowance. Fail explicitly when the minimum envelope cannot fit.
+execution, accepted operation, stream, retained-content digest and retained length. A continuation
+adds the next byte offset. Byte intervals are half-open UTF-8 offsets into retained stream content.
+Measure the serialized model envelope separately so escaping and metadata count toward the request
+budget. Carry source completeness, known dropped bytes, and an optional next cursor. A boolean-only
+truncation flag means the amount discarded is unknown. Keep exit status, timeout, stdout, stderr and
+errors distinct. A complete stream can have a shorter model preview. A fully paged stream can still
+represent a partial capture.
 
-Start with a CLI observation using the real launcher and a counting fixture. In
-`shikigami-core/src/Shikigami/Execution/Executor.hs` capture a trusted result before producing the
-compact view. Keep retained content under the original output and protected storage limits. Bind the
-page descriptor and protected result to the same accepted operation transaction in
-`shikigami-core/src/Shikigami/Execution/Store.hs`. Carry only the preview into ordinary model context.
-`observationBlocks` in `shikigami-core/src/Shikigami/Execution/Transcript.hs` also renders structured
-and extension fields. Apply the same bound to the combined representation and ensure no duplicate field
-reintroduces hidden content. Keep historical encodings unchanged. A provider-supplied string that
-resembles a reference is ordinary data.
+Start with a declared CLI observation using the real launcher and a counting fixture. At the trusted
+capture boundary preserve per-stream retained byte counts and loss information before lenient decode.
+Page valid textual capture on UTF-8 boundaries. Expose only a bounded loss-marked preview for invalid
+or unknown encodings, with no continuation for those streams. Distinguish a capture cut within a
+multibyte character from malformed source text. The capture ceiling and protected payload limit still
+apply. Preserve the normal launcher and declared-tool output for non-opted-in consumers.
+
+Commit the protected result and its reference together through `Executor.hs` and `Store.hs` in
+`shikigami-core/src/Shikigami/Execution/`. Derive the model projection from settled results in
+`Store.modelReplayWindow` before checking the mandatory tool observation group. Start with 4096
+serialized bytes per stream for preview text and reduce it deterministically for the group allowance.
+Use the existing pinned model input allowance after reserving the menu and other mandatory input.
+The initial fixture uses the fixed menu, and the combined path supplies the actual selected menu.
+Charge all envelopes, errors, structured JSON and extension fields to the allowance. Render a pageable
+stream only through its preview so another rendering path cannot expose its tail. Refuse before the
+model send if even the minimum envelopes cannot fit. A fixture with a multibyte boundary, escaped
+text, and multiple tool responses in one reply must fit and leave the retained tail out of model
+context. Keep historical encodings byte-compatible. Provider text resembling a reference stays text.
 
 ### M2. The same execution can read subsequent pages after restart.
 
-Add an opt-in read-only helper via `shikigami-core/src/Shikigami/Execution/Tools.hs`. Restrict it to an
-admitted execution, exact original capability and approved stream. Require fresh read authority, owner
-identity, active retention, valid offset, digest and size. Enforce the normal operation, tool-turn and
-resource limits. Issue cursors from the previous end position. Invalid cursors and expired data return
-bounded errors, never a fallback shell command. A retry of the same accepted read reuses its protected
-answer. Do not create a new pageable artifact for a page response.
+Add the opt-in `read_tool_result` helper via `shikigami-core/src/Shikigami/Execution/Tools.hs`. Extend
+the existing harness setting in `shikigami-core/src/Shikigami/App/Config.hs` and freeze the reader
+option in the execution's admitted policy. The model supplies one continuation. The helper uses
+trusted execution coordinates to resolve a committed
+source operation and approved stream before serving a bounded page. Check the execution owner,
+active execution state, exact source capability and fresh read authority, stream identity, digest,
+length and UTF-8 offset. Resolve the original action scope from protected invocation metadata and use
+the authority port to check that scope without invoking the source tool. If an adapter cannot authorize
+that read, it cannot issue a continuation. Enforce existing operation, turn, resource and payload
+limits. Issue cursors from the previous page's end. Invalid, expired and unauthorized
+continuations return the same bounded refusal. A retry reuses its accepted page bytes only after the
+same fresh check. If authority changes between page commitment and its first model delivery, refuse
+that delivery. Previously delivered history cannot be recalled. A page points into the same source
+stream and creates no further pageable object.
 
-Extend the common representation to retained textual tool results and the existing workspace output
-references where the owner offers bounded authorized reads. For an adapter with only discarded output
-return explicit permanent truncation with no fabricated continuation. For local playbook artifacts reuse
-the same completeness vocabulary in listing and review. Keep raw host paths, secret-bearing metadata,
-binary payloads and private files out of model requests. Preserve the full eligible gate input and the
-existing refusal to infer absence from a cut stream.
+Keep the latest outstanding continuation for the active result's streams in bounded execution-owned
+context metadata. Rebuild it from committed operations and present it as a mandatory part of the next
+ordinary request, including after compaction drops the source group. Opening a newer pageable result
+replaces the automatically carried continuations. The reader still accepts an earlier cursor for an
+authorized retained result in the same execution. Charge the rendered metadata against the request
+budget. Never manufacture a continuation from summary text. Exercise this milestone in a fixed-menu
+run stopped after one page commits. Resume and read the remaining text with one source launch.
+
+Extend the common representation to retained textual tool results and existing workspace output
+references where their owner offers bounded authorized reads. Adapters that discard output report
+permanent truncation with no continuation for the lost suffix. For local playbook artifacts reuse the
+same completeness vocabulary in listing and review. Keep raw host paths, secret-bearing metadata,
+binary payloads and private files out of model requests. `Playbook.Run.toolFacts` and `Playbook.Gate`
+continue to use full eligible owner evidence and reject incomplete streams for content checks.
 
 ### M3. The complete reader survives replay and enforces isolation.
 
@@ -108,9 +159,13 @@ Exercise the real durable Skill with a scripted model that requests two addition
 restart. Use `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` and extend
 `shikigami-core/test/Shikigami/DeclaredToolsSpec.hs`,
 `shikigami-core/test/Shikigami/PlaybookGateSpec.hs` and
-`shikigami-agent/test/Shikigami/Agent/ArtifactsSpec.hs`. Expire page access alongside the existing
-replay retention policy after active use ends. Verify cleanup cannot remove a live result. Document
-supported providers, limits and permanent loss in [declared tools](../user/declared-tools.md).
+`shikigami-agent/test/Shikigami/Agent/ArtifactsSpec.hs`. Allow reads only while the execution is active
+and close access permanently at terminal state. Keep the accepted source outcome and page receipts
+under the existing replay owner, which retains operation evidence after execution ends. Verify that a
+worker restart preserves access while its execution is active and a terminal execution refuses new
+page reads with its replay result still available to the replay owner. Document supported providers,
+limits and permanent loss in
+[declared tools](../user/declared-tools.md).
 
 
 ## Concrete Steps
@@ -129,6 +184,8 @@ cabal test shikigami-core-postgres-test --test-show-details=direct --test-option
 cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
 just kernel-fitness
 just keiro-gate api-baseline-v1
+cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding
+just cli-bin
 just api-baseline
 ```
 
@@ -141,10 +198,11 @@ All named suites should pass.
 
 For valid retained text, concatenating the preview and subsequent pages must reproduce the exact
 retained bytes, with no gap or overlap. Check the exact limit, a long single line, two streams, timeout,
-invalid bytes and discarded suffix. Reject a cursor from another execution, changed digest, revoked
-grant and expired payload without revealing existence or data. Reading every available page of a
-truncated result must leave the gate's incomplete-evidence verdict unchanged. A crash after result
-commitment must never relaunch the command.
+invalid bytes and discarded suffix. Force compaction to drop the original tool message and verify the
+model can still read the tail after restart. Cross-run, tampered, revoked and expired continuations
+receive the same bounded refusal without result bytes. Include revocation after a page is committed
+and before delivery. Reading every available page of a truncated result leaves the gate's
+incomplete-evidence verdict unchanged. A crash after result commitment must never relaunch the command.
 
 
 ## Idempotence and Recovery
@@ -157,12 +215,15 @@ retiring any reader.
 
 ## Interfaces and Dependencies
 
-No hard prerequisite. Own the result envelope, protected retention and reader here. Register through the
-existing fixed menu first.
+No hard prerequisite. Own the result-outcome encoding, protected access, observation projection and
+reader. Register `read_tool_result` through the existing fixed menu first. Supply the counting fixture
+and bounded preview projection for the combined regression.
 [Plan 161](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) owns menu
-selection and guidance when enabled. Do not add implicit tool access or a second artifact store outside
-existing protection. Follow [workflow versioning](../workflow-versioning.md) for changes under Agent or
-Flow. Declare a permanent patch in `domain/shikigami` for changed step shapes, retain the old branch and
+selection, input encoding and guidance. When both features are enabled the reader is a required helper
+in every ordinary and repair menu. The preview and continuation projection remain the same input to
+budgeting for either menu. Use the existing protected execution storage. Follow
+[workflow versioning](../workflow-versioning.md) for changes under Agent or Flow. Declare a permanent
+patch in `domain/shikigami` for changed step shapes, retain the old branch and
 test a suspended pre-change journal alongside a fresh run. Preserve absent-field encoding and old result
 readers. Apply
 [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
