@@ -47,14 +47,9 @@ reveal or grant an undeclared tool.
 
 ## Progress
 
-- [ ] M1. The complete request budget includes tool definitions and guidance.
-- [ ] M2. Search changes only the next accepted menu.
-- [ ] M3. Only trusted guidance for visible tools reaches the model.
-
-
-The scripted provider, declared CLI, repair restart and direct store refusal
-passed on 2026-12-27. The full acceptance gates and the focused rerun with
-a forced summary between search and use are pending.
+- [x] 2026-12-27 M1. Captured full requests for 1, 16, 127 and 128 source tools. Exact-fit delivery passed and a single excess byte prevented dispatch.
+- [x] 2026-12-27 M2. The direct store refused a hidden sibling. One search survived a summary, offered the declared CLI once and reverted on the following turn.
+- [x] 2026-12-27 M3. The scripted provider received locally constructed guidance. The malicious description and unsupported CLI model tests passed, as did the repair restart.
 
 ## Surprises & Discoveries
 
@@ -82,6 +77,12 @@ and budgets without acquiring either feature.
 
 ## Outcomes & Retrospective
 
+The model, admission store and runner now agree on one protected menu.
+The extra search turn pays off for the large scripted catalog. See the
+[paired measurements](../evidence/tool-menu.md). The reader occupied
+a required slot throughout combined execution. No friction entries were
+recorded for this child.
+
 
 ## Context and Orientation
 
@@ -103,7 +104,7 @@ policy.
 [ADR 140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)
 restricts CLI sessions to the run's MCP bridge. The bridge is a process that presents the selected tools
 to a vendor CLI. That model-provider route is separate from a declared CLI tool that the Skill can
-invoke. [Proposed ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) specifies how
+invoke. [ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) specifies how
 an accepted menu limits calls while preserving each binding's existing authority checks.
 
 

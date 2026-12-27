@@ -65,7 +65,7 @@ replay. [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-wh
 incomplete gate evidence.
 [ADR 140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)
 limits what a CLI bridge may expose.
-[Proposed ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) records the common
+[ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) records the common
 boundary between model presentation and authority.
 
 
@@ -73,8 +73,8 @@ boundary between model presentation and authority.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Offer relevant tools and trusted guidance within the model budget | [docs/plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) | Plan 157 M3 (accepted) | None | In Progress |
-| 2 | Read bounded tool results without repeating the operation | [docs/plans/162-read-bounded-tool-results-without-repeating-the-operation.md](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md) | None | None | In Progress |
+| 1 | Offer relevant tools and trusted guidance within the model budget | [docs/plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md](../plans/161-offer-relevant-tools-and-trusted-guidance-within-the-model-budget.md) | Plan 157 M3 (accepted) | None | Complete |
+| 2 | Read bounded tool results without repeating the operation | [docs/plans/162-read-bounded-tool-results-without-repeating-the-operation.md](../plans/162-read-bounded-tool-results-without-repeating-the-operation.md) | None | None | Complete |
 
 
 ## Dependency Graph
@@ -85,9 +85,9 @@ using the existing fixed menu. EP-1
 the pinned model sizing and replay checks from
 [Plan 157](../plans/157-preserve-context-coverage-and-reject-incomplete-summaries.md) M3. That milestone
 is accepted and [MasterPlan 25](25-make-agent-outcomes-trustworthy-across-failures-and-restarts.md)
-is complete. Both children can start. Each can qualify independently using a declared local CLI
-observation. Their integration gate requires EP-1's per-request menu and trusted guidance and EP-2's
-protected page reader, so run it after both children pass their acceptance checks.
+is complete. Each child qualified independently using a declared local CLI
+observation. The combined test then exercised EP-1's per-request menu and
+trusted guidance with EP-2's protected page reader.
 
 
 ## Integration Points
@@ -124,10 +124,10 @@ same bounded refusal without result bytes. Record serialized request sizes and t
 
 ## Progress
 
-Both children are in qualification. The combined PostgreSQL run recovered the
-cursor after summary and executor restart and read the tail with one launch.
-The complete PostgreSQL suite and compatibility checks remain open.
-
+Complete on 2026-12-27 UTC. Both children passed the combined gate.
+The declared CLI launched once, its result group left the context, and
+the reader recovered the tail after summary commitment and executor
+restart. See [request measurements](../evidence/tool-menu.md).
 
 ## Surprises & Discoveries
 
@@ -153,3 +153,18 @@ The two new core modules are additive on the provisional exposed-module
 surface. Reviewed the generated pin for just these additions.
 
 ## Outcomes & Retrospective
+
+Both features ship disabled by default. At 127 source tools, discovery
+reduced the scripted task from 64,519 to 4,153 serialized context bytes
+and added one call. The result reader survived compaction with its
+authority checks intact. Revocation after page commitment stopped first
+delivery. No new storage, workflow step or declaration format was needed.
+
+The full runs passed 986 core tests, 623 PostgreSQL tests and 125 agent
+tests. The final receipt limit and search refinements passed the repeated
+core and agent suites and all 11 focused PostgreSQL tests, including the
+additional two-command case. Kernel fitness passed 11 checks, the Keiro
+gate reported replay-neutral and conformance passed, and all 24 API
+baseline surfaces were clean. Only ToolMenu and ResultPage were added to
+the provisional core module inventory. ADR 150 records the durable
+boundary. No initiative friction remained to triage.

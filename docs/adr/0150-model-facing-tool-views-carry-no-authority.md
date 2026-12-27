@@ -2,7 +2,7 @@
 
 Date: 2026-12-27
 
-Status: Proposed under [MasterPlan 27](../masterplans/27-make-governed-tools-easier-for-agents-to-use.md)
+Status: Accepted under [MasterPlan 27](../masterplans/27-make-governed-tools-easier-for-agents-to-use.md)
 
 
 ## Context

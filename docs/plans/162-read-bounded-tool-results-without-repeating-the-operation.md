@@ -47,14 +47,9 @@ incomplete log cannot pass a completeness-dependent gate.
 
 ## Progress
 
-- [ ] M1. The first preview describes exactly what can be read.
-- [ ] M2. The same execution can read subsequent pages after restart.
-- [ ] M3. The complete reader survives replay and enforces isolation.
-
-
-The fixed and discovery fixtures passed on 2026-12-27, including revoked
-delivery and the single-launch tail after summary. Full suite and
-compatibility gates remain open.
+- [x] 2026-12-27 M1. UTF-8, escaping, capture loss and shared preview budget checks passed. The protected receipt also bounds unusually large escaped streams.
+- [x] 2026-12-27 M2. The fixed-menu Skill read two pages through recreated executors with one real launch.
+- [x] 2026-12-27 M3. Combined compaction and restart recovered the tail. The reader refused foreign, altered, revoked and expired cursors. Revocation after page commitment also blocked delivery.
 
 ## Surprises & Discoveries
 
@@ -87,6 +82,14 @@ artifact identifier by itself offers no such read port.
 
 ## Outcomes & Retrospective
 
+The API model saw bounded observations while protected replay kept the
+source result. The reader never reacquired the source lease to launch a
+command. The [combined measurements](../evidence/tool-menu.md) include
+the summary and both page reads. Local artifact listings report unknown
+capture completeness and stay outside model context. Other owners must
+supply a bounded authorized capture port before issuing cursors. No
+friction entries were recorded for this child.
+
 
 ## Context and Orientation
 
@@ -105,7 +108,7 @@ bounds CLI calls and
 [ADR 147](../adr/0147-a-gate-decides-by-declared-checks-and-asks-only-when-one-fails.md) requires
 complete evidence for content checks. `shikigami-core/src/Shikigami/Workspace/Process.hs` already
 distinguishes a captured stream's digest, size and truncation.
-[Proposed ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) distinguishes result
+[ADR 150](../adr/0150-model-facing-tool-views-carry-no-authority.md) distinguishes result
 presentation, source evidence and access authority.
 
 
