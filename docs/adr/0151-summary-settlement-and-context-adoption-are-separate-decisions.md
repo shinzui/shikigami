@@ -42,6 +42,13 @@ The summary keeps its original source digest. The consuming turn records
 its own source digest, predecessor and complete partition. Unmarked inputs
 still require exact digest equality.
 
+The driver uses the existing observation await and a distinct recorded
+action for the join. Its candidate, revision, generation and protected wake
+reference must still match at notification. The first deadline survives
+rotation. A duplicate ordinary receipt cannot complete a summary wait.
+A timed-out dispatch can only settle accounting. Only undispatched work
+may be withdrawn and replaced through ordinary selection.
+
 ## Alternatives rejected
 
 Comparing only the original whole-window digest rejects every append. Ignoring it allows changed
@@ -64,4 +71,7 @@ whose messages equal the blocking control. Usage retains one summary attempt
 through restart, adoption and replay. The reverse completion order, a real
 timer with an unresolved send, wake replacement and cancellation also run
 against the owner stores. A stopped worker releases its permit but keeps
-the unknown charge until the exact late receipt arrives.
+the unknown charge until the exact late receipt arrives. A discovery run
+prepares a candidate before a tool search, then adopts after the first
+page read. The new request retains the advanced cursor without reoffering
+the expired search match.

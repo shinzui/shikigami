@@ -189,6 +189,7 @@ tests fixture =
       testCase "governed escaped previews share a mandatory observation group" (groupCase fixture),
       testCase "governed fixed menu reads two pages across restart" (pageCase fixture False False),
       testCase "governed revocation after page commitment prevents first delivery" (pageCase fixture False True),
+      testCase "background summary retains a new menu and advanced page cursor" (pageRun fixture True False True),
       testCase "governed discovery carries the cursor past summary and restart" (pageCase fixture True False),
       testCase "governed menus measure complete accepted requests and defer one declared CLI" (menuCase fixture),
       testCase "shared runtime capacity overlaps accepted provider execution while unrelated workflows advance" (capacityOverlapCase fixture),
@@ -1500,6 +1501,10 @@ backgroundCase fixture mode = testCase ("background summary " <> show mode) $
                     explanation <- expectRight =<< Explain.explainRun store snapshot.runId (pure now) Nothing
                     assertBool (show explanation.nodes) (any (\n -> n.reason == "waiting for background summary" && n.deadline == Just deadline) explanation.nodes)
                   wake <- expectRight =<< run env (Store.readReplayPayload @Attempt.ExecutionWake access "execution-wake" waiting.wake)
+                  -- An ordinary duplicate may not complete this new wait.
+                  send foreground >>= (@?= Right Executor.ExecutorDone)
+                  Just pending <- run env (lookupAwakeable (let AwakeableId key = wake.token in key))
+                  pending.status @?= Awakeable.Pending
                   Driver.advanceExecution executor start wake >>= (@?= Right (Driver.AwaitSummary (Attempt.notification ref) waiting.deadline))
                 when (mode == CancelWait) do
                   -- Wake replacement cannot extend the first pressure deadline.
@@ -2667,15 +2672,22 @@ countingCli = do
 -- Recreate the executor and scripted provider on every suspension. The only
 -- cursor input to the model script is the actual request's retained notice.
 pageCase :: DatabaseFixture -> Bool -> Bool -> IO ()
-pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original otherAccess -> do
+pageCase fixture discover revoke = pageRun fixture discover revoke False
+
+pageRun :: DatabaseFixture -> Bool -> Bool -> Bool -> IO ()
+pageRun fixture discover revoke background = withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original otherAccess -> do
   withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+  when background (configureTestCapacity env 2)
   (providers, capabilities, count) <- countingCli
   seen <- newIORef []
   saved <- newIORef Nothing
-  let source = anotherSnapshot original "page-run"
+  let history = [UserTurn [TextBlock (Text.replicate 4400 "h")] Nothing | background]
+      source = anotherSnapshot original "page-run"
       native = Tools.staticNativeTools (mkRegistry [])
       policy =
         original.policy
+          & #backgroundSummary
+          .~ (if background then Just (BackgroundSummary 14000 1 15) else Nothing)
           & #resultReader
           .~ Just V1
           & #prefixSummaries
@@ -2683,12 +2695,12 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
           & #discovery
           .~ (if discover then Just (Discovery [] 8) else Nothing)
           & #contextBytes
-          .~ fixturePolicy (if discover then 10240 else 32000)
+          .~ fixturePolicy (if background then 14000 else if discover then 10240 else 32000)
           & #keepRecentMessages
           .~ fixturePolicy 1
           & #summaryTokens
           .~ Just (fixturePolicy 128)
-      assignment = Start.SkillAssignment Nothing source.runId source.agent source.identity source.sessionId source.selection Nothing capabilities (Right policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) [])))
+      assignment = Start.SkillAssignment Nothing source.runId source.agent source.identity source.sessionId source.selection Nothing capabilities (Right policy) (SkillDir "test/fixtures/durable-skill") (pure (Right (Start.SkillInput (triggerOnly (object [])) history)))
       construct script = do
         (executor, calls, _) <- scriptedDriverRuntime env False script
         pure (executor {Executor.withTools = Tools.withExecutionTools Log.silentLogger allowAllForTests providers native}, calls)
@@ -2705,7 +2717,7 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
   let runNext remaining ordinal
         | remaining <= (0 :: Int) = assertFailure "page run failed to settle"
         | otherwise = do
-            result <- run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId start.executionId) (Driver.executionWorkflow initial (Just start)))
+            result <- run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId start.executionId) ((if background then Driver.workerExecutionWorkflow else Driver.executionWorkflow) initial (Just start)))
             case result of
               Completed driver -> assertBool (show driver) (driver.phase == Succeeded)
               ContinuedAsNew -> runNext (remaining - 1) ordinal
@@ -2718,7 +2730,14 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
                     then pure Nothing
                     else do
                       input <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input)
-                      when (kind == ModelSummary) (assertBool "page advance uses prefix" (isJust input.prefix))
+                      when (background && kind == ModelTurn && ordinal == 3) do
+                        Just candidate <- expectRight =<< run env (Store.inspectCandidate start.executionId)
+                        candidate.status @?= Attempt.Consumed
+                        ((input.provenance >>= (.summary)) <&> (.operationId)) @?= Just candidate.attempt.operationId
+                        Just prior <- readIORef saved
+                        [active] <- pure [cursor | ContinuationTurn cs <- input.view.context.messages, cursor <- cs]
+                        assertBool "first page advanced" (active.offset > prior.offset)
+                      when (kind == ModelSummary && not background) (assertBool "page advance uses prefix" (isJust input.prefix))
                       case [cursor | ContinuationTurn cs <- input.view.context.messages, cursor <- cs] of
                         [] -> pure Nothing
                         [cursor] -> do
@@ -2736,6 +2755,11 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
                 let denyDelivery = revoke && not (null pages)
                     runtime = if denyDelivery then executor {Executor.withTools = Tools.withExecutionTools Log.silentLogger denyAll providers native} else executor
                 Executor.executeAcceptedAttempt runtime source.identity reference >>= (@?= Right Executor.ExecutorDone)
+                when (background && kind == ModelTurn && ordinal == 0) do
+                  Just accepted <- expectRight =<< run env (Store.inspectCandidate start.executionId)
+                  Executor.executeCandidate initial source.identity (Attempt.candidateReference accepted) >>= (@?= Right Executor.ExecutorDone)
+                  Just ready <- expectRight =<< run env (Store.inspectCandidate start.executionId)
+                  ready.status @?= Attempt.Ready
                 requests <- calls
                 modifyIORef' seen (<> requests)
                 if denyDelivery
@@ -2757,9 +2781,13 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
       assertBool "reader always present" (all (elem "read_tool_result" . names) ordinary)
       assertBool "retained tail reaches only final request" (contains "TAIL雪" (last contexts) && all (not . contains "TAIL雪") (init contexts))
       when discover do
-        assertBool "summary committed" (length contexts > length ordinary)
+        if background
+          then do
+            assertBool "search delivered its new binding" (verbose `elem` names (ordinary !! 1))
+            assertBool "selected binding expired" (verbose `notElem` names (ordinary !! 3))
+          else assertBool "summary committed" (length contexts > length ordinary)
         let resumed = ordinary !! 3
-        assertBool "cursor survived without source group" (contains "Retained output" resumed && not (contains "exitCode" resumed))
+        when (not background) $ assertBool "cursor survived without source group" (contains "Retained output" resumed && not (contains "exitCode" resumed))
       putStrLn ("page measurement " <> show discover <> " " <> show [(Lazy.length (Aeson.encode c.messages), Lazy.length (Aeson.encode c.tools), Lazy.length (Aeson.encode c)) | c <- contexts])
 
 hiddenCase :: DatabaseFixture -> IO ()

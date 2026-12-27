@@ -95,6 +95,11 @@ dispatch fence on the first check caused the second check to refuse the
 request. The adapter now invokes a separate fence after the final receipt,
 authority, root and cutoff checks.
 
+The ordinary receipt publisher follows the execution's latest wake. During
+a summary join, redelivery of an earlier operation could therefore signal a
+different dependency. Publication now checks the wait owner under the
+execution lock in the same transaction as the journal append.
+
 ## Decision Log
 
 2026-12-26. Add one protected candidate per execution with its own attempt identity. Foreground commits
@@ -107,6 +112,11 @@ turning on the worker route. The producer, settlement, recovery and adoption
 paths ship together. Use the existing migrated transcript fixture for the
 barriers so the worker calls, usage reader, wait explanation and replay reader
 all see one execution. The worker suite owns routing and cross-replica capacity.
+
+2026-12-27. A claimed but undispatched attempt retains the two-minute
+delivery deadline even when its executor lease is longer. After dispatch,
+recovery observes the dispatch lease. Superseded claims can still settle,
+but cannot create waits for an unrelated context.
 
 ## Outcomes & Retrospective
 

@@ -965,10 +965,14 @@ publishExecutionWake reference = catchExecutionWith id do
   case loaded of
     Left err -> pure (Left err)
     Right Nothing -> pure (Right ())
-    Right (Just wake) -> publishWake reference wake
+    Right (Just wake) -> publishWake (Left reference) wake
 
-publishWake :: (ExecutionReadEffects es) => Attempt.JobReference -> Attempt.ExecutionWake -> Eff es (Either ExecutionError ())
-publishWake reference wake =
+-- Redelivery of an old foreground receipt may find a newer control wake.
+-- Check its owner under the execution lock in the same transaction as the
+-- journal append, including the gap after loading the protected token.
+publishWake :: (ExecutionReadEffects es) => Either Attempt.JobReference Attempt.CandidateReference -> Attempt.ExecutionWake -> Eff es (Either ExecutionError ())
+publishWake delivery wake = catchExecutionWith id do
+  let reference = either id Attempt.notification delivery
   lookupAwakeable (awakeableIdToUuid wake.token) >>= \case
     Nothing -> pure (Left (ExecutionPolicyRefused "execution wake is unavailable"))
     Just row -> do
@@ -979,14 +983,32 @@ publishWake reference wake =
           now <- liftIO getCurrentTime
           append <- prepareJournalAppend (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId) (executionGenerationInt wake.generation) (StepRecorded (awakeableStepPrefix <> awakeableIdText wake.token) (toJSON reference) now)
           runTransaction do
-            transitioned <- completeAwakeableTx (awakeableIdToUuid wake.token) (toJSON reference) now
-            status <- lookupAwakeableStatusTx (awakeableIdToUuid wake.token)
-            if transitioned || status == Just Completed
-              then
-                append >>= \case
-                  JournalAppendConflict {} -> Tx.condemn >> pure (Left ExecutionStorageUnavailable)
-                  _ -> pure (Right ())
-              else pure (Right ())
+            (state, _) <- getExecution reference.executionId
+            joined <-
+              if state.phase == Active && isNothing state.activeOperation && state.next == NeedModel
+                then latestCandidate reference.executionId
+                else pure Nothing
+            let owns = case (delivery, joined >>= (.wait)) of
+                  (Left _, Nothing) -> True
+                  (Right ref, Just waiting) ->
+                    (Attempt.candidateReference <$> joined) == Just ref
+                      && maybe False (\c -> c.status `elem` [Attempt.Ready, Attempt.Discarded]) joined
+                      && waiting.revision == state.revision
+                      && waiting.generation == wake.generation
+                      && Just waiting.wake == state.wake
+                      && payloadReference (envelope "execution-wake" (toJSON wake)) == Right waiting.wake
+                  _ -> False
+            if not owns
+              then pure (Right ())
+              else do
+                transitioned <- completeAwakeableTx (awakeableIdToUuid wake.token) (toJSON reference) now
+                status <- lookupAwakeableStatusTx (awakeableIdToUuid wake.token)
+                if transitioned || status == Just Completed
+                  then
+                    append >>= \case
+                      JournalAppendConflict {} -> Tx.condemn >> pure (Left ExecutionStorageUnavailable)
+                      _ -> pure (Right ())
+                  else pure (Right ())
 
 -- The queue's admitted identity can record a conditional pre-dispatch refusal
 -- even after revocation. No protected replay body is read or returned here.
@@ -1973,7 +1995,7 @@ settleSummary now candidate reason accounting outcome = do
       ready = valid && accounting.phase == Calls.CallTerminal && candidate.reason == "accepted" && not late && now < candidate.cutoff && maybe True (\w -> now < w.deadline) candidate.wait
       status | unknown = Attempt.Uncertain | ready = Attempt.Ready | otherwise = Attempt.Discarded
       phase | unknown = Attempt.AttemptUncertain | accounting.phase == Calls.CallRefused = Attempt.AttemptAbandoned | otherwise = Attempt.AttemptCommitted
-      why | unknown = "uncertain" | ready = "ready" | late = "late" | candidate.reason /= "accepted" = candidate.reason | valid = "expired" | otherwise = reason
+      why | unknown && candidate.reason /= "accepted" = candidate.reason | unknown = "uncertain" | ready = "ready" | late = "late" | candidate.reason /= "accepted" = candidate.reason | valid = "expired" | otherwise = reason
   receipt <- maybe (abort AttemptConflict) pure attempt.call
   ref <- traverse (writePayload attempt.executionId . envelope "operation-outcome" . toJSON) outcome
   (if late then Calls.reconcileSelectionCallTx else Calls.finishSelectionCallTx) receipt accounting >>= either (abort . ResourceAdmissionRefused . Text.pack . show) (const (pure ()))
@@ -1996,6 +2018,7 @@ invalidateSummary execution reason = do
     case current.status of
       Attempt.Pending | unsent current -> withdrawSummary now candidate reason
       Attempt.Pending -> saveCandidate (candidate & #reason .~ reason)
+      Attempt.Uncertain -> saveCandidate (candidate & #reason .~ reason)
       Attempt.Ready -> saveCandidate (candidate & #status .~ Attempt.Discarded & #reason .~ reason)
       _ -> when (isJust current.wait) (saveCandidate candidate)
 
@@ -2020,7 +2043,10 @@ claimCandidate instanceId identity ref owner seconds = withCandidate identity re
           unless admitted (abort ExecutionCapacityUnavailable)
           let generation = advanceRevision attempt.generation
               expiry = min candidate.cutoff (addUTCTime (fromIntegral (max 1 (min 3600 seconds))) now)
-              changed = candidate & #attempt . #phase .~ Attempt.Claimed & #attempt . #generation .~ generation & #attempt . #owner .~ Just owner & #attempt . #expiresAt .~ Just expiry & #deliverAfter .~ expiry
+              -- Even a long worker lease cannot postpone withdrawal of
+              -- an undispatched claim past the delivery deadline.
+              delivery = maybe now (min expiry . addUTCTime 120 . (.startedAt)) attempt.call
+              changed = candidate & #attempt . #phase .~ Attempt.Claimed & #attempt . #generation .~ generation & #attempt . #owner .~ Just owner & #attempt . #expiresAt .~ Just expiry & #deliverAfter .~ delivery
           saveCandidate changed
           pure (Just (Attempt.AttemptClaim (Attempt.notification ref) owner generation, changed))
 
@@ -2036,7 +2062,7 @@ startCandidate identity ref claim authorized = withCandidate identity ref \now s
   room <- Capacity.summaryDispatchAllowedTx >>= either (abort . capacityFailure) pure
   let allowed = authorized && room && live && maybe False (now <) candidate.attempt.expiresAt
   if allowed
-    then saveCandidate (candidate & #attempt . #phase .~ Attempt.DispatchStarted)
+    then saveCandidate (candidate & #attempt . #phase .~ Attempt.DispatchStarted & #deliverAfter .~ fromMaybe now candidate.attempt.expiresAt)
     else withdrawSummary now candidate "refused"
   pure allowed
 
@@ -2096,7 +2122,7 @@ notifyCandidate ref = catchExecutionWith id do
           state.phase == Active ->
             Just <$> readPayload (ReplayAccess ref.executionId binding.identity (addUTCTime 60 now)) binding "execution-wake" wait.wake
       _ -> pure Nothing
-  maybe (pure (Right ())) (publishWake (Attempt.notification ref)) wake
+  maybe (pure (Right ())) (publishWake (Right ref)) wake
 
 type SummaryChoice = Maybe (Either (Attempt.JobReference, UTCTime) ModelOperationInput)
 
@@ -2129,20 +2155,22 @@ summaryChoice register access state binding snapshot (context, predecessor, late
             Right input -> pure (Just (Right input))
             Left Policy.StalePrefix -> discard "stale"
             Left Policy.PrefixTooLarge -> discard "oversize"
-        Just candidate | candidate.status `elem` [Attempt.Pending, Attempt.Uncertain] -> do
-          let deadline = min candidate.cutoff (maybe (addUTCTime (fromIntegral settings.waitSeconds) now) (.deadline) candidate.wait)
-          if now >= deadline || candidate.reason `notElem` ["accepted", "uncertain"]
-            then
-              if unsent candidate
-                then discard "expired"
-                else abort (ExecutionPolicyRefused "background summary dispatch unresolved at context limit")
-            else do
-              forM_ register \wake -> do
-                ref <- require (payloadReference (envelope "execution-wake" (toJSON wake)))
-                unless (Just ref == state.wake) (abort ExecutionRevisionConflict)
-                let wait = Attempt.SummaryWait deadline state.revision wake.generation ref
-                saveCandidate (candidate & #wait .~ Just wait & #joined .~ True)
-              pure (Just (Left (Attempt.notification (Attempt.candidateReference candidate), deadline)))
+        Just candidate
+          | candidate.status `elem` [Attempt.Pending, Attempt.Uncertain],
+            candidate.reason `elem` ["accepted", "uncertain"] -> do
+              let deadline = min candidate.cutoff (maybe (addUTCTime (fromIntegral settings.waitSeconds) now) (.deadline) candidate.wait)
+              if now >= deadline
+                then
+                  if unsent candidate
+                    then discard "expired"
+                    else abort (ExecutionPolicyRefused "background summary dispatch unresolved at context limit")
+                else do
+                  forM_ register \wake -> do
+                    ref <- require (payloadReference (envelope "execution-wake" (toJSON wake)))
+                    unless (Just ref == state.wake) (abort ExecutionRevisionConflict)
+                    let wait = Attempt.SummaryWait deadline state.revision wake.generation ref
+                    saveCandidate (candidate & #wait .~ Just wait & #joined .~ True)
+                  pure (Just (Left (Attempt.notification (Attempt.candidateReference candidate), deadline)))
         _ -> pure Nothing
   | otherwise = pure Nothing
 
