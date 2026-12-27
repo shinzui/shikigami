@@ -280,6 +280,16 @@ tests fixture =
           forM_ inputs \(input, _) -> do
             result <- runAgentRunWorkflow deps input
             assertBool (show result) (isCompleted result)
+          -- A fleet observer must not depend on evidence availability or
+          -- materialize the session, report paths or delivery bodies.
+          right =<< Pool.use store.pool (Session.script "DROP TABLE shikigami.repository_evidence_reads")
+          facts <- Status.gatherAdmittedBatch store [(job.agentName, wid) | wid <- Map.keys expected]
+          forM_ facts \case
+            Right (Just retained) -> do
+              retained.session @?= Nothing
+              retained.evidence @?= Nothing
+              assertBool "no report or record payloads" (all (`Map.notMember` retained.steps) ["record", "deliver-outputs"])
+            other -> assertFailure (show other)
           (rows, Nothing) <- right =<< Fleet.advance store access defaultRunIndexLimit Fleet.initial
           batch <- right =<< Fleet.lookupRows store access (Map.keys expected)
           forM_ [rows, batch] \visible -> do

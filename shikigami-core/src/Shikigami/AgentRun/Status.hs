@@ -24,10 +24,12 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
 import Data.Text qualified as Text
-import Keiro.Workflow (PatchId (..), WorkflowId (..), WorkflowInstanceRow (..), patchSetStepName, patchStepName)
-import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance)
-import Keiro.Workflow.Schema (lookupStepResult)
-import Kioku.Id (parseId)
+import Hasql.Pool qualified as Pool
+import Hasql.Transaction.Sessions qualified as Tx
+import Keiro.Workflow (PatchId (..), WorkflowId (..), WorkflowInstanceRow (..), WorkflowName (..), patchSetStepName, patchStepName)
+import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, lookupInstanceSession)
+import Keiro.Workflow.Schema (lookupStepResult, lookupStepResultTx)
+import Kioku.Id (SessionId, parseId)
 import Kioku.Session (SessionRow (..))
 import Kioku.Session qualified as Session
 import Kiroku.Store.Connection (KirokuStore (..))
@@ -109,26 +111,52 @@ gatherRunFacts store agent runId =
 -- | Read a retained instance for a known admission without reconciling the
 -- queue. The recorded job still has to establish ownership of the instance.
 gatherAdmittedRunFacts :: KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
-gatherAdmittedRunFacts = gatherStoredFacts (AdmittedIndex Nothing)
+gatherAdmittedRunFacts = gatherStoredFacts AdmittedIndex
 
--- | Keep the same owner classification for single and multi-run reads.
--- The ledger can read every requested pair at once. Workflow and session
--- facts still come through the individual owner operations.
+-- | Only gather facts that affect the fleet lifecycle or validate its journal.
+-- Session content, evidence, delivery locations and refusal details belong to
+-- other views. Use one pool checkout and a shared read-only step snapshot.
+-- Keiro still requires point queries for each header and named step.
 gatherAdmittedBatch :: KirokuStore -> [(AgentName, WorkflowId)] -> IO [Either RunStatusFailure (Maybe RunFacts)]
+gatherAdmittedBatch _ [] = pure []
 gatherAdmittedBatch store keys = do
+  let unavailable = replicate (length keys) (Left RunStatusStoreUnavailable)
+      headers = traverse (lookupInstanceSession agentRunWorkflowName . snd) keys
   admittedRequests store.pool keys >>= \case
-    Left _ -> pure (replicate (length keys) (Left RunStatusStoreUnavailable))
+    Left _ -> pure unavailable
     Right rows -> do
       let receipts = Map.fromList [((row.agentName, row.runId), row) | row <- rows]
-      traverse (uncurry (gatherStoredFacts (AdmittedIndex (Just receipts)) store)) keys
+          readOne (_, Nothing) = pure (Right Nothing)
+          readOne (key@(agent, runId), Just row) = do
+            let fetch = lookupStepResultTx runId.unWorkflowId agentRunWorkflowName.unWorkflowName (fromIntegral row.generation)
+            ingest <- fetch "ingest-job"
+            let initial = maybe Map.empty (Map.singleton "ingest-job") ingest
+            case recordedJob initial of
+              Just job | job.agentName == agent -> do
+                linked <- forM lifecycleLabels \label -> (label,) <$> fetch label
+                let steps = initial <> Map.fromList [(label, value) | (label, Just value) <- linked]
+                pure do
+                  _ <- outcomeFacts steps
+                  _ <- sessionLink steps
+                  pure (Just (RunFacts (Map.lookup key receipts) (Just row) steps Nothing Nothing Nothing))
+              _ -> pure (Left RunStatusHistoryInvalid)
+      result <- Pool.use store.pool do
+        before <- headers
+        facts <- Tx.transaction Tx.RepeatableRead Tx.Read (traverse readOne (zip keys before))
+        after <- headers
+        -- A replacement must never inherit the original admission's proof.
+        let identity = fmap (\row -> (row.createdAt, row.generation))
+        pure (if map identity before == map identity after then facts else unavailable)
+      pure (either (const unavailable) id result)
 
-data FactsRead = PublicStatus | AdmittedIndex !(Maybe (Map (AgentName, WorkflowId) RunRequestRow))
+lifecycleLabels :: [Text]
+lifecycleLabels = ["open-session", "complete", "lookup-agent", patchSetStepName, patchStepName outcomePatch, "outcome-contract", "run-outcome"]
+
+data FactsRead = PublicStatus | AdmittedIndex
 
 gatherStoredFacts :: FactsRead -> KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
 gatherStoredFacts source store agent runId = do
-  request <- case source of
-    AdmittedIndex (Just receipts) -> pure (Right (Map.lookup (agent, runId) receipts))
-    _ -> lookupRunRequest store.pool agent runId
+  request <- lookupRunRequest store.pool agent runId
   case request of
     Left _ -> pure (Left unavailable)
     Right accepted -> do
@@ -141,7 +169,7 @@ gatherStoredFacts source store agent runId = do
         let job = recordedJob (maybe Map.empty (Map.singleton "ingest-job") ingest)
             owned = maybe False ((== agent) . (.agentName)) job
             gather extraLabels = do
-              linked <- forM (["open-session", "record", "complete", "lookup-agent", patchSetStepName, patchStepName outcomePatch, "outcome-contract", "run-outcome"] <> extraLabels) \label -> (label,) <$> lookupAt label
+              linked <- forM ("record" : lifecycleLabels <> extraLabels) \label -> (label,) <$> lookupAt label
               let steps = Map.fromList [(label, value) | (label, Just value) <- ("ingest-job", ingest) : linked]
               evidence <- runTransaction (inspectEvidenceTx runId)
               case outcomeFacts steps >> sessionLink steps of
@@ -155,26 +183,28 @@ gatherStoredFacts source store agent runId = do
           PublicStatus
             | isJust accepted || (isJust instance_ && owned) -> gather []
             | otherwise -> pure (Right Nothing)
-          AdmittedIndex _
+          AdmittedIndex
             | isNothing instance_ -> pure (Right Nothing)
             | owned -> gather ["deliver-outputs"]
             | otherwise -> pure (Left RunStatusHistoryInvalid)
       pure (either (const (Left unavailable)) id stored)
   where
     unavailable = RunStatusStoreUnavailable
-    sessionLink steps
-      | Just value <- Map.lookup "ingest-job" steps,
-        Aeson.Error _ <- (Aeson.fromJSON value :: Aeson.Result RunJob) =
-          Left RunStatusHistoryInvalid
-      | Just value <- Map.lookup "complete" steps,
-        Aeson.Error _ <- (Aeson.fromJSON value :: Aeson.Result (StepResult ())) =
-          Left RunStatusHistoryInvalid
-      | otherwise = case Map.lookup "open-session" steps of
-          Nothing -> Right Nothing
-          Just value -> case Aeson.fromJSON value :: Aeson.Result (StepResult Text) of
-            Aeson.Success (StepProduced raw) -> either (const (Left RunStatusHistoryInvalid)) (Right . Just) (parseId raw)
-            Aeson.Success (StepRefused _) -> Right Nothing
-            Aeson.Error _ -> Left RunStatusHistoryInvalid
+
+sessionLink :: Map Text Aeson.Value -> Either RunStatusFailure (Maybe SessionId)
+sessionLink steps
+  | Just value <- Map.lookup "ingest-job" steps,
+    Aeson.Error _ <- (Aeson.fromJSON value :: Aeson.Result RunJob) =
+      Left RunStatusHistoryInvalid
+  | Just value <- Map.lookup "complete" steps,
+    Aeson.Error _ <- (Aeson.fromJSON value :: Aeson.Result (StepResult ())) =
+      Left RunStatusHistoryInvalid
+  | otherwise = case Map.lookup "open-session" steps of
+      Nothing -> Right Nothing
+      Just value -> case Aeson.fromJSON value :: Aeson.Result (StepResult Text) of
+        Aeson.Success (StepProduced raw) -> either (const (Left RunStatusHistoryInvalid)) (Right . Just) (parseId raw)
+        Aeson.Success (StepRefused _) -> Right Nothing
+        Aeson.Error _ -> Left RunStatusHistoryInvalid
 
 -- The recorded patch snapshot also identifies a new playbook if both
 -- outcome steps are missing. A suspended workflow may still be before them.

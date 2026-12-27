@@ -191,5 +191,8 @@ admitBetweenPages store manager port auth = do
   [current] <- pure [key | Summary key "retained" (Just "executing") <- map (.node) fresh.edges]
   assertBool "admission replaces the pending handle" (current /= ref)
   length [() | Summary _ "pending" _ <- map (.node) fresh.edges] @?= 1
+  -- Both the expired pending binding and the live admission are still
+  -- cached. UUID ordering must never decide which one a refresh reuses.
+  forM_ [1 .. 8 :: Int] \_ -> page >>= \again -> again @?= fresh
   Ledger.lookupRunRequest store.pool agent receipt.runId >>= (@?= Right (Just receipt))
   forM_ [1 .. 21 :: Int] \i -> enqueue ("completed-" <> T.pack (show i)) >>= install WfCompleted

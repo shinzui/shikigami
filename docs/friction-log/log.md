@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+* **Update**: FRIC-165 promoted: Requested a bounded multi-key owner read for current headers and selected steps.
+
+
 * **Addition**: FRIC-165 records blocked interface friction with mori://shinzui/keiro/packages/keiro: Fleet lifecycle reads require one workflow owner query per run
 
 

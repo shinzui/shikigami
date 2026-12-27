@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.3-astra"
   at: "2026-12-27T19:06:46Z"
 frictionId: FRIC-165
-status: logged
+status: "promoted"
 impact: blocked
 kind: interface
 origin: "mori://shinzui/shikigami"
@@ -14,6 +14,11 @@ affects: "mori://shinzui/keiro/packages/keiro"
 affectedVersion: "0.26.0.0"
 plan: "docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md"
 workaround: "Batch Shikigami admissions and pending receipts and use the existing read-only workflow API for each distinct candidate. Keep set-based qualification open."
+promotedTo: "mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75"
+amended:
+  - by: "codex-cli/gpt-6.3-astra"
+    at: "2026-12-27T20:04:36Z"
+    change: "Requested a bounded multi-key owner read for current headers and selected steps."
 ---
 # Fleet lifecycle reads require one workflow owner query per run
 

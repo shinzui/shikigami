@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-27T18:56:02Z
       mode: "implement"
       note: "Build the read-only fleet inventory from first admissions and retained request receipts."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:04:36Z
+      mode: "implement"
+      note: "Narrow fleet evidence reads, recheck identities and stabilize post-admission links."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -125,13 +130,27 @@ The full PostgreSQL run passed 644 cases before the later worker guard,
 which has separate focused coverage. Do not treat this as qualification
 of owner query counts or production refresh capacity.
 
+2026-12-27. All twelve RunIndex tests and all three operations scenarios
+passed. The five-trigger fixture now drops the repository evidence read
+table and verifies no session, evidence or output bodies enter the fleet
+facts. Both listeners repeated the post-admission selection eight times
+with identical handles and cursors. The two overview scans took 13 ms
+and 12 ms respectively on disposable databases. One workflow connection
+now brackets a repeatable-read step snapshot with header checks. Each
+header and label still costs a point query. M1 awaits
+`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`
+and M2 still needs shared-view query counts under churn.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
-tracks an upstream interface gap. First admissions and retained receipts
-use set-based reads. Current workflow identity and lifecycle still require
-per-candidate owner calls. Keep the batch qualification open and avoid
-direct SQL against another owner's schema.
+was promoted to `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`.
+First admissions and retained receipts use set-based reads. The selected
+release and the 0.28.0.0 tag both lack an exact multi-key workflow read.
+
+When the pending and admitted bindings coexist, selecting one binding
+per workflow by random reference order can discard the current handle.
+Look up the exact owner within the deployment and workflow instead.
 
 Public run history records HTTP acceptance. Local listing can include report paths and
 raw reasons. Neither response can be served directly as a deployment-wide browser view.

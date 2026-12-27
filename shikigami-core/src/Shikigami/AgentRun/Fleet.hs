@@ -11,7 +11,6 @@ module Shikigami.AgentRun.Fleet
     initial,
     advance,
     lookupRows,
-    inspectAdmission,
     Failure (..),
   )
 where
@@ -87,11 +86,6 @@ authorized access row =
 
 -- | Only the original generation has a proven link to the admission.
 -- Even unrestricted operators cannot navigate to a replacement workflow.
-inspectAdmission :: KirokuStore -> WorkflowId -> Index.FirstAdmission -> IO (Either Failure (Maybe Row))
-inspectAdmission store wid admission = do
-  result <- Status.gatherAdmittedRunFacts store admission.agent wid
-  pure (fromOwner wid admission result)
-
 fromOwner :: WorkflowId -> Index.FirstAdmission -> Either Status.RunStatusFailure (Maybe Status.RunFacts) -> Either Failure (Maybe Row)
 fromOwner wid admission result =
   let historic retention = Row wid admission.agent (Admission admission Nothing) admission.admittedAt retention Nothing Nothing Nothing Nothing

@@ -26,6 +26,11 @@ provenance:
       at: 2026-12-27T18:29:05Z
       mode: "implement"
       note: "Start the scoped operations host and independent contract checks in Plan 167 M1."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T20:04:36Z
+      mode: "implement"
+      note: "Track four upstream workflow requests and the remaining observation and supervision gates."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -205,8 +210,10 @@ supplies verified scopes, admission-bound references, and a tested client on
 both hosts. The mounted regression and compatibility checks passed. EP-2
 serves agent and run discovery, filtered overviews and live first-page
 replacements on both hosts. Trigger and subscriber isolation checks pass.
-Fully set-based workflow reads remain
-open under [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
+Fleet reads skip session and evidence content and recheck workflow
+identity. The remaining set-based read gate is tracked by
+`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`
+from [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
 EP-5 has a tested root and receipt transaction, including claim recovery.
 Both hosts expose independently authorized receipt and audit reads.
 Worker recovery now checks the reviewed transfer through the existing
@@ -222,6 +229,15 @@ covers the mounted reads. The full compatibility check passed across
 No live gateway or production deployment was exercised.
 
 ## Surprises & Discoveries
+
+The workflow owner needs distinct guarantees for three decisions. A
+resource transaction needs to hold reviewed generations through commit
+(`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76`).
+Cancellation must stop at a generation change
+(`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-77`).
+Approvals need an attributable winner while the wait is still eligible
+(`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-78`).
+All four requests are proposals. No release gate has changed.
 
 The [HTTP history](../capabilities/http-agent-run-lifecycle.md) lists request acceptances.
 It omits non-HTTP work and some status reads can reconcile dead letters. The fleet therefore

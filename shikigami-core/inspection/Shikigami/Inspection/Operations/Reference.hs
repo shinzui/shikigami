@@ -99,10 +99,10 @@ issueRows (References table) scope rows = do
   fresh <- replicateM (length rows) (RunReference <$> UUID.nextRandom)
   atomically do
     active <- Map.filter (\(Binding deadline _ _ _) -> deadline > now) <$> readTVar table
-    let existing = Map.fromList [(wid, (ref, owner)) | (ref, Binding _ deployment wid owner) <- Map.toList active, deployment == scope.deployment]
-        choose candidate row = case Map.lookup row.runId existing of
-          Just (ref, original) | original == row.owner -> ref
-          _ -> candidate
+    let existing = Map.fromListWith (<>) [(wid, [(owner, ref)]) | (ref, Binding _ deployment wid owner) <- Map.toList active, deployment == scope.deployment]
+        choose candidate row = case Map.lookup row.runId existing >>= lookup row.owner of
+          Just ref -> ref
+          Nothing -> candidate
         keys = zipWith choose fresh rows
         new = Map.fromList [(key, Binding (addUTCTime 900 now) scope.deployment row.runId row.owner) | (key, row) <- zip keys rows]
         next = Map.union active new
