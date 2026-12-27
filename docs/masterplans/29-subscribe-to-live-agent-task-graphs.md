@@ -70,7 +70,7 @@ their own fixed names and payloads.
 
 [ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) requires current
 evidence for each wait and action. [ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
-distinguishes a foreground wait from concurrent work. [Proposed ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
+distinguishes a foreground wait from concurrent work. [ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
 defines what can be shared across viewers and how to recover a view.
 
 
@@ -79,7 +79,7 @@ defines what can be shared across viewers and how to recover a view.
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 1 | Watch a bounded run graph through shared Streamly updates | [docs/plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md) | [Plan 159 M2](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) (accepted) | None | Complete |
-| 2 | Serve live task graphs on the authenticated inspection listener | [docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) | EP-1 | None | In Progress |
+| 2 | Serve live task graphs on the authenticated inspection listener | [docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) | EP-1 | None | Complete |
 
 
 ## Dependency Graph
@@ -122,11 +122,10 @@ without requiring UI work. Record each child's evidence in ADR 152 and review it
 
 ## Progress
 
-2026-12-27. Plan 165 passed its gates. Plan 166 is integrating the server mount.
-Final acceptance requires the local watch and authenticated listener to recover after missed
-updates, a healthy viewer and ordinary workflow to progress beside a stalled client, and all
-watch resources to drain before store shutdown.
-
+2026-12-27. Both plans and their integration checks passed. The local command
+and server inspection listener recover from missed updates. A stalled socket
+left the ordinary workflow and its healthy viewer free to finish. The listener
+released graph workers, reads, queued bytes and connections before store teardown.
 
 ## Surprises & Discoveries
 
@@ -135,6 +134,9 @@ lookups. A metadata-only read skips the inbox but still includes child identifie
 `shikigami-core/src/Shikigami/Agent/Approval.hs`, `approvalWorkflowId` uses the review id
 directly. Both node keys and edge endpoints need the restricted projection.
 
+A new subscriber may arrive during the last read of a running workflow.
+Only viewers registered before sampling can use that result. The shared
+worker takes another sample for later arrivals, including after completion.
 
 The idle CLI case stalled in both acceptance runs (FRIC-162 and FRIC-163 in
 `docs/friction-log/`). [IR-33](../improvement-requests/bound-idle-cli-session-cleanup.md)
@@ -149,8 +151,21 @@ always start again from a snapshot.
 2026-12-27. Keep the two deliverables and whole-child dependency. Both transports must consume
 one scoped projection, since dropping the local action alone still exposes private identifiers.
 
+2026-12-27. Accept ADR 152. Bind display policy and evidence to the registry.
+Share read and connection limits with native inspection. Charge delivery to
+one queue per socket and include the frame being written in its limits.
+
 
 ## Outcomes & Retrospective
 
-2026-12-27 revision. Plan 159 M2 passed, so the local watch can start. Both plans now use the
-delivered wait evidence and share explicit display and recovery checks.
+Both entry points follow confirmed waits on one admitted run. The local trial
+withdrew an answered approval before resume. The inspection trial reproduced
+the same transition without disclosing the review id or action. Two sockets
+shared a producer. After one viewer discarded an update and reconnected,
+its new snapshot agreed with a fresh poll. This work adds no event history,
+mutation authority or change to the public agent API.
+
+The integration suites, kernel checks, Keiro gate and all 25 baseline surfaces
+passed. The new administrative protocol is provisional and report-only.
+FRIC-162 and FRIC-163 in `docs/friction-log/` were promoted to IR-33. Waiting
+for the end event in the idle fixture removed the observed teardown race.

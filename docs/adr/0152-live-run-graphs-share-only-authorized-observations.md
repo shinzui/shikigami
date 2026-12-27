@@ -2,7 +2,7 @@
 
 Date: 2026-12-27
 
-Status: Proposed under [MasterPlan 29](../masterplans/29-subscribe-to-live-agent-task-graphs.md).
+Status: Accepted under [MasterPlan 29](../masterplans/29-subscribe-to-live-agent-task-graphs.md).
 
 ## Context
 

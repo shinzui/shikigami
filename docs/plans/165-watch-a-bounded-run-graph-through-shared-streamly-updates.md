@@ -107,7 +107,7 @@ The owner already checks approval and execution evidence through
 `shikigami-core/src/Shikigami/Execution/Observation.hs`. Follow
 [ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) for current waits,
 [ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md) for
-summary joins and [proposed ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
+summary joins and [ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
 for visibility and recovery.
 
 [ADR 21](../adr/0021-operator-verbs-wrap-the-owning-library.md) and

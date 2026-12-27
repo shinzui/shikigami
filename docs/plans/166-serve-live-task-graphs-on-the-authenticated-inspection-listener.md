@@ -49,12 +49,14 @@ reader is slow, and workers keep their existing inspection routes.
 
 - [x] 2026-12-27 UTC. M1. A server-only HTTP read returns the same safe graph as the administrative projection.
 - [x] 2026-12-27 UTC. M2. Two authenticated sockets share one producer and recover a missed change from a fresh snapshot.
-- [ ] M3. Backpressure, denial and shutdown release resources without blocking ordinary runs.
-
+- [x] 2026-12-27 UTC. M3. Backpressure, denial and shutdown release resources without blocking ordinary runs.
 
 M1 passed 108 server and 314 worker tests. M2 passed 109 server tests. All 11
-focused graph cases passed with delivery, admission and shutdown limits. The final
-integration suites and clean candidate checks remain in progress.
+focused graph cases passed with delivery, admission and shutdown limits. M3
+passed 1,000 core, 640 PostgreSQL, 117 server, 314 worker and 49 baseline tests.
+The executable builds, CLI links, kernel fitness, Keiro gate against
+`api-baseline-v1` and baseline checks passed. The inspection examples are
+provisional and report-only. All 24 enforcing surfaces remained clean.
 
 ## Surprises & Discoveries
 
@@ -62,7 +64,6 @@ The existing server tests call the generic runtime with a list of prebuilt surfa
 server-only graph factory would be absent from that path. The composed CORS middleware
 adds browser response headers but lets a disallowed Origin reach the application. Check
 the Origin explicitly before either graph operation.
-
 
 The pinned release of `mori://shinzui/keiro/packages/keiro-ops-http` accepts
 the origin list, security flag and headers. The development checkout also takes a
@@ -85,7 +86,6 @@ database limits.
 views separately because the native registry owns only its own drivers. Exercise both
 protocols together at capacity.
 
-
 2026-12-27. Run the built local front door against the test database with a stub
 provider and temporary inbox. This produces a suspended admission and lets the test
 resolve and resume it through its owner without duplicating workflow construction.
@@ -94,6 +94,43 @@ the same mount with no pauses. Compare normalized listener JSON in the baseline
 because this administrative protocol sits outside the public OpenAPI document.
 
 ## Outcomes & Retrospective
+
+With notifications disabled and the clock fixed, GET agreed with both initial
+snapshots. The remaining peer applied the update after resolution. Its graph,
+a second GET and the reconnected viewer’s fresh snapshot agreed. Both sockets
+received success after resume. The six owner reads comprised two polls and
+four shared samples. A wrong base failed reconstruction. Schema drift suspended
+publication until a fresh snapshot, even when the graph had not changed.
+
+| Observation | Native drivers | Connections | Graph workers | Viewers | Total owner reads | Active reads | Frames | Bytes |
+|---|---|---|---|---|---|---|---|---|
+| Before polling | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| After terminal and disconnect | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
+| Separate shutdown during a read | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+
+Two sockets shared one graph worker and no native driver. With a two-frame
+cap and one read permit, a blocked writer held one frame in flight and one
+queued. Native HTTP succeeded and the healthy peer saw the workflow complete.
+The blocked viewer received `resync` and rejoined at a terminal snapshot.
+A separate delivery timeout released its in-flight reservation.
+
+An exclusive lock on the admission table produced a bounded 503. With 300
+extra child rows and a 100 ms refresh interval, the view reported partial
+coverage and made between one and six further reads in 550 ms. The ordinary
+workflow still resumed and completed. These measurements cover the fixture
+workload only.
+
+FRIC-163 in `docs/friction-log/` was promoted to [IR-33](../improvement-requests/bound-idle-cli-session-cleanup.md).
+The idle fixture now waits for its cleanup event before closing the bridge.
+The CLI session group passed three consecutive runs. One unrelated 100 ms
+judgment deadline test missed a request under load and passed unchanged on the
+full rerun.
+
+Two additional repository checks still reported pre-existing findings.
+The Haskell conventions check listed 31 findings in five files unchanged
+from the starting commit. Mori reported 29 plan reference errors identical
+to those from the prior improvement request bundle. The local OKF checks
+passed and Mori resolved IR-33.
 
 
 ## Context and Orientation
@@ -112,7 +149,7 @@ the inbox but leaves private child ids in the result. Apply the administrative p
 before caching or encoding. [ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md)
 requires current wait evidence. [ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
 permits a summary reason and deadline on the execution only for a confirmed foreground wait.
-[Proposed ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md) limits
+[ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md) limits
 inspection to the requested run, lifecycle, coverage, observation time, visible dependency
 structure, generations, safe state, reason and deadlines. Only opaque aliases may name
 children. Never encode a raw explanation, local action or protected content.
