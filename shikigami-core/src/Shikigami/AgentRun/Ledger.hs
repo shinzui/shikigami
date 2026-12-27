@@ -20,6 +20,7 @@ module Shikigami.AgentRun.Ledger
     lookupRunRequestById,
     pendingRequests,
     pendingRequestsById,
+    admittedRequests,
     recordDeadLetter,
     refreshRunDisposition,
     listRunRequests,
@@ -397,6 +398,21 @@ pendingRequestsById pool caller ids =
         <> Snippet.encoderAndParam (E.nonNullable (E.foldableArray (E.nonNullable E.text))) (map (.unWorkflowId) ids)
         <> Snippet.sql "::text[])"
     )
+
+-- | Read only ledger rows for the exact agent and run pairs established
+-- by the original admissions. The id alone need not be globally unique.
+admittedRequests :: Pool -> [(AgentName, WorkflowId)] -> IO (Either Text [RunRequestRow])
+admittedRequests _ [] = pure (Right [])
+admittedRequests pool keys =
+  let array = Snippet.encoderAndParam (E.nonNullable (E.foldableArray (E.nonNullable E.text)))
+   in readReceipts
+        pool
+        ( Snippet.sql ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE (agent_name,run_id) IN (SELECT * FROM unnest(")
+            <> array (map (agentNameText . fst) keys)
+            <> Snippet.sql "::text[],"
+            <> array (map ((.unWorkflowId) . snd) keys)
+            <> Snippet.sql "::text[]))"
+        )
 
 readReceipts :: Pool -> Snippet.Snippet -> IO (Either Text [RunRequestRow])
 readReceipts pool selection = do

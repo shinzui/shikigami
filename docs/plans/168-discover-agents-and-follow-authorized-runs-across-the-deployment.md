@@ -89,6 +89,13 @@ disconnected an idle client within two seconds. Expiring one grant left
 another viewer able to receive a directory change. The independent client
 read both new socket sequences. All four contract comparisons passed.
 
+2026-12-27. All twelve RunIndex PostgreSQL tests passed. Five real
+workflows recorded schedule, operator, event, stream and delegation
+triggers. Discovery and exact lookup agreed on each trigger and successful
+lifecycle. A single ledger query now loads the retained receipts for all
+admitted agent and workflow pairs, including when the HTTP caller differs.
+FRIC-165 remains open for the separate workflow and associated owner calls.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)

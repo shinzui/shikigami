@@ -16,7 +16,7 @@ module Shikigami.AgentRun.Fleet
   )
 where
 
-import Control.Monad (forM, guard)
+import Control.Monad (guard)
 import Data.Aeson qualified as A
 import Data.Bifunctor (first)
 import Data.Int (Int32)
@@ -90,26 +90,30 @@ authorized access row =
 inspectAdmission :: KirokuStore -> WorkflowId -> Index.FirstAdmission -> IO (Either Failure (Maybe Row))
 inspectAdmission store wid admission = do
   result <- Status.gatherAdmittedRunFacts store admission.agent wid
+  pure (fromOwner wid admission result)
+
+fromOwner :: WorkflowId -> Index.FirstAdmission -> Either Status.RunStatusFailure (Maybe Status.RunFacts) -> Either Failure (Maybe Row)
+fromOwner wid admission result =
   let historic retention = Row wid admission.agent (Admission admission Nothing) admission.admittedAt retention Nothing Nothing Nothing Nothing
-  pure case result of
-    Left Status.RunStatusStoreUnavailable -> Left Unavailable
-    Left Status.RunStatusHistoryInvalid -> Right (Just (historic InvalidHistory))
-    Right Nothing -> Right (Just (historic NotRetained))
-    Right (Just facts) -> Right do
-      row <- facts.instance_
-      value <- Map.lookup "ingest-job" facts.steps
-      A.Success job <- pure (A.fromJSON @RunJob value)
-      guard (job.routeKind == AgentWorkflowRoute && job.agentName == admission.agent && runJobWorkflowId job == wid)
-      guard (Just (runKeyText job.idempotencyKey) == admission.idempotencyKey && identityText job.identity == Right admission.principal)
-      guard (row.createdAt <= admission.admittedAt && row.generation == 0)
-      guard (all (\receipt -> receipt.runKey == job.idempotencyKey && receipt.payloadFingerprint == Ledger.runRequestFingerprint job) facts.request)
-      let proof = Proof row.createdAt row.generation job.repository (objectiveIdText . (.objectiveId) <$> job.objective)
-          status = Status.classifyRun admission.agent wid facts
-          activity = case (status.lifecycle, row.status) of
-            (Status.Running, WfSuspended) -> Just Waiting
-            (Status.Running, WfRunning) -> Just Executing
-            _ -> Nothing
-      pure (Row wid admission.agent (Admission admission (Just proof)) admission.admittedAt Retained ((.disposition) <$> facts.request) (Just status.lifecycle) status.trigger activity)
+   in case result of
+        Left Status.RunStatusStoreUnavailable -> Left Unavailable
+        Left Status.RunStatusHistoryInvalid -> Right (Just (historic InvalidHistory))
+        Right Nothing -> Right (Just (historic NotRetained))
+        Right (Just facts) -> Right do
+          row <- facts.instance_
+          value <- Map.lookup "ingest-job" facts.steps
+          A.Success job <- pure (A.fromJSON @RunJob value)
+          guard (job.routeKind == AgentWorkflowRoute && job.agentName == admission.agent && runJobWorkflowId job == wid)
+          guard (Just (runKeyText job.idempotencyKey) == admission.idempotencyKey && identityText job.identity == Right admission.principal)
+          guard (row.createdAt <= admission.admittedAt && row.generation == 0)
+          guard (all (\receipt -> receipt.runKey == job.idempotencyKey && receipt.payloadFingerprint == Ledger.runRequestFingerprint job) facts.request)
+          let proof = Proof row.createdAt row.generation job.repository (objectiveIdText . (.objectiveId) <$> job.objective)
+              status = Status.classifyRun admission.agent wid facts
+              activity = case (status.lifecycle, row.status) of
+                (Status.Running, WfSuspended) -> Just Waiting
+                (Status.Running, WfRunning) -> Just Executing
+                _ -> Nothing
+          pure (Row wid admission.agent (Admission admission (Just proof)) admission.admittedAt Retained ((.disposition) <$> facts.request) (Just status.lifecycle) status.trigger activity)
 
 queued :: Access -> Ledger.RunRequestRow -> Maybe Row
 queued access receipt = do
@@ -169,7 +173,8 @@ classify store access rows requests = do
   let claimed = Set.fromList (map fst rows)
       candidates = [(wid, admission) | (wid, Right admission) <- rows, maybe True (== admission.agent) access.agent]
       pending = mapMaybe (queued access) [receipt | receipt <- requests, Set.notMember receipt.runId claimed]
-  results <- forM candidates (uncurry (inspectAdmission store))
+  facts <- Status.gatherAdmittedBatch store [(admission.agent, wid) | (wid, admission) <- candidates]
+  let results = zipWith (uncurry fromOwner) candidates facts
   pure do
     admitted <- catMaybes <$> sequence results
     pure (filter (authorized access) admitted <> pending)

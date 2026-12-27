@@ -26,7 +26,7 @@ import Relay.Pagination qualified as Relay
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.Run.Key (parseRunKey)
-import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), runJobWorkflowId)
+import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), defaultAgentRunHooks, runAgentRunWorkflow)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
@@ -266,6 +266,26 @@ tests fixture =
           observe access >>= (@?= [(wid, Fleet.Retained, Just Status.Succeeded)])
           observe scoped >>= (@?= [])
           Ledger.lookupRunRequest store.pool job.agentName wid >>= (@?= Right (Just receipt)),
+      testCase "fleet discovery follows the journaled trigger across all five admission kinds" $ withShikigamiFreshDatabase fixture \connection -> do
+        let settings = defaultConnectionSettings connection
+        withStore settings \store -> do
+          tracer <- noopTracer
+          behaviorEnv <- newBehaviorEnv
+          let env = AppEnv {connectionSettings = settings, tracer, metrics = Nothing, store = Just store}
+              deps = (testDepsWithAgents env behaviorEnv defaultAgentRunHooks [decl]) {actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests}
+              triggers = [(TriggeredBySchedule, "schedule"), (TriggeredByOperator, "operator"), (TriggeredByEvent, "event"), (TriggeredByStream, "stream"), (TriggeredByDelegation, "delegation")]
+              inputs = [(job {triggerKind = trigger, idempotencyKey = checked (parseRunKey ("heartbeat:fleet-" <> label))}, label) | (trigger, label) <- triggers]
+              access = Fleet.Access (Ledger.callerAttribution "operator") (Just job.agentName) (\_ _ _ _ -> True)
+              expected = Map.fromList [(runJobWorkflowId input, Just label) | (input, label) <- inputs]
+          forM_ inputs \(input, _) -> do
+            result <- runAgentRunWorkflow deps input
+            assertBool (show result) (isCompleted result)
+          (rows, Nothing) <- right =<< Fleet.advance store access defaultRunIndexLimit Fleet.initial
+          batch <- right =<< Fleet.lookupRows store access (Map.keys expected)
+          forM_ [rows, batch] \visible -> do
+            length visible @?= length inputs
+            Map.fromList [(row.runId, row.trigger) | row <- visible] @?= expected
+            map (.lifecycle) visible @?= replicate (length inputs) (Just Status.Succeeded),
       testCase "real successful and permanently failed runs agree with the public reader" $ withShikigamiFreshDatabase fixture \connection -> do
         let settings = defaultConnectionSettings connection
         withStore settings \store -> do

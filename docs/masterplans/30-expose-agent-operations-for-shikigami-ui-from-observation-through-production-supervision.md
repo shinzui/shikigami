@@ -203,7 +203,9 @@ without relying on either UI repository.
 [Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md)
 supplies verified scopes, admission-bound references, and a tested client on
 both hosts. The mounted regression and compatibility checks passed. EP-2
-serves run discovery and detail. Fully set-based workflow reads remain
+serves agent and run discovery, filtered overviews and live first-page
+replacements on both hosts. Trigger and subscriber isolation checks pass.
+Fully set-based workflow reads remain
 open under [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
 EP-5 has a tested root and receipt transaction, including claim recovery.
 No command is mounted. EP-3, EP-4 and EP-6 await their owner interfaces. EP-7

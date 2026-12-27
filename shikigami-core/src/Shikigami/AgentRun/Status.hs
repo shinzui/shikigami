@@ -10,6 +10,7 @@ module Shikigami.AgentRun.Status
     runStatusFailureText,
     gatherRunFacts,
     gatherAdmittedRunFacts,
+    gatherAdmittedBatch,
     classifyRun,
     deriveRunStatus,
     lifecycleText,
@@ -37,7 +38,7 @@ import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.RunJob (RunJob (..), TriggerKind (..))
 import Shikigami.Agent.Workflow (StepResult (..))
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
-import Shikigami.AgentRun.Ledger (RunDisposition (..), RunRequestRow (..), lookupRunRequest, refreshRunDisposition)
+import Shikigami.AgentRun.Ledger (RunDisposition (..), RunRequestRow (..), admittedRequests, lookupRunRequest, refreshRunDisposition)
 import Shikigami.AgentRun.Outcome
 import Shikigami.Behavior.Error (boundedBehaviorDetail)
 import Shikigami.Directory.Store (RunSkip (..), lookupDrainSkip)
@@ -108,13 +109,26 @@ gatherRunFacts store agent runId =
 -- | Read a retained instance for a known admission without reconciling the
 -- queue. The recorded job still has to establish ownership of the instance.
 gatherAdmittedRunFacts :: KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
-gatherAdmittedRunFacts = gatherStoredFacts AdmittedIndex
+gatherAdmittedRunFacts = gatherStoredFacts (AdmittedIndex Nothing)
 
-data FactsRead = PublicStatus | AdmittedIndex
+-- | Keep the same owner classification for single and multi-run reads.
+-- The ledger can read every requested pair at once. Workflow and session
+-- facts still come through the individual owner operations.
+gatherAdmittedBatch :: KirokuStore -> [(AgentName, WorkflowId)] -> IO [Either RunStatusFailure (Maybe RunFacts)]
+gatherAdmittedBatch store keys = do
+  admittedRequests store.pool keys >>= \case
+    Left _ -> pure (replicate (length keys) (Left RunStatusStoreUnavailable))
+    Right rows -> do
+      let receipts = Map.fromList [((row.agentName, row.runId), row) | row <- rows]
+      traverse (uncurry (gatherStoredFacts (AdmittedIndex (Just receipts)) store)) keys
+
+data FactsRead = PublicStatus | AdmittedIndex !(Maybe (Map (AgentName, WorkflowId) RunRequestRow))
 
 gatherStoredFacts :: FactsRead -> KirokuStore -> AgentName -> WorkflowId -> IO (Either RunStatusFailure (Maybe RunFacts))
 gatherStoredFacts source store agent runId = do
-  request <- lookupRunRequest store.pool agent runId
+  request <- case source of
+    AdmittedIndex (Just receipts) -> pure (Right (Map.lookup (agent, runId) receipts))
+    _ -> lookupRunRequest store.pool agent runId
   case request of
     Left _ -> pure (Left unavailable)
     Right accepted -> do
@@ -141,7 +155,7 @@ gatherStoredFacts source store agent runId = do
           PublicStatus
             | isJust accepted || (isJust instance_ && owned) -> gather []
             | otherwise -> pure (Right Nothing)
-          AdmittedIndex
+          AdmittedIndex _
             | isNothing instance_ -> pure (Right Nothing)
             | owned -> gather ["deliver-outputs"]
             | otherwise -> pure (Left RunStatusHistoryInvalid)
