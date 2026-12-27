@@ -1877,6 +1877,7 @@ tests databaseFixture =
                 runAgentRunWorkflow deps runJob >>= assertEqual "parent initially parks" (Right Suspended)
                 completedCount <- resumeApprovalToCompletion appEnv deps
                 assertEqual "permanent failure completes child and parent" 2 completedCount
+                runAppIO appEnv countPendingAwakeables >>= assertEqual "failed notification releases its token" (Right 0)
                 parentSteps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName (runJobWorkflowId runJob) 0)
                 assertEqual "parent records fail-session" (Right True) (Map.member "fail-session" <$> parentSteps)
                 child <- onlyApprovalChild appEnv runJob

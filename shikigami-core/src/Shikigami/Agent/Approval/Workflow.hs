@@ -29,14 +29,16 @@ import Keiro.Workflow
   ( JournalAppendOutcome (..),
     StepName (..),
     Workflow,
+    WorkflowId (..),
     WorkflowJournalEvent (..),
-    WorkflowName,
+    WorkflowName (..),
     currentRunGeneration,
     currentWorkflow,
     prepareJournalAppend,
     step,
   )
-import Keiro.Workflow.Awakeable (AwakeableId)
+import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdToUuid, cancelAwakeable)
+import Keiro.Workflow.Awakeable.Schema qualified as Promises
 import Keiro.Workflow.Child (awaitChild, spawnChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Kioku.Id (SessionId)
@@ -121,6 +123,7 @@ approvalWorkflow ApprovalWorkflowEnv {notifier} mInput = do
   input <- step (StepName "ingest-approval") (ingestApproval mInput)
   (awakeableId, awaitDecision) <-
     Generated.allocateDeclaredAwait Generated.decisionAwait
+  retireUnusedAllocations awakeableId
   notification <-
     step (StepName "notify") do
       liftIO
@@ -136,12 +139,31 @@ approvalWorkflow ApprovalWorkflowEnv {notifier} mInput = do
         Left (PermanentNotification detail) -> pure (ApprovalNotificationPermanentFailure detail)
         Left (TransientNotification detail) -> throwIO (ApprovalNotificationTransientFailure detail)
   case notification of
-    ApprovalNotificationPermanentFailure detail -> pure (ApprovalNotificationFailed detail)
+    ApprovalNotificationPermanentFailure detail -> do
+      void (cancelAwakeable awakeableId)
+      pure (ApprovalNotificationFailed detail)
     ApprovalNotificationSent -> do
       armApprovalDeadline (StepName "decision") awakeableId ((.deadline) input)
       decision <- awaitDecision
       retireApprovalDeadline (StepName "decision")
       pure (ApprovalResolved decision)
+
+-- This child has exactly one named await and never rotates. Registration
+-- precedes the allocation step's journal commit. Only the committed id may
+-- leave this child through notify. Recover any prior interrupted allocation
+-- without exposing its token or touching another workflow's promises.
+retireUnusedAllocations :: (Workflow :> es, Store :> es) => AwakeableId -> Eff es ()
+retireUnusedAllocations retained = do
+  (owner, wid) <- currentWorkflow
+  let scan cursor = do
+        rows <- Promises.lookupAwakeablesOfOwnerPage owner.unWorkflowName wid.unWorkflowId cursor 64
+        forM_ rows \row ->
+          when (row.status == Promises.Pending && row.awakeableId /= awakeableIdToUuid retained) $
+            void (cancelAwakeable (AwakeableId row.awakeableId))
+        case reverse rows of
+          lastRow : _ | length rows == 64 -> scan (Just (lastRow.createdAt, lastRow.awakeableId))
+          _ -> pure ()
+  scan Nothing
 
 approvalRegistry :: ApprovalWorkflowEnv -> WorkflowRegistry AppEffects
 approvalRegistry env =

@@ -62,6 +62,17 @@ age and keep heartbeat thresholds consistent with the callback budget. Retention
 does not poll the generic timer table. Enabled distillation also requires bounded
 source and candidate reads; a bounded number of timers alone is insufficient.
 
+## Automatic learning on restart
+
+The durable run can write one automatic outcome learning per session.
+Use the journaled session id in a dedicated `shikigami:run-learning:`
+UUIDv5 namespace. A retry after the memory write and before the step
+commit presents the same id to the memory owner. That owner checks
+the payload, including tags, content and scope, and tolerates a changed
+call time. Explicit Flow writes keep their own label-based ids. This rule
+is independent of the proposed sharing and retention changes above.
+See the [campaign recovery cases](../evidence/campaign-recovery.md).
+
 ## Alternatives rejected
 
 Moving sessions into the global bucket conflates sharing with conversation

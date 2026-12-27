@@ -57,11 +57,22 @@ Both answered approvals initially retained a scheduled deadline. A global timer
 count also included unrelated memory extraction jobs. The fixture checks the
 approval owner and the run's child links independently.
 
+Rolling back the allocation journal left a registered token. A retry
+originally kept two pending tokens for one child. Rolling back the
+`record` journal similarly exposed two automatic learnings for the same
+session. The memory owner accepts repeated writes under the same id and
+checks content. A new random id on retry had bypassed this protection.
+
 The gate computes its verdict on replay and has no separate write. An inline output
 adapter can be called again if its effect succeeds before the enclosing step commits.
 
 
 ## Decision Log
+
+2026-12-27. Keep one live allocation per single-generation review child.
+Cancel the retained allocation on permanent notification failure. Derive
+the automatic learning id from the already journaled session. Preserve
+the original steps, stored result types and replay of historical ids.
 
 2026-12-27. Intercept transactions only in the fixture. Observe a chosen
 journal entry using the exported lookup inside the committing transaction.
@@ -85,6 +96,11 @@ M1 passed the approved control and the two first-answer interruptions. Both
 worktrees each contained one README commit. Eight keyed children settled, two
 failed gates were overridden and no review deadline or pending promise remained.
 
+
+The learning interruption reproduced two rows before the fix. Both
+sides then passed with one row matching the returned memory id. The
+campaign also compares each settlement to Git HEAD and the entire
+parent step index across terminal redelivery.
 
 ## Context and Orientation
 

@@ -2,11 +2,16 @@
 -- writer is discarded before its caller can observe the transaction result.
 module Shikigami.RecoveryBoundary where
 
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (poll, wait, withAsync)
 import Control.Exception
-import Control.Monad (when)
+import Control.Monad (unless, void, when)
+import Data.Aeson (Value)
+import Data.Aeson qualified as A
 import Data.IORef
 import Data.Maybe (isJust)
 import Data.Text (Text)
+import Data.Time (UTCTime)
 import Effectful (Eff, liftIO)
 import Effectful.Dispatch.Dynamic (interpose, passthrough)
 import Hasql.Transaction qualified as Tx
@@ -15,11 +20,15 @@ import Keiro.Workflow.Schema (lookupStepResultTx)
 import Kiroku.Store.Effect (Store (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.App (AppEffects, AppEnv (..), runAppIO)
-import Test.Tasty.HUnit ((@?=))
+import Shikigami.Process.Attempt (AttemptResult)
+import Shikigami.Process.Local
+import System.Directory (doesFileExist, getFileSize)
+import System.FilePath ((</>))
+import Test.Tasty.HUnit (assertFailure, (@?=))
 
 data Side = Before | After deriving stock (Eq, Show)
 
-data Point = Journal WorkflowName WorkflowId Text | External FilePath deriving stock (Eq, Show)
+data Point = Journal WorkflowName WorkflowId Text | External FilePath | Intent WorkflowId | Effect WorkflowId | Commit WorkflowId | Answer WorkflowId deriving stock (Eq, Show)
 
 data Cut = Cut Side Point deriving stock (Eq, Show)
 
@@ -69,3 +78,51 @@ observe env schedule = interpose @Store \local op -> do
         interrupt schedule cut
       pure result
     _ -> passthrough local op
+
+-- A test launcher acknowledges a barrier immediately before or after its
+-- effect. A private reaper retains the real process handle. On loss of the
+-- driver, it lets the command finish but never journals the return value.
+aroundAttempt :: Schedule -> Text -> FilePath -> UTCTime -> IO (AttemptResult Value) -> IO (AttemptResult Value)
+aroundAttempt schedule child dir deadline action = do
+  let wid = WorkflowId child
+      files = attemptFiles dir
+      ready = dir </> "blocked"
+      release = dir </> "release"
+      awaitBarrier worker = do
+        blocked <- doesFileExist ready
+        launched <- doesFileExist files.launch
+        unless (blocked && launched) do
+          poll worker >>= \case
+            Just _ -> assertFailure "launcher passed the barrier"
+            Nothing -> threadDelay 10000 >> awaitBarrier worker
+  next schedule >>= \case
+    Just cut@(Cut side (Intent target)) | target == wid -> do
+      doesFileExist files.intent >>= (@?= False)
+      case side of
+        Before -> interrupt schedule cut
+        After -> runAttempt dir deadline A.decodeStrict quietHooks do
+          doesFileExist files.intent >>= (@?= True)
+          doesFileExist files.launch >>= (@?= False)
+          interrupt schedule cut
+    Just cut@(Cut side (Effect target)) | target == wid -> do
+      writeFile (dir </> "stop") (show side <> "\n")
+      withAsync action \worker -> flip finally (writeFile release "" >> void (wait worker)) do
+        awaitBarrier worker
+        doesFileExist (dir </> "effect") >>= (@?= (side == After))
+        getFileSize files.result >>= (@?= 0)
+        interrupt schedule cut
+    _ -> action
+
+-- The public decision write includes its wake step. Bind the selected
+-- review to its private token only in memory after durable allocation.
+armAnswer :: Schedule -> WorkflowName -> WorkflowId -> Text -> IO ()
+armAnswer schedule name wid key =
+  atomicModifyIORef' schedule \case
+    Cut side (Answer target) : rest | target == wid -> (Cut side (Journal name wid key) : rest, ())
+    rest -> (rest, ())
+
+at :: Schedule -> Side -> Point -> IO () -> IO ()
+at schedule side point proof = do
+  let cut = Cut side point
+  selected <- next schedule
+  when (selected == Just cut) (proof >> interrupt schedule cut)

@@ -51,15 +51,19 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
+import Data.ByteString qualified as ByteString
 import Data.Foldable (for_, traverse_)
 import Data.Generics.Labels ()
+import Data.KindID.V7 qualified as KindID
 import Data.List (find)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as TextEncoding
 import Data.Time (NominalDiffTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
+import Data.UUID.V5 qualified as UUID.V5
 import Effectful (Eff, IOE, (:>))
 import Effectful.Error.Static (Error, throwError_)
 import Effectful.Exception (trySync)
@@ -82,7 +86,7 @@ import Keiro.Workflow.Child (WorkflowChildFailed (..))
 import Keiro.Workflow.Instance qualified as WorkflowInstance
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Kioku.Api.Types (Confidence (MediumConfidence), MemoryRecord, MemoryType (MemoryPattern))
-import Kioku.Id (MemoryId, SessionId, genMemoryId, genSessionId, idText)
+import Kioku.Id (MemoryId, SessionId, genSessionId, idText)
 import Kioku.Memory qualified as Memory
 import Kioku.Memory.Domain (RecordMemoryData (..))
 import Kioku.Session qualified as Session
@@ -1948,7 +1952,13 @@ recordLearning deps recordedIdentity decl@AgentDecl {memory = MemoryPolicy {reco
 
 recordMemory :: AgentRunDeps -> ResolvedAgentIdentity -> AgentDecl -> SessionId -> Text -> Set.Set Text -> IO (Either StoreError (StepResult MemoryId))
 recordMemory deps recordedIdentity decl sid content' tags' = do
-  mid <- genMemoryId
+  -- There is one automatic outcome learning per durable session. Kioku
+  -- accepts a replay of the same payload under its original id and rejects
+  -- a conflicting write. The session was journaled before this step began.
+  let mid =
+        KindID.decorateKindID $
+          UUID.V5.generateNamed UUID.V5.namespaceURL $
+            ByteString.unpack (TextEncoding.encodeUtf8 ("shikigami:run-learning:" <> idText sid))
   recordedAt' <- getCurrentTime
   kiokuWrite "recording the run's learning" $
     Memory.recordWithContext

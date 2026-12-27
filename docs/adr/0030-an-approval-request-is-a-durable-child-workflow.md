@@ -63,6 +63,16 @@ parent session without awaiting or enqueuing a sink. Remote notification is at-l
 after remote acceptance but before local journal commit may post the same review id and token
 again.
 
+Registration of a random token can survive the loss of its allocation
+journal entry. With one await and one generation, the committed allocation
+identifies the only token the child may advertise. Before notification,
+cancel any other pending allocation owned by that exact workflow name and
+id. Retain the advertised token across transient retries and cancel it on
+permanent notification failure. After consuming the decision, retire the
+child's deadline by its original timer id. Both cleanup operations are
+idempotent. Adding a second await or generation requires revisiting the
+ownership check. See the [restart evidence](../evidence/campaign-recovery.md).
+
 The Keiro DSL declares the child workflow and parent patch, but no signal operation for approval
 resolution. A DSL signal is keyed through a declared workflow key and await label; the implemented
 command is keyed by random `AwakeableId`. Declaring a different operation would violate ADR 0001.

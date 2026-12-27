@@ -301,7 +301,18 @@ before playbook admission and `run-outcome` before recording or delivering
 the result. Pre-patch generations retain their old completion behavior.
 Deploy readers that understand the contract before the patched writer.
 
+The `record` and `fail-session` bodies derive the automatic learning id
+from the journaled session id. A resumed write with identical content
+returns the original id. Already committed records, including earlier
+random ids, replay unchanged. No journal label or codec changed. An
+unjournaled write from an older binary cannot be identified this way.
+
 ## Approval cleanup
+
+The child has one await in one generation. After the allocation step
+commits, cancel other pending allocations belonging to that exact child.
+Only the journaled token can reach notification. Keep it for transient
+retries and cancel it on a permanent notification failure.
 
 After consuming the durable decision, the approval child cancels its own
 deadline by the same timer identity used at first arm. This is idempotent
