@@ -356,6 +356,7 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
 
 modelContext :: ExecutionSnapshot -> Operation -> ModelOperationInput -> Either ExecutionError Context.Context
 modelContext snapshot operation input = do
+  checkPrefixScope snapshot input
   unless (input.format == V1 && input.view.context.systemPrompt == snapshot.initialContext.systemPrompt) (Left CorruptReplay)
   unless (Lazy.length (Aeson.encode input.view.context) <= fromIntegral (policyNumber snapshot.policy.contextBytes)) (Left (ExecutionPolicyRefused "model context exceeds the pinned byte ceiling"))
   unless (contextRequest input.view.context.messages == contextRequest snapshot.initialContext.messages) (Left CorruptReplay)

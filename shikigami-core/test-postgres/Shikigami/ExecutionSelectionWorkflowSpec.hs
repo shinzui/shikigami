@@ -273,7 +273,7 @@ tests fixture =
           run app (Durable.admitExecution snapshot) >>= (@?= Right Accepted)
           access <- expectRight =<< run app (Durable.authorizeReplay execution snapshot.identity (pure (Right ())))
           view <- expectRight (selectContextView snapshot.policy snapshot.initialContext)
-          let input = ModelOperationInput V1 view Nothing Nothing Nothing Nothing
+          let input = ModelOperationInput V1 view Nothing Nothing Nothing Nothing Nothing
           (_, operation) <- expectRight =<< run app (Durable.acceptOperation access (fixtureRevision 0) specification (toJSON input))
           context <- expectRight (Executor.modelContext snapshot operation input)
           (request, preparedCall) <- expectRight =<< preparePinnedExecutionCall selectedRuntime selection operationId (fixtureAttemptId "executor-http-attempt") context Nothing

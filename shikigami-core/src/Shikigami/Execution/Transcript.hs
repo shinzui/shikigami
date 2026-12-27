@@ -380,6 +380,7 @@ instance FromJSON ExecutionSnapshot where
             PackSite _ _ -> not (Text.null providerText) && Text.length providerText <= 128
       unless (providerAdmitted && not (Text.null (workspaceCoordinateText admission.workspace.resource)) && Text.length (workspaceCoordinateText admission.workspace.resource) <= 128 && Text.length (workspaceCoordinateText admission.bindingDigest) == 71 && "sha256:" `Text.isPrefixOf` workspaceCoordinateText admission.bindingDigest) (fail "unsupported workspace binding")
       unless (maybe False (instructionPrompt admission.instructions `Text.isSuffixOf`) snapshot.initialContext.systemPrompt) (fail "workspace instructions are absent from fixed context")
+    when (isJust snapshot.policy.prefixSummaries && isNothing snapshot.inputBounds) (fail "prefix summaries require frozen input limits")
     when (isJust snapshot.completion && (isNothing snapshot.workspace || isNothing snapshot.inputBounds)) (fail "a validated commit requires durable workspace execution")
     forM_ snapshot.objectiveScope \scope -> unless (ObjectiveScope.matchesExecution scope snapshot.runId snapshot.identity snapshot.sessionId snapshot.selection.rootId snapshot.selection.permittedAliases snapshot.selection.assignmentId) (fail "objective scope differs from its accepted execution")
     pure snapshot

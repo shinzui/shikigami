@@ -73,13 +73,14 @@ data HarnessPolicy = HarnessPolicy
     recoveryAttempts :: !RecoveryAttemptLimit,
     summaryTokens :: !(Maybe SummaryTokenLimit),
     discovery :: !(Maybe Discovery),
-    resultReader :: !(Maybe (FormatVersion "result-reader"))
+    resultReader :: !(Maybe (FormatVersion "result-reader")),
+    prefixSummaries :: !(Maybe (FormatVersion "prefix-summaries"))
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON HarnessPolicy where
   toJSON policy = case Aeson.genericToJSON Aeson.defaultOptions policy of
-    Aeson.Object fields -> Aeson.Object $ (if isNothing policy.resultReader then KeyMap.delete "resultReader" else id) $ (if isNothing policy.discovery then KeyMap.delete "discovery" else id) $ ((if policyNumber policy.recoveryAttempts == 0 then KeyMap.delete "recoveryAttempts" else id) ((if isNothing policy.summaryTokens then KeyMap.delete "summaryTokens" else id) fields))
+    Aeson.Object fields -> Aeson.Object $ (if isNothing policy.prefixSummaries then KeyMap.delete "prefixSummaries" else id) $ (if isNothing policy.resultReader then KeyMap.delete "resultReader" else id) $ (if isNothing policy.discovery then KeyMap.delete "discovery" else id) $ ((if policyNumber policy.recoveryAttempts == 0 then KeyMap.delete "recoveryAttempts" else id) ((if isNothing policy.summaryTokens then KeyMap.delete "summaryTokens" else id) fields))
     value -> value
 
 instance FromJSON HarnessPolicy where
@@ -88,10 +89,11 @@ instance FromJSON HarnessPolicy where
     either (fail . Text.unpack) (const (pure policy)) (validateHarnessPolicy policy)
 
 defaultHarnessPolicy :: HarnessPolicy
-defaultHarnessPolicy = HarnessPolicy V1 defaultModelTurns defaultRepairs defaultContextBytes defaultRecentMessages [] [] defaultPermissionLifetime AnyReply defaultRecoveryAttempts Nothing Nothing Nothing
+defaultHarnessPolicy = HarnessPolicy V1 defaultModelTurns defaultRepairs defaultContextBytes defaultRecentMessages [] [] defaultPermissionLifetime AnyReply defaultRecoveryAttempts Nothing Nothing Nothing Nothing
 
 validateHarnessPolicy :: HarnessPolicy -> Either Text ()
 validateHarnessPolicy policy = do
+  when (isJust policy.prefixSummaries && isNothing policy.summaryTokens) (Left "prefix summaries require summary tokens")
   unless (policy.format == V1) (Left "unsupported harness policy version")
   unless (all validNames [policy.deniedTools, policy.humanTools]) (Left "invalid tool permission list")
   forM_ policy.discovery \d -> unless (d.maxMatches >= 1 && d.maxMatches <= 8 && length d.initial <= 127 && nub d.initial == d.initial && all (\n -> not (Text.null n) && Text.length n <= 256) d.initial) (Left "invalid tool discovery limits")
@@ -112,9 +114,17 @@ applyHarnessOptions base options = do
   recent <- overridePolicyNumber base.keepRecentMessages options.keepRecentMessages
   seconds <- overridePolicyNumber base.permissionSeconds options.permissionSeconds
   summary <- case options.summaryTokens of Nothing -> Right base.summaryTokens; Just 0 -> Right Nothing; Just n -> Just <$> parsePolicyNumber (toInteger n)
-  let policy = base & #maxModelTurns .~ turns & #outputRepairs .~ repairs & #recoveryAttempts .~ recovery & #contextBytes .~ context & #keepRecentMessages .~ recent & #permissionSeconds .~ seconds & #deniedTools .~ nub (base.deniedTools <> options.deniedTools) & #humanTools .~ nub (base.humanTools <> options.humanTools) & #output .~ fromMaybe base.output options.output & #summaryTokens .~ summary
+  let policy = base & #prefixSummaries .~ (summary >> base.prefixSummaries) & #maxModelTurns .~ turns & #outputRepairs .~ repairs & #recoveryAttempts .~ recovery & #contextBytes .~ context & #keepRecentMessages .~ recent & #permissionSeconds .~ seconds & #deniedTools .~ nub (base.deniedTools <> options.deniedTools) & #humanTools .~ nub (base.humanTools <> options.humanTools) & #output .~ fromMaybe base.output options.output & #summaryTokens .~ summary
   validateHarnessPolicy policy
   pure policy
+
+-- Conversation and ephemeral admissions share the ordinary policy but
+-- cannot opt into a durable run's prefix protocol.
+data SkillContext = DurableRun | OtherContext
+
+skillPolicy :: SkillContext -> HarnessPolicy -> Maybe HarnessOverrides -> Either Text HarnessPolicy
+skillPolicy DurableRun = narrowHarnessPolicy
+skillPolicy OtherContext = \base -> narrowHarnessPolicy (base & #prefixSummaries .~ Nothing)
 
 narrowHarnessPolicy :: HarnessPolicy -> Maybe HarnessOverrides -> Either Text HarnessPolicy
 narrowHarnessPolicy base Nothing = validateHarnessPolicy base >> Right base

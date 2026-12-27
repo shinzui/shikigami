@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-27T05:23:33Z
       mode: "update"
       note: "Specify protected ancestry, separate source and adoption digests, and test real menu, page and repair paths."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T05:25:16Z
+      mode: "implement"
+      note: "Implement and qualify protected prefix selection and replay."
 ---
 
 # Bind reusable summaries to a verified prefix of Skill history
@@ -42,7 +47,7 @@ mode and a tested adoption function for a later background producer.
 
 ## Progress
 
-- [ ] M1. A prefix proof distinguishes an append from a changed source.
+- [x] (2026-12-27 05:33Z) M1. All 988 core tests passed, including lossless append, broken chain, changed source, mandatory gap and escaped-byte boundary cases.
 - [ ] M2. A protected synchronous summary survives restart and covers the next input exactly once.
 - [ ] M3. A real stored result can be checked against a longer window without weakening legacy replay.
 
@@ -60,6 +65,10 @@ on each ordinary turn and rebuilds page notices from accepted outcomes.
 valid for the existing mode. A prefix needs its own proof because adding a tool exchange changes the
 whole input.
 
+
+2026-12-27. Reuse the existing snapshot policy field to carry the optional versioned marker.
+The run and conversation branches choose their context at admission without changing a journal
+step. Use the same receipt projection to build the replay window and to check appended groups.
 
 ## Outcomes & Retrospective
 

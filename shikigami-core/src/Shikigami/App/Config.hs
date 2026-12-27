@@ -677,8 +677,13 @@ harnessSetting = publicSettingWithRenderer behaviorHarnessKey "Skill harness cei
       let parse = Aeson.withObject "operator harness" \fields -> do
             discovery <- fields .:? "toolDiscovery"
             reader <- fields .:? "readToolResult"
-            options <- Aeson.parseJSON (Aeson.Object (KeyMap.delete "readToolResult" (KeyMap.delete "toolDiscovery" fields)))
-            pure (Harness.applyHarnessOptions (Harness.defaultHarnessPolicy {Harness.discovery = discovery, Harness.resultReader = if reader == Just True then Just Reader.V1 else Nothing}) options)
+            prefix <- fields .:? "prefixSummaries"
+            options <- Aeson.parseJSON (Aeson.Object (foldr KeyMap.delete fields ["prefixSummaries", "readToolResult", "toolDiscovery"]))
+            pure do
+              base <- Harness.applyHarnessOptions (Harness.defaultHarnessPolicy {Harness.discovery = discovery, Harness.resultReader = if reader == Just True then Just Reader.V1 else Nothing}) options
+              let configured = base {Harness.prefixSummaries = if prefix == Just True then Just Reader.V1 else Nothing}
+              Harness.validateHarnessPolicy configured
+              pure configured
       case AesonTypes.parseMaybe parse value of
         Nothing -> Left (decodeFailure key "invalid operator harness")
         Just result -> either (Left . decodeFailure key) Right result

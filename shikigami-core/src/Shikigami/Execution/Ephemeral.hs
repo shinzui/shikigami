@@ -52,7 +52,7 @@ newtype EphemeralRecording = EphemeralRecording [Aeson.Value]
   deriving stock (Eq)
 
 runEphemeralBehavior :: NominalDiffTime -> HarnessPolicy -> BehaviorEnv -> AgentDecl -> BehaviorInput -> IO (Either RunError EphemeralResult)
-runEphemeralBehavior duration base env decl input = case narrowHarnessPolicy base decl.harness of
+runEphemeralBehavior duration base env decl input = case skillPolicy OtherContext base decl.harness of
   Left reason -> pure (Left (HarnessPolicyRefused reason))
   Right policy
     | isJust policy.resultReader -> pure (refused "tool result paging requires durable execution")

@@ -48,6 +48,22 @@ blank text, tool calls and token cutoffs stop the execution after accounting
 for the attempt. Coverage describes which inputs were supplied. It cannot
 guarantee the accuracy of generated prose.
 
+Set `behavior.harness.prefixSummaries: true` alongside a positive
+`summaryTokens` to enable prefix selection on newly admitted durable Skill
+runs. A declaration can turn summaries off with `summaryTokens: 0`.
+Conversations, ephemeral execution and session-backed CLI models keep the
+ordinary rules. Deploy the new readers before changing the setting. Turning
+it off affects new admissions only.
+
+At pressure, the worker tries the shortest contiguous sequence of complete
+older groups that leaves room for a labeled summary and the entire suffix.
+It preserves the request even when history precedes it. A mandatory group
+ends the search. If no cut fits, ordinary covered selection applies. The
+worker checks the protected request and settled response again at admission.
+An inconsistent proof or an oversized or incomplete blocking answer stops
+the run without resampling. Search results select the next ordinary menu,
+and only accepted tool receipts can update a page notice.
+
 A summary for a repair requires two remaining turns. Its receipt returns to
 validation of the original response. Only the matching repair spends the repair
 allowance. Restart reuses the retained summary and correction. Older snapshots

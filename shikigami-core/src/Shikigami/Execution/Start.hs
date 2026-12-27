@@ -139,7 +139,7 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                               initialContext = ReplayContext RequestContext (Just (skill.description <> maybe "" (instructionPrompt . (.instructions)) workspace)) (input.history <> [RequestTurn [TextBlock (skillRequestText skill input.request)] Nothing]),
                               capabilities = assignment.capabilities,
                               offeredTools = toJSON ([] :: [Aeson.Value]),
-                              policy,
+                              policy = policy & #prefixSummaries .~ Nothing,
                               toolBindings = [],
                               workspace,
                               objectiveScope,
@@ -159,7 +159,11 @@ admitSkillExecutionWithAdmissions loadWorkspace loadObjectives runtime describe 
                             case menu of
                               Left err -> pure (Left err)
                               Right frozen -> do
-                                let selected = initial & #inputBounds .~ Just bounds & #offeredTools .~ frozen.offeredTools & #toolBindings .~ frozen.toolBindings
+                                let eligible = case resolvePinnedEnv (runtime.selectionRuntime initial) assignment.selection of
+                                      Right (_, env) -> not (isCliSessionModel env.model)
+                                      Left _ -> False
+                                    frozenPolicy = if eligible then policy else policy & #prefixSummaries .~ Nothing
+                                    selected = initial & #policy .~ frozenPolicy & #inputBounds .~ Just bounds & #offeredTools .~ frozen.offeredTools & #toolBindings .~ frozen.toolBindings
                                 admitted <- owned do
                                   requirement <- Store.resolveCompletion selected assignment.validatedCommit
                                   case requirement of

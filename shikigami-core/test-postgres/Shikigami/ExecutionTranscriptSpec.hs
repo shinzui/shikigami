@@ -107,6 +107,7 @@ import Shikigami.Execution.Driver qualified as Driver
 import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Identity
 import Shikigami.Execution.Policy (ContextProvenance (..), ContextView (..), Coverage (..), ModelOperationInput (..), Repair (..), SummaryReference (..), formatRepair, prepareSnapshotInput)
+import Shikigami.Execution.Policy qualified as Policy
 import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
 import Shikigami.Execution.Policy.Types
 import Shikigami.Execution.Progress (ProgressNumber (..))
@@ -141,7 +142,7 @@ import Shikigami.Objective.Association (TurnAdmission (..))
 import Shikigami.Objective.Capability qualified as Objective
 import Shikigami.Objective.Origin qualified as Origin
 import Shikigami.Objective.Types qualified as Objective
-import Shikigami.Prelude ((&), (.~))
+import Shikigami.Prelude ((%~), (&), (.~))
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), memoryRecord, mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
 import Shikigami.Repository (repositoryId)
 import Shikigami.RunEvidence.Catalog qualified as Catalog
@@ -533,43 +534,8 @@ tests fixture =
           map (.purpose) report.attempts @?= ["ModelSummary"]
           root <- expectRight =<< run env (Roots.inspectRoot rootId)
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 1),
-      testCase "recorded context summary survives restart and consumes an ordinary model attempt" $
-        withConfiguredResourceFixture fixture (usageOwner . summaryConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
-          configureTestCapacity env 2
-          (executor, calls, _) <- driverRuntime env False
-          withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
-          let drive = run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId snapshot.executionId) (Driver.executionWorkflow executor (Just (Driver.ExecutionStart snapshot.executionId))))
-          drive >>= (@?= ContinuedAsNew)
-          drive >>= (@?= Suspended)
-          reference <- pendingReference env snapshot
-          Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
-          usage <- recordUsageOwner env snapshot
-          accepted <- usage
-          map (.purpose) accepted.attempts @?= ["ModelSummary"]
-          -- The process stops after accepting the summary. Its successor must
-          -- reuse that result rather than spend another summary attempt.
-          drive >>= (@?= ContinuedAsNew)
-          drive >>= (@?= ContinuedAsNew)
-          calls >>= (\values -> length values @?= 1)
-          usage >>= (@?= accepted)
-          result <- pumpDriver env executor snapshot 12
-          result.phase @?= Succeeded
-          observed <- calls
-          map (Vector.length . (.tools)) observed @?= [0, 1]
-          Just (state, _, operations) <- inspect env snapshot.executionId
-          state.modelTurns @?= (fixtureProgress 2)
-          case operations of
-            [summary, regular] -> do
-              map (\operation -> operation.specification.kind) operations @?= [ModelSummary, ModelTurn]
-              summaryInput <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" summary.input)
-              regularInput <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" regular.input)
-              (policyNumber <$> summaryInput.maxOutputTokens) @?= Just 128
-              ((regularInput.provenance >>= (.summary)) <&> (.operationId)) @?= Just summary.specification.operationId
-              ((regularInput.provenance >>= (.summary)) <&> (.outcome)) @?= summary.outcome
-              assertBool "raw summary source provenance retained" (isJust (summaryInput.provenance >>= (.summarizes)))
-            _ -> assertFailure "summary was resampled after restart"
-          root <- expectRight =<< run env (Roots.inspectRoot rootId)
-          Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 2),
+      testCase "recorded context summary survives restart and consumes an ordinary model attempt" (recordedSummary fixture False),
+      testCase "prefix summary survives restart and verifies a later exchange" (recordedSummary fixture True),
       testCase "a summary cannot authorize tool work or trigger an unbounded resample" $
         withConfiguredResourceFixture fixture summaryConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
           (executor, calls, toolCalls) <- driverRuntime env True
@@ -1323,6 +1289,9 @@ repairConfiguration :: ExecutionSnapshot -> ExecutionSnapshot
 repairConfiguration snapshot =
   summaryConfiguration snapshot
     & #policy
+    . #prefixSummaries
+    .~ Just V1
+    & #policy
     . #output
     .~ JsonFields [executionCoordinate "result"]
     & #policy
@@ -1342,6 +1311,107 @@ repairScript n response = response & #message . #content .~ Vector.singleton (Co
       0 -> Text.replicate 800 "y"
       1 -> "facts"
       _ -> "{\"result\":true}"
+
+recordedSummary :: DatabaseFixture -> Bool -> IO ()
+recordedSummary fixture prefix =
+  let enable snapshot = snapshot & #policy . #prefixSummaries .~ (if prefix then Just V1 else Nothing)
+   in withConfiguredResourceFixture fixture (usageOwner . enable . summaryConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
+        configureTestCapacity env 2
+        (executor, calls, _) <- driverRuntime env False
+        withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+        let drive = run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId snapshot.executionId) (Driver.executionWorkflow executor (Just (Driver.ExecutionStart snapshot.executionId))))
+        drive >>= (@?= ContinuedAsNew)
+        drive >>= (@?= Suspended)
+        reference <- pendingReference env snapshot
+        Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
+        usage <- recordUsageOwner env snapshot
+        accepted <- usage
+        map (.purpose) accepted.attempts @?= ["ModelSummary"]
+        -- The process stops after accepting the summary. Its successor must
+        -- reuse that result rather than spend another summary attempt.
+        drive >>= (@?= ContinuedAsNew)
+        drive >>= (@?= ContinuedAsNew)
+        calls >>= (\values -> length values @?= 1)
+        usage >>= (@?= accepted)
+        result <- pumpDriver env executor snapshot 12
+        result.phase @?= Succeeded
+        observed <- calls
+        map (Vector.length . (.tools)) observed @?= [0, 1]
+        Just (state, _, operations) <- inspect env snapshot.executionId
+        state.modelTurns @?= (fixtureProgress 2)
+        case operations of
+          [summary, regular] -> do
+            map (\operation -> operation.specification.kind) operations @?= [ModelSummary, ModelTurn]
+            summaryInput <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" summary.input)
+            regularInput <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" regular.input)
+            (policyNumber <$> summaryInput.maxOutputTokens) @?= Just 128
+            ((regularInput.provenance >>= (.summary)) <&> (.operationId)) @?= Just summary.specification.operationId
+            ((regularInput.provenance >>= (.summary)) <&> (.outcome)) @?= summary.outcome
+            isJust summaryInput.prefix @?= prefix
+            isJust regularInput.prefix @?= prefix
+            Just outcome <- pure summary.outcome
+            ModelReturned answer _ <- expectRight =<< run env (Store.readReplayPayload @OperationOutcome access "operation-outcome" outcome)
+            (ModelTurn, control) <- expectRight (prepareSnapshotInput snapshot Nothing snapshot.initialContext Nothing (Just (summary, summaryInput, answer)))
+            forM_ [1, 2 :: Int] \_ -> do
+              loaded <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" regular.input)
+              Aeson.encode loaded @?= Aeson.encode control
+              expected <- expectRight (Executor.modelContext snapshot regular control)
+              Aeson.encode expected @?= Aeson.encode (last observed)
+            when prefix (verifyExtendedPrefix env snapshot access summary summaryInput answer regular)
+            assertBool "raw summary source provenance retained" (isJust (summaryInput.provenance >>= (.summarizes)))
+          _ -> assertFailure "summary was resampled after restart"
+        root <- expectRight =<< run env (Roots.inspectRoot rootId)
+        Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 2)
+
+-- The blocking producer cannot itself admit an intervening turn at
+-- pressure. Supply that single link as a fixture, keeping the actual
+-- protected summary, outcome, snapshot and final request limits.
+verifyExtendedPrefix :: AppEnv -> ExecutionSnapshot -> Store.ReplayAccess -> Operation -> ModelOperationInput -> ReplayAssistant -> Operation -> IO ()
+verifyExtendedPrefix env snapshot access summary request assistant ordinary = do
+  scope <- expectRight (Policy.prefixScope snapshot Nothing)
+  let source = snapshot.initialContext
+      limits = scope.bounds
+      policy = snapshot.policy
+      roomy = policy & #contextBytes .~ fixturePolicy 8192
+      invocation = ToolInvocation (ProviderValue.providerCoordinate "append") observationBinding.name (object [])
+      reply = ReplayAssistant LegacyAssistant [ToolBlock invocation] ToolUse Nothing Nothing (object []) Nothing
+      response = fromMaybe (error "missing accepted response") ordinary.outcome
+      tool = ToolOperationInput response (fixtureToolPosition 0) invocation observationBinding
+      append text = [(tool, ToolReturned [TextBlock text] ToolSucceeded)]
+      project text = Policy.projectReceipts policy 4096 (source & #messages %~ (<> [AssistantTurn reply])) (append text)
+  (ModelTurn, lossless) <- expectRight (Policy.prepareCoveredInput roomy limits snapshot.offeredTools Nothing source Nothing Nothing)
+  let extend text = Policy.PrefixLink ordinary lossless reply (append text) 4096
+      verify links current = Policy.adoptPrefix scope source (summary, request, assistant) links scope current (Just ordinary.input)
+  extended <- expectRight (project "D")
+  Right accepted <- expectRight (verify [extend "D"] extended)
+  Just coverage <- pure accepted.coverage
+  Just proof <- pure request.prefix
+  map contextPositionNumber coverage.summarized @?= [1 .. proof.frontier - 1]
+  map contextPositionNumber coverage.retained @?= 0 : [proof.frontier .. length extended.messages - 1]
+  take 1 accepted.view.context.messages @?= take 1 source.messages
+  drop 2 accepted.view.context.messages @?= drop proof.frontier extended.messages
+  Aeson.eitherDecode (Aeson.encode accepted) @?= Right accepted
+  verify [] extended @?= Right (Left Policy.StalePrefix)
+  verify [extend "D"] (extended & #messages %~ map (\x -> if x == last source.messages then UserTurn [TextBlock "changed"] Nothing else x)) @?= Right (Left Policy.StalePrefix)
+  let extra = coverage.byteLimit - fromIntegral (Lazy.length (Aeson.encode accepted.view.context))
+      large = Text.replicate (extra + 2) "d"
+  huge <- expectRight (project large)
+  verify [extend large] huge @?= Right (Left Policy.PrefixTooLarge)
+  -- The next cut includes the previous label once. Its predecessor
+  -- references the original partition without flattening its positions.
+  let next = accepted.view.context & #messages %~ (<> [UserTurn [TextBlock (Text.replicate 850 "z")] Nothing])
+  Just second <- expectRight (Policy.planPrefix scope 1 next (Just ordinary.input))
+  (second.provenance >>= (.predecessor)) @?= Just ordinary.input
+  Just partition <- pure second.coverage
+  take 1 (map contextPositionNumber partition.summarized) @?= [1]
+  Right twice <- expectRight (Policy.adoptPrefix scope next (summary, second, assistant) [] scope next (Just ordinary.input))
+  Just secondCoverage <- pure twice.coverage
+  secondCoverage @?= partition
+  let label = take 1 (drop 1 accepted.view.context.messages)
+  filter (\x -> x `elem` label) twice.view.context.messages @?= label
+  assertBool "catalog substitution" (isLeft (Executor.modelContext (snapshot & #offeredTools .~ toJSON ([] :: [Value])) summary request))
+  reread <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" summary.input)
+  Aeson.encode reread @?= Aeson.encode request
 
 summaryConfiguration :: ExecutionSnapshot -> ExecutionSnapshot
 summaryConfiguration snapshot =
@@ -2190,6 +2260,8 @@ menuCase fixture = withConfiguredResourceFixture fixture id (Map.insert R.Tokens
             .~ fixturePolicy (if compact then 1 else 4)
             & #summaryTokens
             .~ (if compact then Just (fixturePolicy 128) else Nothing)
+            & #prefixSummaries
+            .~ (if compact then Just V1 else Nothing)
         source = anotherSnapshot original ("menu" <> key) & #policy .~ policy
         call name args response = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "tool" name args))
         script ordinal
@@ -2208,6 +2280,12 @@ menuCase fixture = withConfiguredResourceFixture fixture id (Map.insert R.Tokens
     length contexts @?= 2 + fromEnum discover + fromEnum compact
     let names context = map BaikaiTool.name (Vector.toList (Context.tools context))
         bytes value = Lazy.length (Aeson.encode value)
+    when compact do
+      permit <- expectRight =<< run env (Store.authorizeReplay source.executionId source.identity (pure (Right ())))
+      Just (_, _, operations) <- inspect env source.executionId
+      [summary] <- pure (filter (\operation -> operation.specification.kind == ModelSummary) operations)
+      request <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput permit "operation-input" summary.input)
+      assertBool "search survives prefix selection" (isJust request.prefix)
     if discover
       then map names contexts @?= ([["search_tools"]] <> [[] | compact] <> [["search_tools", "overlay__cli-verbose__run"], ["search_tools"]])
       else length (names (head contexts)) @?= size
@@ -2258,6 +2336,8 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
         original.policy
           & #resultReader
           .~ Just V1
+          & #prefixSummaries
+          .~ Just V1
           & #discovery
           .~ (if discover then Just (Discovery [] 8) else Nothing)
           & #contextBytes
@@ -2296,6 +2376,7 @@ pageCase fixture discover revoke = withConfiguredResourceFixture fixture id (Map
                     then pure Nothing
                     else do
                       input <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input)
+                      when (kind == ModelSummary) (assertBool "page advance uses prefix" (isJust input.prefix))
                       case [cursor | ContinuationTurn cs <- input.view.context.messages, cursor <- cs] of
                         [] -> pure Nothing
                         [cursor] -> do

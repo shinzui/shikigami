@@ -32,6 +32,16 @@ and execution state under lock. Commit the result reference, current coverage, i
 together under [ADR 53](0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md).
 Replay returns that input without another debit.
 
+The synchronous producer stores a versioned prefix with the summary input.
+A snapshot commitment and predecessor reference identify the partition.
+Ordered groups commit to message positions as well as content so identical
+messages remain distinct. A subsequent cut refers to the earlier partition
+through the accepted input. Verification walks only intervening lossless
+turns and derives the new suffix from their replies and tool receipts.
+The summary keeps its original source digest. The consuming turn records
+its own source digest, predecessor and complete partition. Unmarked inputs
+still require exact digest equality.
+
 ## Alternatives rejected
 
 Comparing only the original whole-window digest rejects every append. Ignoring it allows changed

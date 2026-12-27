@@ -5,6 +5,7 @@ import Baikai.Context qualified as Context
 import Baikai.StopReason (StopReason (Length, Stop, ToolUse))
 import Baikai.Tool qualified as Tool
 import Control.Lens ((%~), (&), (.~))
+import Control.Monad (forM_)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -21,6 +22,7 @@ import Shikigami.Execution.Coordinate qualified as ExecutionValue
 import Shikigami.Execution.Payload (parsePayloadByteCount, parsePayloadDigest, parsePayloadId)
 import Shikigami.Execution.Policy
 import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
+import Shikigami.Execution.ToolMenu qualified as Menu
 import Shikigami.Execution.ToolPosition (ToolPosition, parseToolPosition)
 import Shikigami.Execution.Transcript
 import Shikigami.FormatVersion (FormatVersion (V1))
@@ -98,9 +100,68 @@ tests =
       testCase "historical model input bytes omit the new provenance extension" do
         context <- expectRight (selectContextView defaultHarnessPolicy (ReplayContext LegacyContext Nothing [UserTurn [TextBlock "request"] Nothing]))
         let legacy = Aeson.object ["format" .= (1 :: Int), "view" .= context, "maxOutputTokens" .= (Nothing :: Maybe Int)]
-            input = ModelOperationInput V1 context Nothing Nothing Nothing Nothing
+            input = ModelOperationInput V1 context Nothing Nothing Nothing Nothing Nothing
         Aeson.fromJSON legacy @?= Aeson.Success input
         Aeson.toJSON input @?= legacy,
+      testCase "a prefix covers a complete exchange and accepts only a lossless append" do
+        let scope = fixtureScope
+            policy = scope.policy
+            anchor = RequestTurn [TextBlock "request"] Nothing
+            msg text = UserTurn [TextBlock text] Nothing
+            a = msg (Text.replicate 450 "A")
+            b = toolReply [("b", "observe", Aeson.object [])]
+            result = ToolTurn (ProviderValue.providerCoordinate "b") binding.name [TextBlock (Text.replicate 900 "B")] ExecutionValue.ToolSucceeded Nothing
+            c = msg "C"
+            source = ReplayContext RequestContext Nothing [anchor, a, AssistantTurn b, result, c]
+            ref = fixturePayloadRef "payload" ("sha256:" <> Text.replicate 64 "a") 1
+            specification = OperationSpec (operationIdFor scope.executionId (fixtureRevision 0)) ModelSummary RepeatableObservation (executionCoordinate "summary") (executionDigest "policy") (executionDigest "scope") Nothing
+            op = Operation V1 scope.executionId (fixtureRevision 0) specification (executionDigest "fingerprint") ref (Just ref) (Just NeedModel) NotMarkedUncertain Nothing
+            d = toolReply [("d", "observe", Aeson.object [])]
+            tool = ToolOperationInput ref (fixtureToolPosition 0) (head (toolInvocations d)) binding
+            receipts = [(tool, ToolReturned [TextBlock "D"] ToolSucceeded)]
+        Just request <- expectRight (planPrefix scope 1 source Nothing)
+        Aeson.eitherDecode (Aeson.encode request) @?= Right request
+        fmap (map contextPositionNumber . (.summarized)) request.coverage @?= Just [1, 2, 3]
+        (ModelTurn, turn) <- expectRight (prepareCoveredInput policy scope.bounds (Aeson.toJSON ([] :: [Text])) Nothing source Nothing Nothing)
+        let link = PrefixLink (op & #specification . #kind .~ ModelTurn) turn d receipts 4096
+            adopt = adoptPrefix scope source (op, request, answer "facts")
+        extended <- expectRight (projectReceipts policy 4096 (source & #messages %~ (<> [AssistantTurn d])) receipts)
+        Right accepted <- expectRight (adopt [link] scope extended (Just ref))
+        Aeson.eitherDecode (Aeson.encode accepted) @?= Right accepted
+        let messages = accepted.view.context.messages
+        take 1 messages @?= [anchor]
+        drop 2 messages @?= drop 4 extended.messages
+        fmap (map contextPositionNumber . (.retained)) accepted.coverage @?= Just [0, 4, 5, 6]
+        assertBool "new coverage digest" (fmap (.sourceDigest) accepted.coverage /= fmap (.sourceDigest) request.coverage)
+        forM_ [[], [PrefixLink (op & #specification . #kind .~ ModelRepair) turn d receipts 4096], [PrefixLink (op & #specification . #kind .~ ModelTurn) turn d [] 4096]] \links ->
+          adopt links scope extended (Just ref) @?= Right (Left StalePrefix)
+        forM_ [extended & #messages %~ map (\x -> if x == a || x == c then msg "changed" else x), extended & #messages %~ init, extended & #messages %~ (<> [ContinuationTurn []])] \bad ->
+          adopt [link] scope bad (Just ref) @?= Right (Left StalePrefix)
+        adopt [link] scope extended Nothing @?= Right (Left StalePrefix)
+        adopt [link] (scope {snapshot = executionDigest "another binding"}) extended (Just ref) @?= Right (Left StalePrefix)
+        adopt [link] (scope {executionId = executionIdentity "other"}) extended (Just ref) @?= Right (Left StalePrefix)
+        assertBool "truncated" (isLeft (adoptPrefix scope source (op, request, answer "facts" & #stopReason .~ Length) [] scope source Nothing))
+        let unmarked = accepted & #prefix .~ Nothing
+        assertBool "unmarked source digest mismatch" (isLeft (Aeson.eitherDecode @ModelOperationInput (Aeson.encode unmarked)))
+        case Aeson.toJSON request of
+          Aeson.Object fields
+            | Just (Aeson.Object proof) <- KeyMap.lookup "prefix" fields ->
+                assertBool "unknown prefix version" (isLeft (Aeson.eitherDecode @ModelOperationInput (Aeson.encode (KeyMap.insert "prefix" (Aeson.Object (KeyMap.insert "format" (Aeson.Number 2) proof)) fields))))
+          _ -> assertFailure "missing proof",
+      testCase "the shortest encoded prefix stops at an interior anchor or signed gap" do
+        let scope = fixtureScope
+            earlier = UserTurn [TextBlock (Text.replicate 620 "\n")] Nothing
+            request = RequestTurn [TextBlock "anchor"] Nothing
+            signed = AssistantTurn (answer "gap" & #blocks .~ [ThinkingBlock "signed" (Just "sig") True Nothing])
+            history xs = ReplayContext RequestContext Nothing (xs <> [UserTurn [TextBlock "latest"] Nothing])
+            saving = fromIntegral (Lazy.length (Aeson.encode earlier)) + 1 - 1024
+            cut xs n = fmap (fmap (fmap (.frontier) . (.prefix))) (planPrefix scope n (history xs) Nothing)
+        cut [earlier, earlier, request] saving @?= Right (Just (Just 1))
+        cut [earlier, earlier, request] (saving + 1) @?= Right (Just (Just 2))
+        cut [earlier, request, earlier] (saving + 1) @?= Right Nothing
+        cut [request, earlier, signed, earlier] (saving + 1) @?= Right Nothing
+        narrowed <- expectRight (narrowHarnessPolicy scope.policy (Just (emptyHarnessOverrides & #summaryTokens .~ Just 0)))
+        narrowed.prefixSummaries @?= Nothing,
       testCase "an enabled summary refuses a source it cannot faithfully include" do
         let policy = defaultHarnessPolicy & #contextBytes .~ (fixturePolicy 1024) & #keepRecentMessages .~ (fixturePolicy 1) & #summaryTokens .~ Just (fixturePolicy 64)
             source = ReplayContext LegacyContext Nothing [UserTurn [TextBlock "request"] Nothing, UserTurn [TextBlock (Text.replicate 3000 "x")] Nothing, AssistantTurn (answer "latest")]
@@ -138,7 +199,7 @@ tests =
             ref = fixturePayloadRef "payload" ("sha256:" <> Text.replicate 64 "a") 1
             operation = Operation V1 execution (fixtureRevision 0) specification (ExecutionValue.executionDigest "fingerprint") ref (Just ref) (Just NeedModel) NotMarkedUncertain Nothing
         selected <- expectRight (selectContextView policy source)
-        let old = ModelOperationInput V1 selected (Just (fixturePolicy 64)) Nothing Nothing Nothing
+        let old = ModelOperationInput V1 selected (Just (fixturePolicy 64)) Nothing Nothing Nothing Nothing
         prepareModelOperationInput policy ModelTurn source Nothing (Just (operation, old, answer "accepted")) @?= Left UnsupportedReplay,
       testCase "declaration can only narrow operator ceilings and cannot enable summaries" do
         let base = defaultHarnessPolicy & #outputRepairs .~ (fixturePolicy 2) & #output .~ JsonFields (map ExecutionValue.executionCoordinate ["accepted"]) & #deniedTools .~ (map ExecutionValue.executionCoordinate ["delete"])
@@ -255,6 +316,16 @@ tests =
           (\messages -> assertBool "corrupt history refused" (isLeft (selectContextView defaultHarnessPolicy (ReplayContext LegacyContext Nothing messages))))
           [[result], [assistant, result], [assistant, UserTurn [TextBlock "next"] Nothing]]
     ]
+
+fixtureScope :: PrefixScope
+fixtureScope =
+  PrefixScope
+    (executionIdentity "prefix")
+    (executionDigest "snapshot")
+    (defaultHarnessPolicy & #contextBytes .~ fixturePolicy 4096 & #keepRecentMessages .~ fixturePolicy 1 & #summaryTokens .~ Just (fixturePolicy 128) & #prefixSummaries .~ Just V1)
+    (InputBounds V1 Utf8BytePerTokenV1 131072 8192)
+    (Menu.ToolMenu [] [] "")
+    Nothing
 
 binding :: ToolBinding
 binding = ToolBinding (ExecutionValue.executionCoordinate "observe") (ExecutionValue.executionCoordinate "1") (ExecutionValue.executionDigest "schema-digest") RepeatableObservation UnreportedInvoiceCost

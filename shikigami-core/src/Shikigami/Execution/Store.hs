@@ -113,7 +113,7 @@ import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, at
 import Shikigami.Execution.Instance (ExecutorInstance)
 import Shikigami.Execution.Observation
 import Shikigami.Execution.Payload
-import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), Repair (..), RepairPurpose (..), acceptedMenu, formatRepair, prepareSnapshotInput, summaryContinuation, validateTerminalOutput, validateToolInvocation)
+import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), Repair (..), RepairPurpose (..), acceptedMenu, formatRepair, prepareSnapshotInput, projectReceipts, summaryContinuation, validateTerminalOutput, validateToolInvocation)
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Policy.Types (HarnessPolicy (..), RecoveryClass (..), ToolInvoiceCost (..))
 import Shikigami.Execution.Progress
@@ -849,13 +849,9 @@ modelReplayWindow access@(ReplayAccess execution _ _) binding snapshot = do
         ModelReturned assistant _ -> pure (input.view.context & #messages %~ (<> [AssistantTurn assistant]), revisionNumber operation.position, Just operation.input)
         _ -> abort CorruptReplay
   tail <- readRows (execution.value, fromInteger after) acceptedOperationsAfter
-  let prior = concat [cs | ContinuationTurn cs <- base.messages]
-      clean = base & #messages %~ filter (\case ContinuationTurn {} -> False; _ -> True)
   entries <- traverse load tail
   let project budget = do
-        (messages, cursors) <- foldM (append budget) ([], prior) entries
-        let context = clean & #messages %~ (<> (messages <> [ContinuationTurn cursors | not (null cursors)]))
-        when (Lazy.length (Aeson.encode messages) > fromIntegral (policyNumber snapshot.policy.contextBytes)) (Left (ExecutionPolicyRefused "required tool observations exceed the context ceiling"))
+        context <- projectReceipts snapshot.policy budget base [pair | Right pair <- entries]
         -- Selection charges the entire escaped envelope, other observations,
         -- and the selected schemas. Shrink only the uncommitted preview.
         when (any pageable entries) (void (prepareSnapshotInput snapshot Nothing context predecessor Nothing))
@@ -880,22 +876,6 @@ modelReplayWindow access@(ReplayAccess execution _ _) binding snapshot = do
           input <- readPayload @ToolOperationInput access binding "operation-input" operation.input
           pure (Right (input, outcome))
         _ -> abort CorruptReplay
-    append _ accumulated (Left _) = Right accumulated
-    append budget (messages, active) (Right (input, outcome)) = do
-      let add blocks failed cursors = pure (messages <> [ToolTurn input.invocation.callId input.invocation.name blocks failed Nothing], cursors)
-      case outcome of
-        ToolReturned blocks failed -> add blocks failed active
-        RichToolReturned result -> add (observationBlocks result) result.failed active
-        RetainedResult result | isJust snapshot.policy.resultReader -> do
-          (body, next) <- maybe (Left CorruptReplay) Right (Page.preview budget result)
-          add [TextBlock body] ToolSucceeded (if null next then active else next)
-        ReadPage cursor page | isJust snapshot.policy.resultReader -> do
-          let replace current
-                | current == cursor = maybe [] pure page.next
-                | otherwise = [current]
-          add [TextBlock (Page.render page)] ToolSucceeded (concatMap replace active)
-        OperationDenied reason -> add [TextBlock reason] ToolFailed active
-        _ -> Left UnresolvedOperation
 
 -- Only the protected source invocation supplies the binding to authorize.
 -- The callback receives neither the result nor model-supplied coordinates.

@@ -1007,7 +1007,7 @@ runDurableSkillStep deps profile overlays job decl sid prior selection path = do
             selection,
             sanctionedProfile = profile,
             capabilities = overlays,
-            policy = Harness.narrowHarnessPolicy deps.harness decl.harness,
+            policy = Harness.skillPolicy Harness.DurableRun deps.harness decl.harness,
             skillDir = SkillDir (Text.unpack (declarationCoordinateText path)),
             input = pure (Right (ExecutionStart.SkillInput (BehaviorInput job.triggerPayload prior) []))
           }

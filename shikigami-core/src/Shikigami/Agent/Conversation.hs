@@ -1023,7 +1023,7 @@ runConversationSkillStep env recordedIdentity decl msg sid userTurn profile sele
             selection,
             sanctionedProfile = profile,
             capabilities = emptyResolvedCapabilitySet,
-            policy = Harness.narrowHarnessPolicy env.harness decl.harness,
+            policy = Harness.skillPolicy Harness.OtherContext env.harness decl.harness,
             skillDir = SkillDir (Text.unpack (declarationCoordinateText path)),
             input = do
               prior <- loadTurns env sid
