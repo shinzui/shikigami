@@ -9,6 +9,7 @@ module Shikigami.Execution.Executor
     BoundTool (..),
     ExecutorResult (..),
     executeAcceptedAttempt,
+    executeCandidate,
     executeAcceptedAttemptWithDecision,
     runExecutionStore,
     modelContext,
@@ -45,7 +46,7 @@ import Shikigami.Execution.Identity (OperationId, operationIdText)
 import Shikigami.Execution.Instance (withExecutorInstance)
 import Shikigami.Execution.Policy
 import Shikigami.Execution.Policy.Limits (policyNumber)
-import Shikigami.Execution.Resources (Admission (..))
+import Shikigami.Execution.Resources (Admission (..), AttemptRequest (..))
 import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Execution.Runner qualified as Runner
 import Shikigami.Execution.SelectionRuntime
@@ -127,7 +128,13 @@ executeAcceptedAttemptWithDecision runDecision env@ExecutionRuntime {withTools} 
                   -- crash frees the permit for reclamation (ADR 0132). Without an
                   -- instance the claim still proceeds and only settlement releases it.
                   withExecutorInstance (env.appEnv.connectionSettings ^. #connString) \claimant -> do
-                    claim <- runExecutionStore env (Store.claimExecutionAttemptAs claimant permit freshState.revision reference owner (max 1 (min 3500 (floor (durationTime env.timeoutSeconds))) + 30))
+                    let acquire revision = owned (Store.claimExecutionAttemptAs claimant permit revision reference owner (max 1 (min 3500 (floor (durationTime env.timeoutSeconds))) + 30))
+                    -- The optional debit may have won the submission race.
+                    -- Reuse the exact delivery and owner on the newer revision.
+                    claim <-
+                      acquire freshState.revision >>= \case
+                        Left ExecutionRevisionConflict -> currentState permit >>= either (pure . Left) (acquire . (.revision) . snd)
+                        result -> pure result
                     case claim of
                       Right Attempt.AttemptFinished -> publish
                       Right Attempt.AttemptBusy -> waitFor current.expiresAt
@@ -367,3 +374,62 @@ modelContext snapshot operation input = do
   unless (snapshot.inputBounds == ((.bounds) <$> input.coverage)) (Left CorruptReplay)
   forM_ snapshot.inputBounds \bounds -> checkRequestSize snapshot.policy bounds request
   pure request
+
+-- A candidate has a separate fence and can never dispatch a tool or
+-- advance the driver's ordinary operation. The pinned adapter calls
+-- authorize immediately before the one prepared transport.
+executeCandidate :: ExecutionRuntime -> AgentIdentity -> Attempt.CandidateReference -> IO (Either ExecutionError ExecutorResult)
+executeCandidate env identity ref = do
+  owner <- claimOwnerFor <$> UUID.nextRandom
+  withExecutorInstance (env.appEnv.connectionSettings ^. #connString) \instanceId -> do
+    result <- owned (Store.claimCandidate instanceId identity ref owner (seconds + 30))
+    case result of
+      Left ExecutionCapacityUnavailable -> pure (Right ExecutorDeferred)
+      Left err | err `elem` [AttemptConflict, AttemptMissing, ReplayReadRefused, ExecutionMissing] -> pure (Right ExecutorInvalidReference)
+      Left err -> pure (Left err)
+      Right Nothing -> notify
+      Right (Just (claim, candidate)) -> do
+        Exception.finally
+          (void (timeout (seconds * 1000000) (dispatch claim candidate)))
+          (void (owned (Store.summaryStopped identity ref claim)))
+        notify
+  where
+    owned :: Eff AppEffects (Either ExecutionError a) -> IO (Either ExecutionError a)
+    owned = runExecutionStore env
+    seconds = max 1 (min 3500 (floor (durationTime env.timeoutSeconds)))
+    notify = owned (Store.notifyCandidate ref) <&> fmap (const ExecutorDone)
+    dispatch claim candidate = do
+      permit <- owned (Store.authorizeReplay ref.executionId identity (env.replayAuthority identity))
+      case permit of
+        Left _ -> pure ()
+        Right access -> do
+          loaded <- owned (Store.loadExecution access)
+          source <- owned (Store.inspectOperation candidate.source)
+          input <- owned (Store.readReplayPayload @ModelOperationInput access "operation-input" candidate.input)
+          case (loaded, source, input, candidate.attempt.call) of
+            (Right (snapshot, _), Right (Just operation), Right request, Just receipt) -> do
+              original <- owned (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input)
+              let runtime = env.selectionRuntime snapshot
+                  prepare = do
+                    unless (supportsBackground runtime snapshot.selection && operation.executionId == ref.executionId && operation.specification.kind == ModelTurn) (Left UnsupportedReplay)
+                    expected <- original >>= earlySummary snapshot
+                    logical <- Store.candidateOperation operation request
+                    unless (expected == Just request && logical.specification.operationId == ref.operationId && logical.input == candidate.input && receipt.request.attemptId == ref.attemptId) (Left CorruptReplay)
+                    checkPinnedBounds runtime snapshot.selection snapshot.inputBounds
+                    modelContext snapshot logical request
+                  fence = (== Right True) <$> owned (Store.startCandidate identity ref claim (supportsBackground runtime snapshot.selection))
+                  terminal actual accounting response = do
+                    unless (actual == receipt) (Exception.throwIO (userError "summary receipt mismatch"))
+                    let outcome = (\reply -> ModelReturned (captureAssistant reply) (toJSON <$> reply.evidence)) <$> response
+                    owned (Store.finishCandidate identity ref claim accounting outcome) >>= either (Exception.throwIO . userError . show) pure
+              case prepare of
+                Left _ -> pure ()
+                Right context -> do
+                  built <- buildFencedExecutionEnv fence (runtime {SelectionRuntime.authorize = env.authorize snapshot}) snapshot.selection (PreparedSelectionCall receipt terminal)
+                  case built of
+                    Right selected
+                      | Right options <- narrowOutput selected.options (requestedOutput request),
+                        Right () <- validateResponseRequest selected.model options context ->
+                          void (completeBehaviorRequest selected selected.model context options)
+                    _ -> pure ()
+            _ -> pure ()

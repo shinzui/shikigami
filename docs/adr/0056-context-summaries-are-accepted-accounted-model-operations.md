@@ -64,3 +64,12 @@ Accepted raw payloads retain their existing lifecycle.
 - [Plan 83](../plans/83-recover-durable-model-and-tool-turns-with-composed-policies.md)
 - [ADR 0053](0053-execution-lifecycle-and-protected-replay-share-an-atomic-boundary.md)
 - [ADR 0055](0055-execution-drivers-rotate-around-accepted-work.md)
+
+## Background summaries (2026-12-27)
+
+The optional worker producer accepts a model summary under its own operation
+and attempt identities outside the ordinary position index. A later foreground
+turn can reuse that result only with a verified lossless append and a fresh
+budget check. The synchronous producer keeps its existing cursor position.
+Both charge the model budget even when their prose is unusable. See
+[ADR 151](0151-summary-settlement-and-context-adoption-are-separate-decisions.md).

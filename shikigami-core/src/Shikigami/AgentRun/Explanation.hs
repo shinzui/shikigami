@@ -1,5 +1,5 @@
 -- | Read-only foreground dependencies. The supported paths form a finite
--- grammar: run -> [execution ->] approval. Unknown children are never chased.
+-- grammar: run -> execution -> summary or run -> [execution ->] approval. Unknown children are never chased.
 module Shikigami.AgentRun.Explanation
   ( Explanation (..),
     Node (..),
@@ -137,6 +137,15 @@ traceWait runId clock local row execution budget
   | Just e <- execution, e.phase == T.Unresolved = pure (quality, [base {reason = "unresolved effect", deadline = Nothing}], pure True)
   | I.statusClassOf row /= I.ClassAwaiting = pure (quality, [base], pure True)
   | budget <= 0 = unknown
+  | Just e <- execution,
+    e.phase == T.Active,
+    Nothing <- e.activeOperation = do
+      observed <- runTransaction (E.summaryWait execId)
+      case observed of
+        Just (generation, limit)
+          | generation == fromIntegral base.key.generation ->
+              pure (quality, [base {reason = "waiting for background summary", deadline = Just limit}], (== observed) <$> runTransaction (E.summaryWait execId))
+        _ -> unknown
   | otherwise =
       I.listWorkflowChildrenPage name wid (I.OwnerPageQuery budget Nothing) >>= \case
         Right page | Nothing <- page.nextCursor -> do

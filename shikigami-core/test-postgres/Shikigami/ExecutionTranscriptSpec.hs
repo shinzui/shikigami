@@ -117,7 +117,7 @@ import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Execution.ResultPage qualified as Page
 import Shikigami.Execution.Runner qualified as Runner
 import Shikigami.Execution.Selection
-import Shikigami.Execution.SelectionRuntime (SelectionRuntime (..), checkPinnedBounds, selectionTransaction)
+import Shikigami.Execution.SelectionRuntime (SelectionRuntime (..), checkPinnedBounds, preparePinnedExecutionCall, selectionTransaction)
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Start qualified as Start
 import Shikigami.Execution.Store qualified as Store
@@ -535,6 +535,8 @@ tests fixture =
           root <- expectRight =<< run env (Roots.inspectRoot rootId)
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 1),
       testCase "recorded context summary survives restart and consumes an ordinary model attempt" (recordedSummary fixture False),
+      testCase "background summary rollback, redelivery and late stopped receipt" (candidateRace fixture),
+      testGroup "background summary" (map (backgroundCase fixture) [Off, SingleSlot, RootSlot, RepairReserve, Overlap, Join, Expire, CancelWait, SummaryFirst, Malformed, Reduced]),
       testCase "successive prefix summaries preserve earlier coverage through the predecessor" (successivePrefixes fixture),
       testCase "prefix summary survives restart and verifies a later exchange" (recordedSummary fixture True),
       testCase "a summary cannot authorize tool work or trigger an unbounded resample" $
@@ -1315,6 +1317,292 @@ repairScript n response = response & #message . #content .~ Vector.singleton (Co
 
 -- A second real compaction consumes the first label once. Following the
 -- predecessor resolves that label to the earlier protected partition.
+backgroundConfiguration :: ExecutionSnapshot -> ExecutionSnapshot
+backgroundConfiguration snapshot =
+  usageOwner (summaryConfiguration snapshot)
+    & #policy
+    . #prefixSummaries
+    .~ Just V1
+    & #policy
+    . #backgroundSummary
+    .~ Just (BackgroundSummary 1800 1 10)
+    & #initialContext
+    . #messages
+    .~ [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing, UserTurn [TextBlock (Text.replicate 1200 "x")] Nothing, UserTurn [TextBlock "recent request"] Nothing]
+
+candidateRace :: DatabaseFixture -> IO ()
+candidateRace fixture = withConfiguredResourceFixture fixture backgroundConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
+  configureTestCapacity env 2
+  usage <- recordUsageOwner env snapshot
+  withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+  (executor, calls, _) <- driverRuntime env False
+  let drive = run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId snapshot.executionId) (Driver.executionWorkflow executor (Just (Driver.ExecutionStart snapshot.executionId))))
+      candidate = expectRight =<< run env (Store.inspectCandidate snapshot.executionId)
+      capacity = expectRight =<< run env (runTransaction Capacity.inspectTx)
+  drive >>= (@?= ContinuedAsNew)
+  drive >>= (@?= Suspended)
+  candidate >>= (@?= Nothing)
+  foreground <- pendingReference env snapshot
+  Just (before, _, [source]) <- inspect env snapshot.executionId
+  original <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" source.input)
+  Just proposal <- expectRight (Policy.earlySummary snapshot original)
+  logical <- expectRight (Store.candidateOperation source proposal)
+  context <- expectRight (Executor.modelContext snapshot logical proposal)
+  let produce enqueue = do
+        attempt <- newAttemptId
+        (request, prepared) <- expectRight =<< preparePinnedExecutionCall (executor.selectionRuntime snapshot) snapshot.selection logical.specification.operationId attempt context (Policy.requestedOutput proposal)
+        run env (Store.submitCandidate access foreground proposal request prepared enqueue)
+      contend = produce (const (pure ()))
+  count <- payloadCount env snapshot.executionId
+  beforeUsage <- usage
+  failed <- produce (const (Tx.statement () (preparable "SELECT 1/0" E.noParams D.noResult)))
+  assertBool "injected enqueue failure" (isLeft failed)
+  candidate >>= (@?= Nothing)
+  usage >>= (@?= beforeUsage)
+  payloadCount env snapshot.executionId >>= (@?= count)
+  initial <- capacity
+  initial.waiting @?= 1
+  Just (after, _, _) <- inspect env snapshot.executionId
+  after @?= before
+  (a, b) <- concurrently contend contend
+  [ref] <- pure [key | Right key <- [a, b]]
+  Just (admitted, _, _) <- inspect env snapshot.executionId
+  admitted.modelTurns @?= fixtureProgress 2
+  admitted.cursor @?= before.cursor
+  admitted.activeOperation @?= before.activeOperation
+  pendingReference env snapshot >>= (@?= foreground)
+  Just stored <- candidate
+  Attempt.candidateReference stored @?= ref
+  -- No delivery survived. The independent pass may only republish this key.
+  threadDelay 5100000
+  run env (Store.recoverCandidates (\_ identity key -> if identity == snapshot.identity && key == ref then pure () else error "wrong delivery")) >>= (@?= Right ())
+  Just recovered <- candidate
+  assertBool "republished without a joined driver" (recovered.deliverAfter > stored.deliverAfter && not recovered.joined)
+  Executor.executeAcceptedAttempt executor snapshot.identity foreground >>= (@?= Right Executor.ExecutorDone)
+  let claim label = expectRight =<< run env (Store.claimCandidate Nothing snapshot.identity ref (fixtureOwner label) 1)
+  Just (old, _) <- claim "old"
+  threadDelay 1100000
+  Just (fresh, _) <- claim "fresh"
+  run env (Store.startCandidate snapshot.identity ref old True) >>= (@?= Left AttemptClaimLost)
+  run env (Store.startCandidate snapshot.identity ref fresh True) >>= (@?= Right True)
+  run env (Store.summaryStopped snapshot.identity ref fresh) >>= (@?= Right ())
+  Just stopped <- candidate
+  stopped.status @?= Attempt.Uncertain
+  Executor.executeCandidate executor snapshot.identity ref >>= (@?= Right Executor.ExecutorDone)
+  result <- pumpDriver env executor snapshot 8
+  result.phase @?= Succeeded
+  calls >>= (\observed -> length observed @?= 1)
+  pending <- usage
+  pending.summary.uncertain @?= 1
+  run env (runTransaction (Store.rootExecutionsSettledTx rootId)) >>= (@?= Right False)
+  released <- capacity
+  (released.active, released.waiting) @?= (0, 0)
+  run env (Store.finishCandidate snapshot.identity ref fresh terminal Nothing) >>= (@?= Right ())
+  run env (runTransaction (Store.rootExecutionsSettledTx rootId)) >>= (@?= Right True)
+  settled <- usage
+  settled.summary.sent @?= Just 2
+  settled.summary.uncertain @?= 0
+  length settled.attempts @?= 2
+  Just late <- candidate
+  (late.status, late.reason) @?= (Attempt.Discarded, "late")
+  pumpDriver env executor snapshot 2 >>= (@?= result)
+
+data SummaryCase = Off | SingleSlot | RootSlot | RepairReserve | Overlap | Join | Expire | CancelWait | SummaryFirst | Malformed | Reduced
+  deriving stock (Eq, Show)
+
+backgroundCase :: DatabaseFixture -> SummaryCase -> TestTree
+backgroundCase fixture mode = testCase ("background summary " <> show mode) $
+  withConfiguredResourceFixture fixture configure (limits . Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
+    configureTestCapacity env (if mode == SingleSlot then 1 else 2)
+    withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+    usage <- recordUsageOwner env snapshot
+    first <- newEmptyMVar
+    started <- newEmptyMVar
+    resume <- newEmptyMVar
+    let hook 0 | held || early = putMVar first () >> readMVar started
+        hook 1 | held = putMVar started () >> readMVar resume
+        hook _ = pure ()
+    (base, calls, tools) <- barrierRuntime env False hook script
+    let executor = base {Executor.timeoutSeconds = mustRight (parseDuration 15)}
+    let start = Driver.ExecutionStart snapshot.executionId
+        drive = run env (runWorkflow DriverGenerated.workflowName (executionWorkflowId snapshot.executionId) (Driver.workerExecutionWorkflow executor (Just start)))
+        candidate = expectRight =<< run env (Store.inspectCandidate snapshot.executionId)
+        status expected = candidate >>= (\c -> fmap (.status) c @?= Just expected)
+        send = Executor.executeAcceptedAttempt executor snapshot.identity
+        untilWait 0 = assertFailure "no suspension"
+        untilWait (n :: Int) =
+          drive >>= \case
+            ContinuedAsNew -> untilWait (n - 1)
+            other -> other @?= Suspended
+    drive >>= (@?= ContinuedAsNew)
+    drive >>= (@?= Suspended)
+    foreground <- pendingReference env snapshot
+    Just (initial, _, [source]) <- inspect env snapshot.executionId
+    source.specification.kind @?= ModelTurn
+    original <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" source.input)
+    when (mode /= Off) (assertBool "early cut fits" (isJust (mustRight (Policy.earlySummary snapshot original))))
+    if mode `elem` [Off, SingleSlot, RootSlot, RepairReserve]
+      then do
+        candidate >>= (@?= Nothing)
+        initial.modelTurns @?= fixtureProgress 1
+        send foreground >>= (@?= Right Executor.ExecutorDone)
+      else do
+        status Attempt.Pending
+        initial.modelTurns @?= fixtureProgress 2
+        Just accepted <- candidate
+        let ref = Attempt.candidateReference accepted
+            deliver = Executor.executeCandidate executor snapshot.identity ref
+        Executor.executeCandidate executor (compatibilityIdentity (fixtureAgentName "other")) ref >>= (@?= Right Executor.ExecutorInvalidReference)
+        withAsync (send foreground) \fg -> do
+          when (held || early) (takeMVar first)
+          when (mode == Reduced) (configureTestCapacity env 1)
+          withAsync deliver \bg -> do
+            when held do
+              Timeout.timeout 3500000 (readMVar started) >>= \case
+                Just () -> pure ()
+                Nothing -> do
+                  detail <- candidate
+                  assertFailure ("summary did not enter provider " <> show (fmap (\c -> (c.status, c.reason, c.attempt.phase)) detail))
+            when early do
+              wait bg >>= (@?= Right Executor.ExecutorDone)
+              putMVar started ()
+            wait fg >>= (@?= Right Executor.ExecutorDone)
+            unlessHeld (wait bg >>= (@?= Right Executor.ExecutorDone))
+            when held do
+              deliver >>= (@?= Right Executor.ExecutorDone)
+              untilWait 4
+              pendingReference env snapshot >>= send >>= (@?= Right Executor.ExecutorDone)
+              Just (_, _, [_, tool]) <- inspect env snapshot.executionId
+              assertBool "committed tool before summary release" (isJust tool.outcome)
+              status Attempt.Pending
+              when (mode `elem` [Join, Expire, CancelWait]) do
+                untilWait 4
+                Just joined <- candidate
+                Just waiting <- pure joined.wait
+                Just (generation, deadline) <- run env (runTransaction (Store.summaryWait snapshot.executionId))
+                generation @?= fromIntegral (ExecutionValue.executionGenerationInt waiting.generation)
+                when (mode == Join) do
+                  let parent = snapshot.runId.unWorkflowId
+                      name = agentRunWorkflowName.unWorkflowName
+                      child = executionWorkflowId snapshot.executionId
+                      driver = DriverGenerated.workflowName.unWorkflowName
+                  now <- getCurrentTime
+                  let job = addressedRunJob now snapshot.identity (fixtureAgentName "worker") AgentWorkflowRoute (object []) (fixtureRunKey "usage-owner")
+                  run
+                    env
+                    ( runTransaction do
+                        upsertInstanceTx parent name 0 WfSuspended Nothing
+                        recordStepTx (WorkflowStepRow parent name 0 "ingest-job" (toJSON job) now)
+                        recordStepTx (WorkflowStepRow parent name 0 (childSpawnStepName child) (object []) now)
+                        registerChildTx child.unWorkflowId driver parent name (childResultStepName child)
+                    )
+                  withStore env.connectionSettings \store -> do
+                    explanation <- expectRight =<< Explain.explainRun store snapshot.runId (pure now) Nothing
+                    assertBool (show explanation.nodes) (any (\n -> n.reason == "waiting for background summary" && n.deadline == Just deadline) explanation.nodes)
+                  wake <- expectRight =<< run env (Store.readReplayPayload @Attempt.ExecutionWake access "execution-wake" waiting.wake)
+                  Driver.advanceExecution executor start wake >>= (@?= Right (Driver.AwaitSummary (Attempt.notification ref) waiting.deadline))
+                when (mode == CancelWait) do
+                  -- Wake replacement cannot extend the first pressure deadline.
+                  let rotated = Attempt.ExecutionWake (AwakeableId UUID.nil) (mustRight (parseExecutionGeneration (fromIntegral generation + 1)))
+                  Driver.advanceExecution executor start rotated >>= (@?= Right (Driver.AwaitSummary (Attempt.notification ref) waiting.deadline))
+                  Just updated <- candidate
+                  Just successor <- pure updated.wait
+                  successor.deadline @?= waiting.deadline
+                  successor.generation @?= rotated.generation
+                  assertBool "new wake retained" (successor.wake /= waiting.wake)
+                  root <- expectRight =<< run env (Roots.inspectRoot rootId)
+                  run env (Roots.setRootControl rootId root.revision R.StopWork Nothing) >>= (@?= Right ())
+                  Driver.advanceExecution executor start rotated >>= (@?= Right Driver.RotateExecution)
+                  run env (runTransaction (Store.summaryWait snapshot.executionId)) >>= (@?= Nothing)
+                when (mode == Expire) do
+                  threadDelay 1100000
+                  now <- getCurrentTime
+                  Just timer <- run env (Timer.claimDueTimer now)
+                  _ <- run env (observationFireAction timer)
+                  drive >>= (@?= ContinuedAsNew)
+                  drive >>= (@?= ContinuedAsNew)
+                  run env (observationFireAction timer) >>= (@?= Nothing)
+                  Just (stopped, _, _) <- inspect env snapshot.executionId
+                  stopped.phase @?= Shikigami.Execution.Transcript.Failed
+              putMVar resume ()
+              wait bg >>= (@?= Right Executor.ExecutorDone)
+        deliver >>= (@?= Right Executor.ExecutorDone)
+        status (if reuse then Attempt.Ready else Attempt.Discarded)
+        before <- usage
+        length (filter (\a -> a.purpose == "ModelSummary") before.attempts) @?= 1
+        before.summary.sent @?= Just (if mode == Reduced then 1 else 2)
+        before.summary.refused @?= (if mode == Reduced then 1 else 0)
+        available <- expectRight =<< run env (runTransaction Capacity.inspectTx)
+        (available.waiting, available.active) @?= (0, 0)
+        when (mode == Overlap) do
+          -- Reopen both readers after settlement. One accepts the input,
+          -- the losing proposer may only observe that same acceptance.
+          Just (ready, _, _) <- inspect env snapshot.executionId
+          Just currentWake <- pure ready.wake
+          wake <- expectRight =<< run env (Store.readReplayPayload @Attempt.ExecutionWake access "execution-wake" currentWake)
+          Just (Right input) <- expectRight =<< run env (Store.proposeSummary access ready.revision wake)
+          let specification = source.specification & #operationId .~ operationIdFor snapshot.executionId ready.cursor
+              consume = run env (Store.acceptOperation access ready.revision specification (toJSON input))
+          (left, right) <- concurrently consume consume
+          length (filter isAccepted [left, right]) @?= 1
+          status Attempt.Consumed
+          usage >>= (@?= before)
+    if mode `elem` [Expire, CancelWait]
+      then do
+        Just (stopped, _, _) <- inspect env snapshot.executionId
+        stopped.phase @?= (if mode == Expire then Replay.Failed else Replay.Cancelled)
+        when (mode == Expire) (stopped.failure @?= Just (ExecutionPolicyRefused "background summary dispatch unresolved at context limit"))
+        stopped.modelTurns @?= fixtureProgress 2
+      else do
+        result <- pumpDriver env executor snapshot 16
+        assertBool (show result) (result.phase == Succeeded)
+        pumpDriver env executor snapshot 2 >>= (@?= result)
+        tools >>= (@?= 1)
+        observed <- calls
+        map (Vector.length . (.tools)) observed @?= if mode == Malformed then [1, 0, 0, 1] else [1, 0, 1]
+        Just (done, _, ops) <- inspect env snapshot.executionId
+        map (\op -> op.specification.kind) ops @?= if reuse then [ModelTurn, ToolOperation, ModelTurn] else [ModelTurn, ToolOperation, ModelSummary, ModelTurn]
+        done.modelTurns @?= fixtureProgress (if mode `elem` [Malformed, Reduced] then 4 else 3)
+        when reuse do
+          status Attempt.Consumed
+          Just used <- candidate
+          used.wait @?= Nothing
+          [turn, tool, finalOperation] <- pure ops
+          final <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" finalOperation.input)
+          ((final.provenance >>= (.summary)) <&> (.operationId)) @?= Just used.attempt.operationId
+          let outcome op = do
+                Just payload <- pure op.outcome
+                expectRight =<< run env (Store.readReplayPayload @OperationOutcome access "operation-outcome" payload)
+          ModelReturned answer _ <- outcome turn
+          received <- outcome tool
+          invocation <- expectRight =<< run env (Store.readReplayPayload @ToolOperationInput access "operation-input" tool.input)
+          history <- expectRight (Policy.projectReceipts snapshot.policy 4096 (original.view.context & #messages %~ (<> [AssistantTurn answer])) [(invocation, received)])
+          (ModelSummary, blocking) <- expectRight (prepareSnapshotInput snapshot Nothing history (Just turn.input) Nothing)
+          Just summaryRef <- pure used.attempt.outcome
+          ModelReturned summary _ <- expectRight =<< run env (Store.readReplayPayload @OperationOutcome access "operation-outcome" summaryRef)
+          logical <- expectRight (Store.candidateOperation turn blocking)
+          let settled = logical & #outcome .~ Just summaryRef & #continuation .~ Just NeedModel
+          (ModelTurn, control) <- expectRight (prepareSnapshotInput snapshot Nothing history (Just turn.input) (Just (settled, blocking, summary)))
+          final.view.context @?= control.view.context
+          assertBool "tool result survived adoption" (any (\case ToolTurn {} -> True; _ -> False) final.view.context.messages)
+          run env (runTransaction (Store.summaryWait snapshot.executionId)) >>= (@?= Nothing)
+          counts <- run env (runTransaction (Store.summaryCounts snapshot.executionId))
+          counts @?= object ["starts" .= (1 :: Int), "hits" .= (1 :: Int), "skips" .= (1 :: Int), "waits" .= fromEnum (mode == Join), "discards" .= (0 :: Int), "reasons" .= object ["adopted" .= (1 :: Int)]]
+          after <- usage
+          length (filter (\a -> a.purpose == "ModelSummary") after.attempts) @?= 1
+          after.summary.sent @?= Just 3
+  where
+    early = mode `elem` [SummaryFirst, Malformed]
+    limits = if mode == RootSlot then Map.insert R.ActiveWork (R.Limited (fixtureAmount 1)) else id
+    held = mode `elem` [Overlap, Join, Expire, CancelWait]
+    unlessHeld action = when (not held) action
+    reuse = mode `elem` [Overlap, Join, SummaryFirst]
+    configure snapshot | mode == RepairReserve = backgroundConfiguration snapshot & #policy . #maxModelTurns .~ fixturePolicy 3 & #policy . #outputRepairs .~ fixturePolicy 1
+    configure snapshot = backgroundConfiguration snapshot & #policy . #backgroundSummary .~ (if mode == Off then Nothing else Just (BackgroundSummary 1800 1 (if mode == Expire then 1 else 10)))
+    script 0 response = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "observe-append" "observe" (object ["detail" .= Text.replicate 560 "a"])))
+    script 1 response | mode == Malformed = response & #message . #stopReason .~ Length
+    script _ response = response
+
 successivePrefixes :: DatabaseFixture -> IO ()
 successivePrefixes fixture =
   withConfiguredResourceFixture fixture configure (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
@@ -1487,12 +1775,16 @@ driverRuntime :: AppEnv -> Bool -> IO (Executor.ExecutionRuntime, IO [Context.Co
 driverRuntime env toolResponse = scriptedDriverRuntime env toolResponse (const id)
 
 scriptedDriverRuntime :: AppEnv -> Bool -> (Int -> Response -> Response) -> IO (Executor.ExecutionRuntime, IO [Context.Context], IO Int)
-scriptedDriverRuntime env toolResponse script = do
+scriptedDriverRuntime env toolResponse = barrierRuntime env toolResponse (const (pure ()))
+
+barrierRuntime :: AppEnv -> Bool -> (Int -> IO ()) -> (Int -> Response -> Response) -> IO (Executor.ExecutionRuntime, IO [Context.Context], IO Int)
+barrierRuntime env toolResponse hook script = do
   observed <- newIORef []
   toolCalls <- newIORef 0
   base <- newBehaviorEnv
   let complete model context options = do
         ordinal <- atomicModifyIORef' observed (\values -> (values <> [context], length values))
+        hook ordinal
         response <- Provider.complete stubApiProvider model context options
         pure (if toolResponse && ordinal == 0 then response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.fromList [Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])), Content.AssistantToolCall (Content.ToolCall "second" "observe" (object []))] else script ordinal response)
       provider = (stubApiProvider & #complete .~ (complete) & #stream .~ (liftCompleteToStream complete))

@@ -48,7 +48,7 @@ Operators can distinguish useful work, wasted work and outstanding charges.
 ## Progress
 
 - [x] M1. An eligible worker run accepts one candidate without occupying the foreground slot.
-- [ ] M2. A real worker settles a tool-free summary while ordinary work can complete independently.
+- [x] M2. A real worker settles a tool-free summary while ordinary work can complete independently.
 - [ ] M3. The next turn adopts once or reaches a bounded safe outcome after failure and restart.
 
 
@@ -58,6 +58,25 @@ The migrated execution fixture observed one winner from concurrent proposals.
 A deliberately failing SQL enqueue rolled back the payload, usage, revision and
 ticket. The original reference still executed. The local driver launched no
 candidate. The disabled and one-slot worker controls used blocking compaction.
+
+2026-12-27. All 13 focused PostgreSQL cases passed. Provider barriers showed
+both calls in flight, a foreground receipt and a committed tool operation
+before summary release. The summary had no tools. The opposite settlement
+order also passed. Duplicate and wrong-owner deliveries caused no extra
+send. The stopped-worker case retained the unknown charge across success,
+blocked root release, then reconciled the original receipt after termination.
+The capacity reduction produced one refusal and zero summary sends.
+Assignment concurrency, root capacity and repair headroom each have separate
+controls.
+
+The M3 cases compare the protected messages with blocking selection at the
+same frontier. Two proposers produced one consumption. The usage reader saw
+two sent calls before adoption, the same report after adoption and three
+sends after the final answer. Only one was a summary. A held call exposed
+the matching wait in the run explanation. Wake replacement preserved the
+deadline. A real timer stopped an unresolved foreground request and its
+stale redelivery did nothing. Cancellation cleared the wait. Final suite
+and compatibility checks are in progress.
 
 ## Surprises & Discoveries
 

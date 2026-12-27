@@ -71,3 +71,13 @@ held-decision qualification remain separate, unfinished acceptance gates.
 - [ADR 0054](0054-execution-attempts-own-dispatch-fences-and-generation-wakes.md)
 - [ADR 0060](0060-safe-recovery-spends-new-attempts-and-retains-independent-receipts.md)
 - [ADR 0004](0004-one-options-value-and-a-checked-patch-set.md)
+
+## Background summaries (2026-12-27)
+
+Optional summary tickets share the same control lock, instance evidence and
+claim fences. Waiting ordinary work across all roots takes priority over
+optional tickets. Within each class the least recently served root and then
+oldest ticket win. Optional permits leave one slot available for ordinary work,
+including a foreground call already occupying it. Capacity one disables new
+speculation. A reduction fences ineligible unsent work before dispatch. See
+[ADR 151](0151-summary-settlement-and-context-adoption-are-separate-decisions.md).

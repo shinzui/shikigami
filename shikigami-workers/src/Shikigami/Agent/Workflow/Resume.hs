@@ -33,8 +33,10 @@ module Shikigami.Agent.Workflow.Resume
 where
 
 import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (race_)
 import Control.Exception (throwIO)
 import Control.Lens ((&), (.~))
+import Control.Monad (forever)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Types (Pair)
@@ -45,8 +47,10 @@ import Data.Time (NominalDiffTime, diffUTCTime, getCurrentTime)
 import GHC.TypeLits (Symbol)
 import Keiro.Workflow.Gc (runWorkflowGcWorkerWith)
 import Keiro.Workflow.Resume (ResumeSummary (..), WorkflowRegistry, resumeWorkflowsOnceUpTo, runWorkflowResumeWorkerWith)
+import Shikigami.Agent.Workflow qualified as Agent
 import Shikigami.App (AppEffects, runAppIO)
 import Shikigami.Duration
+import Shikigami.Execution.Driver qualified as Driver
 import Shikigami.Health.Supervision (LoopExited (LoopExited))
 import Shikigami.Health.Worker (LoopName (ResumeLoop, WorkflowGcLoop))
 import Shikigami.Log qualified as Log
@@ -142,11 +146,17 @@ defaultResumeRetry = either (error . Text.unpack) id (mkResumeRetry 1_000_000 30
 -- way this loop can stop is by returning, and returning now exits the process.
 runResumeWorker :: WorkerEnv -> IO ()
 runResumeWorker env@WorkerEnv {runTimeout} =
-  runResumeLoop defaultResumeRetry (envLogger env) do
+  race_ (forever recover) $ runResumeLoop defaultResumeRetry (envLogger env) do
     result <- runAppIO ((.appEnv) env) (runWorkflowResumeWorkerWith (shikigamiWorkflowResumeOptionsWith env.capacity ((.appEnv) env) (durationTime runTimeout) & #logEvent .~ logResumeEvent (envLogger env)) (workflowRegistry env))
     pure case result of
       Left err -> Text.pack (show err)
       Right () -> "the resume runner returned without an error, which a forever loop should never do"
+  where
+    recover = do
+      threadDelay 5000000
+      Driver.recoverSummaries (Agent.executionRuntime (agentRunDeps env)) >>= \case
+        Left _ -> Log.logError (envLogger env) "worker.summary.recovery_failed" []
+        Right () -> pure ()
 
 -- | The restart policy, over an action that runs the resume runner until it
 -- stops and says why.

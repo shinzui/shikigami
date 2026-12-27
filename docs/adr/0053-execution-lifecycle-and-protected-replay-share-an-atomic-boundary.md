@@ -139,3 +139,12 @@ the pending-membership assertion after tentative retirement, payload-integrity
 checks and final hooks retain exception-triggered rollback. Protected read access
 and decoding remain separate boundaries. The full core PostgreSQL suite passes
 379 cases, including retry races, uncertain recovery, accounting and claim fences.
+
+## Background summaries (2026-12-27)
+
+Candidate admission, its turn debit, protected request, capacity ticket,
+selection reservation and delivery commit together after ordinary submission.
+Settlement locks the same execution and records its own protected receipt
+without advancing the foreground cursor. Consumption is atomic with acceptance
+of the next ordinary input. See
+[ADR 151](0151-summary-settlement-and-context-adoption-are-separate-decisions.md).

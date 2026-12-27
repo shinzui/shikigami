@@ -12,6 +12,7 @@ module Shikigami.Agent.Workflow
     executionRuntime,
     adaptiveRuntime,
     executeAcceptedOperation,
+    executeAcceptedSummary,
     workerSessionRuntime,
     AgentRunFailure (..),
     agentRunFailureDetail,
@@ -727,6 +728,10 @@ executionRuntime deps =
       case worker of
         Right () -> AdaptiveAuthority.authorizeRun deps.appEnv (adaptiveRuntime deps) snapshot
         _ -> pure worker
+
+-- Only the worker dispatch route can run a candidate.
+executeAcceptedSummary :: AgentRunDeps -> AgentIdentity -> ExecutionAttempt.CandidateReference -> IO (Either Execution.ExecutionError Executor.ExecutorResult)
+executeAcceptedSummary deps = Executor.executeCandidate (executionRuntime deps)
 
 -- Typed decisions are queue work, never a long workflow step. This compatible
 -- executor entry point keeps the original runtime constructor for other callers.

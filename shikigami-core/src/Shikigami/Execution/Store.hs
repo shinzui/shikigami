@@ -23,6 +23,16 @@ module Shikigami.Execution.Store
     readReplayPayload,
     acceptOperation,
     submitExecutionAttemptWith,
+    claimCandidate,
+    startCandidate,
+    finishCandidate,
+    summaryStopped,
+    recoverCandidates,
+    notifyCandidate,
+    proposeSummary,
+    submitCandidate,
+    inspectCandidate,
+    candidateOperation,
     decisionAttemptRequest,
     recoverExecutionAttemptWith,
     toolAttemptRequest,
@@ -77,7 +87,7 @@ import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
 import Data.Int (Int64)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (listToMaybe)
+import Data.Maybe (listToMaybe, maybeToList)
 import Data.Text qualified as Text
 import Data.Time (addUTCTime)
 import Effectful (Eff, IOE, (:>))
@@ -109,11 +119,12 @@ import Shikigami.Execution.Capacity qualified as Capacity
 import Shikigami.Execution.Catalog (withLiveExecution)
 import Shikigami.Execution.Claim
 import Shikigami.Execution.Coordinate
-import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, attemptIdText, executionRootIdText, operationIdText)
+import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, attemptIdText, executionRootIdText, operationIdText, operationIdWithPrefix)
 import Shikigami.Execution.Instance (ExecutorInstance)
 import Shikigami.Execution.Observation
 import Shikigami.Execution.Payload
 import Shikigami.Execution.Policy (ContextView (..), ModelOperationInput (..), Repair (..), RepairPurpose (..), acceptedMenu, formatRepair, prepareSnapshotInput, projectReceipts, summaryContinuation, validateTerminalOutput, validateToolInvocation)
+import Shikigami.Execution.Policy qualified as Policy
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Policy.Types (HarnessPolicy (..), RecoveryClass (..), ToolInvoiceCost (..))
 import Shikigami.Execution.Progress
@@ -302,10 +313,11 @@ inspectExecutionTx execution = do
 rootExecutionsSettledTx :: ExecutionRootId -> Transaction (Either ExecutionError Bool)
 rootExecutionsSettledTx root = do
   rows <- Tx.statement root (preparable "SELECT state,binding FROM shikigami.executions WHERE binding->'rootId'=$1" jsonParam (D.rowList executionRow))
+  outstanding <- Tx.statement root (preparable "SELECT EXISTS (SELECT 1 FROM shikigami.execution_summary_candidates c JOIN shikigami.executions e USING(execution_id) WHERE e.binding->'rootId'=$1 AND c.state->>'status' IN ('Pending','Uncertain'))" jsonParam (D.singleRow (D.column (D.nonNullable D.bool))))
   let checked = do
         executions <- either (const (Left CorruptReplay)) Right (sequence rows)
         forM_ executions \(state, binding) -> unless (binding.rootId == Just root && state.executionId == executionIdFor binding.assignmentId) (Left CorruptReplay)
-        pure (all (\(state, _) -> state.phase `elem` [Succeeded, Failed, Cancelled] && state.pendingReceipts == noPendingReceipts && isNothing state.activeOperation) executions)
+        pure (not outstanding && all (\(state, _) -> state.phase `elem` [Succeeded, Failed, Cancelled] && state.pendingReceipts == noPendingReceipts && isNothing state.activeOperation) executions)
   when (case checked of Left _ -> True; _ -> False) Tx.condemn
   pure checked
 
@@ -319,11 +331,13 @@ inspectExecutionPage execution after limit
       forM stored \(state, binding) -> do
         selected <- readRows (execution.value, fromInteger after, fromIntegral (limit + 1)) operationPage
         operations <- traverse operationView (take limit selected)
+        summaries <- summaryCounts execution
         active <- traverse (\key -> readRows (operationKey key) selectOperation >>= traverse operationView) state.activeOperation
         resources <- traverse (\root -> Roots.inspectRootTx root >>= either (abort . ResourceAdmissionRefused . Text.pack . show) pure) binding.rootId
         pure
           ( Aeson.object
               [ "schema" .= ("shikigami.execution-inspection/1" :: Text),
+                "backgroundSummary" .= summaries,
                 "executionId" .= execution,
                 "phase" .= state.phase,
                 "revision" .= state.revision,
@@ -412,9 +426,18 @@ acceptOperation access@(ReplayAccess execution _ _) expected specification input
                   checkedAdmissionRoot actualBinding.rootId
                   turns <- if modelOperation then except (either (Left . ExecutionPolicyRefused) Right (advanceProgress current.modelTurns)) else pure current.modelTurns
                   repairs <- if specification.kind == ModelRepair then except (either (Left . ExecutionPolicyRefused) Right (advanceProgress current.repairs)) else pure current.repairs
-                  pure (current, turns, repairs)
+                  pure (current, turns, repairs, snapshot)
               )
-              \(current, turns, repairs) -> do
+              \(current, turns, repairs, snapshot) -> do
+                when (specification.kind `elem` [ModelRepair, ModelSummary]) (invalidateSummary execution "superseded")
+                when (specification.kind == ModelTurn && isJust snapshot.policy.backgroundSummary) do
+                  accepted <- decode @ModelOperationInput input
+                  forM_ (accepted.provenance >>= (.summary)) \ref -> do
+                    latestCandidate execution >>= \case
+                      Just candidate
+                        | candidate.status == Attempt.Ready && candidate.attempt.operationId == ref.operationId ->
+                            saveCandidate (candidate & #status .~ Attempt.Consumed & #reason .~ "adopted" & #wait .~ Nothing)
+                      _ -> pure ()
                 actual <- writePayload execution body
                 unless (actual == ref) (abort CorruptReplay)
                 Tx.statement (operationKey specification.operationId, execution.value, fromInteger (revisionNumber current.cursor), operation) insertOperation
@@ -600,8 +623,12 @@ checkedOperationInput access binding state snapshot specification input = case s
             pure proposed
           _ -> throwE OperationConflict
       _ -> throwE OperationConflict
-    (source, predecessor, summary) <- lift (modelReplayWindow access binding snapshot)
-    (expectedKind, expected) <- except (prepareSnapshotInput snapshot repair source predecessor summary)
+    window@(source, predecessor, summary) <- lift (modelReplayWindow access binding snapshot)
+    choice <- if isJust snapshot.policy.backgroundSummary && isNothing repair then lift (summaryChoice Nothing access state binding snapshot window) else pure Nothing
+    (expectedKind, expected) <- case choice of
+      Just (Right candidate) -> pure (ModelTurn, candidate)
+      Just (Left _) -> throwE ExecutionRevisionConflict
+      Nothing -> except (prepareSnapshotInput snapshot repair source predecessor summary)
     unless (expectedKind == specification.kind && input == toJSON expected) (throwE OperationConflict)
     when (expectedKind == ModelSummary && progressNumber state.modelTurns + 2 > toInteger (policyNumber snapshot.policy.maxModelTurns)) (throwE (ResourceAdmissionRefused "summary requires another model turn"))
   ModelRepair -> case state.next of
@@ -938,25 +965,28 @@ publishExecutionWake reference = catchExecutionWith id do
   case loaded of
     Left err -> pure (Left err)
     Right Nothing -> pure (Right ())
-    Right (Just (wake :: Attempt.ExecutionWake)) ->
-      lookupAwakeable (awakeableIdToUuid wake.token) >>= \case
-        Nothing -> pure (Left (ExecutionPolicyRefused "execution wake is unavailable"))
-        Just row -> do
-          generation <- currentGeneration (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId)
-          if generation /= executionGenerationInt wake.generation
-            then pure (Right ())
-            else do
-              now <- liftIO getCurrentTime
-              append <- prepareJournalAppend (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId) (executionGenerationInt wake.generation) (StepRecorded (awakeableStepPrefix <> awakeableIdText wake.token) (toJSON reference) now)
-              runTransaction do
-                transitioned <- completeAwakeableTx (awakeableIdToUuid wake.token) (toJSON reference) now
-                status <- lookupAwakeableStatusTx (awakeableIdToUuid wake.token)
-                if transitioned || status == Just Completed
-                  then
-                    append >>= \case
-                      JournalAppendConflict {} -> Tx.condemn >> pure (Left ExecutionStorageUnavailable)
-                      _ -> pure (Right ())
-                  else pure (Right ())
+    Right (Just wake) -> publishWake reference wake
+
+publishWake :: (ExecutionReadEffects es) => Attempt.JobReference -> Attempt.ExecutionWake -> Eff es (Either ExecutionError ())
+publishWake reference wake =
+  lookupAwakeable (awakeableIdToUuid wake.token) >>= \case
+    Nothing -> pure (Left (ExecutionPolicyRefused "execution wake is unavailable"))
+    Just row -> do
+      generation <- currentGeneration (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId)
+      if generation /= executionGenerationInt wake.generation
+        then pure (Right ())
+        else do
+          now <- liftIO getCurrentTime
+          append <- prepareJournalAppend (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId) (executionGenerationInt wake.generation) (StepRecorded (awakeableStepPrefix <> awakeableIdText wake.token) (toJSON reference) now)
+          runTransaction do
+            transitioned <- completeAwakeableTx (awakeableIdToUuid wake.token) (toJSON reference) now
+            status <- lookupAwakeableStatusTx (awakeableIdToUuid wake.token)
+            if transitioned || status == Just Completed
+              then
+                append >>= \case
+                  JournalAppendConflict {} -> Tx.condemn >> pure (Left ExecutionStorageUnavailable)
+                  _ -> pure (Right ())
+              else pure (Right ())
 
 -- The queue's admitted identity can record a conditional pre-dispatch refusal
 -- even after revocation. No protected replay body is read or returned here.
@@ -1394,6 +1424,9 @@ capacityFailure = \case
 reclaimStoppedPermits :: Transaction ()
 reclaimStoppedPermits = do
   stopped <- Capacity.stoppedTicketsTx >>= either (abort . capacityFailure) pure
+  forM_ stopped \ticket -> forM_ (Text.stripPrefix "summary:" ticket) \key -> do
+    stored <- readRows key (preparable "SELECT state FROM shikigami.execution_summary_candidates WHERE attempt_id=$1" textParam (D.rowMaybe jsonRow))
+    forM_ stored \candidate -> unless (unsent candidate) (Capacity.reclaimTx ticket >>= either (abort . capacityFailure) pure)
   forM_ stopped \ticket -> forM_ (Text.stripPrefix "attempt:" ticket) \key ->
     readRows key selectExecutionAttempt >>= \case
       Just attempt | attempt.phase `notElem` [Attempt.AwaitingDispatch, Attempt.Claimed] -> Capacity.reclaimTx ticket >>= either (abort . capacityFailure) pure
@@ -1638,7 +1671,9 @@ insertExecution :: Statement (Text, ExecutionState, ExecutionBinding) ()
 insertExecution = preparable "INSERT INTO shikigami.executions(execution_id,state,binding) VALUES ($1,$2,$3)" (contrazip3 textParam jsonParam jsonParam) D.noResult
 
 saveExecution :: ExecutionState -> Transaction ()
-saveExecution state = Tx.statement (state.executionId.value, state) updateExecution
+saveExecution state = do
+  when (state.phase `elem` [Succeeded, Failed, Cancelled]) (invalidateSummary state.executionId "terminal")
+  Tx.statement (state.executionId.value, state) updateExecution
 
 updateExecution :: Statement (Text, ExecutionState) ()
 updateExecution = preparable "UPDATE shikigami.executions SET state=$2,updated_at=now() WHERE execution_id=$1" (contrazip2 textParam jsonParam) D.noResult
@@ -1827,3 +1862,332 @@ settleWrapperAttempt binding attempt outcome = do
 
 decisionAttemptRequest :: AttemptId -> OperationId -> Resources.AttemptRequest
 decisionAttemptRequest identifier operation = Resources.AttemptRequest identifier operation Map.empty Resources.AdmittedUnknownUsage
+
+-- Background summaries have no transcript position. Only admission spends
+-- a lifecycle revision. All later transitions lock the execution first and
+-- fence on this independent attempt, never on the foreground cursor.
+summaryTicket :: AttemptId -> Text
+summaryTicket key = "summary:" <> attemptKey key
+
+latestCandidate :: ExecutionId -> Transaction (Maybe Attempt.Candidate)
+latestCandidate execution = readRows execution.value (preparable "SELECT state FROM shikigami.execution_summary_candidates WHERE execution_id=$1 ORDER BY sequence DESC LIMIT 1" textParam (D.rowMaybe jsonRow))
+
+inspectCandidate :: (ExecutionReadEffects es) => ExecutionId -> Eff es (Either ExecutionError (Maybe Attempt.Candidate))
+inspectCandidate = protected . latestCandidate
+
+saveCandidate :: Attempt.Candidate -> Transaction ()
+saveCandidate candidate = Tx.statement (operationKey candidate.attempt.operationId, candidate) (preparable "UPDATE shikigami.execution_summary_candidates SET state=$2 WHERE operation_id=$1" (contrazip2 textParam jsonParam) D.noResult)
+
+candidateOperation :: Operation -> ModelOperationInput -> Either ExecutionError Operation
+candidateOperation source request = do
+  proof <- maybe (Left CorruptReplay) Right request.prefix
+  ref <- payloadReference (envelope "operation-input" (toJSON request))
+  let key = operationIdWithPrefix ('s' :| "ummary:") (versionedDigest "shikigami.summary-operation/1" (toJSON (source.executionId, source.specification.operationId, proof)))
+      spec = source.specification & #kind .~ ModelSummary & #operationId .~ key & #name .~ executionCoordinate "summary"
+  pure (Operation V1 source.executionId source.position spec (executionDigestFor "shikigami.summary-input/1" (toJSON request)) ref Nothing Nothing NotMarkedUncertain Nothing)
+
+-- The post-submit transaction is optional. A lost foreground revision or
+-- a queue failure rolls back this transaction alone.
+submitCandidate :: (ExecutionEffects es) => ReplayAccess -> Attempt.JobReference -> ModelOperationInput -> Resources.AttemptRequest -> Attempt.ModelCallPreparation -> (Attempt.CandidateReference -> Transaction ()) -> Eff es (Either ExecutionError Attempt.CandidateReference)
+submitCandidate access@(ReplayAccess execution _ _) foreground proposal request prepared enqueue = catchExecutionWith id do
+  (before, binding) <- readMetadata (getExecution execution)
+  let refusal = ResourceAdmissionRefused "background summary has insufficient headroom"
+      key = Attempt.CandidateReference V1 execution request.operationId request.attemptId
+      check = do
+        checkedLockRoot binding.rootId
+        checkedAdmissionRoot binding.rootId
+        (state, actual) <- checkedExecution execution
+        _ <- checkedAccess access actual
+        checkedRevision before.revision state
+        unless (foreground.executionId == execution && state.phase == Active && state.activeOperation == Just foreground.operationId) (throwE ExecutionRevisionConflict)
+        active <- checkedAttempt foreground
+        unless (active.phase == Attempt.AwaitingDispatch && isJust active.call) (throwE ExecutionRevisionConflict)
+        source <- checkedRows (operationKey foreground.operationId) lockOperation >>= maybe (throwE OperationMissing) pure
+        unless (source.specification.kind == ModelTurn && source.executionId == execution && source.position == state.cursor && isNothing source.outcome) (throwE OperationConflict)
+        snapshot <- checkedPayload @ExecutionSnapshot access actual "snapshot" state.snapshot
+        original <- checkedPayload @ModelOperationInput access actual "operation-input" source.input
+        expected <- except (Policy.earlySummary snapshot original)
+        unless (expected == Just proposal) (throwE OperationConflict)
+        logical <- except (candidateOperation source proposal)
+        unless (logical.specification.operationId == request.operationId) (throwE AttemptConflict)
+        proof <- maybe (throwE CorruptReplay) pure proposal.prefix
+        -- Every preceding non-summary operation emits one observation.
+        -- Convert the cut to an absolute history position after prior cuts.
+        count <- checkedStatement execution.value (preparable "SELECT count(*) FROM shikigami.execution_transcript_operations WHERE execution_id=$1 AND state#>>'{specification,kind}' <> 'ModelSummary' AND state->'outcome' <> 'null'::jsonb" textParam (D.singleRow (D.column (D.nonNullable D.int8))))
+        let substantive = filter (\case ContinuationTurn {} -> False; _ -> True) original.view.context.messages
+            frontier = length snapshot.initialContext.messages + fromIntegral count - length substantive + proof.frontier
+        prior <- lift (latestCandidate execution)
+        forM_ prior \old -> unless (old.status `elem` [Attempt.Consumed, Attempt.Discarded] && old.frontier < frontier) (throwE AttemptConflict)
+        capacity <- lift Capacity.inspectTx >>= either (throwE . capacityFailure) pure
+        when (Capacity.capacityLimit capacity.maximum < 2) (throwE ExecutionCapacityUnavailable)
+        let remaining = 1 + policyNumber snapshot.policy.outputRepairs - fromInteger (progressNumber state.repairs)
+        turns <- except (either (Left . ExecutionPolicyRefused) Right (advanceProgress state.modelTurns))
+        when (progressNumber turns + toInteger remaining > toInteger (policyNumber snapshot.policy.maxModelTurns)) (throwE refusal)
+        limits <- either (const (throwE refusal)) pure (Calls.callLimitsFor snapshot.selection snapshot.sanctionedProfile)
+        unless (prepared.limits == limits) (throwE refusal)
+        now <- checkedStatement () currentTime
+        roots <- forM actual.rootId \root -> lift (Roots.inspectRootTx root) >>= either (const (throwE refusal)) (pure . (.envelope.cutoff))
+        let cutoff = minimum (addUTCTime 3600 now : maybeToList roots <> maybeToList limits.cutoff)
+        pure (state, snapshot, active, logical, turns, remaining, frontier, now, cutoff)
+  result <- persistChecked execution (advance execution before.revision) check \(state, snapshot, active, logical, turns, remaining, frontier, now, cutoff) -> do
+    reserved <- Calls.reserveSelectionCallTx snapshot.selection prepared.limits request prepared.fingerprint now
+    receipt <- case reserved of Right (Calls.NewCall value) -> pure value; _ -> abort refusal
+    room <- Calls.hasAnswerHeadroomTx snapshot.selection remaining active.request
+    unless room (abort refusal)
+    ref <- writePayload execution (envelope "operation-input" (toJSON proposal))
+    unless (ref == logical.input) (abort CorruptReplay)
+    let attempt = Attempt.ExecutionAttempt V1 execution request.operationId request (executionDigestFor "shikigami.summary-attempt/1" (toJSON (logical.fingerprint, request, prepared))) (Just receipt) active.wake Attempt.AwaitingDispatch Nothing initialRevision Nothing Nothing Nothing Nothing
+        candidate = Attempt.Candidate foreground.operationId ref attempt frontier Attempt.Pending "accepted" cutoff (addUTCTime 5 now) Nothing False
+    Tx.statement (operationKey request.operationId, execution.value, attemptKey request.attemptId, candidate) (preparable "INSERT INTO shikigami.execution_summary_candidates(operation_id,execution_id,attempt_id,state) VALUES ($1,$2,$3,$4)" (contrazip4 textParam textParam textParam jsonParam) D.noResult)
+    Capacity.registerTx (capacityRoot binding execution) (summaryTicket request.attemptId) >>= either (abort . capacityFailure) pure
+    enqueue key
+    saveExecution (state & #revision .~ advanceRevision state.revision & #modelTurns .~ turns)
+  pure case result of Right () -> Right key; Left (CheckFailed err) -> Left err; _ -> Left ExecutionRevisionConflict
+
+-- Lock ordering matches foreground settlement. A candidate delivery cannot
+-- mutate the execution state, even if the run terminated during provider IO.
+withCandidate :: (ExecutionReadEffects es) => AgentIdentity -> Attempt.CandidateReference -> (UTCTime -> ExecutionState -> ExecutionBinding -> Attempt.Candidate -> Transaction a) -> Eff es (Either ExecutionError a)
+withCandidate identity ref body = catchExecutionWith id do
+  (_, binding) <- readMetadata (getExecution ref.executionId)
+  unless (identity == binding.identity) (throwIO (ExecutionAbort ReplayReadRefused))
+  Right <$> runTransaction do
+    lockRoot binding.rootId
+    (state, actual) <- getExecution ref.executionId
+    unless (binding == actual) (abort ExecutionIdentityConflict)
+    candidate <- readRows (operationKey ref.operationId) (preparable "SELECT state FROM shikigami.execution_summary_candidates WHERE operation_id=$1 FOR UPDATE" textParam (D.rowMaybe jsonRow)) >>= maybe (abort AttemptMissing) pure
+    unless (ref == Attempt.candidateReference candidate && ((.assignmentId) <$> candidate.attempt.call) == Just binding.assignmentId) (abort AttemptConflict)
+    now <- Tx.statement () currentTime
+    body now state binding candidate
+
+releaseSummary :: Attempt.ExecutionAttempt -> Transaction ()
+releaseSummary attempt = Capacity.releaseTx (summaryTicket attempt.request.attemptId) attempt.owner >>= either (abort . capacityFailure) pure
+
+-- An expired dispatch stays charged and keeps the permit until there is
+-- positive stop evidence. A real late receipt reconciles that same call.
+settleSummary :: UTCTime -> Attempt.Candidate -> Text -> Calls.CallOutcome -> Maybe OperationOutcome -> Transaction ()
+settleSummary now candidate reason accounting outcome = do
+  let attempt = candidate.attempt
+      unknown = accounting.phase == Calls.CallTransportUnknown
+      late = candidate.status == Attempt.Uncertain
+      valid = case outcome of Just (ModelReturned reply _) -> Policy.validateSummary reply == Right (); _ -> False
+      ready = valid && accounting.phase == Calls.CallTerminal && candidate.reason == "accepted" && not late && now < candidate.cutoff && maybe True (\w -> now < w.deadline) candidate.wait
+      status | unknown = Attempt.Uncertain | ready = Attempt.Ready | otherwise = Attempt.Discarded
+      phase | unknown = Attempt.AttemptUncertain | accounting.phase == Calls.CallRefused = Attempt.AttemptAbandoned | otherwise = Attempt.AttemptCommitted
+      why | unknown = "uncertain" | ready = "ready" | late = "late" | candidate.reason /= "accepted" = candidate.reason | valid = "expired" | otherwise = reason
+  receipt <- maybe (abort AttemptConflict) pure attempt.call
+  ref <- traverse (writePayload attempt.executionId . envelope "operation-outcome" . toJSON) outcome
+  (if late then Calls.reconcileSelectionCallTx else Calls.finishSelectionCallTx) receipt accounting >>= either (abort . ResourceAdmissionRefused . Text.pack . show) (const (pure ()))
+  unless unknown (releaseSummary attempt)
+  saveCandidate (candidate & #status .~ status & #reason .~ why & #attempt . #phase .~ phase & #attempt . #outcome .~ ref)
+
+unsent :: Attempt.Candidate -> Bool
+unsent candidate = candidate.attempt.phase `elem` [Attempt.AwaitingDispatch, Attempt.Claimed]
+
+withdrawSummary :: UTCTime -> Attempt.Candidate -> Text -> Transaction ()
+withdrawSummary now candidate reason = do
+  unless (unsent candidate) (abort AttemptClaimLost)
+  settleSummary now candidate reason (Calls.CallOutcome Calls.CallRefused mempty [] Nothing Nothing Nothing) Nothing
+
+invalidateSummary :: ExecutionId -> Text -> Transaction ()
+invalidateSummary execution reason = do
+  now <- Tx.statement () currentTime
+  latestCandidate execution >>= mapM_ \current -> do
+    let candidate = current & #wait .~ Nothing
+    case current.status of
+      Attempt.Pending | unsent current -> withdrawSummary now candidate reason
+      Attempt.Pending -> saveCandidate (candidate & #reason .~ reason)
+      Attempt.Ready -> saveCandidate (candidate & #status .~ Attempt.Discarded & #reason .~ reason)
+      _ -> when (isJust current.wait) (saveCandidate candidate)
+
+summaryAllowed :: UTCTime -> ExecutionState -> ExecutionBinding -> Attempt.Candidate -> Transaction Bool
+summaryAllowed now state binding candidate = do
+  capacity <- Capacity.inspectTx >>= either (abort . capacityFailure) pure
+  root <- traverse (\key -> Roots.inspectRootTx key >>= either (const (abort ExecutionMissing)) pure) binding.rootId
+  pure (state.phase == Active && candidate.reason == "accepted" && now < candidate.cutoff && maybe False (\receipt -> now < addUTCTime 120 receipt.startedAt) candidate.attempt.call && maybe True (\w -> now < w.deadline) candidate.wait && Capacity.capacityLimit capacity.maximum > 1 && maybe True (\r -> Resources.checkRoot now r.revision r == Right ()) root)
+
+claimCandidate :: (ExecutionReadEffects es) => Maybe ExecutorInstance -> AgentIdentity -> Attempt.CandidateReference -> ClaimOwner -> Int -> Eff es (Either ExecutionError (Maybe (Attempt.AttemptClaim, Attempt.Candidate)))
+claimCandidate instanceId identity ref owner seconds = withCandidate identity ref \now state binding candidate -> do
+  let attempt = candidate.attempt
+  if not (unsent candidate) || (attempt.phase == Attempt.Claimed && maybe False (now <) attempt.expiresAt)
+    then pure Nothing
+    else do
+      reclaimStoppedPermits
+      allowed <- summaryAllowed now state binding candidate
+      if not allowed
+        then withdrawSummary now candidate "ineligible" >> pure Nothing
+        else do
+          admitted <- Capacity.admitTx (summaryTicket ref.attemptId) owner attempt.owner instanceId >>= either (abort . capacityFailure) pure
+          unless admitted (abort ExecutionCapacityUnavailable)
+          let generation = advanceRevision attempt.generation
+              expiry = min candidate.cutoff (addUTCTime (fromIntegral (max 1 (min 3600 seconds))) now)
+              changed = candidate & #attempt . #phase .~ Attempt.Claimed & #attempt . #generation .~ generation & #attempt . #owner .~ Just owner & #attempt . #expiresAt .~ Just expiry & #deliverAfter .~ expiry
+          saveCandidate changed
+          pure (Just (Attempt.AttemptClaim (Attempt.notification ref) owner generation, changed))
+
+checkSummaryOwner :: Attempt.AttemptClaim -> Attempt.Candidate -> Transaction ()
+checkSummaryOwner claim candidate =
+  unless (claim.reference == Attempt.notification (Attempt.candidateReference candidate) && Just claim.owner == candidate.attempt.owner && claim.generation == candidate.attempt.generation) (abort AttemptClaimLost)
+
+startCandidate :: (ExecutionReadEffects es) => AgentIdentity -> Attempt.CandidateReference -> Attempt.AttemptClaim -> Bool -> Eff es (Either ExecutionError Bool)
+startCandidate identity ref claim authorized = withCandidate identity ref \now state binding candidate -> do
+  checkSummaryOwner claim candidate
+  unless (candidate.attempt.phase == Attempt.Claimed) (abort AttemptClaimLost)
+  live <- summaryAllowed now state binding candidate
+  room <- Capacity.summaryDispatchAllowedTx >>= either (abort . capacityFailure) pure
+  let allowed = authorized && room && live && maybe False (now <) candidate.attempt.expiresAt
+  if allowed
+    then saveCandidate (candidate & #attempt . #phase .~ Attempt.DispatchStarted)
+    else withdrawSummary now candidate "refused"
+  pure allowed
+
+finishCandidate :: (ExecutionReadEffects es) => AgentIdentity -> Attempt.CandidateReference -> Attempt.AttemptClaim -> Calls.CallOutcome -> Maybe OperationOutcome -> Eff es (Either ExecutionError ())
+finishCandidate identity ref claim accounting result = withCandidate identity ref \now _ _ candidate -> do
+  checkSummaryOwner claim candidate
+  case candidate.attempt.phase of
+    Attempt.DispatchStarted -> settleSummary now candidate "invalid" accounting result
+    Attempt.AttemptUncertain | accounting.phase /= Calls.CallTransportUnknown -> settleSummary now candidate "late" accounting result
+    Attempt.Claimed | accounting.phase == Calls.CallRefused -> withdrawSummary now candidate "refused"
+    _ -> pure ()
+
+summaryStopped :: (ExecutionReadEffects es) => AgentIdentity -> Attempt.CandidateReference -> Attempt.AttemptClaim -> Eff es (Either ExecutionError ())
+summaryStopped identity ref claim = withCandidate identity ref \now _ _ candidate -> do
+  checkSummaryOwner claim candidate
+  case candidate.attempt.phase of
+    Attempt.Claimed -> withdrawSummary now candidate "refused"
+    Attempt.DispatchStarted -> markSummaryUnknown now candidate >> releaseSummary candidate.attempt
+    Attempt.AttemptUncertain -> releaseSummary candidate.attempt
+    _ -> pure ()
+
+markSummaryUnknown :: UTCTime -> Attempt.Candidate -> Transaction ()
+markSummaryUnknown now candidate = settleSummary now candidate "uncertain" (Calls.CallOutcome Calls.CallTransportUnknown mempty [] Nothing Nothing Nothing) Nothing
+
+recoverCandidates :: (ExecutionReadEffects es) => (UTCTime -> AgentIdentity -> Attempt.CandidateReference -> Transaction ()) -> Eff es (Either ExecutionError ())
+recoverCandidates enqueue = catchExecutionWith id do
+  -- Reclaim stopped instances even if there is no new foreground claim.
+  runTransaction reclaimStoppedPermits
+  due <- readMetadata (readRows () (preparable "SELECT state FROM shikigami.execution_summary_candidates WHERE state->>'status'='Pending' AND (state->>'deliverAfter')::timestamptz <= clock_timestamp() ORDER BY state->>'deliverAfter' LIMIT 32" E.noParams (D.rowList jsonRow)))
+  forM_ due \old -> do
+    let ref = Attempt.candidateReference old
+    (_, binding) <- readMetadata (getExecution ref.executionId)
+    result <- withCandidate binding.identity ref \now state actual candidate -> when (candidate == old) do
+      if unsent candidate
+        then do
+          allowed <- summaryAllowed now state actual candidate
+          if allowed
+            then enqueue now actual.identity ref >> saveCandidate (candidate & #deliverAfter .~ addUTCTime 5 now)
+            else withdrawSummary now candidate "expired"
+        else when (candidate.attempt.phase == Attempt.DispatchStarted && maybe False (now >=) candidate.attempt.expiresAt) (markSummaryUnknown now candidate)
+    either (throwIO . ExecutionAbort) pure result
+    notifyCandidate ref >>= either (throwIO . ExecutionAbort) pure
+  pure (Right ())
+
+notifyCandidate :: (ExecutionReadEffects es) => Attempt.CandidateReference -> Eff es (Either ExecutionError ())
+notifyCandidate ref = catchExecutionWith id do
+  wake <- readMetadata do
+    (state, binding) <- getExecution ref.executionId
+    now <- Tx.statement () currentTime
+    latestCandidate ref.executionId >>= \case
+      Just c
+        | Attempt.candidateReference c == ref,
+          c.status `elem` [Attempt.Ready, Attempt.Discarded],
+          Just wait <- c.wait,
+          state.revision == wait.revision,
+          state.wake == Just wait.wake,
+          state.phase == Active ->
+            Just <$> readPayload (ReplayAccess ref.executionId binding.identity (addUTCTime 60 now)) binding "execution-wake" wait.wake
+      _ -> pure Nothing
+  maybe (pure (Right ())) (publishWake (Attempt.notification ref)) wake
+
+type SummaryChoice = Maybe (Either (Attempt.JobReference, UTCTime) ModelOperationInput)
+
+-- Registration and the ready check share the execution lock with settlement.
+-- A replay replaces only the wake. The first pressure deadline is immutable.
+proposeSummary :: (ExecutionReadEffects es) => ReplayAccess -> StateRevision "execution" -> Attempt.ExecutionWake -> Eff es (Either ExecutionError SummaryChoice)
+proposeSummary access@(ReplayAccess execution _ _) expected wake = catchExecutionWith id do
+  (_, binding) <- readMetadata (getExecution execution)
+  Right <$> runTransaction do
+    lockRoot binding.rootId
+    (state, actual) <- getExecution execution
+    unless (actual == binding && expected == state.revision && state.next == NeedModel && state.phase == Active && isNothing state.activeOperation) (abort ExecutionRevisionConflict)
+    snapshot <- readPayload @ExecutionSnapshot access actual "snapshot" state.snapshot
+    window <- modelReplayWindow access actual snapshot
+    summaryChoice (Just wake) access state actual snapshot window
+
+summaryChoice :: Maybe Attempt.ExecutionWake -> ReplayAccess -> ExecutionState -> ExecutionBinding -> ExecutionSnapshot -> (ReplayContext, Maybe PayloadRef, Maybe (Operation, ModelOperationInput, ReplayAssistant)) -> Transaction SummaryChoice
+summaryChoice register access state binding snapshot (context, predecessor, latest)
+  | isJust latest || state.next /= NeedModel = pure Nothing
+  | Right (ModelTurn, _) <- prepareSnapshotInput snapshot Nothing context predecessor Nothing = pure Nothing
+  | Just settings <- snapshot.policy.backgroundSummary = do
+      now <- Tx.statement () currentTime
+      let execution = state.executionId
+          discard reason = do
+            when (isJust register) (invalidateSummary execution reason)
+            pure Nothing
+      latestCandidate execution >>= \case
+        Just candidate | candidate.status == Attempt.Ready -> do
+          requireAdoption access binding snapshot candidate context predecessor >>= \case
+            Right input -> pure (Just (Right input))
+            Left Policy.StalePrefix -> discard "stale"
+            Left Policy.PrefixTooLarge -> discard "oversize"
+        Just candidate | candidate.status `elem` [Attempt.Pending, Attempt.Uncertain] -> do
+          let deadline = min candidate.cutoff (maybe (addUTCTime (fromIntegral settings.waitSeconds) now) (.deadline) candidate.wait)
+          if now >= deadline || candidate.reason `notElem` ["accepted", "uncertain"]
+            then
+              if unsent candidate
+                then discard "expired"
+                else abort (ExecutionPolicyRefused "background summary dispatch unresolved at context limit")
+            else do
+              forM_ register \wake -> do
+                ref <- require (payloadReference (envelope "execution-wake" (toJSON wake)))
+                unless (Just ref == state.wake) (abort ExecutionRevisionConflict)
+                let wait = Attempt.SummaryWait deadline state.revision wake.generation ref
+                saveCandidate (candidate & #wait .~ Just wait & #joined .~ True)
+              pure (Just (Left (Attempt.notification (Attempt.candidateReference candidate), deadline)))
+        _ -> pure Nothing
+  | otherwise = pure Nothing
+
+-- Recover the actual source and each intervening ordinary input. A
+-- replacement of even a single retained preview must reproduce an owner
+-- projection at one of the original preview budgets.
+requireAdoption :: ReplayAccess -> ExecutionBinding -> ExecutionSnapshot -> Attempt.Candidate -> ReplayContext -> Maybe PayloadRef -> Transaction (Either Policy.PrefixMiss ModelOperationInput)
+requireAdoption access binding snapshot candidate context predecessor = do
+  source <- readRows (operationKey candidate.source) selectOperation >>= maybe (abort CorruptReplay) pure
+  unless (source.executionId == snapshot.executionId && source.specification.kind == ModelTurn) (abort CorruptReplay)
+  original <- readPayload @ModelOperationInput access binding "operation-input" source.input
+  request <- readPayload @ModelOperationInput access binding "operation-input" candidate.input
+  expected <- require (Policy.earlySummary snapshot original)
+  logical <- require (candidateOperation source request)
+  unless (expected == Just request && logical.input == candidate.input && logical.specification.operationId == candidate.attempt.operationId) (abort CorruptReplay)
+  outcome <- maybe (abort CorruptReplay) pure candidate.attempt.outcome
+  result <- readPayload @OperationOutcome access binding "operation-outcome" outcome
+  assistant <- case result of ModelReturned answer _ -> pure answer; _ -> abort CorruptReplay
+  let operation = logical & #outcome .~ Just outcome & #continuation .~ Just NeedModel
+  history <- readRows (snapshot.executionId.value, fromInteger (revisionNumber source.position - 1)) acceptedOperationsAfter
+  unless (listToMaybe history == Just source && map (revisionNumber . (.position)) history == take (length history) [revisionNumber source.position ..]) (abort CorruptReplay)
+  links <- chain history
+  scope <- require (Policy.prefixScope snapshot original.menu)
+  let fit matches = do
+        selected <- require (traverse (const (Menu.menuFor snapshot (Menu.initialNames snapshot.policy <> matches))) snapshot.policy.discovery)
+        current <- require (Policy.prefixScope snapshot selected)
+        adoption <- require (Policy.adoptPrefix scope original.view.context (operation, request, assistant) links current context predecessor)
+        case adoption of
+          Left Policy.PrefixTooLarge | not (null matches) -> fit (init matches)
+          other -> pure other
+  fit (if isJust snapshot.policy.discovery then Menu.pending context else [])
+  where
+    loadOutcome op = maybe (abort CorruptReplay) (readPayload @OperationOutcome access binding "operation-outcome") op.outcome
+    loadInput op = readPayload @ModelOperationInput access binding "operation-input" op.input
+    chain [] = pure []
+    chain (op : rest) = do
+      unless (op.executionId == snapshot.executionId && op.specification.kind == ModelTurn) (abort CorruptReplay)
+      input <- loadInput op
+      reply <- loadOutcome op >>= \case ModelReturned value _ -> pure value; _ -> abort CorruptReplay
+      let (tools, following) = span (\tool -> tool.specification.kind == ToolOperation) rest
+      receipts <- forM tools \tool -> do
+        unless (tool.executionId == snapshot.executionId) (abort CorruptReplay)
+        (,) <$> readPayload @ToolOperationInput access binding "operation-input" tool.input <*> loadOutcome tool
+      target <- case following of [] -> pure context; next : _ -> (.view.context) <$> loadInput next
+      let base = input.view.context & #messages %~ (<> [AssistantTurn reply])
+          matches budget = Policy.projectReceipts snapshot.policy budget base receipts == Right target
+          budget = fromMaybe 4096 (listToMaybe (filter matches [4096, 2048, 1024, 512, 256, 128, 64, 32, 16, 8]))
+      (Policy.PrefixLink op input reply receipts budget :) <$> chain following

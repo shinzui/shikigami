@@ -385,7 +385,7 @@ usageSql =
     'observedModel',observed,'phase',phase,'observation',facts) ELSE 'null'::jsonb END
   FROM (
     SELECT c.assignment_id AS assignment,c.operation_id AS operation,'selection:'||c.attempt_id AS attempt,
-      CASE WHEN r.call_id IS NOT NULL THEN 'decision' ELSE COALESCE(op.state#>>'{specification,kind}','ModelTurn') END AS purpose,
+      CASE WHEN r.call_id IS NOT NULL THEN 'decision' WHEN bg.operation_id IS NOT NULL THEN 'ModelSummary' ELSE COALESCE(op.state#>>'{specification,kind}','ModelTurn') END AS purpose,
       s.state#>>'{selection,descriptor,modelId}' AS selected,c.state#>>'{outcome,reportedModel}' AS observed,
       CASE c.state#>>'{outcome,phase}' WHEN 'CallTerminal' THEN 'sent' WHEN 'CallRefused' THEN 'refused'
         WHEN 'CallTransportUnknown' THEN 'uncertain'
@@ -393,6 +393,7 @@ usageSql =
       o.facts,c.ordinal,c.state AS receipt,s.state AS selection,i.binding,
       c.state#>'{receipt,ordinal}'=to_jsonb(c.ordinal) AND c.state#>>'{receipt,assignmentId}'=c.assignment_id AND c.state#>>'{receipt,request,attemptId}'=c.attempt_id
       AND c.state#>>'{receipt,request,operationId}'=c.operation_id AND s.state#>>'{selection,assignmentId}'=c.assignment_id
+      AND (bg.operation_id IS NULL OR (bg.operation_id=c.operation_id AND bg.attempt_id=c.attempt_id AND owner.binding->>'assignmentId'=c.assignment_id AND bg.state#>'{attempt,call}'=c.state->'receipt' AND op.operation_id IS NULL AND r.call_id IS NULL))
       AND (o.facts IS NULL OR (o.owner_id=c.assignment_id AND o.facts=c.state#>'{outcome,observation}'))
       AND (r.call_id IS NULL OR (r.receipt=c.state->'receipt' AND r.preparation_id=d.invocation_id
         AND d.run_id IN ($1->>'workflow',$1->>'runKey') AND i.binding->>'workflowId'=$1->>'workflow'
@@ -401,6 +402,8 @@ usageSql =
     JOIN shikigami.execution_selections s USING(assignment_id)
     LEFT JOIN shikigami.usage_observations o ON o.namespace='selection' AND o.attempt_id=c.attempt_id
     LEFT JOIN shikigami.execution_transcript_operations op ON op.operation_id=c.operation_id
+    LEFT JOIN shikigami.execution_summary_candidates bg ON bg.attempt_id=c.attempt_id OR bg.operation_id=c.operation_id
+    LEFT JOIN shikigami.executions owner ON owner.execution_id=bg.execution_id
     LEFT JOIN shikigami.decision_resource_calls r ON r.receipt#>>'{request,attemptId}'=c.attempt_id
     LEFT JOIN shikigami.decision_attempts d ON d.call_id=r.call_id
     LEFT JOIN shikigami.decision_invocations i ON i.invocation_id=d.invocation_id

@@ -233,6 +233,7 @@ data RunRoute
     ConversationRoute !Aeson.Value
   | AgentRunRoute
   | ExecutionRoute !Execution.JobReference
+  | SummaryRoute !Execution.CandidateReference
   | -- | The producer declared a route its payload cannot carry. That is a
     -- producer bug, and running the other workflow instead would hide it.
     RouteError !Text
@@ -244,7 +245,9 @@ routeRunJob job = case (.routeKind) job of
   AgentWorkflowRoute -> AgentRunRoute
   ExecutionOperationRoute -> case Aeson.fromJSON job.triggerPayload of
     Aeson.Success reference -> ExecutionRoute reference
-    Aeson.Error _ -> RouteError "execution job reference is invalid"
+    Aeson.Error _ -> case Aeson.fromJSON job.triggerPayload of
+      Aeson.Success reference -> SummaryRoute reference
+      Aeson.Error _ -> RouteError "execution job reference is invalid"
   ConversationWorkflowRoute -> case job.triggerPayload of
     payload@(Aeson.Object _) -> ConversationRoute payload
     _ -> RouteError "conversation job payload is not an object"
@@ -255,13 +258,8 @@ dispatchRunJob env job = do
   case route of
     ConversationRoute payload -> runConversationAgent env job payload
     AgentRunRoute -> runOneAgent env job
-    ExecutionRoute reference ->
-      AgentWorkflow.executeAcceptedOperation (agentRunDeps env) job.identity reference >>= \case
-        Right Executor.ExecutorDone -> pure Done
-        Right Executor.ExecutorDeferred -> pure Done
-        Right (Executor.ExecutorWait seconds) -> pure (Retry (RetryDelay (durationTime seconds)))
-        Right Executor.ExecutorInvalidReference -> pure (routeErrorJobOutcome "execution job reference is unavailable")
-        _ -> pure RetryDefault
+    ExecutionRoute reference -> delivery <$> AgentWorkflow.executeAcceptedOperation (agentRunDeps env) job.identity reference
+    SummaryRoute reference -> delivery <$> AgentWorkflow.executeAcceptedSummary (agentRunDeps env) job.identity reference
     RouteError detail -> do
       runMetric Metrics.recordRunFailed env job
       runMetric Metrics.recordRunDeadLettered env job
@@ -274,6 +272,13 @@ dispatchRunJob env job = do
           "reason" .= ("invalid_route_payload" :: Text)
         ]
       pure (routeErrorJobOutcome detail)
+  where
+    delivery = \case
+      Right Executor.ExecutorDone -> Done
+      Right Executor.ExecutorDeferred -> Done
+      Right (Executor.ExecutorWait seconds) -> Retry (RetryDelay (durationTime seconds))
+      Right Executor.ExecutorInvalidReference -> routeErrorJobOutcome "execution job reference is unavailable"
+      _ -> RetryDefault
 
 -- | A declared route whose payload does not match it is a permanent producer
 -- bug, so the delivery dead-letters rather than running the other workflow.

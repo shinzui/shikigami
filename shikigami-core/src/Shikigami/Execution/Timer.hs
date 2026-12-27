@@ -1,7 +1,7 @@
 -- | Observation deadlines use the one Shikigami timer dispatcher. A timer is
 -- owned by the generation that armed its opaque wake; it never signals a new
 -- generation after rotation.
-module Shikigami.Execution.Timer (armObservation, observationFireAction, observationTimerKind) where
+module Shikigami.Execution.Timer (armSummaryObservation, armObservation, observationFireAction, observationTimerKind) where
 
 import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
@@ -40,15 +40,19 @@ instance FromJSON ObservationTimer where
 
 armObservation :: (Workflow :> es, Store :> es, IOE :> es) => ExecutionWake -> JobReference -> Eff es ()
 armObservation wake reference = do
+  now <- liftIO getCurrentTime
+  armSummaryObservation (addUTCTime 60 now) wake reference
+
+armSummaryObservation :: (Workflow :> es, Store :> es, IOE :> es) => UTCTime -> ExecutionWake -> JobReference -> Eff es ()
+armSummaryObservation deadline wake reference = do
   (ownerName@(WorkflowName nameText), ownerId@(WorkflowId workflowText)) <- currentWorkflow
   generation <- currentRunGeneration
-  now <- liftIO getCurrentTime
   let request =
         TimerRequest
           { timerId = TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (Text.intercalate ":" ["shikigami.execution-observation", nameText, workflowText, Text.pack (show generation)]))),
             processManagerName = nameText,
             correlationId = workflowText,
-            fireAt = addUTCTime 60 now,
+            fireAt = deadline,
             payload = toJSON (ObservationTimer observationTimerKind ownerName ownerId wake reference),
             traceContext = Nothing
           }

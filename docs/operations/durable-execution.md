@@ -157,6 +157,65 @@ requeues an ordinary timer left `Firing` for five minutes, and the generation-bo
 handler repairs the original wake idempotently. A stale generation is cancelled
 without appending to a successor journal. No second timer loop is required.
 
+## Optional background summaries
+
+Apply migration 0061 and upgrade **all** queue consumers, resume workers,
+timer handlers, replay and usage readers before enabling this on a worker.
+Set the shared execution capacity to at least two and check database pool
+headroom as described [below](#shared-execution-capacity). For example,
+add these keys to the operator's existing `behavior.harness` mapping.
+
+```yaml
+prefixSummaries: true
+summaryTokens: 512
+backgroundSummary:
+  leadBytes: 32768
+  minSavedBytes: 8192
+  waitSeconds: 10
+```
+
+The two positive byte values must fit within `contextBytes`. The worker
+considers a full ordinary turn after submitting its foreground job. With
+less than `leadBytes` left under the context and pinned model limits,
+it looks for the earliest complete prefix that saves at least
+`minSavedBytes` after the summary reserve. It skips the launch when
+the assignment, root or turn budget cannot cover the extra call, another
+answer and the remaining repair allowance. Ordinary tickets have priority
+across roots and optional work leaves at least one slot for ordinary work.
+
+Only new durable Skill runs on the supported stateless bindings can start
+this work. The allowlist covers OpenAI Chat Completions, OpenAI Responses,
+Anthropic Messages and the built-in test stub. The local foreground runner
+does not launch candidates. Removing `backgroundSummary` restores synchronous
+selection for new runs. Keep compatible workers draining older admissions.
+
+**Cost and recovery.** Each acceptance debits a model turn, including a
+later unsent withdrawal. A discarded send still counts as a sent summary.
+An unresolved send keeps its charge. The resume worker checks for missed
+deliveries every five seconds and republishes the same unsent reference
+for up to two minutes. It never repairs a delivery by resending a dispatched
+call. Check `worker.summary.recovery_failed` for recovery errors. Keep the
+protected result and receipt until settlement, even after cancellation.
+
+The driver proceeds while a full request fits. At pressure the first join
+sets an absolute deadline, preserved across wake replacement.
+`waitSeconds` accepts 1 through 86400. Earlier assignment, root and
+candidate cutoffs apply, including a one-hour candidate lifetime. The wait
+uses no executor slot. A ready result must still pass coverage, current
+menu and request-size checks. On expiry an unsent candidate is fenced off
+before synchronous selection. A definitive refusal or unusable result may
+also fall back within the remaining budget. An unresolved dispatch at the
+deadline fails the foreground request. A late receipt can settle accounting
+but cannot change the verdict.
+
+Execution inspection includes `backgroundSummary`. Starts count accepted
+candidates. Skips count submitted ordinary turns without a candidate on
+an enabled execution. Hits count adoptions, waits count candidates joined
+at least once, and discards count definitive unused results or withdrawals.
+Reasons group the current dispositions. Compare these with `ModelSummary`
+attempts in run usage. The run explanation shows a background dependency
+only for a matching active wait. A ready summary alone never blocks a run.
+
 ## Shared execution capacity
 
 `worker.capacity` configures independent positive `execution` and `advances`

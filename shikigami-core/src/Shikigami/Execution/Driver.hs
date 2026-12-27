@@ -9,12 +9,15 @@ module Shikigami.Execution.Driver
     ExecutionDriverResult (..),
     ExecutionAction (..),
     executionWorkflow,
+    workerExecutionWorkflow,
+    recoverSummaries,
     executionRegistry,
     requestExecution,
     advanceExecution,
   )
 where
 
+import Control.Exception qualified as Exception
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Generics.Labels ()
@@ -27,6 +30,7 @@ import Data.Time (diffUTCTime)
 import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (Error, runErrorNoCallStack, throwError, tryError)
 import Effectful.Exception (throwIO)
+import Hasql.Transaction (Transaction)
 import Keiro.Workflow (StepName (..), Workflow, WorkflowJournalEvent (..), appendJournalEntry, continueAsNew, currentRunGeneration, restoreSeed, step)
 import Keiro.Workflow.Awakeable (cancelAwakeable)
 import Keiro.Workflow.Child (awaitChild, spawnChild)
@@ -37,6 +41,7 @@ import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Approval (ApprovalDecision (..), ApprovalRequest (..), configuredApprovalChannel)
 import Shikigami.Agent.Approval.Workflow qualified as Approval
 import Shikigami.Agent.Name (agentNameFromNonEmpty)
+import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Agent.Run.Key (runKeyWithPrefix)
 import Shikigami.Agent.RunJob (RunRouteKind (ExecutionOperationRoute))
 import Shikigami.App (AppEffects)
@@ -48,11 +53,11 @@ import Shikigami.Execution.Identity (newAttemptId)
 import Shikigami.Execution.Policy
 import Shikigami.Execution.Policy.Limits (policyNumber)
 import Shikigami.Execution.Progress (modelTurnLimitReached, repairLimitReached)
-import Shikigami.Execution.Resources (AttemptRequest (..), Cancellation (StopWork), Envelope (..), Root (..))
+import Shikigami.Execution.Resources (Admission (Accepted), AttemptRequest (..), Cancellation (StopWork), Envelope (..), Root (..))
 import Shikigami.Execution.ResourcesStore qualified as Roots
-import Shikigami.Execution.SelectionRuntime (checkPinnedBounds, preparePinnedExecutionCall)
+import Shikigami.Execution.SelectionRuntime (checkPinnedBounds, preparePinnedExecutionCall, supportsBackground)
 import Shikigami.Execution.Store qualified as Store
-import Shikigami.Execution.Timer (armObservation)
+import Shikigami.Execution.Timer (armObservation, armSummaryObservation)
 import Shikigami.Execution.ToolPosition
 import Shikigami.Execution.Transcript
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as Generated
@@ -80,13 +85,14 @@ data ExecutionDriverResult = ExecutionDriverResult
 data ExecutionAction
   = ExecutionDone !ExecutionDriverResult
   | ObserveExecution !Attempt.JobReference
+  | AwaitSummary !Attempt.JobReference !UTCTime
   | ReviewTool !SessionId !(ExecutionCoordinate "tool-name") !PermissionBinding
   | RotateExecution
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
 executionRegistry :: ExecutionRuntime -> WorkflowRegistry AppEffects
-executionRegistry runtime = Map.singleton Generated.workflowName (WorkflowDef \_ -> executionWorkflow runtime Nothing)
+executionRegistry runtime = Map.singleton Generated.workflowName (WorkflowDef \_ -> workerExecutionWorkflow runtime Nothing)
 
 requestExecution :: (Workflow :> es, Store :> es, IOE :> es) => ExecutionRuntime -> ExecutionStart -> Eff es ExecutionDriverResult
 requestExecution _runtime start = do
@@ -97,17 +103,27 @@ requestExecution _runtime start = do
   awaitChild child
 
 executionWorkflow :: ExecutionRuntime -> Maybe ExecutionStart -> Eff (Workflow : AppEffects) ExecutionDriverResult
-executionWorkflow runtime initial = do
+executionWorkflow = runDriver False
+
+workerExecutionWorkflow :: ExecutionRuntime -> Maybe ExecutionStart -> Eff (Workflow : AppEffects) ExecutionDriverResult
+workerExecutionWorkflow = runDriver True
+
+runDriver :: Bool -> ExecutionRuntime -> Maybe ExecutionStart -> Eff (Workflow : AppEffects) ExecutionDriverResult
+runDriver worker runtime initial = do
   seed <- restoreSeed (ExecutionSeed Nothing)
   start <- step (StepName "ingest-execution") (maybe (throwIO (userError "execution resumed without its admitted start")) pure (seed.start <|> initial))
   (token, awaitObservation) <- Generated.allocateDeclaredAwait Generated.observationAwait
   generationNumber <- currentRunGeneration
   generation <- either (throwIO . userError . Text.unpack) pure (parseExecutionGeneration generationNumber)
   let wake = Attempt.ExecutionWake token generation
-  action <- step (StepName "advance-execution") (liftIO (advanceExecution runtime start wake) >>= require)
+  action <- step (StepName "advance-execution") (liftIO (advanceDriver worker runtime start wake) >>= require)
   case action of
     ExecutionDone result -> void (cancelAwakeable token) >> pure result
     RotateExecution -> void (cancelAwakeable token) >> continueAsNew (ExecutionSeed (Just start))
+    AwaitSummary reference deadline -> do
+      armSummaryObservation deadline wake reference
+      _ <- awaitObservation :: Eff (Workflow : AppEffects) Attempt.JobReference
+      continueAsNew (ExecutionSeed (Just start))
     ObserveExecution reference -> do
       armObservation wake reference
       _ <- awaitObservation :: Eff (Workflow : AppEffects) Attempt.JobReference
@@ -144,8 +160,11 @@ checked :: IO (Either ExecutionError a) -> Eff DecisionEffects a
 checked action = liftIO action >>= either throwError pure
 
 advanceExecution :: ExecutionRuntime -> ExecutionStart -> Attempt.ExecutionWake -> IO (Either ExecutionError ExecutionAction)
-advanceExecution runtime start wake = do
-  decision <- runEff (runErrorNoCallStack (decide runtime start wake))
+advanceExecution = advanceDriver False
+
+advanceDriver :: Bool -> ExecutionRuntime -> ExecutionStart -> Attempt.ExecutionWake -> IO (Either ExecutionError ExecutionAction)
+advanceDriver worker runtime start wake = do
+  decision <- runEff (runErrorNoCallStack (decide worker runtime start wake))
   case decision of
     Left err | err `notElem` [ExecutionRevisionConflict, ExecutionStorageUnavailable, ProjectionUnavailable] -> do
       metadata <- runExecutionStore runtime (Store.inspectExecution start.executionId)
@@ -159,8 +178,8 @@ advanceExecution runtime start wake = do
         _ -> pure decision
     _ -> pure decision
 
-decide :: ExecutionRuntime -> ExecutionStart -> Attempt.ExecutionWake -> Eff DecisionEffects ExecutionAction
-decide runtime start wake = do
+decide :: Bool -> ExecutionRuntime -> ExecutionStart -> Attempt.ExecutionWake -> Eff DecisionEffects ExecutionAction
+decide worker runtime start wake = do
   (state, binding, _) <- metadata
   if state.phase `elem` [Succeeded, Failed, Cancelled]
     then pure (ExecutionDone (ExecutionDriverResult start.executionId state.phase state.result state.failure))
@@ -284,11 +303,28 @@ decide runtime start wake = do
       Just permission -> pure (ReviewTool snapshot.sessionId operation.specification.name permission)
       Nothing -> throwError OperationConflict
     admitModel access snapshot state repair = do
-      (source, predecessor, summary) <- checked (owned (Store.loadModelReplayWindow access))
-      (acceptedKind, input) <- either throwError pure (prepareSnapshotInput snapshot repair source predecessor summary)
-      let spec = OperationSpec (operationIdFor start.executionId state.cursor) acceptedKind RepeatableObservation (executionCoordinate (if acceptedKind == ModelSummary then "summary" else "model")) (policyDigest snapshot) (executionDigestFor "shikigami.execution-model-scope/1" (toJSON snapshot.selection)) Nothing
-      _ <- checked (owned (Store.acceptOperation access state.revision spec (toJSON input)))
-      pure RotateExecution
+      selection <-
+        if isNothing repair && isJust snapshot.policy.backgroundSummary
+          then checked (owned (Store.proposeSummary access state.revision wake))
+          else pure Nothing
+      case selection of
+        Just (Left (ref, deadline)) -> pure (AwaitSummary ref deadline)
+        choice -> do
+          (acceptedKind, input) <- case choice of
+            Just (Right candidate) -> pure (ModelTurn, candidate)
+            _ -> do
+              (source, predecessor, summary) <- checked (owned (Store.loadModelReplayWindow access))
+              either throwError pure (prepareSnapshotInput snapshot repair source predecessor summary)
+          let spec = OperationSpec (operationIdFor start.executionId state.cursor) acceptedKind RepeatableObservation (executionCoordinate (if acceptedKind == ModelSummary then "summary" else "model")) (policyDigest snapshot) (executionDigestFor "shikigami.execution-model-scope/1" (toJSON snapshot.selection)) Nothing
+          accepted <- liftIO (owned (Store.acceptOperation access state.revision spec (toJSON input)))
+          case accepted of
+            Left OperationConflict -> do
+              (current, _, _) <- metadata
+              when (state.revision == current.revision) (throwError OperationConflict)
+            Left ExecutionRevisionConflict -> pure ()
+            Left err -> throwError err
+            Right _ -> pure ()
+          pure RotateExecution
     submit retired access snapshot state operation
       | operation.specification.kind == ToolOperation && operation.specification.name `elem` snapshot.policy.humanTools && isNothing operation.permission = do
           permission <- checked (owned (Store.parkOperationPermission access state.revision operation.specification.operationId))
@@ -311,7 +347,39 @@ decide runtime start wake = do
                     (request, prepared) <- either (throwError . ExecutionPolicyRefused) pure result
                     pure (request, Just prepared)
           now <- liftIO getCurrentTime
-          (_, accepted) <- checked (owned ((case retired of Nothing -> Store.submitExecutionAttemptWith; Just old -> \permit revision -> Store.recoverExecutionAttemptWith permit revision old) access state.revision (Attempt.AttemptSubmission request prepared wake) (enqueue now snapshot.identity snapshot.agent)))
-          pure (ObserveExecution (Attempt.JobReference V1 start.executionId accepted.operationId accepted.request.attemptId))
+          (admission, accepted) <- checked (owned ((case retired of Nothing -> Store.submitExecutionAttemptWith; Just old -> \permit revision -> Store.recoverExecutionAttemptWith permit revision old) access state.revision (Attempt.AttemptSubmission request prepared wake) (enqueue now snapshot.identity snapshot.agent)))
+          let reference = Attempt.JobReference V1 start.executionId accepted.operationId accepted.request.attemptId
+          when (worker && admission == Accepted && isNothing retired && operation.specification.kind == ModelTurn && isJust snapshot.policy.backgroundSummary) do
+            -- Optional work cannot undo or change observation of the
+            -- already committed foreground reference.
+            liftIO (Exception.catchJust synchronous (launch access snapshot operation reference) (const (pure ())))
+          pure (ObserveExecution reference)
+    synchronous exception = case Exception.fromException exception :: Maybe Exception.SomeAsyncException of
+      Just _ -> Nothing
+      Nothing -> Just (exception :: Exception.SomeException)
+    launch access snapshot operation reference = do
+      let selected = runtime.selectionRuntime snapshot
+      when (supportsBackground selected snapshot.selection) do
+        original <- owned (Store.readReplayPayload @ModelOperationInput access "operation-input" operation.input)
+        let proposal = do
+              planned <- original >>= earlySummary snapshot
+              input <- maybe (Left UnsupportedReplay) Right planned
+              logical <- Store.candidateOperation operation input
+              context <- modelContext snapshot logical input
+              pure (input, logical, context)
+        forM_ proposal \(input, logical, context) -> do
+          attempt <- newAttemptId
+          now <- getCurrentTime
+          prepared <- preparePinnedExecutionCall selected snapshot.selection logical.specification.operationId attempt context (requestedOutput input)
+          forM_ prepared \(request, modelCall) ->
+            void (owned (Store.submitCandidate access reference input request modelCall (enqueueSummary now snapshot.identity)))
     enqueue now identity agent reference = void (enqueueRunJobTx (addressedRunJob now identity agent ExecutionOperationRoute (toJSON reference) (runKeyWithPrefix ('e' :| "xecution:") (versionedDigest "shikigami.execution-job/1" (toJSON reference)))))
     policyDigest snapshot = executionDigestFor "shikigami.harness-policy/1" (toJSON snapshot.policy)
+
+-- Each recovery publication has its own delivery key and the very same
+-- opaque reference. Identity and dispatch deduplication belong to the store.
+enqueueSummary :: UTCTime -> AgentIdentity -> Attempt.CandidateReference -> Transaction ()
+enqueueSummary now identity ref = void (enqueueRunJobTx (addressedRunJob now identity (agentNameFromNonEmpty ('s' :| "ummary")) ExecutionOperationRoute (toJSON ref) (runKeyWithPrefix ('s' :| "ummary:") (versionedDigest "shikigami.summary-delivery/1" (toJSON (now, ref))))))
+
+recoverSummaries :: ExecutionRuntime -> IO (Either ExecutionError ())
+recoverSummaries runtime = runExecutionStore runtime (Store.recoverCandidates enqueueSummary)

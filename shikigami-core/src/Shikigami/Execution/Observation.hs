@@ -13,6 +13,8 @@ module Shikigami.Execution.Observation
     observeExecutionsForSessions,
     observeExecutionsUnderObjectives,
     observationSql,
+    summaryCounts,
+    summaryWait,
   )
 where
 
@@ -186,3 +188,53 @@ observationSql =
   'uncertainOperations',(SELECT count(*) FROM shikigami.execution_transcript_operations o WHERE o.execution_id=e.execution_id AND o.state->'uncertain'='true'::jsonb),
   'updatedAt',e.updated_at) AS value) metadata
   """
+
+-- Count accepted opportunities, including skipped worker submissions. Never
+-- expose the protected request, caller identifiers or an unchecked reason.
+summaryCounts :: ExecutionId -> Transaction Value
+summaryCounts execution =
+  Tx.statement
+    (executionIdText execution)
+    ( preparable
+        """
+        WITH candidates AS (
+          SELECT state->>'status' AS status, state->>'joined'='true' AS joined,
+            CASE WHEN state->>'reason' IN ('accepted','ready','adopted','superseded','uncertain','late','terminal','repair','compaction','invalid','expired','stale','oversize','ineligible','refused')
+              THEN state->>'reason' ELSE 'other' END AS reason
+          FROM shikigami.execution_summary_candidates WHERE execution_id=$1
+        ), opportunities AS (
+          SELECT count(*) AS n FROM shikigami.execution_transcript_operations o
+          JOIN shikigami.executions e USING (execution_id)
+          JOIN shikigami.execution_payloads p ON p.execution_id=e.execution_id AND p.payload_id=e.state#>>'{snapshot,payloadId}'
+          WHERE o.execution_id=$1 AND o.dispatches <> '{}'::jsonb AND o.state#>>'{specification,kind}'='ModelTurn'
+            AND p.body#>>'{content,policy,backgroundSummary}' IS NOT NULL
+        )
+        SELECT jsonb_build_object('starts', count(*), 'skips', greatest(0,(SELECT n FROM opportunities)-count(*)),
+          'hits',count(*) FILTER (WHERE status='Consumed'), 'waits',count(*) FILTER (WHERE joined),
+          'discards',count(*) FILTER (WHERE status='Discarded'),
+          'reasons',COALESCE((SELECT jsonb_object_agg(reason,n) FROM (SELECT reason,count(*) n FROM candidates GROUP BY reason) grouped),'{}'::jsonb))
+        FROM candidates
+        """
+        (E.param (E.nonNullable E.text))
+        (D.singleRow (D.column (D.nonNullable D.jsonb)))
+    )
+
+-- A running candidate alone is never evidence of a blocked driver.
+summaryWait :: ExecutionId -> Transaction (Maybe (Int64, UTCTime))
+summaryWait execution =
+  Tx.statement
+    (executionIdText execution)
+    ( preparable
+        """
+        SELECT (c.state#>>'{wait,generation}')::bigint, (c.state#>>'{wait,deadline}')::timestamptz
+        FROM shikigami.executions e JOIN shikigami.execution_summary_candidates c USING (execution_id)
+        WHERE e.execution_id=$1 AND e.state->>'phase'='Active' AND e.state->'activeOperation'='null'::jsonb
+          AND e.state#>>'{next,tag}'='NeedModel' AND c.state->>'status' IN ('Pending','Uncertain')
+          AND c.state#>'{wait,revision}'=e.state->'revision' AND c.state#>'{wait,wake}'=e.state->'wake'
+          AND c.state#>>'{attempt,executionId}'=e.execution_id AND c.state#>>'{attempt,operationId}'=c.operation_id
+          AND c.state#>>'{attempt,request,attemptId}'=c.attempt_id AND c.state->>'reason' IN ('accepted','uncertain')
+          AND (c.state#>>'{wait,deadline}')::timestamptz>clock_timestamp()
+        """
+        (E.param (E.nonNullable E.text))
+        (D.rowMaybe ((,) <$> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.timestamptz)))
+    )

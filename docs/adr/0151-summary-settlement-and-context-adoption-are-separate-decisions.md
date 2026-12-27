@@ -57,5 +57,11 @@ It reopens the accepted input twice, compares it with uninterrupted
 selection, and follows two successive cuts through their predecessor.
 A separate append check uses a stored answer and a simulated lossless
 link because blocking admission cannot advance during the summary.
-[Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) must prove
-independent settlement, bounded waits and single adoption under restart and contention.
+[Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) uses a migrated
+execution with two provider barriers. The tool receipt commits while the
+summary is still blocked. Two adoption proposals then produce one acceptance
+whose messages equal the blocking control. Usage retains one summary attempt
+through restart, adoption and replay. The reverse completion order, a real
+timer with an unresolved send, wake replacement and cancellation also run
+against the owner stores. A stopped worker releases its permit but keeps
+the unknown charge until the exact late receipt arrives.

@@ -61,13 +61,18 @@ import Shikigami.Agent.Workflow qualified as AgentWorkflow
 import Shikigami.Behavior.Error (TransientBehaviorFailure (..))
 import Shikigami.Directory (DirectoryHandle, Lifecycle (..), PrincipalRecord (..), newDirectoryHandle, refreshDirectory, staticDirectorySource)
 import Shikigami.Directory.Store qualified as DirectoryStore
+import Shikigami.Execution.AssignmentKey (assignmentIdFor)
+import Shikigami.Execution.Attempt qualified as Attempt
+import Shikigami.Execution.Identity (newAttemptId, parseOperationId)
+import Shikigami.Execution.Transcript (executionIdFor)
+import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue qualified as Enqueue
 import Shikigami.Trigger.Schedule (parseCron)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 tests :: DatabaseFixture -> TestTree
 tests databaseFixture =
@@ -126,6 +131,22 @@ tests databaseFixture =
       -- by trying to decode the payload as an addressed message, so a schedule
       -- job whose payload happened to look addressed ran as a conversation and a
       -- genuinely addressed payload that failed to decode ran as an agent run.
+      testCase "legacy and summary execution jobs have distinct strict routes" do
+        attempt <- newAttemptId
+        let execution = executionIdFor (assignmentIdFor "worker-route")
+            operation = either (error . show) id (parseOperationId "summary:fixture")
+            reference = Attempt.CandidateReference V1 execution operation attempt
+            ordinary = Attempt.notification reference
+            route payload = routeRunJob (sampleJob & #routeKind .~ ExecutionOperationRoute & #triggerPayload .~ payload)
+            payload version = Aeson.object (["executionId" Aeson..= execution, "operationId" Aeson..= operation, "attemptId" Aeson..= attempt] <> version)
+        case route (Aeson.toJSON ordinary) of
+          ExecutionRoute decoded -> decoded @?= ordinary
+          other -> assertFailure (showRoute other)
+        case route (Aeson.toJSON reference) of
+          SummaryRoute decoded -> decoded @?= reference
+          other -> assertFailure (showRoute other)
+        assertRouteError "ambiguous" (route (payload ["format" Aeson..= (1 :: Int), "summaryFormat" Aeson..= (1 :: Int)]))
+        assertRouteError "unsupported" (route (payload ["summaryFormat" Aeson..= (2 :: Int)])),
       testCase "schedule job with addressed-looking payload routes to agent-run" do
         assertAgentRun
           "an explicit agent-run route ignores the payload's shape"
@@ -342,6 +363,8 @@ assertRouteError label other = assertFailure (label <> ": expected RouteError, g
 
 showRoute :: RunRoute -> String
 showRoute = \case
+  ExecutionRoute _ -> "ExecutionRoute"
+  SummaryRoute _ -> "SummaryRoute"
   ConversationRoute _ -> "ConversationRoute"
   AgentRunRoute -> "AgentRunRoute"
   RouteError detail -> "RouteError " <> Text.unpack detail
