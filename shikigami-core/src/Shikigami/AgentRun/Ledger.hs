@@ -18,6 +18,8 @@ module Shikigami.AgentRun.Ledger
     lookupRunRequest,
     lookupRunRequestTx,
     lookupRunRequestById,
+    pendingRequests,
+    pendingRequestsById,
     recordDeadLetter,
     refreshRunDisposition,
     listRunRequests,
@@ -360,3 +362,43 @@ listRunRequestsTx agent request = case Relay.paginateSnippet runSort request bas
         ( Relay.KeyColumn "accepted_at" Relay.Desc (.acceptedAt) Relay.timestamptzKey
             :| [Relay.KeyColumn "run_id" Relay.Asc ((.unWorkflowId) . (.runId)) Relay.textKey]
         )
+
+-- | Read retained acceptance only. A receipt belongs to the requesting
+-- caller, who need not be the principal that will eventually execute it.
+-- Recheck admission even for exact lookups on an older selection.
+pendingBase :: CallerAttribution -> Maybe AgentName -> Snippet.Snippet
+pendingBase caller agent =
+  Snippet.sql ("SELECT " <> columns <> " FROM shikigami.agent_run_requests r WHERE requested_by = ")
+    <> Snippet.encoderAndParam (E.nonNullable E.text) (callerAttributionText caller)
+    <> maybe mempty (\name -> Snippet.sql " AND agent_name = " <> Snippet.encoderAndParam (E.nonNullable E.text) (agentNameText name)) agent
+    <> Snippet.sql " AND NOT EXISTS (SELECT 1 FROM shikigami.action_record a WHERE a.run_id=r.run_id AND a.kind='run.admitted')"
+
+-- | Private keysets stay inside the fleet scanner.
+pendingRequests :: Pool -> CallerAttribution -> Maybe AgentName -> PageRequest -> IO (Either RunListError (Connection RunRequestRow))
+pendingRequests pool caller agent request =
+  case Relay.paginateSnippet receiptSort request (pendingBase caller agent) of
+    Left err -> pure (Left (InvalidRunCursor err))
+    Right selection -> do
+      rows <- readReceipts pool selection
+      pure (Relay.mkConnection receiptSort request <$> first RunListUnavailable rows)
+  where
+    receiptSort =
+      Relay.SortSpec
+        ( Relay.KeyColumn "agent_name" Relay.Asc (agentNameText . (.agentName)) Relay.textKey
+            :| [Relay.KeyColumn "accepted_at" Relay.Desc (.acceptedAt) Relay.timestamptzKey, Relay.KeyColumn "run_id" Relay.Asc ((.unWorkflowId) . (.runId)) Relay.textKey]
+        )
+
+pendingRequestsById :: Pool -> CallerAttribution -> [WorkflowId] -> IO (Either Text [RunRequestRow])
+pendingRequestsById pool caller ids =
+  readReceipts
+    pool
+    ( pendingBase caller Nothing
+        <> Snippet.sql " AND run_id = ANY("
+        <> Snippet.encoderAndParam (E.nonNullable (E.foldableArray (E.nonNullable E.text))) (map (.unWorkflowId) ids)
+        <> Snippet.sql "::text[])"
+    )
+
+readReceipts :: Pool -> Snippet.Snippet -> IO (Either Text [RunRequestRow])
+readReceipts pool selection = do
+  rows <- safeUse pool (Session.statement () (Snippet.toStatement selection (D.rowList rowDecoder)))
+  pure (rows >>= sequence)

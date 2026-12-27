@@ -1,0 +1,86 @@
+-- | The database seed uses the action owner. All observations go over HTTP.
+module Shikigami.OperationsFleetSpec (discoverRun) where
+
+import Control.Monad (forM_)
+import Data.Aeson
+import Data.Aeson.KeyMap qualified as Keys
+import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as Lazy
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as T
+import Data.Time
+import Keiro.Workflow (WorkflowId (..))
+import Kiroku.Store.Connection (KirokuStore (..))
+import Network.HTTP.Client qualified as Http
+import Network.HTTP.Types
+import OperationsClient qualified as Client
+import Relay.Pagination
+import Relay.Pagination.Conformance
+import Shikigami.Agent.Name (mkAgentName)
+import Shikigami.Record
+import Test.Tasty.HUnit
+
+data Summary = Summary !Text !Text !(Maybe Text) deriving stock (Eq, Show)
+
+instance FromJSON Summary where
+  parseJSON = withObject "summary" \item -> Summary <$> item .: "id" <*> item .: "retention" <*> item .:? "activity"
+
+discoverRun :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Text -> IO Text
+discoverRun store manager port auth other raw = do
+  let path = "/v1/shikigami/ops/runs"
+      fetch credential suffix = Client.fetch manager port methodGet (path <> suffix) [credential]
+      readPage page = do
+        let forward = page.direction == Forward
+            query = (if forward then "?first=" else "?last=") <> show page.pageSize <> maybe "" (\c -> (if forward then "&after=" else "&before=") <> T.unpack (cursorToText c)) page.cursor
+        response <- fetch auth query
+        Http.responseStatus response @?= status200
+        lookup "X-Coverage" (Http.responseHeaders response) @?= Just "admissions-and-own-receipts"
+        assertBool "observed at" (any ((== "X-Observed-At") . fst) (Http.responseHeaders response))
+        let body = Lazy.toStrict (Http.responseBody response)
+        forM_ [T.encodeUtf8 raw, "PRIVATE_GRAPH", "private-admission", "private-principal"] \secret ->
+          assertBool "no internal identity" (not (BS.isInfixOf secret body))
+        either fail pure (eitherDecodeStrict' @(Connection Summary) body)
+      batch credential refs content = do
+        request <- Http.parseRequest ("http://127.0.0.1:" <> show port <> path <> "/batch")
+        Http.httpLbs request {Http.method = methodPost, Http.requestHeaders = [credential, (hContentType, content)], Http.requestBody = Http.RequestBodyLBS (encode (object ["ids" .= (refs :: [Text])]))} manager
+  initial <- readPage (PageRequest 20 Forward Nothing)
+  [Summary ref "retained" (Just "waiting")] <- pure (map (.node) initial.edges)
+  found <- fetch auth ("/" <> T.unpack ref)
+  Http.responseStatus found @?= status200
+  Just detail@(Object fields) <- pure (decode (Http.responseBody found))
+  Keys.lookup "commands" fields @?= Just (toJSON ([] :: [Text]))
+  Keys.lookup "graphAvailable" fields @?= Just (Bool True)
+  let unknown = "run_00000000-0000-0000-0000-000000000000"
+  forM_ [auth, other] \credential -> do
+    result <- batch credential [ref, ref, unknown] "application/json"
+    Http.responseStatus result @?= status200
+    Just (Object parts) <- pure (decode (Http.responseBody result))
+    Keys.lookup "runs" parts @?= Just (toJSON [detail | credential == auth])
+    Just (Success (missing :: [Text])) <- pure (fromJSON <$> Keys.lookup "missing" parts)
+    missing @?= ([unknown] <> [ref | credential == other])
+  forM_ [[], replicate 101 ref, ["batch"]] \bad -> batch auth bad "application/json" >>= \response -> Http.responseStatus response @?= status400
+  invalid <- batch auth [ref] "text/plain"
+  Http.responseStatus invalid @?= status415
+  Http.responseBody invalid @?= ""
+  let tied = UTCTime (fromGregorian 2024 1 1) 0
+      seed agent i = do
+        Right name <- pure (mkAgentName agent)
+        Right kind <- pure (mkRecordKind "run.admitted")
+        Right entry <- pure (mkRecordEntry kind (object ["trigger" .= String "schedule"]))
+        Right () <- (postgresRecord store.pool).append (RecordEvent tied (Just (WorkflowId ("private-admission-" <> T.pack (show i)))) "private-principal" unspecifiedTier (Just name) entry)
+        pure ()
+  forM_ [1 .. 7 :: Int] (seed "portable-note")
+  seed "hidden-agent" (8 :: Int)
+  seed "portable-note" (8 :: Int)
+  allRows <- readPage (PageRequest 20 Forward Nothing)
+  length allRows.edges @?= 8
+  let key (Summary identifier _ _) = identifier
+  report <- checkConformance (defaultConformanceConfig 3) key readPage (map (.node) allRows.edges)
+  assertBool (T.unpack (renderConformanceReport report)) (conformancePassed report)
+  Just cursor <- pure allRows.pageInfo.startCursor
+  stolen <- fetch other ("?first=1&after=" <> T.unpack (cursorToText cursor))
+  Http.responseStatus stolen @?= status400
+  Just (Object problem) <- pure (decode (Http.responseBody stolen))
+  Keys.lookup "code" problem @?= Just (String "invalid_cursor")
+  pure ref

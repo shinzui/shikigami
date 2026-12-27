@@ -1,0 +1,14 @@
+{
+  "run": {
+    "id": "run_52e32ba0-0d67-48c9-8824-6d44b5758044",
+    "agent": "portable-note",
+    "since": "2026-12-27T17:00:00Z",
+    "retention": "retained",
+    "disposition": null,
+    "lifecycle": "running",
+    "trigger": "operator",
+    "activity": "waiting"
+  },
+  "graphAvailable": true,
+  "commands": []
+}

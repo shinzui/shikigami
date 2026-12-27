@@ -15,10 +15,36 @@ change of target. [Capabilities](capabilities.json) shows an operator whose grap
 provider is unavailable. Enabled operations are the intersection of the deployed
 providers and that operator's current grants.
 
-When the server supplies a run reference, call
-`GET /v1/shikigami/ops/runs/{run}/graph`. The first client fixture obtains the
-reference directly from the admission owner. Discovery will supply these links in
-the fleet API. A reference is opaque, carries no permission, and currently lives
+Use `GET /v1/shikigami/ops/runs?first=20` with `runs.list` to discover runs.
+Each edge contains a node and an exclusive cursor. Supply `first` and `after`
+to continue forward or `last` and `before` to go backwards. Use 1–100 rows.
+Pagination failures return JSON RelayPageError with status 400. On
+`invalid_cursor`, start over. A cursor is bound to this host, deployment,
+subject, policy revision and ordered selection. The host retains up to 32
+selections for two minutes, evicting the oldest on overflow. A restart
+invalidates all of them.
+
+Read `X-Observed-At` and `X-Coverage` before interpreting an
+[empty page](empty-runs.json). Coverage of `admissions-and-own-receipts`
+includes admitted runs and the operator's own pending HTTP receipts. Set
+the operator subject to the verified HTTP caller identifier to see those
+receipts. Other triggers have no guaranteed pre-admission visibility.
+For `partial`, refresh the first page to continue scanning. Each scan reads
+up to 20 first admissions and 20 pending receipts, retaining at most 256
+visible rows per window. Up to 16 scopes retain scan progress for two
+minutes. A partial window cannot establish a total or absence.
+
+With `runs.read`, use `GET /v1/shikigami/ops/runs/{run}` for
+[detail](run.json). `POST /v1/shikigami/ops/runs/batch` takes a JSON
+object with an `ids` array of 1–100 run references before deduplication.
+This retry-safe read works with mutations disabled. The result partitions
+distinct inputs into `runs` and `missing` in unspecified order. Invisible
+references count as missing. A pending receipt loses its link on admission.
+Refresh the list to obtain the admitted identity. Only a verified retained
+workflow can expose graph navigation and command targets.
+
+When `graphAvailable` is true, call `GET /v1/shikigami/ops/runs/{run}/graph`.
+A reference is opaque, carries no permission, and currently lives
 for 15 minutes or until host restart. The host holds at most 4096 references.
 Refresh discovery if the link is lost. The server verifies the first admission,
 journaled identity and workflow generation on each lookup. It refuses an unproven
@@ -42,7 +68,7 @@ requires disconnect within two seconds, including a writer held before delivery.
 
 ## Wire conventions
 
-[OpenAPI](openapi.json) describes both HTTP reads. Times are UTC. Graph coverage
+[OpenAPI](openapi.json) describes the HTTP reads. Times are UTC. Graph coverage
 is Complete or Partial for a usable view. A missing dependency or deadline in a
 partial view cannot establish completion. Money and unbounded exact quantities
 use decimal strings. Treat future pagination cursors as opaque exclusive boundaries
@@ -68,7 +94,7 @@ just operations-contract
 
 Use `bash tests/operations/run.sh "$FIXTURE_URL" "$SECRETS_FILE"` to rerun the
 read-only Hurl cases. Supply an absolute path to a private Hurl secrets file
-containing the disposable variable `operator`. Never commit the file.
+containing the disposable variable `operator`. Seed at least one visible run and grant both `runs.list` and `runs.read`. Never commit the file.
 
 ## Server configuration
 

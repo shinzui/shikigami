@@ -7,13 +7,25 @@ cabal run -v0 shikigami-operations-openapi > "$work/openapi.json"
 cmp "$root/openapi.json" "$work/openapi.json"
 jq -e '
   .openapi == "3.1.0" and
-  (.paths | keys == ["/v1/shikigami/ops/capabilities","/v1/shikigami/ops/runs/{run}/graph"]) and
-  ([.paths[].get.operationId] | sort == ["getCapabilities","getRunGraph"]) and
-  all(.paths[].get;
+  (.paths | keys == ["/v1/shikigami/ops/capabilities","/v1/shikigami/ops/runs","/v1/shikigami/ops/runs/batch","/v1/shikigami/ops/runs/{run}","/v1/shikigami/ops/runs/{run}/graph"]) and
+  ([.paths[][].operationId] | sort == ["batchGetRuns","getCapabilities","getRun","getRunGraph","listRuns"]) and
+  (.components.schemas.RunIds.properties.ids | .minItems == 1 and .maxItems == 100 and .items."$ref" == "#/components/schemas/RunReference") and
+  (.components.schemas.RunBatch.properties.runs.items."$ref" == .paths["/v1/shikigami/ops/runs/{run}"].get.responses["200"].content["application/json"].schema."$ref") and
+  (.paths["/v1/shikigami/ops/runs"].get | ([.parameters[].name] | sort == ["after","before","first","last"]) and
+    (.responses["200"].headers | keys == ["X-Coverage","X-Observed-At"])) and
+  all(.paths[][];
     .security == [{"operator":[]}] and
     (.responses | keys == ["200","400","401","403","404","409","413","429","500","503"]) and
-    (.responses | del(."200") | all(.[]; .content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem")))
+    (if .operationId == "listRuns" then
+       .responses["400"].content["application/json"].schema."$ref" == "#/components/schemas/RelayPageError"
+     else .responses["400"].content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem" end) and
+    (.responses | del(."200",."400") | all(.[]; .content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem")))
 ' "$work/openapi.json" >/dev/null
+for pair in "RunDetail run" "Connection_RunSummary empty-runs"; do
+  read -r schema example <<< "$pair"
+  jq --arg name "$schema" '{components, "$ref": ("#/components/schemas/"+$name)}' "$work/openapi.json" > "$work/$schema.json"
+  check-jsonschema --schemafile "$work/$schema.json" "$root/$example.json"
+done
 for code in 200 401; do
   jq --arg code "$code" '
     {components, "$ref": (.paths["/v1/shikigami/ops/capabilities"].get.responses[$code].content | first(.[]).schema."$ref")}

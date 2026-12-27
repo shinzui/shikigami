@@ -73,6 +73,7 @@ library internal
     Shikigami.Agent.Workflow.Input
     Shikigami.Agent.Workflow.Name
     Shikigami.AgentRun.Explanation
+    Shikigami.AgentRun.Fleet
     Shikigami.AgentRun.Index
     Shikigami.AgentRun.Ledger
     Shikigami.AgentRun.Outcome
@@ -891,7 +892,9 @@ library inspection
     Paths_shikigami_core
     Shikigami.Inspection.Operations.Authority
     Shikigami.Inspection.Operations.Contract
+    Shikigami.Inspection.Operations.Fleet
     Shikigami.Inspection.Operations.Live
+    Shikigami.Inspection.Operations.Selection
     Shikigami.Inspection.TaskGraph
 
   exposed-modules:

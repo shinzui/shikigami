@@ -21,6 +21,8 @@ module Shikigami.AgentRun.Index
     lookupAdmission,
     FirstAdmission (..),
     lookupFirstAdmission,
+    lookupFirstAdmissions,
+    scanFirstAdmissions,
   )
 where
 
@@ -301,10 +303,7 @@ indexStatement =
       ) o
      ORDER BY a.seq DESC
     """
-    ( ((fmap agentNameText . (.agent)) >$< Encoders.param (Encoders.nullable Encoders.text))
-        <> (fmap (\(RunCursor n) -> n) . (.after) >$< Encoders.param (Encoders.nullable Encoders.int8))
-        <> (fromIntegral . (+ 1) . runIndexLimitInt . (.limit) >$< Encoders.param (Encoders.nonNullable Encoders.int8))
-    )
+    indexParams
     (Decoders.rowList ((,) <$> (RunCursor <$> column Decoders.int8) <*> admission))
   where
     column = Decoders.column . Decoders.nonNullable
@@ -340,22 +339,81 @@ data FirstAdmission = FirstAdmission
 
 lookupFirstAdmission :: KirokuStore -> WorkflowId -> IO (Either RunIndexFailure (Maybe FirstAdmission))
 lookupFirstAdmission store runId = do
-  result <- Pool.use store.pool (Session.statement runId.unWorkflowId statement)
-  pure do
-    row <- first (const RunIndexStoreUnavailable) result
-    forM row \(number, timestamp, name, principal, key) -> case name >>= either (const Nothing) Just . mkAgentName of
-      Just agent | not (Text.null (Text.strip principal)) -> Right (FirstAdmission number timestamp agent principal key)
-      _ -> Left (RunIndexRecordInvalid runId.unWorkflowId)
+  result <- lookupFirstAdmissions store [runId]
+  pure (result >>= sequence . Map.lookup runId)
+
+-- | A malformed first row still owns its position. Never fall through to a
+-- later admission or interpret an invalid owner as a pending HTTP request.
+lookupFirstAdmissions :: KirokuStore -> [WorkflowId] -> IO (Either RunIndexFailure (Map.Map WorkflowId (Either RunIndexFailure FirstAdmission)))
+lookupFirstAdmissions store ids = do
+  result <- Pool.use store.pool (Session.statement (map (.unWorkflowId) ids) statement)
+  pure (Map.fromList . map (\(_, wid, row) -> (wid, row)) <$> first (const RunIndexStoreUnavailable) result)
   where
     statement =
       preparable
         """
-        SELECT seq, at, agent, principal,
-               CASE WHEN jsonb_typeof(payload->'idempotencyKey') = 'string' THEN payload->>'idempotencyKey' END
-          FROM shikigami.action_record
-         WHERE kind='run.admitted' AND run_id=$1 ORDER BY seq LIMIT 1
+        SELECT a.seq, a.at, a.run_id, a.agent, a.principal, a.payload->'idempotencyKey'
+          FROM (SELECT DISTINCT unnest($1::text[]) AS run_id) AS wanted
+          CROSS JOIN LATERAL (
+            SELECT seq, at, run_id, agent, principal, payload
+              FROM shikigami.action_record
+             WHERE kind='run.admitted' AND run_id=wanted.run_id ORDER BY seq LIMIT 1
+          ) AS a
         """
-        (Encoders.param (Encoders.nonNullable Encoders.text))
-        (Decoders.rowMaybe ((,,,,) <$> column Decoders.int8 <*> column Decoders.timestamptz <*> optionalText <*> column Decoders.text <*> optionalText))
+        (Encoders.param (Encoders.nonNullable (Encoders.foldableArray (Encoders.nonNullable Encoders.text))))
+        (Decoders.rowList firstRow)
+
+-- | Scan in descending sequence order without reading any reports or decisions.
+-- The exclusive boundary is the last examined sequence, even for an invalid
+-- owner. New admissions cannot displace an existing continuation.
+scanFirstAdmissions :: KirokuStore -> RunIndexQuery -> IO (Either RunIndexFailure ([(WorkflowId, Either RunIndexFailure FirstAdmission)], Maybe RunCursor))
+scanFirstAdmissions store query = do
+  result <- Pool.use store.pool (Session.statement query statement)
+  pure do
+    rows <- first (const RunIndexStoreUnavailable) result
+    let (page, probe) = splitAt (runIndexLimitInt query.limit) rows
+        next = case (reverse page, probe) of
+          ((cursor, _, _) : _, _ : _) -> Just cursor
+          _ -> Nothing
+    pure ([(wid, row) | (_, wid, row) <- page], next)
+  where
+    statement =
+      preparable
+        """
+        SELECT a.seq, a.at, a.run_id, a.agent, a.principal, a.payload->'idempotencyKey'
+          FROM shikigami.action_record a
+         WHERE a.kind='run.admitted' AND a.run_id IS NOT NULL
+           AND ($1::text IS NULL OR a.agent=$1)
+           AND ($2::bigint IS NULL OR a.seq < $2)
+           AND NOT EXISTS (
+             SELECT 1 FROM shikigami.action_record b
+              WHERE b.run_id=a.run_id AND b.kind='run.admitted' AND b.seq<a.seq)
+         ORDER BY a.seq DESC LIMIT $3
+        """
+        indexParams
+        (Decoders.rowList firstRow)
+
+firstRow :: Decoders.Row (RunCursor, WorkflowId, Either RunIndexFailure FirstAdmission)
+firstRow =
+  assemble
+    <$> column Decoders.int8
+    <*> column Decoders.timestamptz
+    <*> column Decoders.text
+    <*> Decoders.column (Decoders.nullable Decoders.text)
+    <*> column Decoders.text
+    <*> Decoders.column (Decoders.nullable Decoders.jsonb)
+  where
     column = Decoders.column . Decoders.nonNullable
-    optionalText = Decoders.column (Decoders.nullable Decoders.text)
+    assemble number timestamp raw name principal value =
+      let key = case value of Just (Aeson.String k) -> Just k; _ -> Nothing
+          row = case name >>= either (const Nothing) Just . mkAgentName of
+            Just agent | not (Text.null (Text.strip principal)) -> Right (FirstAdmission number timestamp agent principal key)
+            _ -> Left (RunIndexRecordInvalid raw)
+       in (RunCursor number, WorkflowId raw, row)
+
+indexParams :: Encoders.Params RunIndexQuery
+indexParams =
+  ( ((fmap agentNameText . (.agent)) >$< Encoders.param (Encoders.nullable Encoders.text))
+      <> (fmap (\(RunCursor n) -> n) . (.after) >$< Encoders.param (Encoders.nullable Encoders.int8))
+      <> (fromIntegral . (+ 1) . runIndexLimitInt . (.limit) >$< Encoders.param (Encoders.nonNullable Encoders.int8))
+  )

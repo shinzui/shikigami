@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+* **Addition**: FRIC-165 records blocked interface friction with mori://shinzui/keiro/packages/keiro: Fleet lifecycle reads require one workflow owner query per run
+
+
 * **Update**: FRIC-164 accepted: Recorded the release-specific lookup for the pinned workflow owner API.
 
 

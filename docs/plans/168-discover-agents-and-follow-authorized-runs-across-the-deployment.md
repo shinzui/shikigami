@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Distinguish queued receipts from admitted work and freeze scoped page membership."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T18:56:02Z
+      mode: "implement"
+      note: "Build the read-only fleet inventory from first admissions and retained request receipts."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -51,7 +56,22 @@ the inventory is incomplete.
 - [ ] M2. The agent directory and fleet overview show live, permission-filtered changes.
 
 
+2026-12-27. Both hosts passed `just operations-contract` with six Hurl requests,
+forward and backward Relay walks over tied timestamps, cursor replay across
+subjects, missing and duplicate batch inputs, size rejection, an empty 415,
+and a parked run opened from discovery through detail to its live graph.
+All eleven RunIndex PostgreSQL cases passed, including replacement of a
+pending receipt by one verified workflow without changing its ledger row.
+M1 remains open for fully set-based owner reads, selection expiry and restart
+coverage, and the remaining trigger and membership races.
+
 ## Surprises & Discoveries
+
+[FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
+tracks an upstream interface gap. First admissions and retained receipts
+use set-based reads. Current workflow identity and lifecycle still require
+per-candidate owner calls. Keep the batch qualification open and avoid
+direct SQL against another owner's schema.
 
 Public run history records HTTP acceptance. Local listing can include report paths and
 raw reasons. Neither response can be served directly as a deployment-wide browser view.
@@ -62,6 +82,10 @@ raw reasons. Neither response can be served directly as a deployment-wide browse
 2026-12-27. Use durable admission as the inventory anchor and keep queue disposition,
 workflow lifecycle, current activity and retention separate.
 
+
+2026-12-27. A pending receipt requires the operator subject to match the
+retained HTTP caller. Its link expires at admission. A fresh link requires
+the original run key, agent and principal to agree with the journal.
 
 ## Outcomes & Retrospective
 

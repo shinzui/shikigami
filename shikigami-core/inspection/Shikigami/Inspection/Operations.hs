@@ -29,8 +29,9 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef
+import Data.Maybe (isJust)
 import Data.Proxy (Proxy (..))
-import Data.Text (Text)
+import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
 import Data.Time (getCurrentTime)
@@ -38,6 +39,7 @@ import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
 import Keiro.Ops.Http.Budget qualified as Budget
 import Keiro.Ops.Http.Feed qualified as Feed
+import Kiroku.Store.Connection (KirokuStore)
 import Network.HTTP.Types
 import Network.Wai
 import Network.Wai.Handler.WebSockets qualified as WaiSocket
@@ -51,8 +53,9 @@ import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Flow.Pack (ObservationProvider)
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
+import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Live
-import Shikigami.Inspection.Operations.Reference (VerifiedRun, ownerTarget)
+import Shikigami.Inspection.Operations.Reference (References, VerifiedRun, ownerTarget)
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (GraphHooks)
 
@@ -62,12 +65,10 @@ data Providers = Providers
   { catalog :: !AgentCatalog,
     directory :: !DirectoryHandle,
     observations :: ![ObservationProvider],
+    inventory :: !(Maybe (References, KirokuStore)),
     graphs :: !(Maybe GraphProvider),
     targets :: !(Maybe (Scope -> VerifiedRun -> IO [CommandTarget]))
   }
-
-data CommandTarget = CommandTarget {operation :: !Text, reference :: !Text}
-  deriving stock (Eq, Show)
 
 commandTargets :: OperationsSettings -> Providers -> Scope -> VerifiedRun -> IO [CommandTarget]
 commandTargets settings providers scope run
@@ -81,10 +82,11 @@ commandTargets settings providers scope run
 operationsApplication :: InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application
 operationsApplication native handle verify hooks providers = do
   live <- newLive
-  pure (application live native handle verify hooks providers.graphs)
+  inventory <- traverse Fleet.newSource providers.inventory
+  pure (application live native handle verify hooks providers inventory)
 
-application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Maybe GraphProvider -> Application
-application live native handle verify hooks provider request respond = do
+application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Maybe Fleet.Source -> Application
+application live native handle verify hooks providers inventory request respond = do
   requestId <- UUID.toASCIIBytes <$> UUID.nextRandom
   let send = respond . mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>)
       reject = send . failure
@@ -93,7 +95,7 @@ application live native handle verify hooks provider request respond = do
       Left fault -> reject fault
       Right () | requestMethod request == methodOptions -> send (responseLBS status204 [] "")
       Right () | pathInfo request == ["v1", "shikigami", "ops", "ws"] ->
-        case provider of
+        case providers.graphs of
           Nothing -> reject Missing
           Just sample
             | requestMethod request == methodGet,
@@ -122,7 +124,7 @@ application live native handle verify hooks provider request respond = do
           let serveRequest = do
                 authenticate verify (credentials request) >>= \case
                   Left fault -> putMVar ready (failure fault) >> takeMVar delivered
-                  Right scope -> routes native provider scope request \response -> do
+                  Right scope -> routes native settings providers inventory scope request \response -> do
                     bounded <- capture (inspectionLimitInt native.maxResponseBytes) response
                     fresh <- revalidate verify (credentials request) scope
                     putMVar ready (either failure (const bounded) fresh)
@@ -152,16 +154,24 @@ checkRequest native settings request = do
       maximumBytes = inspectionLimitInt native.maxRequestBytes
       size = BS.length (rawPathInfo request) + BS.length (rawQueryString request) + sum (map (BS.length . snd) headers)
   unless (size <= maximumBytes && case requestBodyLength request of KnownLength n -> n <= fromIntegral maximumBytes; ChunkedBody -> False) (Left TooLarge)
-  case requestBodyLength request of KnownLength 0 -> pure (); _ -> Left Invalid
-  unless (rawPathInfo request == T.encodeUtf8 ("/" <> T.intercalate "/" path) && all (`notElem` ["", ".", ".."]) path && BS.null (rawQueryString request)) (Left Invalid)
+  let batch = path == ["v1", "shikigami", "ops", "runs", "batch"] && requestMethod request == methodPost
+      query = queryString request
+      keys = map fst query
+      paging =
+        path == ["v1", "shikigami", "ops", "runs"]
+          && requestMethod request == methodGet
+          && all (\(key, value) -> key `elem` ["first", "last", "after", "before"] && isJust value) query
+          && length keys == Set.size (Set.fromList keys)
+  unless (batch || case requestBodyLength request of KnownLength 0 -> True; _ -> False) (Left Invalid)
+  unless (rawPathInfo request == T.encodeUtf8 ("/" <> T.intercalate "/" path) && all (`notElem` ["", ".", ".."]) path && (BS.null (rawQueryString request) || paging)) (Left Invalid)
   unless (all ((`notElem` ["X-Operator", "X-Forwarded-User", "X-Remote-User", "Cookie", "Sec-WebSocket-Protocol"]) . fst) headers) (Left Invalid)
   case origins of
-    [] | requestMethod request `elem` [methodGet, methodHead] && path /= ["v1", "shikigami", "ops", "ws"] -> pure ()
+    [] | batch || requestMethod request `elem` [methodGet, methodHead] && path /= ["v1", "shikigami", "ops", "ws"] -> pure ()
     [origin] | origin `elem` map (T.encodeUtf8 . inspectionOriginText) settings.origins -> pure ()
     _ -> Left Forbidden
 
-routes :: InspectionSettings -> Maybe GraphProvider -> Scope -> Application
-routes native provider scope =
+routes :: InspectionSettings -> OperationsSettings -> Providers -> Maybe Fleet.Source -> Scope -> Application
+routes native settings providers inventory scope request =
   serveWithContext
     (Proxy @API)
     (auth :. formatters :. EmptyContext)
@@ -169,10 +179,11 @@ routes native provider scope =
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = [ReadGraph | Just _ <- [provider], granted current ReadGraph]
+              enabled = filter (granted current) ([ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
           pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) ["graph" | ReadGraph <- enabled] limits disabled)),
-        graph = \ref current -> case provider of
+        fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),
+        graph = \ref current -> case providers.graphs of
           Just sample | granted current ReadGraph -> do
             result <- liftIO (sample current ref)
             pure
@@ -184,13 +195,19 @@ routes native provider scope =
               )
           _ -> pure (refuse Missing)
       }
+    request
   where
     auth :: AuthHandler Request Scope
     auth = mkAuthHandler (const (pure scope))
     formatters =
       defaultErrorFormatters
         { bodyParserErrorFormatter = \_ _ _ -> serverError Invalid,
-          urlParseErrorFormatter = \_ _ _ -> serverError Invalid,
+          -- A failed capture must not outrank the literal batch route's
+          -- method, media type or negotiation failure.
+          urlParseErrorFormatter = \_ _ _ ->
+            if pathInfo request == ["v1", "shikigami", "ops", "runs", "batch"]
+              then serverError Missing
+              else serverError Invalid,
           headerParseErrorFormatter = \_ _ _ -> serverError Invalid,
           notFoundErrorFormatter = const (serverError Missing)
         }

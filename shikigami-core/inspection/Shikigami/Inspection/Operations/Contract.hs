@@ -5,20 +5,24 @@
 
 module Shikigami.Inspection.Operations.Contract where
 
-import Control.Lens ((%~), (&), (.~), (?~))
+import Control.Lens (ix, (%~), (&), (.~), (?~))
+import Data.Aeson ((.:))
 import Data.Aeson qualified as A
 import Data.Aeson.Encode.Pretty qualified as Pretty
+import Data.Aeson.KeyMap qualified as Keys
 import Data.ByteString.Lazy qualified as Lazy
 import Data.HashMap.Strict.InsOrd.Compat qualified as Map
 import Data.OpenApi qualified as O
 import Data.Proxy (Proxy (..))
-import Data.SOP (I (..), NS (..))
+import Data.SOP (I (..), NP (..), NS (..))
 import Data.Text (Text)
 import Data.Text.Encoding qualified as Text
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import Network.HTTP.Media ((//))
-import Network.HTTP.Types
+import Network.HTTP.Types hiding (Header)
+import Relay.Pagination (Connection)
+import Relay.Pagination.Servant (RelayPage, RelayPageError (..))
 import Relay.Pagination.Servant.OpenApi ()
 import Servant.API
 import Servant.API.MultiVerb
@@ -28,7 +32,7 @@ import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.Status (lifecycleText)
 import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.Inspection.Operations.Authority
-import Shikigami.Inspection.Operations.Reference (RunReference, parseReference)
+import Shikigami.Inspection.Operations.Reference (RunReference, parseReference, referenceText)
 
 data Problem = Problem
   {typeUri :: !Text, title :: !Text, status :: !Int, detail :: !Text, code :: !Text, retryable :: !Bool}
@@ -66,9 +70,10 @@ problem fault =
    in (status, Problem "about:blank" (Text.decodeUtf8 (statusMessage status)) (statusCode status) detail code (fault `elem` [Busy, Unavailable]))
 
 type Responses a =
-  '[ Respond 200 "Success" a,
-     RespondAs ProblemJSON 400 "Invalid request" Problem,
-     RespondAs ProblemJSON 401 "Operator credential required" Problem,
+  Respond 200 "Success" a ': RespondAs ProblemJSON 400 "Invalid request" Problem ': Problems
+
+type Problems =
+  '[ RespondAs ProblemJSON 401 "Operator credential required" Problem,
      RespondAs ProblemJSON 403 "Forbidden" Problem,
      RespondAs ProblemJSON 404 "Not found" Problem,
      RespondAs ProblemJSON 409 "Conflict" Problem,
@@ -171,8 +176,90 @@ runGraph graph =
   let e = Graph.view graph
    in RunGraph e.root e.observedAt (lifecycleText e.lifecycle) e.coverage [VisibleNode n.key n.state n.reason n.deadline | n <- e.nodes] e.edges
 
+data Observed a = Observed !Text !Text !(Connection a)
+
+instance AsHeaders '[Text, Text] (Connection a) (Observed a) where
+  fromHeaders (I stamp :* I coverage :* Nil, body) = Observed stamp coverage body
+  toHeaders (Observed stamp coverage body) = (I stamp :* I coverage :* Nil, body)
+
+type PageResponses a =
+  WithHeaders '[Header "X-Observed-At" Text, Header "X-Coverage" Text] (Observed a) (Respond 200 "Authorized selection" (Connection a))
+    ': Respond 400 "Invalid pagination" RelayPageError
+    ': Problems
+
+data PageResult a = PageOk !(Observed a) | BadPage !RelayPageError | PageFault !Fault !Problem
+
+instance AsUnion (PageResponses a) (PageResult a) where
+  toUnion = \case
+    PageOk body -> Z (I body)
+    BadPage err -> S (Z (I err))
+    PageFault Invalid _ -> S (Z (I (RelayPageError "invalid_request" "Invalid page request." False Nothing)))
+    PageFault fault body -> case toUnion @(Responses ()) (Refused fault body :: Result ()) of
+      S (S rest) -> S (S rest)
+      _ -> S (Z (I (RelayPageError "invalid_request" "Invalid page request." False Nothing)))
+  fromUnion = \case
+    Z (I body) -> PageOk body
+    S (Z (I err)) -> BadPage err
+    S (S rest) -> case fromUnion @(Responses ()) (S (S rest)) :: Result () of
+      Refused fault body -> PageFault fault body
+      Ok () -> PageFault Internal (snd (problem Internal))
+
+data CommandTarget = CommandTarget {operation :: !Text, reference :: !Text}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+instance A.FromJSON RunReference where
+  parseJSON = A.withText "run reference" (maybe (fail "invalid run reference") pure . parseReference)
+
+instance A.ToJSON RunReference where toJSON = A.String . referenceText
+
+instance O.ToSchema RunReference where
+  declareNamedSchema _ = pure (O.NamedSchema (Just "RunReference") (O.paramSchemaToSchema (Proxy @RunReference)))
+
+data RunSummary = RunSummary
+  { id :: !RunReference,
+    agent :: !Text,
+    since :: !UTCTime,
+    retention :: !Text,
+    disposition :: !(Maybe Text),
+    lifecycle :: !(Maybe Text),
+    trigger :: !(Maybe Text),
+    activity :: !(Maybe Text)
+  }
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data RunDetail = RunDetail {run :: !RunSummary, graphAvailable :: !Bool, commands :: ![CommandTarget]}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+newtype RunIds = RunIds [RunReference] deriving stock (Generic)
+
+instance A.FromJSON RunIds where
+  parseJSON = A.withObject "batch" \fields -> do
+    ids <- fields .: "ids"
+    if Keys.size fields == 1 && not (null ids) && length ids <= 100 then pure (RunIds ids) else fail "expected 1 to 100 run ids"
+
+instance O.ToSchema RunIds where
+  declareNamedSchema _ = do
+    item <- O.declareSchemaRef (Proxy @RunReference)
+    let ids = mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiArray & O.items ?~ O.OpenApiItemsObject item & O.minItems ?~ 1 & O.maxItems ?~ 100
+    pure (O.NamedSchema (Just "RunIds") (mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiObject & O.required .~ ["ids"] & O.properties .~ Map.singleton "ids" (O.Inline ids) & O.additionalProperties ?~ O.AdditionalPropertiesAllowed False))
+
+data RunBatch = RunBatch {runs :: ![RunDetail], missing :: ![RunReference]}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data FleetRoutes mode = FleetRoutes
+  { listRuns :: mode :- Operator :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses RunSummary) (PageResult RunSummary),
+    batchGetRuns :: mode :- "batch" :> Operator :> Description "Read only and retry safe. Partitions distinct visible and missing references." :> ReqBody '[JSON] RunIds :> MultiVerb 'POST '[JSON] (Responses RunBatch) (Result RunBatch),
+    getRun :: mode :- Capture "run" RunReference :> Operator :> MultiVerb 'GET '[JSON] (Responses RunDetail) (Result RunDetail)
+  }
+  deriving stock (Generic)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
+    fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
     graph :: mode :- "runs" :> Capture "run" RunReference :> "graph" :> Operator :> Description "Operator-only live observation of one run. Exempt from entity batch lookup because this is a fresh graph snapshot." :> MultiVerb 'GET '[JSON] (Responses RunGraph) (Result RunGraph)
   }
   deriving stock (Generic)
@@ -186,12 +273,31 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
       toOpenApi (Proxy @API)
         & O.info . O.title .~ "Shikigami Operations"
         & O.info . O.version .~ "1.0.0"
+        & nullable "PageInfo" ["startCursor", "endCursor"]
+        & nullable "RelayPageError" ["parameter"]
+        & nullable "VisibleNode" ["deadline"]
+        & nullable "RunSummary" ["disposition", "lifecycle", "trigger", "activity"]
         & O.paths %~ Map.mapWithKey assign
+    -- The wire codecs emit explicit nulls, including both cursors of an
+    -- empty connection. Generic optional fields only permit omission.
+    nullable name fields doc' = foldr allow doc' fields
+      where
+        allow field =
+          O.components . O.schemas . ix name . O.properties . ix field %~ \schema ->
+            O.Inline (mempty & O.anyOf ?~ [schema, O.Inline (mempty & O.type_ ?~ O.OpenApiTypeSingle O.OpenApiNull)])
     assign path item =
       item
+        & O.post
+          %~ fmap
+            ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/runs/batch" -> "batchGetRuns"
+                _ -> error "missing operations id"
+            )
         & O.get
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/runs" -> "listRuns"
+                "/v1/shikigami/ops/runs/{run}" -> "getRun"
                 "/v1/shikigami/ops/capabilities" -> "getCapabilities"
                 "/v1/shikigami/ops/runs/{run}/graph" -> "getRunGraph"
                 _ -> error "missing operations id"

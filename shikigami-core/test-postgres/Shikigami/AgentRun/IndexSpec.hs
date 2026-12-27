@@ -7,6 +7,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Either (isLeft)
 import Data.Foldable (toList)
 import Data.List (sort)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hasql.Pool qualified as Pool
@@ -21,6 +22,7 @@ import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, wit
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
 import Pgmq qualified
+import Relay.Pagination qualified as Relay
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.Run.Key (parseRunKey)
@@ -28,6 +30,7 @@ import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), defaultAgentRunHooks, runAgentRunWorkflow)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
+import Shikigami.AgentRun.Fleet qualified as Fleet
 import Shikigami.AgentRun.Index hiding (FirstAdmission (..))
 import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.RequestKey (parseRequestKey)
@@ -57,6 +60,16 @@ tests fixture =
         admit store newer (Just alpha)
         admit store older (Just beta)
         lookupFirstAdmission store older >>= (@?= Right firstOwner)
+        owners <- right =<< lookupFirstAdmissions store [older, older, newer, middle]
+        Map.lookup older owners @?= fmap Right firstOwner
+        let scan agent cursor = right =<< scanFirstAdmissions store (RunIndexQuery agent cursor (checked (mkRunIndexLimit 1)))
+        (visible, boundary) <- scan (Just alpha) Nothing
+        map fst visible @?= [newer]
+        (rest, end) <- scan (Just alpha) boundary
+        map fst rest @?= [older]
+        end @?= Nothing
+        (other, _) <- scan (Just beta) Nothing
+        map fst other @?= [middle]
         original <- right =<< lookupAdmission store older
         fmap fst original @?= Just alpha
         history <- right =<< Usage.readRunUsage store older 0
@@ -164,7 +177,15 @@ tests fixture =
         receipt <- case accepted of
           Ledger.Accepted row -> pure row
           other -> assertFailure (show other)
+        let pending caller = do
+              page <- right =<< Ledger.pendingRequests store.pool (Ledger.callerAttribution caller) (Just alpha) (Relay.PageRequest 20 Relay.Forward Nothing)
+              exact <- right =<< Ledger.pendingRequestsById store.pool (Ledger.callerAttribution caller) [receipt.runId, receipt.runId]
+              map (.node) page.edges @?= exact
+              pure exact
+        pending "test" >>= (@?= [receipt])
+        pending "other" >>= (@?= [])
         admit store receipt.runId (Just alpha)
+        pending "test" >>= (@?= [])
         let queue = RunJobs.runJob.jobQueue.dlqName
             body = object ["original_message_id" .= receipt.queueMessageId, "original_message" .= Aeson.Null, "dead_letter_reason" .= ("matching failure" :: Text)]
         message <- right =<< Pool.use store.pool (Pgmq.sendMessage (Pgmq.SendMessage queue (Pgmq.MessageBody body) Nothing))
@@ -218,6 +239,33 @@ tests fixture =
         query store 10 Nothing Nothing >>= (@?= Left RunIndexStoreUnavailable)
         Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.Unavailable)
         runIndexFailureText RunIndexStoreUnavailable @?= "the run index is unavailable",
+      testCase "fleet receipt becomes one authoritative run and never supplies a missing repository" $ withShikigamiFreshDatabase fixture \connection -> do
+        let settings = defaultConnectionSettings connection
+        withStore settings \store -> do
+          _ <- right =<< ensureRunQueue store.pool
+          tracer <- noopTracer
+          behaviorEnv <- newBehaviorEnv
+          let env = AppEnv {connectionSettings = settings, tracer, metrics = Nothing, store = Just store}
+              deps = (testDepsWithAgents env behaviorEnv defaultAgentRunHooks [decl]) {actionAuthority = recordedIn Log.silentLogger Nothing store.pool allowAllForTests}
+              key = checked (parseRequestKey "fleet-acceptance")
+              caller = Ledger.callerAttribution "operator"
+              request = job {idempotencyKey = Ledger.httpRunKey job.agentName key}
+              wid = runJobWorkflowId request
+              access = Fleet.Access caller (Just job.agentName) (\_ _ _ _ -> True)
+              scoped = access {Fleet.visible = \_ _ repo _ -> repo == Just "restricted"}
+              observe policy = do
+                (rows, Nothing) <- right =<< Fleet.advance store policy defaultRunIndexLimit Fleet.initial
+                exact <- right =<< Fleet.lookupRows store policy [wid, wid]
+                assertBool "batch agrees with selection" (rows == exact)
+                pure (map (\row -> (row.runId, row.retention, row.lifecycle)) rows)
+          Ledger.Accepted receipt <- right =<< Ledger.acceptRunRequest store.pool request key caller
+          observe access >>= (@?= [(wid, Fleet.Pending, Nothing)])
+          observe scoped >>= (@?= [])
+          result <- runAgentRunWorkflow deps request
+          assertBool (show result) (isCompleted result)
+          observe access >>= (@?= [(wid, Fleet.Retained, Just Status.Succeeded)])
+          observe scoped >>= (@?= [])
+          Ledger.lookupRunRequest store.pool job.agentName wid >>= (@?= Right (Just receipt)),
       testCase "real successful and permanently failed runs agree with the public reader" $ withShikigamiFreshDatabase fixture \connection -> do
         let settings = defaultConnectionSettings connection
         withStore settings \store -> do

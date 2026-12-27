@@ -166,7 +166,7 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
         operations <- case (graphs, settings.operations) of
           (Just (graphHooks, Just inputs), Just config) -> do
             verify <- Operations.fileVerifier settings config
-            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations (Just (Operations.graphRead inputs.references inspectionStore)) Nothing
+            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) Nothing
             Just <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
           _ -> pure Nothing
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras

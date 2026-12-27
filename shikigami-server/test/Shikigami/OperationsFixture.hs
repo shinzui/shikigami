@@ -32,6 +32,7 @@ import Shikigami.Inspection.Store (withObservedStore)
 import Shikigami.InspectionHttpSpec (Parked (..), profile, readCredential, withParked)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.OperationsFleetSpec qualified as Fleet
 import Shikigami.Runtime (registerRuntimeCatalog)
 import System.Directory (doesFileExist, renameFile)
 import System.IO.Temp (withSystemTempDirectory)
@@ -79,8 +80,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             "operations" .= (permissions :: [Text]),
             "restrictions" .= object ["agent" .= String "portable-note", "repository" .= Null, "objective" .= Null, "run" .= Null]
           ]
-      alice = entry "alice" first 300 ["graph.read"]
-      bob = entry "bob" second 300 ["commands.submit"]
+      alice = entry "alice" first 300 ["graph.read", "runs.list", "runs.read"]
+      bob = entry "bob" second 300 ["commands.submit", "runs.list"]
       publish deployment revision operators = do
         encodeFile (path <> ".new") (object ["deployment" .= (deployment :: Text), "revision" .= (revision :: Int), "operators" .= operators])
         renameFile (path <> ".new") path
@@ -94,7 +95,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       blocked <- newEmptyMVar
       release <- newEmptyMVar
       let hooks = defaultGraphHooks {beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
-          providers = Operations.Providers emptyCatalog disabledDirectoryHandle [] (Just (Operations.graphRead refs store)) Nothing
+          providers = Operations.Providers emptyCatalog disabledDirectoryHandle [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
           inputs = ServerInputs emptyCatalog disabledDirectoryHandle [] refs
           serve use = case host of
             Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
@@ -152,13 +153,15 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             Success _ -> assertFailure "incompatible capabilities decoded"
         root <- doesFileExist "tests/operations/run.sh"
         BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\n")
-        callProcess "bash" [(if root then "" else "../") <> "tests/operations/run.sh", "http://127.0.0.1:" <> show port, dir <> "/secrets"]
         Right aliceScope <- verify (snd auth)
         Right bobScope <- verify ("Bearer " <> second)
         withParked connection \parked -> do
           let wid = WorkflowId parked.runId
+          callProcess "bash" [(if root then "" else "../") <> "tests/operations/run.sh", "http://127.0.0.1:" <> show port, dir <> "/secrets"]
+          discovered <- Fleet.discoverRun store manager port auth (hAuthorization, "Bearer " <> second) parked.runId
           Right ref <- Ref.issueRun refs store aliceScope Operations.ReadGraph wid
           let raw = Ref.referenceText ref
+          raw @?= discovered
           assertBool "round trip" (Ref.parseReference raw == Just ref)
           assertBool "reserved segment" (Ref.parseReference "batch" == Nothing)
           let resolve scope = Ref.resolveRun refs store scope Operations.ReadGraph ref
@@ -259,7 +262,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
               elapsed <- diffUTCTime <$> getCurrentTime <*> pure published
               assertBool "revocation bound" (elapsed < 2)
         expect status401 [auth]
-        publish "test" 3 [entry "other" first 300 ["graph.read"]]
+        publish "test" 3 [entry "other" first 300 ["graph.read", "runs.list", "runs.read"]]
         expect status503 [auth]
         publish "test" 1 [alice]
         expect status503 [auth]
