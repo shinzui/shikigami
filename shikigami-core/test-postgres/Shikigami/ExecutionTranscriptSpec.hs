@@ -535,6 +535,7 @@ tests fixture =
           root <- expectRight =<< run env (Roots.inspectRoot rootId)
           Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 1),
       testCase "recorded context summary survives restart and consumes an ordinary model attempt" (recordedSummary fixture False),
+      testCase "successive prefix summaries preserve earlier coverage through the predecessor" (successivePrefixes fixture),
       testCase "prefix summary survives restart and verifies a later exchange" (recordedSummary fixture True),
       testCase "a summary cannot authorize tool work or trigger an unbounded resample" $
         withConfiguredResourceFixture fixture summaryConfiguration (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
@@ -1312,6 +1313,49 @@ repairScript n response = response & #message . #content .~ Vector.singleton (Co
       1 -> "facts"
       _ -> "{\"result\":true}"
 
+-- A second real compaction consumes the first label once. Following the
+-- predecessor resolves that label to the earlier protected partition.
+successivePrefixes :: DatabaseFixture -> IO ()
+successivePrefixes fixture =
+  withConfiguredResourceFixture fixture configure (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot access -> do
+    withStore env.connectionSettings (\store -> ensureRunQueue store.pool >>= expectRight)
+    (executor, calls, tools) <- scriptedDriverRuntime env False script
+    result <- pumpDriver env executor snapshot 30
+    assertBool (show result) (result.phase == Succeeded)
+    tools >>= (@?= 1)
+    map (Vector.length . (.tools)) <$> calls >>= (@?= [0, 1, 0, 1])
+    Just (state, _, operations) <- inspect env snapshot.executionId
+    state.modelTurns @?= fixtureProgress 4
+    map (\op -> op.specification.kind) operations @?= [ModelSummary, ModelTurn, ToolOperation, ModelSummary, ModelTurn]
+    [first, turn, _, second, final] <- pure operations
+    let readInput op = expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" op.input)
+    earlier <- readInput turn
+    later <- readInput final
+    secondRequest <- readInput second
+    Just prior <- pure earlier.coverage
+    Just current <- pure later.coverage
+    Just proof <- pure secondRequest.prefix
+    proof.base @?= Just turn.input
+    (later.provenance >>= (.predecessor)) @?= Just turn.input
+    ((earlier.provenance >>= (.summary)) <&> (.operationId)) @?= Just first.specification.operationId
+    ((later.provenance >>= (.summary)) <&> (.operationId)) @?= Just second.specification.operationId
+    take 1 (map contextPositionNumber current.summarized) @?= [1]
+    current.sourceCount @?= length prior.retained + 3
+    let label = take 1 (drop 1 earlier.view.context.messages)
+    filter (\msg -> msg `elem` label) secondRequest.view.context.messages @?= label
+    filter (\msg -> msg `elem` label) later.view.context.messages @?= label
+  where
+    configure snapshot = summaryConfiguration snapshot & #policy . #prefixSummaries .~ Just V1
+    script 1 response =
+      response
+        & #message
+        . #stopReason
+        .~ ToolUse
+        & #message
+        . #content
+        .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "observe-append" "observe" (object ["detail" .= Text.replicate 560 "a"])))
+    script _ response = response
+
 recordedSummary :: DatabaseFixture -> Bool -> IO ()
 recordedSummary fixture prefix =
   let -- Leave space for a complete appended exchange after the shortest
@@ -1415,18 +1459,6 @@ verifyExtendedPrefix env snapshot access summary request assistant ordinary = do
   charged boundary.view.context >>= (@?= coverage.byteLimit)
   huge <- expectRight (project large)
   verify [extend large] huge @?= Right (Left Policy.PrefixTooLarge)
-  -- The next cut includes the previous label once. Its predecessor
-  -- references the original partition without flattening its positions.
-  let next = accepted.view.context & #messages %~ (<> [UserTurn [TextBlock (Text.replicate 670 "z")] Nothing])
-  Just second <- expectRight (Policy.planPrefix scope 1 next (Just ordinary.input))
-  (second.provenance >>= (.predecessor)) @?= Just ordinary.input
-  Just partition <- pure second.coverage
-  take 1 (map contextPositionNumber partition.summarized) @?= [1]
-  twice <- either (assertFailure . ("second " <>) . show) pure =<< expectRight (Policy.adoptPrefix scope next (summary, second, assistant) [] scope next (Just ordinary.input))
-  Just secondCoverage <- pure twice.coverage
-  secondCoverage @?= partition
-  let label = take 1 (drop 1 accepted.view.context.messages)
-  filter (\x -> x `elem` label) twice.view.context.messages @?= label
   assertBool "catalog substitution" (isLeft (Executor.modelContext (snapshot & #offeredTools .~ toJSON ([] :: [Value])) summary request))
   reread <- expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" summary.input)
   Aeson.encode reread @?= Aeson.encode request

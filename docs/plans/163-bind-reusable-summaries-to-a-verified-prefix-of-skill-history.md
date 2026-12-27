@@ -53,8 +53,9 @@ mode and a tested adoption function for a later background producer.
 
 
 The real replay cases pass independently for both modes. The extended window accepts a whole
-exchange at the charged byte limit and rejects one extra byte. Full PostgreSQL and compatibility
-qualification are still running.
+exchange at the charged byte limit and rejects one extra byte. The driver also committed two successive summaries around one tool exchange in four model
+turns. The second partition reaches the first through its predecessor. The kernel, workflow and
+24 API surfaces passed. Full PostgreSQL qualification is running.
 
 ## Surprises & Discoveries
 

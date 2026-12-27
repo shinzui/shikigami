@@ -52,6 +52,10 @@ Dropping a stale attempt from accounting understates spend.
 
 Deploy compatible readers before enabling writers. Keep existing snapshots on their original
 selection rules. [Plan 163](../plans/163-bind-reusable-summaries-to-a-verified-prefix-of-skill-history.md)
-must prove the prefix and replay contract synchronously.
+exercises the synchronous contract in the PostgreSQL transcript suite.
+It reopens the accepted input twice, compares it with uninterrupted
+selection, and follows two successive cuts through their predecessor.
+A separate append check uses a stored answer and a simulated lossless
+link because blocking admission cannot advance during the summary.
 [Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) must prove
 independent settlement, bounded waits and single adoption under restart and contention.
