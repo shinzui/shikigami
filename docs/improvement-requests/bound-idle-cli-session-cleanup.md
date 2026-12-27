@@ -38,3 +38,11 @@ Determine which cleanup steps can still be pending when the session leaves the
 live set. Make the test wait for the events and resource release it asserts, keep
 cancellation effective and bound the wait. Preserve the idle deadline and all
 cleanup assertions.
+
+## Progress
+
+On 2026-12-27 the test observed an empty live set while the event list still
+ended at the first turn. It now waits for the idle end event under its existing
+five-second bound, then checks the live set, exact events and directory cleanup.
+Three consecutive runs of the CLI session group passed. The separate fault
+injection and proof of child reaping remain open.

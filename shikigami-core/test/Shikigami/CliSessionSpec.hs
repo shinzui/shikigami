@@ -200,8 +200,11 @@ flooded = withBridge (\s -> s {retainedBytes = 65536}) [[object ["flood" .= (200
 idle :: IO ()
 idle = withBridge (\s -> s {idleSeconds = 1}) [[calls [("read_note", object [])], object ["sleep" .= (30 :: Int)]]] \bridge _ events -> do
   _ <- turn bridge opening emptyOptions
-  ended <- eventually (null <$> liveSessions bridge)
-  assertBool "the idle session ended" ended
+  -- Unregistration precedes process cleanup. Closing the fixture at that
+  -- point cancels the reaper before it can emit the final event.
+  ended <- eventually (any ((== "ended idle") . shape) <$> readIORef events)
+  assertBool "the idle session reported cleanup" ended
+  liveSessions bridge >>= (@?= [])
   map shape <$> readIORef events >>= (@?= ["started", "turn 1", "ended idle"])
 
 unconfined :: IO ()
