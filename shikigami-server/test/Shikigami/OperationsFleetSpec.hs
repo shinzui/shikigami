@@ -10,15 +10,26 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
 import Data.Time
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
+import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Kiroku.Store.Connection (KirokuStore (..))
+import Kiroku.Store.Effect (runStoreIO)
+import Kiroku.Store.Transaction (runTransaction)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types
 import OperationsClient qualified as Client
 import Relay.Pagination
 import Relay.Pagination.Conformance
 import Shikigami.Agent.Name (mkAgentName)
+import Shikigami.Agent.Principal (compatibilityIdentity, identityText)
+import Shikigami.Agent.Run.Key (runKeyText)
+import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..))
+import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Ledger qualified as Ledger
+import Shikigami.AgentRun.RequestKey (parseRequestKey)
 import Shikigami.Record
+import Shikigami.Trigger.Enqueue (addressedRunJob, ensureRunQueue)
 import Test.Tasty.HUnit
 
 data Summary = Summary !Text !Text !(Maybe Text) deriving stock (Eq, Show)
@@ -109,7 +120,64 @@ discoverRun store manager port auth other raw = do
     Just (Object issue) <- pure (decode (Http.responseBody response))
     Keys.lookup "code" issue @?= Just (String "invalid_filter")
   let afterCompletion = do
+        admitBetweenPages store manager port auth
         forM_ [9 .. 23 :: Int] (seed "portable-note")
         check "?lifecycle=succeeded" 0 0 "partial"
         check "?lifecycle=succeeded" 1 0 complete
   pure (ref, afterCompletion)
+
+-- Seed a real retained HTTP request. Install the corresponding workflow
+-- through its owner while a client still holds the original page cursors.
+admitBetweenPages :: KirokuStore -> Http.Manager -> Int -> Header -> Assertion
+admitBetweenPages store manager port auth = do
+  Right agent <- pure (mkAgentName "portable-note")
+  Right _ <- ensureRunQueue store.pool
+  let identity = compatibilityIdentity agent
+      enqueue name = do
+        Right key <- pure (parseRequestKey name)
+        now <- getCurrentTime
+        let job = addressedRunJob now identity agent AgentWorkflowRoute (object []) (Ledger.httpRunKey agent key)
+        Right (Ledger.Accepted receipt) <- Ledger.acceptRunRequest store.pool job key (Ledger.callerAttribution "alice")
+        pure (receipt, job)
+      fetch suffix = Client.fetch manager port methodGet ("/v1/shikigami/ops/runs" <> suffix) [auth]
+      page = do
+        response <- fetch "?first=20"
+        Http.responseStatus response @?= status200
+        either fail pure (eitherDecode @(Connection Summary) (Http.responseBody response))
+  (receipt, job) <- enqueue "pending-first"
+  _ <- enqueue "pending-second"
+  before <- page
+  newer : pending : older : _ <- pure before.edges
+  Summary ref "pending" Nothing <- pure pending.node
+  found <- fetch ("/" <> T.unpack ref)
+  Just (Object fields) <- pure (decode (Http.responseBody found))
+  Keys.lookup "commands" fields @?= Just (toJSON ([] :: [Value]))
+  Keys.lookup "graphAvailable" fields @?= Just (Bool False)
+  fetch ("/" <> T.unpack ref <> "/graph") >>= \response -> Http.responseStatus response @?= status404
+  let WorkflowName workflow = agentRunWorkflowName
+      WorkflowId wid = receipt.runId
+  stamp <- getCurrentTime
+  Right () <-
+    runStoreIO
+      store
+      ( runTransaction do
+          upsertInstanceTx wid workflow 0 WfRunning Nothing
+          recordStepTx WorkflowStepRow {workflowId = wid, workflowName = workflow, generation = 0, stepName = "ingest-job", result = toJSON job, recordedAt = stamp}
+      )
+  Right kind <- pure (mkRecordKind "run.admitted")
+  Right principal <- pure (identityText identity)
+  Right entry <- pure (mkRecordEntry kind (object ["trigger" .= String "event", "idempotencyKey" .= runKeyText job.idempotencyKey]))
+  admitted <- getCurrentTime
+  Right () <- (postgresRecord store.pool).append (RecordEvent admitted (Just receipt.runId) principal unspecifiedTier (Just agent) entry)
+  forM_ [("?first=1&after=", newer.cursor), ("?last=1&before=", older.cursor)] \(query, key) -> do
+    result <- fetch (query <> T.unpack (cursorToText key))
+    Http.responseStatus result @?= status400
+    Just (Object issue) <- pure (decode (Http.responseBody result))
+    Keys.lookup "code" issue @?= Just (String "invalid_cursor")
+  fetch ("/" <> T.unpack ref) >>= \response -> Http.responseStatus response @?= status404
+  fresh <- page
+  length fresh.edges @?= length before.edges
+  [current] <- pure [key | Summary key "retained" (Just "executing") <- map (.node) fresh.edges]
+  assertBool "admission replaces the pending handle" (current /= ref)
+  length [() | Summary _ "pending" _ <- map (.node) fresh.edges] @?= 1
+  Ledger.lookupRunRequest store.pool agent receipt.runId >>= (@?= Right (Just receipt))

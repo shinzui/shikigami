@@ -105,6 +105,15 @@ an evicted row. The complete core, public API and server suites passed
 admission between HTTP pages, completed-run load measurements and fully
 batched owner facts are outstanding.
 
+2026-12-27. Both hosts passed the HTTP membership race. Start with
+two retained queue receipts, then install generation zero and its ingest
+step through the workflow owner and append the original admission. The old
+pending detail and graph are inaccessible, both directions of its old
+page sequence reject the cursor, and refreshing yields a new executing
+reference once without changing the receipt. The isolated PostgreSQL test
+also runs the full workflow from queue acceptance to completion.
+Remaining gates include FRIC-165 and measurements under completed-run churn.
+
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
