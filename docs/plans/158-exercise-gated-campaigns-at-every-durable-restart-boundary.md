@@ -102,6 +102,12 @@ sides then passed with one row matching the returned memory id. The
 campaign also compares each settlement to Git HEAD and the entire
 parent step index across terminal redelivery.
 
+FRIC-160 was accepted after the default parallel core run timed out in
+19 local HTTP examples under load. All 983 tests passed with one thread
+and the original deadlines. The focused permanent notification failure
+and both repair restarts passed. Each repair scenario settled three model
+attempts with zero active work and no held model attempts.
+
 ## Context and Orientation
 
 [Plan 154](../plans/154-run-multi-repository-playbook-campaigns-with-declared-gates-preflight-and-kept-artifacts.md)

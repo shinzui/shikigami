@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-27
+
+* **Update**: FRIC-160 accepted: Use serial qualification while fixtures contend for local execution time.
+
+* **Addition**: FRIC-160 records slowdown environment friction with mori://shinzui/shikigami/packages/shikigami-core: Parallel decision fixtures time out during campaign recovery testing
+
 ## 2026-12-26
 
 * **Update**: FRIC-159 accepted: Corrected duplicate triage because this recurrence cost a different plan two runs.

@@ -2,6 +2,7 @@ module Shikigami.AgentRun.ApiSpec (tests) where
 
 import Data.Aeson (encode, object, (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as Keys
 import Data.Either (isLeft)
 import Data.OpenApi (validateToJSON)
 import Data.Text qualified as Text
@@ -60,6 +61,16 @@ tests =
                 (Just (RunOutcomeView 1 "playbook" (Just "work") (Just "repos.0.gate") 1 0 Nothing))
         Aeson.eitherDecode (encode view) @?= Right view
         validateToJSON view @?= [],
+      testCase "an independent usage extension does not change the decoded outcome" do
+        let status outcome = AgentRunStatus "run" "heartbeat" "succeeded" Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing outcome
+            check view = do
+              Aeson.Object fields <- pure (Aeson.toJSON view)
+              Aeson.eitherDecode (encode view) @?= Right view
+              -- Treat the later producer's payload as opaque on this reader.
+              let extended = Aeson.Object (Keys.insert "usage" (object []) fields)
+              Aeson.eitherDecode (encode extended) @?= Right view
+        check (status Nothing)
+        check (status (Just (RunOutcomeView 1 "playbook" Nothing Nothing 1 0 Nothing))),
       testCase "workspace facts are bounded even on failed tasks" do
         let check = ValidationCheckView "build" (Just 1) False
             validation checks = ValidationView "mori://fixture/repo" (Text.replicate 40 "a") Nothing Nothing Nothing checks

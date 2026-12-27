@@ -402,6 +402,15 @@ tests fixture =
           Just (finished, _, [_, _, corrected]) <- inspect env snapshot.executionId
           finished.repairs @?= fixtureProgress 1
           corrected.specification.kind @?= ModelRepair
+          let readInput op = expectRight =<< run env (Store.readReplayPayload @ModelOperationInput access "operation-input" op.input)
+          compacted <- readInput summary
+          resumed <- readInput corrected
+          Just coverage <- pure compacted.coverage
+          resumed.coverage @?= Just coverage
+          coverage.repair @?= Just repair
+          coverage.bounds @?= InputBounds V1 Utf8BytePerTokenV1 131072 8192
+          ((resumed.provenance >>= (.summary)) <&> (.outcome)) @?= summary.outcome
+          assertRepairCharges env
           Just verdict <- expectRight =<< Start.readExecutionVerdict executor snapshot.identity start result
           verdict.checks @?= [RuleResult "validate" Nothing False]
           verdict.commit @?= Nothing
@@ -465,7 +474,8 @@ tests fixture =
           ((repaired.provenance >>= (.summary)) <&> (.outcome)) @?= summary.outcome
           take 1 (reverse repaired.view.context.messages) @?= [UserTurn [TextBlock (formatRepair ref).correction] Nothing]
           observed <- calls
-          map (Vector.length . (.tools)) observed @?= [1, 0, 1],
+          map (Vector.length . (.tools)) observed @?= [1, 0, 1]
+          assertRepairCharges env,
       testCase "summary cannot start without repair allowance or two model turns" $
         mapM_
           ( \configure -> withConfiguredResourceFixture fixture (configure . repairConfiguration) (Map.insert R.Tokens R.ExplicitlyUnbounded) \env snapshot _ -> do
@@ -1257,6 +1267,15 @@ tests fixture =
           run env (runTransaction (Tx.statement snapshot.executionId.value corruptPayload))
           run env (Store.loadExecution access) >>= (@?= Left CorruptReplay)
     ]
+
+-- The same three actual calls must settle whether the final reply
+-- satisfies the task or still lacks the required workspace evidence.
+assertRepairCharges :: AppEnv -> IO ()
+assertRepairCharges env = do
+  root <- expectRight =<< run env (Roots.inspectRoot rootId)
+  Map.lookup R.ModelAttempts root.usage.settled @?= Just (fixtureAmount 3)
+  Map.findWithDefault (fixtureAmount 0) R.ModelAttempts root.usage.held @?= fixtureAmount 0
+  root.active @?= fixtureCount 0
 
 repairConfiguration :: ExecutionSnapshot -> ExecutionSnapshot
 repairConfiguration snapshot =
