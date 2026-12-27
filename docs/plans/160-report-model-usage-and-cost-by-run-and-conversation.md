@@ -47,16 +47,16 @@ run must learn nothing about its spend.
 
 ## Progress
 
-- [x] 2026-12-27 UTC. M1. One ordinary model attempt yields an attributable, repeatable observation.
-- [x] 2026-12-27 UTC. M2. Run and conversation totals reconcile across retries and child work.
-- [ ] M3. Authorized users can inspect totals without reading a transcript.
+- [x] 2026-12-27 UTC. M1. Direct and prepared receipt publication passed restart, replay, interrupted-stream and transaction rollback checks.
+- [x] 2026-12-27 UTC. M2. Run, conversation, decision, delegated and summary fixtures reconciled. Late receipts filled a gap during progress and after success.
+- [x] 2026-12-27 UTC. M3. Both CLI entry points completed offline. Local processes, the bearer-protected typed client and the API compatibility gates passed.
 
+The migration smoke tests passed with the refreshed schema snapshot. The isolated operator
+trial applied migration 0060 again without error. The OpenAPI generator reproduced the
+checked-in bytes. Only run detail gained the optional summary. The local help diff added
+the new commands. The final targeted rerun passed 41 PostgreSQL, two agent and two server
+tests after tightening uncertain counts and mapped decision publication.
 
-PostgreSQL fixtures verified direct and prepared dispatch, rollback, re-delivery, late
-superseded receipts before and after success, and summary reuse and discard. The typed
-decision tests counted two root calls and two mapped calls in their separate fixtures.
-The front door and the authorized reader agreed on 140 tokens observed across two of
-three calls. Both CLI entry points complete offline. Combined compatibility gates remain.
 
 ## Surprises & Discoveries
 
@@ -84,6 +84,26 @@ through the memory owner. Keep coverage loss for opaque coding-agent work monoto
 2026-12-27. Expose `Shikigami.AgentRun.Usage` for authorized and local readers and `Shikigami.Execution.Usage` for their typed observations and membership fixtures. The provisional core export list gained only the three reviewed operator modules. Existing exports and the pack SDK stayed unchanged.
 
 ## Outcomes & Retrospective
+
+Three sent calls contributed 100, 40 and unknown tokens. Both the typed HTTP client and the
+local process reported 140 known tokens with two of three measured. The zero reported cost
+and rate estimate remained distinct. All 101 calls contributed across two detail pages.
+The original bearer retained access. A different bearer replaying the same key received
+no usage even after the usage table was removed. Adding a hidden child with a measured
+cost left the authorized summary unchanged.
+
+Session rotation and a new epoch retained both turns. A gap in generations made coverage
+partial and a shared child counted once. The mapped, root-only and evidence-only decision
+fixtures agreed with their actual provider calls. Discarded and reused summaries retained
+one dispatch. Superseded attempts settled without replacing the result. No speculative
+worker was required. Plan 164 owns its separate integration when available.
+
+[IR-32](../improvement-requests/serve-attributable-model-usage-and-cost-per-run.md) is complete.
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) preserves the
+authorization and measurement rules. Plan 86 retains live billing reconciliation.
+[FRIC-161](../friction-log/161-the-conventions-check-reports-seven-unrelated-findings-on-the-operator-candidate.md)
+was accepted for this scope because the seven remaining conventions findings were present
+in two unchanged files before implementation.
 
 
 ## Context and Orientation

@@ -79,8 +79,8 @@ separate serving work.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Explain which dependency is holding an agent run | [docs/plans/159-explain-which-dependency-is-holding-an-agent-run.md](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) | None | None | In Progress |
-| 2 | Report model usage and cost by run and conversation | [docs/plans/160-report-model-usage-and-cost-by-run-and-conversation.md](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) | None | None | In Progress |
+| 1 | Explain which dependency is holding an agent run | [docs/plans/159-explain-which-dependency-is-holding-an-agent-run.md](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) | None | None | Complete |
+| 2 | Report model usage and cost by run and conversation | [docs/plans/160-report-model-usage-and-cost-by-run-and-conversation.md](../plans/160-report-model-usage-and-cost-by-run-and-conversation.md) | None | None | Complete |
 
 
 ## Dependency Graph
@@ -151,16 +151,19 @@ billing and the production provider trial in
 
 ## Progress
 
-The shared PostgreSQL fixture passed across store reopen, approval resolution, resume and
-replay. A declared gate before dispatch had a complete empty inventory. The CLI and typed
-HTTP client checks passed. The committed compatibility gates and final suite rerun remain.
+Both children and the integrated acceptance checks completed on 2026-12-27 UTC.
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) is accepted.
+The local metadata reader is ready for Plan 165.
 
 
 ## Surprises & Discoveries
 
 Approval associations identify a parent without its generation. A decision may have both a
 selection receipt and decision evidence, or only a root receipt. Each read needs the relevant
-owner's identity proof beyond the first admission lookup.
+owner's identity proof beyond the first admission lookup. The typed decision assignment
+can differ from its parent. The retained preparation and resource mapping connect it to
+the correct workflow generation. A review action can disappear before a parent's lifecycle
+changes, just as a later receipt can improve usage after completion.
 
 
 ## Decision Log
@@ -178,4 +181,31 @@ reader can proceed. Separate evidence of a foreground wait from evidence of a di
 summary so unused work appears in usage without misreporting progress.
 
 
+2026-12-27. Keep the two observations independent. A foreground dependency requires
+current owner evidence. The usage inventory instead survives lifecycle changes and
+filters independently owned runs before aggregating. Preserve legacy unknowns rather
+than reconstructing calls from session history.
+
 ## Outcomes & Retrospective
+
+The scripted Skill dispatched once, parked on a tool review and retained one actionable
+review and one attempt across store reopen. Resolution removed the action before the
+parent resumed. The next model turn brought the total to two. Replay kept it at two.
+A separate declared gate showed a pending dependency before the first model call with
+zero attempts and no measured token or cost total. The manual output approval trial
+also completed successfully.
+
+The serial suite runs passed 983 core, 616 PostgreSQL, 125 agent, 38 API, 106 server,
+13 client and 23 migration tests. A further 10 cases repeated the two integration paths. The
+focused checks covered late, dropped and mapped calls. The build, migration isolation, user
+documentation, kernel fitness and Keiro gate against `api-baseline-v1` passed.
+The API baseline was clean on all 24 enforcing surfaces at 74228ca8. Regenerating
+OpenAPI reproduced the pinned bytes. The grants and CLI examples
+are in [HTTP usage](../user/http-api.md#read-usage-on-a-run) and
+[local usage](../user/local-operator.md#inspect-model-usage).
+
+ADR 149 records the decisions shared by both children. Live provider invoices, public approval
+resolution, issuer verification and graph subscriptions remain separate work.
+[FRIC-161](../friction-log/161-the-conventions-check-reports-seven-unrelated-findings-on-the-operator-candidate.md)
+records the additional conventions check, which still reports seven findings outside
+the change. No friction recurred across the two children.

@@ -47,11 +47,15 @@ it. Existing status and list output stay compatible.
 
 ## Progress
 
-- [x] 2026-12-27 UTC. M1. An exact parent link explains a pending review.
-- [ ] M2. The local command and a reader without inbox access agree on confirmed waits, retries and unresolved effects.
+- [x] 2026-12-27 UTC. M1. The parked approval exposed one verified inspection action. Metadata-only, mismatched, expired and resolved reads exposed none.
+- [x] 2026-12-27 UTC. M2. The nested Skill, generation race, unresolved execution, retry, terminal, cycle and page limit fixtures passed. Both executable entry points completed offline.
 
+The isolated PostgreSQL trial used the stub provider and a fresh local inbox. The output gate
+exposed one review. Resolving it removed the action before resume. The same run then succeeded.
+The combined CLI, kernel, workflow and API compatibility checks passed on the implementation
+candidate. See [MasterPlan 26](../masterplans/26-explain-agent-progress-and-model-usage-to-operators.md)
+for the integrated suite results.
 
-The real Approval workflow test verifies a fixed-clock metadata read, mismatched and expired asks and resolution before resume. All ten RunIndex tests passed, including a cycle and an oversized page. The isolated stub trial reached success after the hint disappeared. The paired Skill fixture verified a single nested review after reopening the store and no action after resolution before resume. Combined compatibility checks remain.
 
 ## Surprises & Discoveries
 
@@ -76,6 +80,17 @@ A partial or changing observation cannot supply a hint.
 2026-12-27. Expose `Shikigami.AgentRun.Explanation` from the main core library so the local operator and future metadata consumers use the same owner checks. The provisional core export list gained only the three reviewed operator modules. Existing exports and the pack SDK stayed unchanged.
 
 ## Outcomes & Retrospective
+
+The local command and metadata-only consumer share one bounded read. The real approval
+fixture compared the results under a fixed clock and counted inbox reads. Only the action
+differed. Replacing the parent generation during the local read discarded the path. A fresh
+generation with its own admission could not inherit that action. The active permission
+expired independently of the approval timer. The uncertain execution reported an unresolved
+effect before recovery. The read made no dead-letter repair.
+
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) records the
+evidence boundary. A missing or ambiguous dependency stays partial. The metadata reader
+is available to Plan 165. No friction entries remained for this plan.
 
 
 ## Context and Orientation
