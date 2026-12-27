@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+* **Update**: FRIC-162 accepted: Accepted the existing CLI fixture flake after the serial retry passed the idle check.
+
+
+* **Addition**: FRIC-162 records detour tooling friction with mori://shinzui/shikigami: Idle CLI session test stalled during live graph qualification
+
+
 * **Update**: FRIC-161 accepted: Confirmed both affected files are unchanged from the start of Plan 160.
 
 

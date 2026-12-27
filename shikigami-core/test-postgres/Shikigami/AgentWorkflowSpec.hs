@@ -2,12 +2,14 @@ module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, missin
 
 import Baikai.Trace (TraceEvent (CallStarted), TraceSink (..))
 import Contravariant.Extras (contrazip5)
+import Control.Concurrent.MVar
 import Control.Exception (SomeException, throwIO, try)
 import Control.Lens (view, (&), (.~))
 import Control.Monad (forM_, void, when)
-import Data.Aeson (Result (..), ToJSON, Value (..), eitherDecode, fromJSON, object, toJSON, (.=))
+import Data.Aeson (Result (..), ToJSON, Value (..), eitherDecode, encode, fromJSON, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
+import Data.ByteString.Lazy.Char8 qualified as LBS
 import Data.Containers.ListUtils (nubOrd)
 import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
@@ -36,6 +38,7 @@ import Keiro.Outbox (OutboxRow (..), defaultPublishOptions, listOutbox, publishC
 import Keiro.Outbox qualified as Outbox
 import Keiro.PGMQ qualified as Job
 import Keiro.Timer qualified as Timer
+import Keiro.Wake qualified as Wake
 import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowInstanceRow (..), WorkflowName (..), WorkflowOutcome (..), completedStepName, defaultWorkflowRunOptions, loadStepIndex, patchSetStepName, runWorkflow, runWorkflowWith)
 import Keiro.Workflow.Awakeable (AwakeableId (..), signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
@@ -80,7 +83,9 @@ import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), AgentR
 import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Outcome qualified as Outcome
 import Shikigami.AgentRun.Status qualified as RunStatus
+import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
+import Shikigami.AgentRun.Watch qualified as Watch
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Approval.Channel (composeApprovalNotifier)
 import Shikigami.Attestation.Envelope (profileDigest)
@@ -1862,14 +1867,48 @@ tests databaseFixture =
                     actions view = [action | n <- (view :: Explain.Explanation).nodes, Just action <- [n.action]]
                 local <- observe now matches
                 metadata <- observe now Nothing
+                Right (admin, _) <- pure (Graph.project Graph.Inspection Graph.emptyAliases metadata)
+                Right (operator, _) <- pure (Graph.project Graph.Local Graph.emptyAliases local)
+                assertEqual "local projection" local (Graph.view operator)
+                let encoded = Text.pack (LBS.unpack (encode (Graph.Snapshot (Graph.Position "test" 1) admin)))
+                    AwakeableId tokenId = aid
+                forM_ (["action", "inspectReview", UUID.toText tokenId] <> [n.key.identifier | n <- local.nodes, n.key /= local.root]) \secret ->
+                  assertBool "private review data leaked" (not (secret `Text.isInfixOf` encoded))
                 assertEqual "one confirmed hint" 1 (length (actions local))
                 assertEqual "one dependency" 1 (length local.edges)
                 assertEqual "no inbox IO for metadata" 1 =<< readIORef readsRef
                 assertEqual "same owner evidence" metadata local {Explain.nodes = [n {Explain.action = Nothing} | n <- local.nodes]}
                 assertEqual "mismatched ask" [] . actions =<< observe now (Just (\_ _ -> pure False))
                 assertEqual "expired" [] . actions =<< observe (addUTCTime 10000 now) matches
-                resolved <- resolveApproval appEnv aid (Approved (object ["approved" .= True]))
-                assertBool "approval signal resolves the awakeable" resolved
+                sampleGate <- newEmptyMVar
+                samples <- newIORef (0 :: Int)
+                let wid = runJobWorkflowId approvalJob
+                    source =
+                      Watch.Source
+                        Graph.Local
+                        (\key -> modifyIORef' samples (+ 1) >> Explain.explainRun kirokuStore key (pure now) matches)
+                        (pure now)
+                        (pure Wake.neverWake)
+                        (takeMVar sampleGate)
+                    receive viewer previous = do
+                      Just (Watch.Deliver frame False _) <- Watch.next viewer
+                      Just result <- pure (Graph.apply previous frame)
+                      pure result
+                Watch.withRegistry (Watch.Limits 1 2 1000 10000) source Watch.localBudget \registry -> do
+                  Watch.withViewer registry Watch.localQueue wid \one ->
+                    Watch.withViewer registry Watch.localQueue wid \two -> do
+                      putMVar sampleGate ()
+                      first <- receive one Nothing
+                      assertEqual "shared first snapshot" first =<< receive two Nothing
+                      assertEqual "confirmed" local (Graph.view (snd first))
+                      resolved <- resolveApproval appEnv aid (Approved (object ["approved" .= True]))
+                      assertBool "approval signal resolves the awakeable" resolved
+                      putMVar sampleGate ()
+                      second <- receive one (Just first)
+                      assertEqual "shared fallback" second =<< receive two (Just first)
+                      assertEqual "two reads total" 2 =<< readIORef samples
+                      assertEqual "withdrawn before resume" [] (actions (Graph.view (snd second)))
+                  assertEqual "no producer or viewer" (0, 0) =<< Watch.counts registry
                 assertEqual "a stale ask is no longer actionable" [] . actions =<< observe now matches
                 completedCount <- resumeApprovalToCompletion appEnv deps
                 assertEqual "resume passes complete child and parent" 2 completedCount

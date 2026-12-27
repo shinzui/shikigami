@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-27T15:28:34Z
       mode: "update"
       note: "Use the delivered three-node path and real approval and summary fixtures. Specify fresh joins, action expiry and terminal delivery."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T16:14:09Z
+      mode: "implement"
+      note: "Project bounded paths, share serial refreshes and verify the local watch against parked approvals."
 ---
 
 # Watch a bounded run graph through shared Streamly updates
@@ -47,6 +52,12 @@ network adapter can use the same subscription without importing the CLI.
 - [ ] M3. The local command prints a snapshot, changes and a final status and exits cleanly.
 
 
+The projection, registry and local executable are in place. Focused PostgreSQL checks
+passed for the parked approval, nested Skill deadline and summary Join. The manual trial
+observed a full pending snapshot, an action-free partial update before resume, then
+a stale notice during resume and a successful replacement. Full serial suites and
+compatibility gates are under way.
+
 ## Surprises & Discoveries
 
 The two-reader approval check lives in `AgentWorkflowSpec.hs`. The metadata result omits the
@@ -63,6 +74,11 @@ periodic checks repair missed notifications.
 2026-12-27. Use the existing foreground path unchanged. Give an attaching viewer the next
 successful shared observation so a missed wake cannot replay an expired action from cache.
 
+
+2026-12-27. Bind the store, reader, display policy and options when opening the registry.
+The run id is the only key a subscriber can supply. A sink prepares its bounded output
+under the read deadline and returns a nonblocking transaction for publication. The local
+queue checks the last displayed action deadline even while waiting on the next read.
 
 ## Outcomes & Retrospective
 

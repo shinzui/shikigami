@@ -32,7 +32,9 @@ Shikigami.AgentRun.Ledger
 Shikigami.AgentRun.Outcome
 Shikigami.AgentRun.RequestKey
 Shikigami.AgentRun.Status
+Shikigami.AgentRun.TaskGraph
 Shikigami.AgentRun.Usage
+Shikigami.AgentRun.Watch
 Shikigami.App
 Shikigami.App.Cli
 Shikigami.App.Cli.Completions

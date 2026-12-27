@@ -248,7 +248,13 @@ tests =
               assertBool err (exit == ExitSuccess)
               words out `sameSet` [verb]
           )
-          [("runs", "explain"), ("runs", "usage"), ("conversations", "usage")],
+          [("runs", "watch"), ("runs", "explain"), ("runs", "usage"), ("conversations", "usage")],
+      testCase "watch completes offline without listing run ids" $ withFakes \run -> do
+        (exit, out, _) <- run [] (completion 3 ["shikigami", "local", "runs", "wa"])
+        exit @?= ExitSuccess
+        words out `sameSet` ["watch"]
+        (_, ids, _) <- run [] (completion 4 ["shikigami", "local", "runs", "watch", ""])
+        words ids `sameSet` ["--json", "-h", "--help"],
       testCase "run explanations complete offline" $ withFakes \run -> do
         (exit, out, _) <- run [] (completion 3 ["shikigami", "local", "runs", "ex"])
         exit @?= ExitSuccess

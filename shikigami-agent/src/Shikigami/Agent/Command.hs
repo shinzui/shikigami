@@ -43,6 +43,7 @@ where
 
 import Data.Bifunctor (first)
 import Data.Text qualified as Text
+import Keiro.Workflow.Types (mkWorkflowId)
 import Options.Applicative
 import Shikigami.Agent.Command.AgentRun (runAgentRun)
 import Shikigami.Agent.Command.Artifacts (ArtifactSelection (..))
@@ -381,12 +382,15 @@ runsParser :: Parser RunsQuery
 runsParser =
   hsubparser
     ( command "list" (info listing (progDesc "List recent runs with outcome, decisions and report, newest first"))
+        <> command "watch" (info (WatchRun <$> argument watchId (metavar "RUN-ID") <*> watchFormat) (progDesc "Follow run dependencies until a confirmed terminal state"))
         <> command "explain" (info (ExplainRun <$> strArgument (metavar "RUN-ID") <*> format) (progDesc "Explain a run’s current dependencies"))
         <> command "usage" (info (RunUsage <$> strArgument (metavar "RUN-ID") <*> usageJson <*> usageOffset) (progDesc "Report model attempts, tokens and cost"))
         <> command "show" (info showing (progDesc "Show one run's record and outputs"))
     )
     <|> (RunsQuery <$> optional (strArgument (metavar "RUN-ID" <> help "Show one run's record and outputs")) <*> limitOption <*> agentOption <*> afterOption <*> format <*> artifactsOption)
   where
+    watchId = eitherReader (first (const "invalid run id") . mkWorkflowId . Text.pack)
+    watchFormat = flag RunsText RunsJson (long "json" <> help "Stream one versioned JSON frame per line")
     listing = RunsQuery Nothing <$> limitOption <*> agentOption <*> afterOption <*> format <*> pure Nothing
     showing = (\run json artifacts -> RunsQuery {run = Just run, limit = defaultLimitText, agent = Nothing, after = Nothing, json, artifacts}) <$> strArgument (metavar "RUN-ID" <> help "The run's id") <*> format <*> artifactsOption
     defaultLimit = runIndexLimitInt defaultRunIndexLimit

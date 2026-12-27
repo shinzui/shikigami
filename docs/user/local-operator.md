@@ -224,6 +224,27 @@ Add `--json` for the observed graph. A partial or stale observation can miss a w
 Follow the suggested `shikigami local approvals show REVIEW-ID` command to inspect a pending
 local ask. After a decision the suggestion disappears even if the run still awaits resume.
 
+To follow one run until it finishes, use either command below. The second form writes
+one version 1 JSON object per line. Diagnostics go to standard error.
+
+```bash
+shikigami local runs watch RUN-ID
+shikigami local runs watch RUN-ID --json
+```
+
+A `snapshot` replaces the whole graph. For an `update`, match `stream` and `base` to
+your current stream and sequence. Apply the node and edge removals and upserts together
+with the lifecycle, coverage and observation time, then advance to `sequence`. Restart
+the watch after a gap or stream mismatch. A `stale` or `resync` notice invalidates
+the current view and any suggested action. Wait for a new snapshot. Even without a
+notice, stop using an action at its deadline. Missing dependencies in a partial view
+do not establish completion.
+
+Only matching views of one run on one store with the same display policy, inbox and
+options can share reads. The command polls at least once per second when reads finish
+promptly. It can skip intermediate changes. It exits successfully after reporting
+`succeeded`, `failed` or `cancelled`. A watch error exits nonzero. Interrupting the
+watch leaves the run alone.
 
 ```bash
 shikigami local grants                    # the approvals file and every stored grant, with its placement

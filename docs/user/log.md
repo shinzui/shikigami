@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+* **Update**: DOC-21 explains the local run watch, action expiry and recovery after a missed update.
+
+
 * DOC-21 covers run explanations, local review hints and usage by run or conversation. DOC-14 explains the optional run usage summary and bearer grants ([MasterPlan 26](../masterplans/26-explain-agent-progress-and-model-usage-to-operators.md)).
 * Checked the built commands against PostgreSQL, the local approval trial, the authenticated typed client and the generated API contract.
 

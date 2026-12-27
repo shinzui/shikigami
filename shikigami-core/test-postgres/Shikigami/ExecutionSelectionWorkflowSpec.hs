@@ -65,6 +65,7 @@ import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.RunJob (runJobWorkflowId)
 import Shikigami.Agent.Workflow qualified as Agent
 import Shikigami.AgentRun.Explanation qualified as Explain
+import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Authority (allowAllForTests, recordedIn)
@@ -455,6 +456,11 @@ tests fixture =
           bracket_ (createDirectory inbox) (removeDirectoryRecursive inbox) do
             child >>= (@?= Suspended)
             actions store >>= (@?= [Explain.InspectReview review])
+            nested <- inspect store
+            (visible, _) <- expectRight (Graph.project Graph.Local Graph.emptyAliases nested)
+            length (Graph.view visible).nodes @?= 3
+            length (Graph.view visible).edges @?= 2
+            Graph.expiry visible @?= Just permission.expiresAt
             expired <- expectRight =<< Explain.explainRun store wid (pure permission.expiresAt) (Just (Inbox.matchesPendingApproval inbox))
             [a | n <- expired.nodes, Just a <- [n.action]] @?= []
             before <- usage store

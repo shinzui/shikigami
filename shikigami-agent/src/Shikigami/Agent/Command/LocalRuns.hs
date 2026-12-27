@@ -35,6 +35,8 @@ import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Index qualified as Index
 import Shikigami.AgentRun.Status qualified as Status
+import Shikigami.AgentRun.TaskGraph qualified as Graph
+import Shikigami.AgentRun.Watch qualified as Watch
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.App.Config (AppConfig (..), revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
@@ -44,7 +46,7 @@ import Shikigami.Record
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory)
 import System.Environment (getProgName)
 import System.Exit (ExitCode (ExitFailure), exitWith)
-import System.IO (stderr)
+import System.IO (hFlush, stderr, stdout)
 import Text.Read (readMaybe)
 
 data RunsQuery
@@ -57,6 +59,7 @@ data RunsQuery
         -- | List one run's kept files instead of its record.
         artifacts :: !(Maybe ArtifactsQuery)
       }
+  | WatchRun WorkflowId RunsFormat
   | ExplainRun Text RunsFormat
   | RunUsage Text Bool Int
   deriving stock (Eq, Show)
@@ -73,6 +76,37 @@ data RunsFormat = RunsText | RunsJson
 
 runLocalRuns :: RunsQuery -> AppConfig -> IO ()
 runLocalRuns (RunUsage identifier json offset) config = Usage.runUsage (Usage.Run identifier) json offset config
+runLocalRuns (WatchRun wid format) config = do
+  connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local runs watch" config
+  inbox <- approvalInboxDirectory config
+  result <- try @IOException do
+    verifyShikigamiMigrations connection
+    withStore (defaultConnectionSettings connection) \store ->
+      Watch.withRegistry Watch.localLimits (Watch.storeSource store (Just (matchesPendingApproval inbox))) Watch.localBudget \registry -> do
+        let follow = do
+              again <- Watch.withViewer registry Watch.localQueue wid (\viewer -> consume viewer Nothing)
+              when again follow
+        follow
+  either (const (die 1 "watch interrupted by a store or output error")) pure result
+  where
+    emit json text = do
+      case format of
+        RunsJson -> LazyChar8.putStrLn (Aeson.encode json)
+        RunsText -> TextIO.putStr text
+      hFlush stdout
+    notice kind = emit (Aeson.object ["version" Aeson..= (1 :: Int), "type" Aeson..= kind]) (kind <> " - discard prior actions and await a fresh snapshot\n")
+    consume viewer previous =
+      Watch.next viewer >>= \case
+        Just (Watch.Deliver frame end _) -> case Graph.apply previous frame of
+          Nothing -> notice "resync" >> pure True
+          Just current -> do
+            emit (Aeson.toJSON frame) (renderExplanation (Graph.view (snd current)))
+            if end then pure False else consume viewer (Just current)
+        Just Watch.Stale -> notice "stale" >> consume viewer Nothing
+        Just Watch.Resync -> notice "resync" >> pure True
+        Just Watch.TooLarge -> die 1 "watch frame too large"
+        Just (Watch.Refused err) -> die 1 (watchError err)
+        Nothing -> die 1 "watch ended without a terminal verdict"
 runLocalRuns (ExplainRun identifier format) config = do
   connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local runs explain" config
   inbox <- approvalInboxDirectory config
@@ -81,10 +115,7 @@ runLocalRuns (ExplainRun identifier format) config = do
     withStore (defaultConnectionSettings connection) \store ->
       Explain.explainRun store (WorkflowId identifier) getCurrentTime (Just (matchesPendingApproval inbox))
   case either (const (Left Explain.Unavailable)) id result of
-    Left Explain.MissingAdmission -> die 1 "no admission for this run"
-    Left Explain.NotRetained -> die 1 "run history is no longer retained"
-    Left Explain.InvalidHistory -> die 1 "invalid run history"
-    Left Explain.Unavailable -> die 1 "run store unavailable"
+    Left err -> die 1 (watchError err)
     Right view -> case format of
       RunsJson -> LazyChar8.putStrLn (Aeson.encode view)
       RunsText -> TextIO.putStr (renderExplanation view)
@@ -120,6 +151,13 @@ runLocalRuns RunsQuery {run, limit, agent, after, json, artifacts} config = case
     case json of
       RunsText -> TextIO.putStr (renderRunsText query count page)
       RunsJson -> LazyChar8.putStrLn (Aeson.encode (renderRunsJson count page))
+
+watchError :: Explain.Failure -> Text
+watchError = \case
+  Explain.MissingAdmission -> "no admission for this run"
+  Explain.NotRetained -> "run history is no longer retained"
+  Explain.InvalidHistory -> "invalid run history"
+  Explain.Unavailable -> "run store unavailable"
 
 parseLimit :: Text -> Either Text Index.RunIndexLimit
 parseLimit raw

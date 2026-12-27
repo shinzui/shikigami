@@ -22,6 +22,8 @@ Available options:
 Available commands:
   list                     List recent runs with outcome, decisions and report,
                            newest first
+  watch                    Follow run dependencies until a confirmed terminal
+                           state
   explain                  Explain a run’s current dependencies
   usage                    Report model attempts, tokens and cost
   show                     Show one run's record and outputs

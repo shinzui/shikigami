@@ -29,6 +29,12 @@ A stale read invalidates actions and cannot confirm completion. Recover with a n
 after lost continuity. Store notifications only prompt a read. Keep a periodic read while
 subscribed, bounded by the host's limits, and release the producer on last detach.
 
+Each registry binds one immutable reader, including its evidence source, display policy
+and options. A viewer supplies only a run id. Register before sampling and give each
+new viewer the first observation begun after registration. Prepare frames within the
+host read budget. Publish with nonblocking queue offers and keep network delivery
+outside that budget. Neither a full queue nor a slow read extends an action deadline.
+
 ## Alternatives rejected
 
 Filtering the final JSON leaves private identities in cached changes and risks sharing

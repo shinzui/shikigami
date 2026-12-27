@@ -79,6 +79,7 @@ import Shikigami.Agent.Run.Key (RunKey, parseRunKey)
 import Shikigami.Agent.RunJob (RunRouteKind (..))
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
+import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Authority (allowAllForTests, denyAll)
@@ -1499,6 +1500,9 @@ backgroundCase fixture mode = testCase ("background summary " <> show mode) $
                     )
                   withStore env.connectionSettings \store -> do
                     explanation <- expectRight =<< Explain.explainRun store snapshot.runId (pure now) Nothing
+                    (visible, _) <- expectRight (Graph.project Graph.Inspection Graph.emptyAliases explanation)
+                    length (Graph.view visible).nodes @?= 2
+                    assertBool "summary belongs to execution" (any (\n -> n.key.owner == "shikigami.execution" && n.reason == "waiting for background summary" && n.deadline == Just deadline) (Graph.view visible).nodes)
                     assertBool (show explanation.nodes) (any (\n -> n.reason == "waiting for background summary" && n.deadline == Just deadline) explanation.nodes)
                   wake <- expectRight =<< run env (Store.readReplayPayload @Attempt.ExecutionWake access "execution-wake" waiting.wake)
                   -- An ordinary duplicate may not complete this new wait.
@@ -1561,6 +1565,10 @@ backgroundCase fixture mode = testCase ("background summary " <> show mode) $
       else do
         result <- pumpDriver env executor snapshot 16
         assertBool (show result) (result.phase == Succeeded)
+        when (mode == Join) $ withStore env.connectionSettings \store -> do
+          settled <- expectRight =<< Explain.explainRun store snapshot.runId getCurrentTime Nothing
+          (visible, _) <- expectRight (Graph.project Graph.Inspection Graph.emptyAliases settled)
+          assertBool "summary wait cleared" (all ((/= "waiting for background summary") . (.reason)) (Graph.view visible).nodes)
         pumpDriver env executor snapshot 2 >>= (@?= result)
         tools >>= (@?= 1)
         observed <- calls

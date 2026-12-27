@@ -10,6 +10,8 @@ import Shikigami.Activity.Coordinate
 import Shikigami.AdaptiveProposalSpec qualified as AdaptiveProposalSpec
 import Shikigami.Agent.Decl (StreamMatch (..))
 import Shikigami.AgentLoaderSpec qualified as AgentLoaderSpec
+import Shikigami.AgentRun.TaskGraphSpec qualified as TaskGraphSpec
+import Shikigami.AgentRun.WatchSpec qualified as WatchSpec
 import Shikigami.AgentRunValueSpec qualified as AgentRunValueSpec
 import Shikigami.AgentValueSpec qualified as AgentValueSpec
 import Shikigami.App.Cli.CompletionsSpec qualified as CompletionsSpec
@@ -100,6 +102,8 @@ suite = do
         "shikigami"
         $ [ testGroup "Trigger" [scheduleTests, streamTests],
             AgentValueSpec.tests,
+            WatchSpec.tests,
+            TaskGraphSpec.tests,
             AgentRunValueSpec.tests,
             PayloadValueSpec.tests,
             WorkspaceCatalogSpec.tests,

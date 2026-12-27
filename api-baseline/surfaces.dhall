@@ -48,6 +48,7 @@ let localVerbs =
       , [ "runs" ]
       , [ "runs", "list" ]
       , [ "runs", "explain" ]
+      , [ "runs", "watch" ]
       , [ "runs", "usage" ]
       , [ "conversations" ]
       , [ "conversations", "usage" ]

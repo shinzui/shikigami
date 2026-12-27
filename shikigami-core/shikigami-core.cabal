@@ -78,7 +78,9 @@ library internal
     Shikigami.AgentRun.Outcome
     Shikigami.AgentRun.RequestKey
     Shikigami.AgentRun.Status
+    Shikigami.AgentRun.TaskGraph
     Shikigami.AgentRun.Usage
+    Shikigami.AgentRun.Watch
     Shikigami.App
     Shikigami.App.Cli
     Shikigami.App.Cli.Completions
@@ -504,6 +506,7 @@ library internal
 
   build-depends:
     aeson >=2.2,
+    async,
     baikai,
     baikai-claude,
     baikai-openai,
@@ -556,6 +559,7 @@ library internal
     shibuya-core,
     shikumi,
     shikumi-tools,
+    stm,
     streamly-core,
     template-haskell,
     terminal-size ^>=0.3.4,
@@ -614,7 +618,9 @@ library
     Shikigami.AgentRun.Outcome,
     Shikigami.AgentRun.RequestKey,
     Shikigami.AgentRun.Status,
+    Shikigami.AgentRun.TaskGraph,
     Shikigami.AgentRun.Usage,
+    Shikigami.AgentRun.Watch,
     Shikigami.App,
     Shikigami.App.Cli,
     Shikigami.App.Cli.Completions,
@@ -1095,6 +1101,8 @@ test-suite shikigami-core-test
   other-modules:
     Shikigami.AdaptiveProposalSpec
     Shikigami.AgentLoaderSpec
+    Shikigami.AgentRun.TaskGraphSpec
+    Shikigami.AgentRun.WatchSpec
     Shikigami.AgentRunValueSpec
     Shikigami.AgentValueSpec
     Shikigami.App.Cli.CompletionsSpec
@@ -1231,6 +1239,7 @@ test-suite shikigami-core-test
     shikumi,
     shikumi-cache,
     shikumi-tools,
+    stm,
     streamly-core,
     tasty,
     tasty-hunit,
@@ -1362,6 +1371,7 @@ test-suite shikigami-core-postgres-test
     shikigami-migrations:test-support,
     shikumi,
     shikumi-tools,
+    stm,
     streamly-core,
     tasty,
     tasty-hunit,

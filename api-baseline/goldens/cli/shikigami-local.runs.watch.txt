@@ -1,0 +1,7 @@
+Usage: shikigami-local runs watch RUN-ID [--json]
+
+  Follow run dependencies until a confirmed terminal state
+
+Available options:
+  --json                   Stream one versioned JSON frame per line
+  -h,--help                Show this help text

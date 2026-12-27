@@ -250,6 +250,8 @@ localRunsTests =
           [ ["runs"],
             ["runs", "--agent", "agent", "--limit", "5", "--after", "r18", "--json"],
             ["runs", "explain", "full-id", "--json"],
+            ["runs", "watch", "full-id", "--json"],
+            ["runs", "watch", "bca9216a-b25f-48c6-9de1-f1cf0b0059a9"],
             ["runs", "usage", "full-id", "--json"],
             ["conversations", "usage", "conversation"],
             ["runs", "full-id", "--limit", "1000"]
@@ -257,6 +259,11 @@ localRunsTests =
           \args -> case parse args of
             Success _ -> pure ()
             _ -> assertFailure ("parser refused " <> show args),
+      testCase "watch rejects malformed keys and flags for other verbs" $
+        forM_ [["bad:key"], ["bad#key"], [""], ["key", "--limit", "1"], ["key", "--artifacts"], ["key", "--offset", "2"]] \args ->
+          case execParserPure defaultPrefs (info runsParser mempty) ("watch" : args) of
+            Failure _ -> pure ()
+            _ -> assertFailure ("accepted " <> show args),
       testCase "renders a filtered continuation, lifecycle, reports and failure" do
         let text = renderRunsText filteredQuery 1 listedPage
         forM_
