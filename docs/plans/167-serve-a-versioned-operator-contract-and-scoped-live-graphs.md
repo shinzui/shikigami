@@ -93,6 +93,13 @@ workflow has no verified generation transfer, so reject any nonzero generation.
 Reuse the inspection graph writer and byte accounting with separate registries
 per operator scope. Revalidate after any writer delay.
 
+2026-12-27. Accept the provisional HTTP schema correction for a nullable
+graph deadline. The released example sequence and both transports already
+represent an unknown deadline as JSON null. The comparator flags the change
+from a timestamp reference to a union. Validate the same example against
+the generated HTTP schema and refresh only the operations HTTP pin.
+The native graph and public HTTP contracts are unchanged.
+
 ## Outcomes & Retrospective
 
 The server and test application serve the same discovery and graph protocol.

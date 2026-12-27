@@ -26,6 +26,9 @@ for pair in "RunDetail run" "Connection_RunSummary empty-runs"; do
   jq --arg name "$schema" '{components, "$ref": ("#/components/schemas/"+$name)}' "$work/openapi.json" > "$work/$schema.json"
   check-jsonschema --schemafile "$work/$schema.json" "$root/$example.json"
 done
+jq '.observe[2].graph' "$root/socket.json" > "$work/graph.json"
+jq '{components, "$ref":"#/components/schemas/RunGraph"}' "$work/openapi.json" > "$work/graph-schema.json"
+check-jsonschema --schemafile "$work/graph-schema.json" "$work/graph.json"
 for code in 200 401; do
   jq --arg code "$code" '
     {components, "$ref": (.paths["/v1/shikigami/ops/capabilities"].get.responses[$code].content | first(.[]).schema."$ref")}

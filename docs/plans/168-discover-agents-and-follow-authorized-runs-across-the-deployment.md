@@ -87,6 +87,13 @@ workflow lifecycle, current activity and retention separate.
 retained HTTP caller. Its link expires at admission. A fresh link requires
 the original run key, agent and principal to agree with the journal.
 
+2026-12-27. Accept the provisional HTTP schema correction for a nullable
+graph deadline. The released example sequence and both transports already
+represent an unknown deadline as JSON null. The comparator flags the change
+from a timestamp reference to a union. Validate the same example against
+the generated HTTP schema and refresh only the operations HTTP pin.
+The native graph and public HTTP contracts are unchanged.
+
 ## Outcomes & Retrospective
 
 
