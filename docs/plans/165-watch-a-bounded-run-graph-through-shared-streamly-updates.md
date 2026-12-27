@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T21:25:26Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T15:24:06Z
+      verdict: "changes-requested"
+      note: "Correct the graph bounds, summary wait representation and approval fixture. Prevent stale actions on reattach and terminal races."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T15:28:34Z
+      mode: "update"
+      note: "Use the delivered three-node path and real approval and summary fixtures. Specify fresh joins, action expiry and terminal delivery."
 ---
 
 # Watch a bounded run graph through shared Streamly updates
@@ -37,6 +49,10 @@ network adapter can use the same subscription without importing the CLI.
 
 ## Surprises & Discoveries
 
+The two-reader approval check lives in `AgentWorkflowSpec.hs`. The metadata result omits the
+local action but retains the review id in the approval key. The summary fixture in
+`ExecutionTranscriptSpec.hs` reports a reason and deadline on the execution itself.
+
 
 ## Decision Log
 
@@ -44,21 +60,31 @@ network adapter can use the same subscription without importing the CLI.
 through bounded subscriptions. A durable owner read is the source of truth. Wakes reduce latency and
 periodic checks repair missed notifications.
 
+2026-12-27. Use the existing foreground path unchanged. Give an attaching viewer the next
+successful shared observation so a missed wake cannot replay an expired action from cache.
+
 
 ## Outcomes & Retrospective
 
 
 ## Context and Orientation
 
-Start after [Plan 159](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) M2 provides
-`explainRun` in `shikigami-core/src/Shikigami/AgentRun/Explanation.hs`. That read joins admission and
-lifecycle in `shikigami-core/src/Shikigami/AgentRun/Index.hs` and
-`shikigami-core/src/Shikigami/AgentRun/Status.hs` with
+[Plan 159](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) M2 passed. Begin here.
+`shikigami-core/src/Shikigami/AgentRun/Explanation.hs` exports `explainRun`. It looks up admission
+in `shikigami-core/src/Shikigami/AgentRun/Index.hs` and uses `gatherAdmittedRunFacts` and
+`classifyRun` in `shikigami-core/src/Shikigami/AgentRun/Status.hs`. Pass the store, workflow id,
+clock and optional local evidence reader. A successful `Explanation` contains lifecycle, root key,
+observation time, coverage, sorted nodes and directed edges from each waiter to its dependency.
+A generation distinguishes successive instances of one workflow. Missing admission or an
+unretained instance cannot yield a graph.
+
+The owner already checks approval and execution evidence through
 `shikigami-core/src/Shikigami/Approval/Observation.hs` and
-`shikigami-core/src/Shikigami/Execution/Observation.hs`. A task here is a confirmed run, execution,
-operation or wait from that read. A directed edge goes from the waiting task to its dependency. A parent
-link alone cannot prove a wait. A generation distinguishes successive instances under a reused workflow
-identity.
+`shikigami-core/src/Shikigami/Execution/Observation.hs`. Follow
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) for current waits,
+[ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md) for
+summary joins and [proposed ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
+for visibility and recovery.
 
 [ADR 21](../adr/0021-operator-verbs-wrap-the-owning-library.md) and
 `mori://shinzui/keiro/okf/adrs/concepts/ADR-28` require supported owner reads.
@@ -79,35 +105,49 @@ Keep this stream independent of model execution.
 
 ### M1. An authorized snapshot and a sequence of changes reconstruct the same bounded graph.
 
-Create `shikigami-core/src/Shikigami/AgentRun/TaskGraph.hs`. Project a successful explanation to a typed
-graph with root, lifecycle, coverage, stable node keys, state, reason, optional deadline and confirmed
-edges. Include owner kind, stable identity and generation in keys. Require both endpoints to be visible.
-Apply the caller's trusted display policy before deriving counts, coverage, cached values or changes.
-Keep local hints only when the owner can prove them now. For the administrative variant disable inbox
-reads and strip action hints, paths, raw errors, request text and private identifiers at the producer.
-Do not let the client select a stronger policy.
+Create `shikigami-core/src/Shikigami/AgentRun/TaskGraph.hs`. Register it in the
+`internal` library of `shikigami-core/shikigami-core.cabal`. Project the explanation without
+another traversal. Keep its run, optional execution and optional approval, at most three nodes
+and two edges. The 100 child rows across pages and 256 approval associations are owner read
+limits. Preserve reasons such as unknown wait or unresolved effect, state and optional deadline.
+Never manufacture an operation, timer or summary node. Include an edge only with both endpoints.
 
-Keep the explanation's bounds of 100 nodes and eight levels including the root, together with its page
-and association budgets. Bound edges and encoded output too. Preserve explicit partial and unknown
-states. Do not infer completion from a disappeared node. Use a fresh snapshot on changed root generation
-or incomplete coverage that makes removals ambiguous. Replace old hints when a view goes stale. Emit a
-terminal graph only on confirmed terminal lifecycle.
+Use two trusted policies. For local output preserve `Key` (owner, identifier, generation) and
+only the owner's current `InspectReview` action on complete coverage before its deadline.
+For inspection omit the inbox reader by passing `Nothing`. Allow only the requested
+root, lifecycle, coverage, observation time, owner kinds, generations, safe states, reasons and
+deadlines. Replace each visible child identity in nodes and edges with the same opaque reference.
+Allocate references per view, keep them stable for unchanged keys and never reuse a retired
+reference in that stream. Keep a private mapping only for live keys. Filter before counts, caching and
+change detection. Exclude local hints, raw child ids, paths, tokens, prompts and raw failures
+even from errors. Never use the explanation's generic JSON as the administrative response.
 
-Define a snapshot with stream instance and sequence, and an atomic update with base sequence, next
-sequence, changed graph metadata, node and edge removals and upserts. Sort deterministically. Ignore
-observation time alone for equality. Require an exact base match. In
-`shikigami-core/test/Shikigami/AgentRun/TaskGraphSpec.hs` check that applying changes reproduces the
-next visible graph, including simultaneous removals and additions. Exercise cycles, missing links,
-changed generation, hidden branches, equal timestamps with different states and timestamp-only
-refreshes.
+Start with a snapshot containing a stream instance, sequence and graph. An update carries the
+same instance, exact base sequence, next sequence, changed metadata and sorted node and edge
+removals and upserts. Apply all edits together. Reject gaps or a different instance. Ignore
+`observedAt` alone for change detection but refresh it for new snapshots. Replace the graph on
+root generation change, lost continuity or ambiguous removals under `Partial` coverage.
+A missing node cannot establish completion. Treat `Stale` as invalidated evidence even if the
+earlier lifecycle looks terminal. Only a fresh owner verdict of `Succeeded`, `Failed` or
+`Cancelled` ends the watch.
 
-Reuse the sorted keys, confirmed edges and optional evidence reader from the explanation. Require
-current owner evidence for every visible dependency and local action. Reuse the two-reader test in
-`shikigami-core/test-postgres/Shikigami/AgentRun/IndexSpec.hs`
-and verify that the metadata path requires neither inbox access nor a usage query. If
-[Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md) is available,
-watch its held-provider fixture. Add an edge only for a confirmed foreground wait and remove it on
-release or loss of that generation's evidence.
+Provide one pure reducer in the graph module. In
+`shikigami-core/test/Shikigami/AgentRun/TaskGraphSpec.hs` apply the frames with that reducer
+and compare its result with the next projection. Exercise simultaneous removals and
+additions, cycles and missing endpoints as invalid input, generation changes, hidden branches,
+equal timestamps with different states, clock-only refreshes and stale terminal reads.
+
+Use the “approved answer resumes and dispatches sink once” case in
+`shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs`. Compare projections under its
+fixed clock and counted inbox reader. Assert zero additional inbox reads for metadata and
+scan the entire administrative encoding for the review id and captured token. Keep usage queries
+out of both paths. Retain failure cases in `shikigami-core/test-postgres/Shikigami/AgentRun/IndexSpec.hs`.
+Exercise the full three-node path and the earlier permission deadline in
+`shikigami-core/test-postgres/Shikigami/ExecutionSelectionWorkflowSpec.hs` using its local inbox.
+In `shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs` use the held-provider
+`Join` fixture from [Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md).
+Require the execution reason “waiting for background summary” and its deadline only while the
+current generation has a confirmed foreground wait. Check release or rotation clears old evidence.
 
 ### M2. Two viewers converge through one bounded Streamly producer even with missing wakes.
 
@@ -115,50 +155,72 @@ In `shikigami-core/src/Shikigami/AgentRun/Watch.hs` accept a scoped reader, vali
 wake source. Use `Streamly.Data.Stream.unfoldrM` for serialized refresh steps and
 `Stream.fold Fold.drain` over `Stream.mapM` for publication, from
 `mori://composewell/streamly/packages/streamly-core`. Put acquisition and teardown outside the stream in
-a bracket. Declare direct `async` and `stm` dependencies where used in
-`shikigami-core/shikigami-core.cabal`. Keep WAI, WebSockets and inspection packages out of the domain
-library.
+a bracket. Declare direct `async` and `stm` dependencies in the `internal`
+library of `shikigami-core/shikigami-core.cabal`, which already depends on `streamly-core`.
+Register the watch module there. Declare test dependencies where used. Keep WAI, WebSockets
+and inspection packages out of the domain library.
 
-Scope a registry to one host and store. Normalize the run id, trusted visibility scope, local evidence
-source and view options into its key. Cap active views, subscribers, concurrent reads, read duration,
-queued frames and bytes. Use a supervised worker per active key, a shared last visible snapshot and a
-bounded STM queue per subscriber. Attach before the initial read. In one transaction register a joining
-subscriber and enqueue the current snapshot or wait for the first publication. Never deliver a delta
-first. Commit cache replacement and nonblocking queue offers together. Overflow invalidates that
-subscriber's pending deltas and signals resynchronization out of band. A slow consumer cannot hold up
-the others.
+Scope a registry to one host and store. Key it by exact run id, trusted visibility scope,
+local evidence source and view options. Cap active views, subscribers, concurrent reads, read
+duration, frames and bytes. Include initializing and retiring workers in capacity. Use one
+supervised worker per key. In STM (Haskell's transactional memory), register each subscriber
+before sampling. Batch simultaneous joins into one read. For a join during a read schedule
+the next permitted refresh. Give pending viewers a full snapshot even when existing viewers
+need no update. Commit the visible cache and nonblocking offers together. Never enqueue a
+delta first. On overflow clear obsolete frames, flag resynchronization independently of queue
+space and stop deltas until a new snapshot. Let a host supply the bounded offer so a socket
+can charge all its subscriptions to one queue.
+
+Pass the entire refresh through the host's read budget, including projection, comparison
+and bounded frame preparation. Keep network writes outside. For the single local viewer start with
+one read at a time, a one-second fallback, a five-second read deadline, 16 frames, 256 KiB
+per frame and 512 KiB total queued bytes. Validate injected limits. Keep a deadline on local
+hints even during a delayed read. Invalidate expired actions before delivery and request a
+fresh observation. A stalled viewer cannot delay a healthy viewer.
 
 While at least one view exists, have one scoped pump call `Keiro.Wake.wakeSignalFromStore` and
 `waitForWake` in `mori://shinzui/keiro/packages/keiro`. The wait consumes notifications on its cursor.
-Broadcast a coalesced dirty epoch to all live keys. Sample it before reading and retain changes during
+Advance one shared counter when notifications arrive. Sample it before reading and retain changes during
 the read for the next allowed refresh. Throttle bursts, never overlap reads for one key and refresh on a
-finite fallback timer even when the epoch is unchanged. Missed notifications and time-based deadlines
-must both converge. Convert transient failures into a bounded stale status without actions and recover
-with a fresh snapshot. Bound retries and report permanent errors separately. Propagate asynchronous
-cancellation.
+finite fallback timer even when the counter is unchanged. Missed notifications and time-based deadlines
+must both converge. On initial failure return a typed refusal without an empty graph.
+After publication, `Unavailable`, a timeout or `Stale` clears actions, purges queued changes
+and suspends deltas. A stale notice tells the viewer to discard the prior action immediately.
+Coalesce stale notices and retry at a bounded cadence. Resume with a snapshot even if the
+graph is unchanged. Report `MissingAdmission`, `NotRetained` and `InvalidHistory` distinctly
+and stop. Propagate asynchronous cancellation. Retire the worker after offering the final
+state, leaving it available to drain before end-of-stream. A late join must get its own
+confirmed snapshot or a retryable refusal.
 
 Extend `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs` with two subscribers to a suspended
-approval. Resolve it through its owner while the inbox file remains. Suppress notifications with
+approval. Resolve it through its owner while the test evidence reader still matches. Suppress notifications with
 `Keiro.Wake.neverWake` and drive the refresh clock. Both views must remove the action on the next
 successful poll. Count reads, test a wake during sampling, force one queue to overflow, and join all
 workers on last detach, terminal delivery or cancellation. Ensure a simultaneous new attach cannot
-inherit a retiring worker.
+inherit a retiring worker. Test reconnect while a peer stays subscribed, failure followed by
+unchanged recovery, expiry without a notification, overflow at completion and a terminal first read.
 
 ### M3. The local command prints a snapshot, changes and a final status and exits cleanly.
 
-Expose only the necessary watch interface through the core library. Extend `runsParser` in
+Re-export only the modules needed by the local adapter through the main core library. Extend `runsParser` in
 `shikigami-agent/src/Shikigami/Agent/Command.hs` before the positional fallback, and `RunsQuery` and
-`runLocalRuns` in `shikigami-agent/src/Shikigami/Agent/Command/LocalRuns.hs`. Use the same store
-lifetime as explain. Render the first graph and meaningful state changes in text. Flush one versioned
+`runLocalRuns` in `shikigami-agent/src/Shikigami/Agent/Command/LocalRuns.hs`.
+Validate natural and UUID run ids with
+`Keiro.Workflow.Types.mkWorkflowId` as used by `shikigami-core/src/Shikigami/Agent/RunJob.hs`.
+Follow `ExplainRun` for migration verification and inbox selection. Keep `withStore` open
+through the subscription and teardown. Give watch its own JSON help for streaming output.
+Render the first graph and meaningful state changes in text. Flush one versioned
 JSON object per line in JSON mode, diagnostics on stderr. On overflow announce resync and attach for a
-new snapshot. Emit the final state before closing. Distinguish a failed run from failure to watch it.
+new snapshot. Emit the final state before closing. Exit successfully for a delivered terminal verdict,
+including failed or cancelled runs. Report watch failures on stderr with a nonzero exit.
 Interrupt or a broken pipe releases only the subscription.
 
 Update `localVerbs` in `api-baseline/surfaces.dhall`, [local operator usage](../user/local-operator.md)
 and the tests in `shikigami-agent/test/Shikigami/Agent/CommandSpec.hs` and
-`shikigami-agent/test/Shikigami/Agent/FrontDoorSpec.hs`. Check both entry points, offline completion,
-existing positional detail and malformed ids. Document snapshot replacement, sequence gaps, terminal
-handling and the visibility key in an ADR.
+`shikigami-agent/test/Shikigami/Agent/FrontDoorSpec.hs`. Check both entry points, offline verb completion
+without run id lookup, existing explain, usage and positional detail, malformed ids and mixed
+flags. Document snapshot replacement, sequence gaps, terminal handling and the visibility
+key in the local guide and record the evidence in ADR 152.
 
 
 ## Concrete Steps
@@ -175,20 +237,56 @@ nix develop
 cabal test shikigami-core-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-core-postgres-test --test-show-details=direct --test-options='--num-threads=1'
 cabal test shikigami-agent-test --test-show-details=direct --test-options='--num-threads=1'
+cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding exe:shikigami-migrate
+just cli-bin
+just user-docs-validate
 just kernel-fitness
 just keiro-gate api-baseline-v1
 just api-baseline
 ```
 
-Run core for M1, add PostgreSQL for M2 and run all three for M3. Expect `PASS` from each suite. In a
-disposable local environment with a suspended approval, set RUN_ID to its admitted run id and start the
-viewer before resolving the approval in a second terminal.
+Run both core suites for M1 and M2, then all three for M3. Expect `PASS` from each suite.
+Inspect the baseline diff. For the intended additive changes only, refresh the local help and, if new modules
+are re-exported, core exposure. Review the resulting goldens and rerun the gate.
 
 ```bash
-shikigami local runs watch "$RUN_ID" --json
+just api-baseline-pin cli-shikigami-local
+just api-baseline-pin core-exposed-modules
+git diff -- api-baseline
+just api-baseline
 ```
 
-Expect a snapshot first, a changed wait after resolution and a confirmed terminal state last. Apply
+For a manual check use the [Plan 159 disposable trial](159-explain-which-dependency-is-holding-an-agent-run.md#concrete-steps)
+through the first parked run. Keep that Bash shell open. Set RUN_ID and REVIEW_ID from its
+output. In the same shell start the viewer and wait until the first line shows the pending
+action before resolving that review.
+
+```bash
+shikigami local runs watch "$RUN_ID" --json > "$trial/watch.jsonl" &
+watch_pid=$!
+echo "$watch_pid" > "$trial/watch.pid"
+head -1 "$trial/watch.jsonl"
+```
+
+If the first line has not arrived, repeat the last command. After resolving, check that the
+action disappears before running the resume command.
+
+```bash
+shikigami local approvals resolve "$REVIEW_ID"
+tail -2 "$trial/watch.jsonl"
+```
+
+Once the viewer has withdrawn the hint, resume that run and wait for the viewer to exit.
+
+```bash
+shikigami agent run --set trust.tier=local-operator --set approval.require_outputs=local.report \
+  --agent agents/proof/portable-note.dhall --resume "$RUN_ID"
+wait "$watch_pid"
+cat "$trial/watch.jsonl"
+```
+
+If interrupted, stop only this shell's still-running watch job before exiting the trial shell.
+Expect a snapshot first and a confirmed terminal state last. Exit the shell to stop its database. Apply
 [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
 and [the baseline policy](../architecture/api-baseline.md) to the exported interface and verb. Run the
 gates against the clean committed candidate.
@@ -196,10 +294,13 @@ gates against the clean committed candidate.
 
 ## Validation and Acceptance
 
-Observe one initial read for two simultaneous identical subscribers and at most one in flight per key. A
-different authority must use a separate view. A burst during a read causes a bounded follow-up, an
-unchanged poll emits no delta and a lost wake converges within one fallback interval plus a successful
-read. Replay the output in a test reducer and compare with a fresh explanation under the same scope.
+Register two identical subscribers before releasing the first sample in a controlled test.
+Observe one initial read and at most one in flight per key. A different authority must
+use a separate view. A burst during a read causes a bounded follow-up, an
+unchanged poll emits no delta and a lost wake converges on the first successful fallback
+read. Under saturation expect stale status and bounded retry. Replay the output using the reducer
+and compare with a fresh projection under the same scope. Ignore observation time and relabel
+opaque child references by dependency path only when comparing independent views.
 Verify slow-subscriber recovery, no private data in any frame, zero reads after last release and
 unchanged durable state from observation alone.
 
@@ -214,10 +315,13 @@ change.
 
 ## Interfaces and Dependencies
 
-EP-1 requires the bounded read and local evidence rules of
+EP-1 consumes the accepted bounded read and local evidence rules of
 [Plan 159](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) through M2. Offer a scoped
 subscription, next-frame read and safe release with opaque trusted scope and a pure snapshot projection.
 [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) supplies the
 administrative read budget and delivery limits. Pass the read operation into the producer so the same
 algorithm works in both environments. No dependency on the server or inspection runtime belongs in the
 local executable.
+
+2026-12-27 revision. Matched the delivered explanation and its fixtures. Added scoped child
+references and fresh join, expiry and recovery checks to prevent stale or private actions.

@@ -10,6 +10,18 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-26T21:25:26Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T15:24:06Z
+      verdict: "changes-requested"
+      note: "Plan 159 M2 is accepted. Align both consumers with the delivered graph and specify the visibility and recovery handoff."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-27T15:28:34Z
+      mode: "update"
+      note: "Mark Plan 159 M2 accepted and coordinate scoped projection, recovery and inspection checks under proposed ADR 152."
 ---
 
 # Subscribe to live agent task graphs
@@ -21,10 +33,11 @@ If durable project context changes, update or create ADRs in docs/adr/ in the sa
 
 ## Vision & Scope
 
-An operator watching one admitted agent run sees a bounded graph of its current tasks and waits.
-Approvals, execution children, retries, timers, uncertain effects and completion update as their owners
-change. A local terminal and an authenticated inspection client can both recover a fresh view after
-losing updates.
+An operator watching an admitted run with a retained workflow can see what holds it up.
+The graph follows the foreground path from the run to an execution or approval, including an
+approval under an execution. Retries, timers, uncertain effects and a confirmed wait for a
+background summary appear on the responsible node. A local terminal and an authenticated
+inspection client can both recover a fresh view after losing updates.
 
 The graph describes confirmed dependencies at observation time. It does not promise every intermediate
 transition. Keep this work read-only and limited to one run per view. Exclude cross-run scheduling,
@@ -50,53 +63,72 @@ STM, Haskell’s transactional memory. Reuse the wake signal in `mori://shinzui/
 the inspection budgets in `mori://shinzui/keiro/packages/keiro-ops-http`. The existing Keiro feeds have
 their own fixed names and payloads.
 
+[ADR 149](../adr/0149-operator-reads-follow-owner-evidence-and-visibility.md) requires current
+evidence for each wait and action. [ADR 151](../adr/0151-summary-settlement-and-context-adoption-are-separate-decisions.md)
+distinguishes a foreground wait from concurrent work. [Proposed ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
+defines what can be shared across viewers and how to recover a view.
+
 
 ## Exec-Plan Registry
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Watch a bounded run graph through shared Streamly updates | [docs/plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md) | None | None | Not Started |
+| 1 | Watch a bounded run graph through shared Streamly updates | [docs/plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md](../plans/165-watch-a-bounded-run-graph-through-shared-streamly-updates.md) | [Plan 159 M2](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) (accepted) | None | Not Started |
 | 2 | Serve live task graphs on the authenticated inspection listener | [docs/plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) | EP-1 | None | Not Started |
 
 
 ## Dependency Graph
 
-The external prerequisite for EP-1 is
-[Plan 159](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) through M2. Its bounded,
-owner-verified dependency nodes and read-only explanation supply the graph. EP-2 requires all of EP-1
-including the visibility tests, subscription lifetime and local consumer. This order leaves a useful
-local feature if inspection deployment is postponed. Cost reporting and background compaction can
-proceed independently.
+[Plan 159](../plans/159-explain-which-dependency-is-holding-an-agent-run.md) through M2 is complete.
+Its read-only `explainRun` and local evidence checks unblock EP-1. [Plan 164](../plans/164-run-speculative-summaries-alongside-foreground-skill-work.md)
+also supplied a summary wait fixture. It adds coverage without a new prerequisite.
+
+Complete EP-1 before starting EP-2. The local command proves the same subscription, visibility,
+recovery and cleanup contract that the listener consumes. This leaves a usable local feature
+even if inspection deployment is postponed.
 
 
 ## Integration Points
 
-EP-1 owns the transport-independent graph, stable identities, visibility filtering, change detection,
-worker registry and recovery semantics. Start with a real suspended approval and two subscribers.
-Resolve it through the owning workflow, drop the wake and require both subscribers to converge through
-one shared refresh. This tests the most uncertain interface before introducing HTTP.
+EP-1 owns `Shikigami.AgentRun.TaskGraph` and `Shikigami.AgentRun.Watch`, including the two
+display policies, identifiers, snapshot and change format, reducer, shared workers and release.
+Use `shikigami-core/src/Shikigami/AgentRun/Explanation.hs` as the sole source of dependency
+facts. EP-1 tests a real suspended approval with two local subscribers, resolves it through
+the owner and withholds notifications. Both must lose the action on one shared refresh before
+resume. A separate administrative view must never expose the action or the underlying review id.
 
-EP-2 supplies the restricted administrative reader, shared read admission, connection policy and wire
-encoding. Exercise its poll response and the first socket snapshot against the same EP-1 fixture before
-expanding protocol cases. An administrative client never receives private local hints, approval tokens
-or protected operation data. Visibility is part of the sharing key.
+EP-2 owns the server mount, authenticated HTTP and WebSocket envelopes, admission and delivery.
+Supply EP-1 with a scoped inspection reader and limits. Compare a fresh GET and the first socket
+snapshot against the same suspended approval scenario before adding protocol variants. Repeat
+after a dropped update and reconnect while another subscriber remains. Compare the projected
+graph after relabelling opaque child references and excluding observation time and stream
+coordinates. A poll has no socket sequence.
 
-EP-1 records the snapshot, scoped identity and wake semantics in an ADR. EP-2 records the new display
-grant, limits and shutdown responsibilities alongside
-[ADR 71](../adr/0071-first-release-inspection-is-an-isolated-administrative-runtime.md). Keep the
-distinction between an authoritative bounded read and a transient update in both operator guides. Use
-the recovery model in `mori://shinzui/keiro-ui/okf/adrs/concepts/ADR-2` and
-`mori://shinzui/keiro-ui/okf/adrs/concepts/ADR-12` without requiring upstream UI work.
+In `shikigami-core/shikigami-core.cabal`, EP-1 owns the internal producer, main re-exports and
+core tests. EP-2 adds the adapter only to the inspection component. In `api-baseline/surfaces.dhall`,
+EP-1 owns local help and core exposure changes. EP-2 owns the inspection contract and its
+compatibility examples. Preserve existing agent API and native feed formats.
+EP-1 documents recovery in the
+[local guide](../user/local-operator.md). EP-2 documents the same rules and listener limits in
+[inspection operations](../operations/inspection.md). Follow the recovery precedents in
+`mori://shinzui/keiro-ui/okf/adrs/concepts/ADR-2` and `mori://shinzui/keiro-ui/okf/adrs/concepts/ADR-12`
+without requiring UI work. Record each child's evidence in ADR 152 and review its status at integration.
 
 
 ## Progress
 
-Both children are planned. EP-1 awaits the explanation reader. Final acceptance requires the local
-watch, a real authenticated listener, agreement with a fresh read after missed updates, and evidence
-that slow clients cannot block workflow progress or retain inspection resources after shutdown.
+2026-12-27. Neither child has started. Begin with Plan 165 M1. Plan 166 awaits all of Plan 165.
+Final acceptance requires the local watch and authenticated listener to recover after missed
+updates, a healthy viewer and ordinary workflow to progress beside a stalled client, and all
+watch resources to drain before store shutdown.
 
 
 ## Surprises & Discoveries
+
+The explanation returns at most three nodes and two edges. Its 100-row limit bounds child
+lookups. A metadata-only read skips the inbox but still includes child identifiers. In
+`shikigami-core/src/Shikigami/Agent/Approval.hs`, `approvalWorkflowId` uses the review id
+directly. Both node keys and edge endpoints need the restricted projection.
 
 
 ## Decision Log
@@ -105,5 +137,11 @@ that slow clients cannot block workflow progress or retain inspection resources 
 remains authoritative because store notifications can be coalesced or missed. A disconnected client can
 always start again from a snapshot.
 
+2026-12-27. Keep the two deliverables and whole-child dependency. Both transports must consume
+one scoped projection, since dropping the local action alone still exposes private identifiers.
+
 
 ## Outcomes & Retrospective
+
+2026-12-27 revision. Plan 159 M2 passed, so the local watch can start. Both plans now use the
+delivered wait evidence and share explicit display and recovery checks.
