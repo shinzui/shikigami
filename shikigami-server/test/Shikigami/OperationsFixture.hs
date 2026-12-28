@@ -141,7 +141,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       let hooks = defaultGraphHooks {clock = addUTCTime <$> readIORef offset <*> getCurrentTime, beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
           observers = [Pack.ObservationProvider (\wid -> pure (Pack.Observed [Pack.PackObservation wid kind now | kind <- [Pack.MachineWait, Pack.PendingReview, Pack.PendingReview, Pack.CommandOutcome]])), Pack.ObservationProvider (\_ -> threadDelay 600000 >> pure (Pack.Observed []))]
           providers = Operations.Providers catalog directory observers [] [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing Nothing
-          inputs = ServerInputs catalog directory observers [] [] Nothing refs
+          inputs = ServerInputs id catalog directory observers [] [] Nothing refs
           serve credential use = case host of
             Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
               Nothing -> assertFailure "inspection did not start"

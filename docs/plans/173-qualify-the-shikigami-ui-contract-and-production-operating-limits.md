@@ -69,6 +69,25 @@ upgrade-path refusals. The external gateway then received 421 and
 host_not_allowed from the actual server. Release evidence still needs
 a matching packaged candidate.
 
+The first complete development smoke exercised the native schema
+probes, restricted browser discovery, batch, graph reconnect, an
+opaque-origin iframe POST, socket revocation, the withdrawn controller,
+private review, root stop, cancellation with a withheld child and
+late resource settlement. Both the stock worker and scheduler passed
+readiness. Separate owner reads matched the local delivery success
+and the worker's refusal to dispatch an unregistered local output.
+A fresh server rejected the previous cursor and recovered the original
+receipt. Hurl passed all 26 requests through the gateway after restart.
+The test-only owner fixture writes its own admitted examples. The
+frozen consumer imports no server types. A development run is excluded
+from release evidence.
+
+The production operations listener now passes a sanitized request
+to the outer WAI span and correlated logger. Only finite method and
+route labels and trace context cross that boundary. The application
+gets the original request with the trace vault. The targeted checks
+passed with both in-memory exported span and request-log assertions.
+
 ## Surprises & Discoveries
 
 The operations router branches before Keiro's composed native router.

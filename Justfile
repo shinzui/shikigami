@@ -371,3 +371,7 @@ keiro-upgrade-audit:
 # Compare the served types with the standalone contract and exercise a migrated host.
 operations-contract:
     bash tests/operations/check.sh
+
+# Disposable qualification from installed roles. No host service credentials.
+operations-qualify mode="smoke":
+    bash tests/operations/qualify.sh {{quote(mode)}}

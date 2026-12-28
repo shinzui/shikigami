@@ -39,7 +39,7 @@ jsonpath "$.code" == "not_found"
 
 POST {{url}}/v1/shikigami/ops/commands/preview
 Authorization: Bearer {{reviewer}}
-Origin: https://ops.example
+Origin: {{origin}}
 Content-Type: application/json
 {"kind":"approve-review","target":"{{review}}"}
 HTTP 404
@@ -49,7 +49,7 @@ jsonpath "$.code" == "not_found"
 
 POST {{url}}/v1/shikigami/ops/commands/preview
 Authorization: Bearer {{reviewer}}
-Origin: https://ops.example
+Origin: {{origin}}
 Content-Type: application/json
 {"kind":"cancel-worker","target":"{{run}}"}
 HTTP 404
@@ -59,7 +59,7 @@ jsonpath "$.code" == "not_found"
 
 POST {{url}}/v1/shikigami/ops/commands/preview
 Authorization: Bearer {{reviewer}}
-Origin: https://ops.example
+Origin: {{origin}}
 Content-Type: application/json
 {"kind":"resume-handoff","target":"{{run}}"}
 HTTP 404
@@ -69,7 +69,7 @@ jsonpath "$.code" == "not_found"
 
 POST {{url}}/v1/shikigami/ops/commands/preview
 Authorization: Bearer {{reviewer}}
-Origin: https://ops.example
+Origin: {{origin}}
 Content-Type: application/json
 {"kind":"cancel-run","target":"{{run}}"}
 HTTP 404

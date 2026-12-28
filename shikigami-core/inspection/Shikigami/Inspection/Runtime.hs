@@ -115,7 +115,8 @@ withServerRuntimeUsing hooks settings logger connection store metrics = withSurf
 -- | Only the server boot path supplies application providers and references.
 -- The service constructs graph readers after substituting the isolated pool.
 data ServerInputs = ServerInputs
-  { catalog :: !AgentCatalog,
+  { monitor :: !Middleware,
+    catalog :: !AgentCatalog,
     directory :: !DirectoryHandle,
     observations :: ![ObservationProvider],
     sites :: ![SiteReader],
@@ -176,7 +177,7 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
           (Just (graphHooks, Just inputs), Just config) -> do
             verify <- Operations.fileVerifier settings config
             let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations inputs.sites inputs.watchdogs (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) inputs.workers control
-            Just <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
+            Just . inputs.monitor <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
           _ -> pure Nothing
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras
             boundedCompanions = map (\surface -> surface {Ops.application = boundedCompanion settings companionBudget surface.application}) companions

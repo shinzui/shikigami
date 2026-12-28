@@ -60,7 +60,7 @@ import Shikigami.Server.App (exceptionBoundary, shikigamiApplication)
 import Shikigami.Server.Config (ServerConfig (..), serverConfigFrom, serverParserInfo)
 import Shikigami.Server.RequestLog (includeProductionRequest, requestLogMiddleware)
 import Shikigami.Server.Seam (ServerEnv (..))
-import Shikigami.Server.Telemetry (ServerTelemetry (..), boundedTelemetryMiddleware, withServerTelemetry)
+import Shikigami.Server.Telemetry (ServerTelemetry (..), boundedTelemetryMiddleware, operationsMiddleware, withServerTelemetry)
 import Shikigami.Sink.Http (HttpLimits (..))
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
 import System.Posix.Signals (Handler (CatchOnce), installHandler, keyboardSignal, softwareTermination)
@@ -166,7 +166,10 @@ runServerWith packs config = do
             "port" .= (.port) serverConfig,
             "probes" .= (["/health/live", "/health/ready"] :: [Text.Text])
           ]
-        withServerInspection (concatMap (.authorities) packs) catalog directoryRuntime.handle (packObservations (builtinPack : packs)) (packSiteReaders (builtinPack : packs)) (packWatchdogs (builtinPack : packs) config.packSettings (Map.elems catalog.declarations)) config logger settings st storeMetrics do
+        opsMeter <- Metric.getMeter telemetry.meterProvider "shikigami.operations"
+        instrument <- newOpenTelemetryWaiMiddleware' telemetry.tracerProvider opsMeter
+        let monitor = operationsMiddleware instrument (requestLogMiddleware (const True))
+        withServerInspection monitor (concatMap (.authorities) packs) catalog directoryRuntime.handle (packObservations (builtinPack : packs)) (packSiteReaders (builtinPack : packs)) (packWatchdogs (builtinPack : packs) config.packSettings (Map.elems catalog.declarations)) config logger settings st storeMetrics do
           case directoryRuntime.refresher of
             Nothing -> Warp.runSettings (warpSettings serverConfig) application
             Just refresh -> withAsync refresh \thread -> do

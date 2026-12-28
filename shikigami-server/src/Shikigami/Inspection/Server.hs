@@ -3,6 +3,7 @@ module Shikigami.Inspection.Server (withServerInspection) where
 
 import Kiroku.Metrics (KirokuMetrics)
 import Kiroku.Store.Connection (ConnectionSettings, KirokuStore)
+import Network.Wai (Middleware)
 import Shikigami.Agent.Catalog (AgentCatalog)
 import Shikigami.App.Config (AppConfig (..))
 import Shikigami.Authority.Adapter (AuthorityAdapter)
@@ -14,10 +15,10 @@ import Shikigami.Inspection.Settings (InspectionSettings (..), OperationsSetting
 import Shikigami.Log qualified as Log
 import Shikigami.Server.Command.Workers (workerProvider)
 
-withServerInspection :: [AuthorityAdapter] -> AgentCatalog -> DirectoryHandle -> [ObservationProvider] -> [SiteReader] -> [WatchdogReader] -> AppConfig -> Log.Logger -> ConnectionSettings -> KirokuStore -> KirokuMetrics -> IO a -> IO a
-withServerInspection authorities catalog directory observations sites watchdogs config logger settings store metrics action = do
+withServerInspection :: Middleware -> [AuthorityAdapter] -> AgentCatalog -> DirectoryHandle -> [ObservationProvider] -> [SiteReader] -> [WatchdogReader] -> AppConfig -> Log.Logger -> ConnectionSettings -> KirokuStore -> KirokuMetrics -> IO a -> IO a
+withServerInspection monitor authorities catalog directory observations sites watchdogs config logger settings store metrics action = do
   references <- newReferences
   workers <- case config.inspection >>= (.operations) of
     Just options | options.mutations && options.reads -> workerProvider authorities directory catalog config settings
     _ -> pure Nothing
-  withServerOperations ServerInputs {workers, catalog, directory, observations, sites, watchdogs, references} defaultGraphHooks config.inspection logger settings store metrics (const action)
+  withServerOperations ServerInputs {monitor, workers, catalog, directory, observations, sites, watchdogs, references} defaultGraphHooks config.inspection logger settings store metrics (const action)

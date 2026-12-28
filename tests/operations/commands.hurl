@@ -44,7 +44,7 @@ jsonpath "$.code" == "not_found"
 # The read-only scenario never supplies a write grant or a live preview.
 POST {{url}}/v1/shikigami/ops/commands/preview
 Authorization: Bearer {{receipts}}
-Origin: https://ops.example
+Origin: {{origin}}
 Content-Type: application/json
 {"kind":"stop-root","target":"root_00000000-0000-0000-0000-000000000003"}
 HTTP 404
@@ -54,7 +54,7 @@ jsonpath "$.code" == "not_found"
 
 POST {{url}}/v1/shikigami/ops/commands
 Authorization: Bearer {{receipts}}
-Origin: https://ops.example
+Origin: {{origin}}
 Idempotency-Key: disabled-probe
 Content-Type: application/json
 {"preview":"disabled","confirm":true,"reason":"disabled control probe"}

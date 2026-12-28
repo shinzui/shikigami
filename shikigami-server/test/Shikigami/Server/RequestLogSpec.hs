@@ -25,6 +25,7 @@ import Network.Wai
     Request,
     Response,
     defaultRequest,
+    pathInfo,
     queryString,
     rawPathInfo,
     rawQueryString,
@@ -35,15 +36,17 @@ import Network.Wai
     responseStatus,
     setRequestBodyChunks,
   )
-import OpenTelemetry.Exporter.InMemory (inMemoryListExporter)
-import OpenTelemetry.Instrumentation.Wai (newOpenTelemetryWaiMiddleware')
+import OpenTelemetry.Attributes qualified as Attributes
+import OpenTelemetry.Context qualified as Context
+import OpenTelemetry.Exporter.InMemory (assertSpanAttribute, assertSpanNamed, inMemoryListExporter)
+import OpenTelemetry.Instrumentation.Wai (newOpenTelemetryWaiMiddleware', requestContext)
 import OpenTelemetry.Metric qualified as Metric
 import OpenTelemetry.Propagator (setGlobalTextMapPropagator)
 import OpenTelemetry.Propagator.W3CTraceContext (w3cTraceContextPropagator)
 import OpenTelemetry.Trace qualified as Trace
 import Shikigami.Server.App (exceptionBoundary)
 import Shikigami.Server.RequestLog (includeProductionRequest, requestLogMiddlewareWith)
-import Shikigami.Server.Telemetry (boundedTelemetryMiddleware)
+import Shikigami.Server.Telemetry (boundedTelemetryMiddleware, operationsMiddleware)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -135,6 +138,28 @@ requestLogContract = do
               ("00-" <> fieldText "trace_id" success <> "-" <> fieldText "span_id" success <> "-01")
       successTraceparent @?= Just expectedTraceparent
       responseStatus failureResponse @?= internalServerError500
+      let captured = (secretRequest "/v1/shikigami/ops/runs/CAPTURE_SECRET/graph") {pathInfo = ["v1", "shikigami", "ops", "runs", "CAPTURE_SECRET", "graph"]}
+          handler req reply = do
+            Just current <- pure (requestContext req >>= Context.lookupSpan)
+            attrs <- Trace.spanGetAttributes current
+            let contains k expected = Attributes.lookupAttribute attrs k == Just (Trace.toAttribute (expected :: Text))
+                route = "/v1/shikigami/ops/runs/{run}/graph"
+            assertBool "redacted URL in either HTTP attribute convention" (contains "http.target" route || contains "url.path" route)
+            assertBool "query excluded" (Attributes.lookupAttribute attrs "url.query" == Nothing || contains "url.query" "")
+            rawPathInfo req @?= rawPathInfo captured
+            requestHeaders req @?= requestHeaders captured
+            rawQueryString req @?= rawQueryString captured
+            reply (responseLBS ok200 [] "")
+      runRequest (operationsMiddleware otelMiddleware (requestLogMiddlewareWith sink (const True)) handler) captured responsesRef
+      [line] <- drop 2 <$> readIORef linesRef
+      logged <- decodeObject line
+      fieldText "path" logged @?= "/v1/shikigami/ops/runs/{run}/graph"
+      fieldText "trace_id" logged @?= incomingTraceId
+      assertNoSecrets [line]
+      recorded <- show <$> readIORef spansRef
+      operation <- assertSpanNamed spansRef "POST /v1/shikigami/ops/runs/{run}/graph"
+      assertSpanAttribute operation "http.route" (Trace.toAttribute ("/v1/shikigami/ops/runs/{run}/graph" :: Text))
+      assertBool "no captures or queries" (not (any (`isInfixOf` recorded) ["CAPTURE_SECRET", "QUERY_SECRET", "COOKIE_SECRET", "AUTH_SECRET"]))
 
 fixtureApplication :: Application
 fixtureApplication request respond
