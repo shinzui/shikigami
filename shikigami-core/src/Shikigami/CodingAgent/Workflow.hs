@@ -46,7 +46,7 @@ import Keiro.Workflow
     prepareJournalAppend,
     step,
   )
-import Keiro.Workflow.Child (awaitChild, spawnChild)
+import Keiro.Workflow.Child (awaitChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Effect (Store)
@@ -60,6 +60,7 @@ import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgentStep.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Execution.Usage (markOpaque)
 import Shikigami.Process.Attempt (AttemptResult)
+import Shikigami.Workflow.ChildAdmission (spawnChild)
 import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), replayEarlierStepChild, stepChildId)
 
 -- | What a parent asks one child to do. Journaled as the child's first step.

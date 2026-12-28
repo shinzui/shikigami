@@ -30,7 +30,6 @@ import Keiro.Workflow (StepName (..), Workflow, WorkflowId, WorkflowJournalEvent
 import Keiro.Workflow qualified as Workflow
 import Keiro.Workflow.Awakeable (cancelAwakeable)
 import Keiro.Workflow.Child (ChildHandle (..), WorkflowChildCancelled, WorkflowChildFailed, awaitChild)
-import Keiro.Workflow.Child qualified as Child
 import Keiro.Workflow.Child.Schema (ChildRow (..), lookupChild)
 import Keiro.Workflow.Child.Schema qualified as ChildSchema
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
@@ -57,6 +56,7 @@ import Shikigami.WorkerSession.Identity
 import Shikigami.WorkerSession.Input
 import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Types
+import Shikigami.Workflow.ChildAdmission (spawnChild)
 import Shikigami.Workflow.Versioning (admitWorkflowInput)
 
 data ChildObjectiveHost = ChildObjectiveHost
@@ -110,7 +110,7 @@ sessionRegistry runtime = Map.singleton Generated.workflowName (WorkflowDef \_ -
 -- close. The production resume registry owns its execution.
 ensureSession :: WorkerSessionId -> Eff (Workflow : AppEffects) ()
 ensureSession session = do
-  _ <- Child.spawnChild Generated.workflowName (sessionWorkflowId session) (pure (WorkerSessionClosed session Failed))
+  _ <- spawnChild Generated.workflowName (sessionWorkflowId session) (pure (WorkerSessionClosed session Failed))
   now <- liftIO getCurrentTime
   admitWorkflowInput Generated.workflowName (sessionWorkflowId session) (StepName "ingest-session") (toJSON (WorkerSessionStart session))
 

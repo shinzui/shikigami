@@ -88,6 +88,15 @@ submission off by default and until the matching writers and collector
 are deployed. A root stop controls local admission. Any separate agent
 action still requires its recorded kernel decision.
 
+Before an agent spawns a child, register the child identity against
+the exact parent incarnation and generation. A cancellation must match
+the whole registered set against verified spawns and admissions. Publish
+one barrier per reviewed parent with its immutable cancellation request
+and operation receipt. Acquire the same workflow guard on both paths.
+A registration alone cannot authorize dispatch. Require fresh authority
+for every recovery call that can initiate a write, and preserve the exact
+owner marker and parent delivery before advancing to the next target.
+
 ## Owner evidence
 
 The [Keiro 0.29 cohort](../dependency-cohort.md) supports these checks via

@@ -226,6 +226,7 @@ library internal
     Shikigami.Generated.Conformance
     Shikigami.Health.Ping
     Shikigami.Inspection.Aggregates
+    Shikigami.Inspection.Cancellation
     Shikigami.Inspection.Command
     Shikigami.Inspection.RootImpact
     Shikigami.Inspection.Settings
@@ -390,6 +391,7 @@ library internal
     Shikigami.WorkerSession.Types
     Shikigami.WorkerSession.Workflow
     Shikigami.WorkerSessionLifecycle.Conformance
+    Shikigami.Workflow.ChildAdmission
     Shikigami.Workflow.Identity
     Shikigami.Workflow.Registry
     Shikigami.Workflow.StepChild

@@ -21,6 +21,14 @@ column	adaptive_observations.operation_id	text not null
 column	adaptive_observations.refusal	text
 column	adaptive_observations.revision	numeric not null
 column	adaptive_observations.status	text not null
+column	agent_cancellation_barriers.evidence	jsonb
+column	agent_cancellation_barriers.operation_ref	text not null
+column	agent_cancellation_barriers.owner_key	uuid not null
+column	agent_cancellation_barriers.request	jsonb not null
+column	agent_cancellation_barriers.target	jsonb not null
+column	agent_child_reservations.child_id	text not null
+column	agent_child_reservations.child_name	text not null
+column	agent_child_reservations.parent	jsonb not null
 column	agent_load_state.agent_name	text
 column	agent_load_state.enabled	boolean
 column	agent_load_state.error	text
@@ -627,6 +635,20 @@ constraint	adaptive_observations.adaptive_observations_pkey	PRIMARY KEY (objecti
 constraint	adaptive_observations.adaptive_observations_revision_check	CHECK ((revision >= (0)::numeric))
 constraint	adaptive_observations.adaptive_observations_revision_not_null	NOT NULL revision
 constraint	adaptive_observations.adaptive_observations_status_not_null	NOT NULL status
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_operation_ref_fkey	FOREIGN KEY (operation_ref) REFERENCES shikigami.operator_receipts(operation_ref)
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_operation_ref_not_null	NOT NULL operation_ref
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_owner_key_key	UNIQUE (owner_key)
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_owner_key_not_null	NOT NULL owner_key
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_pkey	PRIMARY KEY (target)
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_request_check	CHECK ((jsonb_typeof(request) = 'object'::text))
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_request_not_null	NOT NULL request
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_target_check	CHECK ((jsonb_typeof(target) = 'object'::text))
+constraint	agent_cancellation_barriers.agent_cancellation_barriers_target_not_null	NOT NULL target
+constraint	agent_child_reservations.agent_child_reservations_child_id_not_null	NOT NULL child_id
+constraint	agent_child_reservations.agent_child_reservations_child_name_not_null	NOT NULL child_name
+constraint	agent_child_reservations.agent_child_reservations_parent_check	CHECK ((jsonb_typeof(parent) = 'object'::text))
+constraint	agent_child_reservations.agent_child_reservations_parent_not_null	NOT NULL parent
+constraint	agent_child_reservations.agent_child_reservations_pkey	PRIMARY KEY (parent, child_name, child_id)
 constraint	agent_load_state.agent_load_state_manifest_directory_not_null	NOT NULL manifest_directory
 constraint	agent_load_state.agent_load_state_manifest_path_not_null	NOT NULL manifest_path
 constraint	agent_load_state.agent_load_state_observed_at_not_null	NOT NULL observed_at
@@ -1426,6 +1448,10 @@ index	adaptive_checkpoint_listeners_pkey	CREATE UNIQUE INDEX adaptive_checkpoint
 index	adaptive_decisions_objective_id_revision_key	CREATE UNIQUE INDEX adaptive_decisions_objective_id_revision_key ON shikigami.adaptive_decisions USING btree (objective_id, revision)
 index	adaptive_decisions_pkey	CREATE UNIQUE INDEX adaptive_decisions_pkey ON shikigami.adaptive_decisions USING btree (objective_id, operation_id)
 index	adaptive_observations_pkey	CREATE UNIQUE INDEX adaptive_observations_pkey ON shikigami.adaptive_observations USING btree (objective_id, operation_id, kind)
+index	agent_cancellation_barriers_owner_key_key	CREATE UNIQUE INDEX agent_cancellation_barriers_owner_key_key ON shikigami.agent_cancellation_barriers USING btree (owner_key)
+index	agent_cancellation_barriers_pkey	CREATE UNIQUE INDEX agent_cancellation_barriers_pkey ON shikigami.agent_cancellation_barriers USING btree (target)
+index	agent_cancellation_operation	CREATE INDEX agent_cancellation_operation ON shikigami.agent_cancellation_barriers USING btree (operation_ref)
+index	agent_child_reservations_pkey	CREATE UNIQUE INDEX agent_child_reservations_pkey ON shikigami.agent_child_reservations USING btree (parent, child_name, child_id)
 index	agent_load_state_agent_name_idx	CREATE INDEX agent_load_state_agent_name_idx ON shikigami.agent_load_state USING btree (agent_name) WHERE (agent_name IS NOT NULL)
 index	agent_load_state_manifest_directory_idx	CREATE INDEX agent_load_state_manifest_directory_idx ON shikigami.agent_load_state USING btree (manifest_directory)
 index	agent_load_state_pkey	CREATE UNIQUE INDEX agent_load_state_pkey ON shikigami.agent_load_state USING btree (manifest_path)
@@ -1633,6 +1659,8 @@ table	action_record	kind=r
 table	adaptive_checkpoint_listeners	kind=r
 table	adaptive_decisions	kind=r
 table	adaptive_observations	kind=r
+table	agent_cancellation_barriers	kind=r
+table	agent_child_reservations	kind=r
 table	agent_load_state	kind=r
 table	agent_run_requests	kind=r
 table	agent_scope_aliases	kind=r

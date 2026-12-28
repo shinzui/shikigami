@@ -7,7 +7,7 @@ import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, (:>))
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Effectful.Exception (throwIO)
 import Keiro.Workflow (PatchId (..), StepName (..), Workflow, patch, step)
-import Keiro.Workflow.Child (awaitChild, spawnChild)
+import Keiro.Workflow.Child (awaitChild)
 import Kiroku.Store.Effect (Store)
 import Shikigami.AdaptiveDelivery.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Attestation.Resolve (ResolvedProfile)
@@ -22,6 +22,7 @@ import Shikigami.Prelude (Text, liftIO)
 import Shikigami.Program.DecisionRunner (DecisionAbort (..))
 import Shikigami.StateRevision (initialRevision)
 import Shikigami.WorkerSession.Capability (CoordinatorRun)
+import Shikigami.Workflow.ChildAdmission (spawnChild)
 import Shikigami.Workflow.Versioning (admitWorkflowInput)
 
 data AdaptiveDelivery :: Effect where

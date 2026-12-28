@@ -33,6 +33,7 @@ import Hasql.Pool (Pool)
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as HasqlSession
 import Hasql.Statement (Statement, preparable)
+import Hasql.Transaction qualified as Tx
 import Keiro.Integration.Event (decodeJsonIntegrationEvent)
 import Keiro.Outbox (OutboxRow (..), defaultPublishOptions, listOutbox, publishClaimedOutbox)
 import Keiro.Outbox qualified as Outbox
@@ -40,6 +41,7 @@ import Keiro.PGMQ qualified as Job
 import Keiro.Timer qualified as Timer
 import Keiro.Wake qualified as Wake
 import Keiro.Workflow (StepName (..), Workflow, WorkflowInstanceRow (..), WorkflowOutcome (..), completedStepName, defaultWorkflowRunOptions, loadStepIndex, patchSetStepName, runWorkflow, runWorkflowWith, unWorkflowId, unWorkflowName)
+import Keiro.Workflow qualified as Reviewed
 import Keiro.Workflow.Awakeable (AwakeableId (..), signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
 import Keiro.Workflow.Child (childResultStepName, runChildWorkflow)
@@ -138,6 +140,8 @@ import Shikigami.Fixture.RawOutput (kawaDigest, kawaDigestKind, rawOutput)
 import Shikigami.Flow.Decision qualified as FlowDecision
 import Shikigami.Flow.Pack (noPackMetrics)
 import Shikigami.Flow.Routing qualified as Routing
+import Shikigami.Inspection.Cancellation qualified as Cancellation
+import Shikigami.Inspection.Command qualified as Control
 import Shikigami.Log qualified as Log
 import Shikigami.Log.Correlation (runCorrelationId)
 import Shikigami.Memory.Access (agentActor, shikigamiMemorySpace)
@@ -155,6 +159,7 @@ import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Sink (GrantSource (DbGrants, StaticGrants), defaultGrantTable)
 import Shikigami.Sink.GrantStore (checkGrant, reconcileGrantPrincipal, revokeGrant, upsertGrant)
 import Shikigami.Trigger.Enqueue qualified as Enqueue
+import Shikigami.Workflow.ChildAdmission qualified as ChildAdmission
 import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Registry qualified as Registry
 import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions, shikigamiWorkflowRunOptions, terminalWorkflowRetention)
@@ -1557,6 +1562,81 @@ tests databaseFixture =
                 case refused of
                   Left err -> assertEqual "the zero budget is exhausted" DelegationBudgetExhausted err
                   Right outcome -> assertFailure ("over-budget delegation should fail before spawning, got " <> show outcome),
+          testCase "reviewed cancellation checks all parallel branches and recovers the exact owner receipt" do
+            withShikigamiFreshDatabase databaseFixture \connStr ->
+              withStore (defaultConnectionSettings connStr) \kirokuStore -> do
+                tracer <- noopTracer
+                behaviorEnv <- newBehaviorEnv
+                proofAgents <- loadProofAgents
+                let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Just kirokuStore}
+                    deps = testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks proofAgents
+                    parent = runJobWorkflowId researchSupervisorJob
+                    web = delegatedWorkflowIdV2 parent (fixtureAgentName "web-researcher") (declarationCoordinate "delegate-0")
+                    code = delegatedWorkflowIdV2 parent (fixtureAgentName "code-researcher") (declarationCoordinate "delegate-1")
+                    visible = const True
+                    inspect = Cancellation.review kirokuStore
+                    dispatch request = do
+                      Right result <- runAppIO appEnv (Reviewed.cancelReviewedWorkflow request)
+                      pure result
+                Right Suspended <- runAgentRunWorkflow deps researchSupervisorJob
+                inspect (/= code) parent >>= assertEqual "hidden sibling" Nothing
+                inspect (/= parent) web >>= assertEqual "unauthorized result recipient" Nothing
+                Just tree <- inspect visible parent
+                Just subtree <- inspect visible web
+                nested <- Cancellation.requests "operation_subtree" subtree
+                assertEqual "no implicit parent cancellation" 1 (length nested)
+                Cancellation.unchanged kirokuStore (/= code) tree >>= assertEqual "revoked before dispatch" False
+                batch <- Cancellation.requests "operation_supervisor" tree
+                assertEqual "independent target ids" 3 (Set.size (Set.fromList (map (.operationId) batch)))
+                -- Round trip the private request, including each incarnation,
+                -- before calling the actual owner. This is not an HTTP grant.
+                Right [rootRequest, first, second] <- pure (eitherDecode @[Reviewed.CancellationRequest] (encode batch))
+                assertEqual "parent first" (agentRunWorkflowName, parent) rootRequest.cancellationReview.target.key
+                Right True <- runAppIO appEnv (runTransaction (retainCancellation tree batch))
+                Right False <- runAppIO appEnv (runTransaction (ChildAdmission.reserveTx (agentRunWorkflowName, parent) 0 (agentRunWorkflowName, knownWorkflowId "later-child")))
+                let claim = do
+                      Right (Just result) <- runAppIO appEnv (runTransaction (Control.claimExternalTx "test" rootRequest.attribution))
+                      pure result
+                    authorize lease allowed = runAppIO appEnv (runTransaction (Control.claimCancellationTx lease (\subject policy _ _ -> pure (allowed && subject == "actor" && policy == "7"))))
+                    record lease receipt = runAppIO appEnv (runTransaction (Control.recordCancellationTx lease receipt))
+                    expire = do
+                      Right () <- runAppIO appEnv (runTransaction (Tx.sql "UPDATE shikigami.operator_receipts SET claim_until=clock_timestamp()-interval '1 second'"))
+                      pure ()
+                interrupted <- claim
+                authorize interrupted True >>= assertEqual "first ticket" (Right (Just rootRequest))
+                authorize interrupted True >>= assertEqual "ticket spent" (Right Nothing)
+                expire
+                revoked <- claim
+                authorize revoked False >>= assertEqual "no receipt or authority" (Right Nothing)
+                Right (Just current) <- runAppIO appEnv (lookupInstance agentRunWorkflowName parent)
+                assertEqual "no dispatch on revocation" WfSuspended current.status
+                Right True <- runAppIO appEnv (runTransaction (Tx.statement () (preparable "SELECT EXISTS (SELECT 1 FROM shikigami.operator_receipts WHERE outcome='unresolved' AND claim_ref IS NULL)" Encoders.noParams (Decoders.singleRow (Decoders.column (Decoders.nonNullable Decoders.bool))))))
+                originalClaim <- claim
+                authorize originalClaim True >>= assertEqual "new authority, same target" (Right (Just rootRequest))
+                Reviewed.CancellationAccepted rootReceipt <- dispatch rootRequest
+                expire
+                recovery <- claim
+                record originalClaim rootReceipt >>= assertEqual "old lease cannot publish" (Right False)
+                authorize recovery True >>= assertEqual "recover exact request" (Right (Just rootRequest))
+                assertEqual "no parent" Reviewed.NoParent rootReceipt.delivery
+                Reviewed.CancellationReplayed recovered <- dispatch rootRequest
+                assertEqual "committed marker survives response loss" rootReceipt recovered
+                record recovery recovered >>= assertEqual "recovered progress" (Right True)
+                dispatch first {Reviewed.operationId = rootRequest.operationId} >>= assertEqual "cannot retarget a spent key" Reviewed.CancellationKeyConflict
+                forM_ [first, second] \request -> do
+                  lease <- claim
+                  authorize lease True >>= assertEqual "next unresolved target" (Right (Just request))
+                  record lease rootReceipt >>= assertEqual "another marker is not evidence" (Right False)
+                  original <- dispatch request
+                  Just receipt <- pure (Cancellation.receiptFor request original)
+                  assertEqual "no wake after parent cancellation" (Reviewed.DeliveryWithheld Reviewed.ParentCancelled) receipt.delivery
+                  record lease receipt >>= assertEqual "store withheld result" (Right True)
+                  retry <- dispatch request
+                  assertEqual "receipt replay" (Just receipt) (Cancellation.receiptFor request retry)
+                  assertEqual "different operation is not evidence" Nothing (Cancellation.receiptFor rootRequest retry)
+                  dispatch request {Reviewed.operationId = UUID.nil} >>= assertEqual "already terminal is not a new stop" (Reviewed.CancellationAlreadyTerminal WfCancelled)
+                Right Nothing <- runAppIO appEnv (runTransaction (Control.claimExternalTx "test" rootRequest.attribution))
+                pure (),
           testCase "proof supervisor rejects a rotating child during observation" do
             withShikigamiFreshDatabase databaseFixture \connStr ->
               withStore (defaultConnectionSettings connStr) \kirokuStore -> do
@@ -1570,11 +1650,23 @@ tests databaseFixture =
                     codeWorkflowId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "code-researcher") (declarationCoordinate "delegate-1")
                     observe = Relations.readDelegations kirokuStore parentWorkflowId
                 Right Suspended <- runAgentRunWorkflow deps researchSupervisorJob
+                Just reviewed <- Cancellation.review kirokuStore (const True) parentWorkflowId
+                issued <- Cancellation.requests "operation_rotated" reviewed
+                -- This reservation precedes spawn. It is deliberately missing
+                -- from Keiro's child list, so a second snapshot alone agrees.
+                Right True <- runAppIO appEnv (runTransaction (ChildAdmission.reserveTx (agentRunWorkflowName, parentWorkflowId) 0 (agentRunWorkflowName, knownWorkflowId "in-flight-child")))
+                Cancellation.unchanged kirokuStore (const True) reviewed >>= assertEqual "a read cannot fence the gap" True
+                Right False <- runAppIO appEnv (runTransaction (retainCancellation reviewed issued))
+                Right False <- runAppIO appEnv (runTransaction (Tx.statement () (preparable "SELECT EXISTS (SELECT 1 FROM shikigami.operator_receipts UNION ALL SELECT 1 FROM shikigami.agent_cancellation_barriers)" Encoders.noParams (Decoders.singleRow (Decoders.column (Decoders.nonNullable Decoders.bool))))))
                 let rotate = do
                       Right () <- runAppIO appEnv (runTransaction (upsertInstanceTx webWorkflowIdText (unWorkflowName agentRunWorkflowName) 1 WfRunning Nothing))
                       pure ()
                 raced <- Relations.readDelegationsWith rotate kirokuStore parentWorkflowId
                 assertEqual "discard a torn selection" (Right (Relations.Inventory Relations.Changed [] Relations.Unknown)) raced
+                Cancellation.unchanged kirokuStore (const True) reviewed >>= assertEqual "prior scope is stale" False
+                [old] <- pure [request | request <- issued, unWorkflowId (snd request.cancellationReview.target.key) == webWorkflowIdText]
+                Right refused <- runAppIO appEnv (Reviewed.cancelReviewedWorkflow old)
+                assertEqual "successor intact" Reviewed.CancellationStale refused
                 Right replacement <- observe
                 assertEqual "successor needs new evidence" Relations.Partial replacement.coverage
                 assertEqual "the old spawn cannot identify a successor" [codeWorkflowId] (map (.child) replacement.links),
@@ -3744,3 +3836,16 @@ fixtureRunKey = either (error . show) id . parseRunKey
 
 -- | Every Kikan service unreachable: a case that reaches one by accident fails
 -- loudly.
+
+-- Only the owner fixture supplies a synthetic authorized intent. The
+-- reservation and all immutable owner requests must commit together.
+retainCancellation :: Cancellation.Tree -> [Reviewed.CancellationRequest] -> Tx.Transaction Bool
+retainCancellation tree batch = do
+  Tx.statement
+    (toJSON batch)
+    ( preparable
+        "INSERT INTO shikigami.operator_receipts(operation_ref,preview_ref,deployment,subject,key_digest,request_digest,policy_revision,command_kind,target_ref,reviewed,outcome) SELECT $1::jsonb#>>'{0,attribution}','preview','test','actor','key','digest','7','cancel-run','target',jsonb_build_object('requests',$1),'accepted'"
+        (Encoders.param (Encoders.nonNullable Encoders.jsonb))
+        Decoders.noResult
+    )
+  Cancellation.fenceTx tree batch

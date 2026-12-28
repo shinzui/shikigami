@@ -18,6 +18,8 @@ module Shikigami.Inspection.Command
     lookupReceiptTx,
     Claim,
     claimExternalTx,
+    claimCancellationTx,
+    recordCancellationTx,
     originalOperation,
     mayDispatchTx,
     OwnerResult (..),
@@ -38,6 +40,8 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
+import Keiro.Workflow qualified as K
+import Kiroku.Store.Types (EventId (..))
 import Shikigami.Agent.RunJob (RunJob)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId)
@@ -389,6 +393,7 @@ mayDispatchTx claim@(Claim _ _ _ fresh) authorize
         SELECT subject, policy_revision, command_kind, reviewed
           FROM shikigami.operator_receipts
          WHERE deployment=$1::jsonb->>'deployment' AND operation_ref=$1->>'operation'
+           AND command_kind<>'cancel-run'
            AND claim_ref=$1->>'token' AND claim_until>clock_timestamp() AND outcome='in_progress'
          FOR UPDATE
         """
@@ -415,12 +420,117 @@ finishExternalTx claim result =
           UPDATE shikigami.operator_receipts
              SET outcome=$1::jsonb->>'outcome', claim_until=NULL, claim_ref=NULL
            WHERE deployment=$1->>'deployment' AND operation_ref=$1->>'operation'
+             AND (command_kind<>'cancel-run' OR $1->>'outcome'='unresolved')
              AND claim_ref IN ($1->>'token','sent:'||($1->>'token'))
              AND claim_until>clock_timestamp() AND outcome='in_progress'
           RETURNING deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome
         )
         INSERT INTO shikigami.operator_audit (deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome)
         SELECT deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome FROM settled
+        """
+        json
+        ((== 1) <$> D.rowsAffected)
+
+-- | A cancellation recovery call can perform the first write. Spend a
+-- separate claim on just the first outstanding immutable request. A lost
+-- claim never becomes fresh again. Repeating requires a new claim, the
+-- original request and a new positive decision while the claim is locked.
+claimCancellationTx :: Claim -> (Text -> Text -> Value -> K.CancellationRequest -> Transaction Bool) -> Transaction (Maybe K.CancellationRequest)
+claimCancellationTx claim authorize = do
+  let input = claimKey claim ""
+  Tx.statement input selectNext >>= \case
+    Just (subject, policy, reviewed, raw)
+      | A.Success request <- A.fromJSON raw,
+        request.attribution == originalOperation claim -> do
+          permitted <- authorize subject policy reviewed request
+          if not permitted
+            then finishExternalTx claim NoEvidence >> pure Nothing
+            else do
+              spent <- Tx.statement (object ["claim" .= input, "id" .= request.operationId]) consume
+              pure (if spent then Just request else Nothing)
+    _ -> pure Nothing
+  where
+    selectNext =
+      preparable
+        """
+        SELECT r.subject,r.policy_revision,r.reviewed,b.request
+          FROM shikigami.operator_receipts r
+         CROSS JOIN LATERAL jsonb_array_elements(r.reviewed->'requests') WITH ORDINALITY wanted(item,position)
+          JOIN shikigami.agent_cancellation_barriers b ON b.operation_ref=r.operation_ref
+            AND b.owner_key=(wanted.item->>'operationId')::uuid AND b.request=wanted.item
+         WHERE r.deployment=$1::jsonb->>'deployment' AND r.operation_ref=$1->>'operation'
+           AND r.command_kind='cancel-run' AND r.outcome='in_progress'
+           AND r.claim_ref=$1->>'token' AND r.claim_until>clock_timestamp()
+           AND b.evidence IS NULL
+           AND jsonb_array_length(r.reviewed->'requests')=(
+             SELECT count(*) FROM shikigami.agent_cancellation_barriers members
+              WHERE members.operation_ref=r.operation_ref)
+         ORDER BY wanted.position LIMIT 1 FOR UPDATE OF r,b
+        """
+        json
+        (D.rowMaybe ((,,,) <$> text <*> text <*> D.column (D.nonNullable D.jsonb) <*> D.column (D.nonNullable D.jsonb)))
+    consume =
+      preparable
+        """
+        UPDATE shikigami.operator_receipts
+           SET claim_ref='cancel:'||($1::jsonb->>'id')||':'||claim_ref
+         WHERE deployment=$1#>>'{claim,deployment}' AND operation_ref=$1#>>'{claim,operation}'
+           AND claim_ref=$1#>>'{claim,token}' AND claim_until>clock_timestamp() AND outcome='in_progress'
+        """
+        json
+        ((== 1) <$> D.rowsAffected)
+
+-- | Record the exact marker and parent delivery. Partial progress releases
+-- the claim so a later attempt starts at the next unsettled request.
+recordCancellationTx :: Claim -> K.CancellationReceipt -> Transaction Bool
+recordCancellationTx claim proof = do
+  let EventId marker = proof.markerId
+      delivery :: Text
+      delivery = case proof.delivery of
+        K.NoParent -> "no-parent"
+        K.Delivered -> "delivered"
+        K.DeliveryAlreadyPresent -> "already-present"
+        K.DeliveryWithheld K.ParentFailed -> "withheld-failed"
+        K.DeliveryWithheld K.ParentCancelled -> "withheld-cancelled"
+      evidence = object ["marker" .= marker, "at" .= proof.receiptTime, "delivery" .= delivery]
+      input = object ["claim" .= claimKey claim "", "request" .= proof.request, "evidence" .= evidence]
+  updated <- Tx.statement input record
+  if not updated
+    then pure False
+    else do
+      published <- Tx.statement input publish
+      if published then pure True else Tx.condemn >> pure False
+  where
+    record =
+      preparable
+        """
+        WITH current_claim AS (
+          SELECT operation_ref FROM shikigami.operator_receipts
+           WHERE deployment=$1::jsonb#>>'{claim,deployment}' AND operation_ref=$1#>>'{claim,operation}'
+             AND command_kind='cancel-run' AND outcome='in_progress' AND claim_until>clock_timestamp()
+             AND claim_ref='cancel:'||($1#>>'{request,operationId}')||':'||($1#>>'{claim,token}') FOR UPDATE
+        )
+        UPDATE shikigami.agent_cancellation_barriers b SET evidence=$1->'evidence'
+          FROM current_claim c WHERE c.operation_ref=b.operation_ref AND b.request=$1->'request'
+            AND b.owner_key=($1#>>'{request,operationId}')::uuid AND b.evidence IS NULL
+        """
+        json
+        ((== 1) <$> D.rowsAffected)
+    publish =
+      preparable
+        """
+        WITH progress AS (
+          UPDATE shikigami.operator_receipts r
+             SET claim_until=NULL, claim_ref=NULL, outcome=CASE WHEN EXISTS (
+               SELECT 1 FROM shikigami.agent_cancellation_barriers b
+                WHERE b.operation_ref=r.operation_ref AND b.evidence IS NULL)
+               THEN 'in_progress' ELSE 'final' END
+           WHERE deployment=$1::jsonb#>>'{claim,deployment}' AND operation_ref=$1#>>'{claim,operation}'
+             AND claim_until>clock_timestamp()
+          RETURNING deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome
+        )
+        INSERT INTO shikigami.operator_audit (deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome)
+        SELECT deployment,subject,policy_revision,operation_ref,command_kind,target_ref,outcome FROM progress
         """
         json
         ((== 1) <$> D.rowsAffected)

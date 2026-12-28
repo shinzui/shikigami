@@ -39,7 +39,7 @@ import Keiro.Workflow
   )
 import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdToUuid, cancelAwakeable)
 import Keiro.Workflow.Awakeable.Schema qualified as Promises
-import Keiro.Workflow.Child (awaitChild, spawnChild)
+import Keiro.Workflow.Child (awaitChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Id (SessionId)
@@ -59,6 +59,7 @@ import Shikigami.Approval.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Approval.Observation (recordApprovalAssociationTx)
 import Shikigami.Duration
 import Shikigami.Prelude
+import Shikigami.Workflow.ChildAdmission (spawnChild)
 
 data ApprovalWorkflowInput = ApprovalWorkflowInput
   { reviewRequestId :: !ReviewRequestId,

@@ -61,3 +61,4 @@
 0062-operator-command-receipts.sql
 0063-operator-root-grants.sql
 0064-operator-policy-revisions.sql
+0065-agent-child-admission.sql

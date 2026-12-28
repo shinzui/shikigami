@@ -33,7 +33,7 @@ import Effectful.Exception (throwIO)
 import Hasql.Transaction (Transaction)
 import Keiro.Workflow (StepName (..), Workflow, WorkflowJournalEvent (..), appendJournalEntry, continueAsNew, currentRunGeneration, restoreSeed, step)
 import Keiro.Workflow.Awakeable (cancelAwakeable)
-import Keiro.Workflow.Child (awaitChild, spawnChild)
+import Keiro.Workflow.Child (awaitChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Kioku.Id (SessionId)
 import Kiroku.Store.Effect (Store)
@@ -64,6 +64,7 @@ import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as Generate
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Trigger.Enqueue (addressedRunJob, enqueueRunJobTx)
+import Shikigami.Workflow.ChildAdmission (spawnChild)
 
 newtype ExecutionStart = ExecutionStart {executionId :: ExecutionId}
   deriving stock (Eq, Show, Generic)

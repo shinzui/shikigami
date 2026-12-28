@@ -162,6 +162,24 @@ Both hosts passed the root control trial. M2 and M3 remain open.
 The current stop is a local admission control. It leaves effects already
 in flight available for settlement.
 
+2026-12-28. M2 is in progress. The private owner reads every branch twice,
+checks parent delivery and persists distinct cancellation requests before
+dispatch. Migration 0065 couples the barriers to the operation. The direct
+agent-run child writers now reserve before spawning under the same workflow
+guard. A reservation absent from the reviewed tree rolls back admission,
+and a committed barrier refuses a later reservation. Never infer a spawn
+from the reservation alone.
+
+The 52-case Delegate and ExecutionResources run exercised a parked
+supervisor with two specialists, a hidden child, rotation, an interrupted
+dispatch, loss after commit, stale claim publication, conflicting keys and
+a parent that withheld both child deliveries. The fixture supplies the
+authorization and initial command intent. Keep cancellation unmounted
+until the real policy, per-target owner eligibility, receipt recovery,
+nested approvals and mounted controls pass. The 1,007 core tests and
+Keiro conformance passed. The gate classified the change as replay-neutral.
+PostgreSQL and worker regression are running.
+
 ## Surprises & Discoveries
 
 The action record append previously published an enrolled admission
@@ -241,6 +259,15 @@ unrestricted run, command and receipt scopes with an explicit per-root
 grant. Add two dedicated control connections and use the configured mutation
 deadline. The existing read-only batch and socket retain their budgets.
 The HTTP and admin help additions were compatible and were re-pinned.
+
+2026-12-28. Preserve the existing durable spawn names, order and results.
+The writer adds idempotent database metadata outside the journal. A
+replayed spawn reuses its reservation. A tree with missing reservations
+cannot qualify. No old journal needs a new step or a new result codec.
+The guard covers the incoming result recipient as well as the target
+subtree. Never use a generic claim to retry a cancellation. Check fresh
+authority on a separate claim for the exact outstanding owner request.
+Keep the original marker and delivery even when a replay supplies them.
 
 ## Outcomes & Retrospective
 

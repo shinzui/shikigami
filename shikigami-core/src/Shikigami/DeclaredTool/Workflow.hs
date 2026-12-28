@@ -54,7 +54,7 @@ import Keiro.Workflow
     prepareJournalAppend,
     step,
   )
-import Keiro.Workflow.Child (awaitChild, spawnChild)
+import Keiro.Workflow.Child (awaitChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Effect (Store)
@@ -67,6 +67,7 @@ import Shikigami.App (AppEffects)
 import Shikigami.Capability.Declared (ToolDecl, ToolName)
 import Shikigami.DeclaredToolStep.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Process.Attempt (AttemptResult, UncertainReason)
+import Shikigami.Workflow.ChildAdmission (spawnChild)
 import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), replayEarlierStepChild, stepChildId)
 
 -- | One call of a declared CLI tool, by name, with its arguments and a
