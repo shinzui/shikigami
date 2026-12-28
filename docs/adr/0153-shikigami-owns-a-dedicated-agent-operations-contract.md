@@ -157,6 +157,11 @@ Adding application logic to a generic console would couple the release and permi
 of unrelated services. Giving a browser a shared inspection secret would prevent individual
 revocation and attribution. Reconstructing truth from a stream would leave gaps across restarts.
 
+Check the loopback Host before authentication and upgrades on the
+dedicated prefix. It branches outside the native router and must
+apply the same guard. The gateway forwards a loopback Host, checks
+the browser Origin and replaces credentials on both transports.
+
 ## Consequences
 
 The server must demonstrate a standalone consumer against the packaged contract and gateway.

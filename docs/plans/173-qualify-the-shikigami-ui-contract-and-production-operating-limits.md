@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-28T19:09:41Z
       mode: "update"
       note: "Rehearse Keiro 0.29 migration, gateway checks and recovery of owner receipts."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T22:00:00Z
+      mode: "implement"
+      note: "Qualify the packaged operations gateway and record release evidence and remaining limits."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -57,7 +62,22 @@ gateway against packaged roles. State exactly which deployment profile passed.
 - [ ] M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
 
 
+2026-12-28. Development checkpoint. The first perimeter trial found
+a Host check missing on the dedicated mount. After the fix both
+listener fixtures passed 26 Hurl requests each and direct HTTP and
+upgrade-path refusals. The external gateway then received 421 and
+host_not_allowed from the actual server. Release evidence still needs
+a matching packaged candidate.
+
 ## Surprises & Discoveries
+
+The operations router branches before Keiro's composed native router.
+A guard on the native composition alone cannot protect this prefix.
+The development server also correctly refused a newer migration head
+before rebuilding the roles together. A portable-note approval carries
+no workspace root. Use the resource owner's admitted test job to
+qualify an irreversible stop independently of resolving a review.
+
 
 [The earlier deployment assessment](../evidence/deployment-readiness-2026-12-14.md)
 distinguishes isolated suite results from an installed, multi-principal recovery trial.

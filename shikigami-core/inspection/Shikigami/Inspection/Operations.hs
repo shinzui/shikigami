@@ -41,6 +41,8 @@ import Data.Time (getCurrentTime)
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
 import Keiro.Ops.Http.Budget qualified as Budget
+import Keiro.Ops.Http.Config (defaultAllowedHosts)
+import Keiro.Ops.Http.Cors (hostGuard)
 import Keiro.Ops.Http.Feed qualified as Feed
 import Kiroku.Store.Connection (KirokuStore)
 import Network.HTTP.Types
@@ -110,7 +112,7 @@ operationsApplication native handle verify hooks providers = do
   resources <- traverse (Resources.newSource hooks.clock) providers.inventory
   activity <- traverse (Activity.newSource hooks.clock) providers.inventory
   history <- Commands.newHistory hooks.clock (snd <$> providers.inventory)
-  pure (application live native handle verify hooks providers catalog inventory relations resources attention activity history)
+  pure (hostGuard defaultAllowedHosts (application live native handle verify hooks providers catalog inventory relations resources attention activity history))
 
 application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Maybe Activity.Source -> Commands.History -> Application
 application live native handle verify hooks providers catalog inventory relations resources attention activity history request respond = do

@@ -205,6 +205,10 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         forM_ [[], [auth, auth], [(hAuthorization, readCredential)]] (expect status401)
         expect status403 [auth, ("Origin", "https://foreign.invalid")]
         expect status400 [auth, ("X-Operator", "bob")]
+        forM_ [url, "/v1/shikigami/ops/ws"] \path -> do
+          foreignHost <- Client.fetch manager port methodGet path [(hHost, "foreign.invalid"), auth]
+          statusCode (Http.responseStatus foreignHost) @?= 421
+          assertBool "reject before verification or upgrade" ("host_not_allowed" `BS.isInfixOf` Lazy.toStrict (Http.responseBody foreignHost))
         when (host == Mounted) do
           forM_ ["/shikigami/ops/capabilities", "/shikigami/ops/v1/capabilities", "/v2/shikigami/ops/capabilities"] \alias ->
             forM_ [auth, (hAuthorization, readCredential)] \credential -> do
