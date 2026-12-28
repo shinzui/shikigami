@@ -1,7 +1,7 @@
 {-# LANGUAGE ViewPatterns #-}
 
 -- | Live views share samples only within one immutable grant snapshot.
-module Shikigami.Inspection.Operations.Live (Live, newLive, graphRead, upgrade, GraphProvider) where
+module Shikigami.Inspection.Operations.Live (Live, newLive, countersOf, graphRead, upgrade, GraphProvider) where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async
@@ -30,6 +30,7 @@ import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Reference
 import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Operations.Resources qualified as Resources
+import Shikigami.Inspection.Operations.Stats qualified as Stats
 import Shikigami.Inspection.Operations.Views qualified as Views
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph
@@ -74,14 +75,17 @@ restrict scope facts alias e = do
 
 data Group = Group !Int !Watch.Registry !(Async ())
 
-data Live = Live !(MVar (Map.Map Scope Group)) !Views.Views
+data Live = Live !(MVar (Map.Map Scope Group)) !Views.Views !Stats.Stats
 
-newLive :: IO Live
-newLive = Live <$> newMVar Map.empty <*> Views.newViews
+newLive :: Stats.Stats -> IO Live
+newLive counters = Live <$> newMVar Map.empty <*> Views.newViews <*> pure counters
+
+countersOf :: Live -> Stats.Stats
+countersOf (Live _ _ counters) = counters
 
 -- Registry lifetime follows the last socket, including interrupted upgrades.
 withGroup :: Live -> Scope -> Watch.Limits -> Watch.Source -> Watch.Budget -> (Watch.Registry -> IO ()) -> IO ()
-withGroup (Live groups _) scope limits source budget = bracket acquire release
+withGroup (Live groups _ _) scope limits source budget = bracket acquire release
   where
     acquire = modifyMVarMasked groups \current -> case Map.lookup scope current of
       Just (Group count registry thread) -> pure (Map.insert scope (Group (count + 1) registry thread) current, registry)
@@ -98,7 +102,7 @@ withGroup (Live groups _) scope limits source budget = bracket acquire release
       Nothing -> pure current
 
 upgrade :: Live -> Maybe GraphProvider -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Agents.Catalog -> GraphHooks -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO (Either Fault ()) -> WS.ServerApp
-upgrade live@(Live _ replacements) provider inventory relations resources attention catalog hooks settings handle scope current pending = do
+upgrade live@(Live _ replacements counters) provider inventory relations resources attention catalog hooks settings handle scope current pending = do
   let deliver :: IO a -> IO a
       deliver = Budget.withInspectionDelivery (inspectionLimitInt settings.deliveryDeadlineSeconds)
       valid = (== Just (Right ())) <$> timeout 500000 current
@@ -112,7 +116,7 @@ upgrade live@(Live _ replacements) provider inventory relations resources attent
       interval = inspectionLimitInt settings.refreshMillis * 1000
       limits = Watch.Limits views (views * inspectionLimitInt settings.maxConnections) interval interval
       budget = Watch.Budget \sample -> do
-        result <- Budget.withInspectionBudget (Feed.handleBudget handle) (inspectionLimitInt settings.readDeadlineSeconds) do
+        result <- Stats.refreshed counters $ Budget.withInspectionBudget (Feed.handleBudget handle) (inspectionLimitInt settings.readDeadlineSeconds) do
           Feed.checkFeedSchema handle >>= \case
             Feed.FeedSchemaMatches -> Just <$> sample
             _ -> pure Nothing
@@ -124,7 +128,7 @@ upgrade live@(Live _ replacements) provider inventory relations resources attent
               ok <- valid
               unless ok (fail "operator grant changed")
           }
-      protocol = Operations (\raw -> isJust provider && granted scope ReadGraph && isJust (parseReference raw)) (Views.prepare replacements inventory relations resources attention catalog settings handle scope valid)
+      protocol = Operations (\raw -> isJust provider && granted scope ReadGraph && isJust (parseReference raw)) (Views.prepare counters replacements inventory relations resources attention catalog settings handle scope valid)
       monitor = do
         remaining <- diffUTCTime scope.expires <$> getCurrentTime
         if remaining <= 0
@@ -132,12 +136,12 @@ upgrade live@(Live _ replacements) provider inventory relations resources attent
           else do
             threadDelay (ceiling (min 0.25 remaining * 1000000))
             ok <- valid
-            if ok then monitor else pure ()
-  admitted <- Feed.withFeedConnection handle do
+            if ok then monitor else atomically (Stats.add counters Stats.Denied 1)
+  admitted <- Feed.withFeedConnection handle $ Stats.counted counters Stats.Connections do
     stats <- newTVarIO (GraphStats 0 0 0 0 0 0)
     withGroup live scope limits source budget \registry -> do
       conn <- deliver (WS.acceptRequest pending)
-      race_ monitor (connectionLoop protocol settings handle fenced stats registry conn)
+      race_ monitor (connectionLoop (Just counters) protocol settings handle fenced stats registry conn)
   case admitted of
     Just () -> pure ()
     Nothing -> deliver (WS.rejectRequestWith pending WS.defaultRejectRequest {WS.rejectCode = 429, WS.rejectMessage = "Busy"})

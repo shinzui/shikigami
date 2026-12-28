@@ -35,6 +35,7 @@ import Network.WebSockets qualified as WS
 import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.TaskGraph qualified as G
 import Shikigami.AgentRun.Watch qualified as W
+import Shikigami.Inspection.Operations.Stats qualified as Stats
 import Shikigami.Inspection.Settings
 
 -- Qualification can pause a real sample or write, never replace owner facts.
@@ -172,7 +173,7 @@ upgrade settings handle hooks stats registry pending = do
   slot <- Feed.withFeedConnection handle do
     checked <- safe (Budget.withInspectionBudget (Feed.handleBudget handle) (inspectionLimitInt settings.readDeadlineSeconds) (Feed.checkFeedSchema handle))
     case checked of
-      Just (Right Feed.FeedSchemaMatches) -> deliver (WS.acceptRequest pending) >>= connectionLoop Native settings handle hooks stats registry
+      Just (Right Feed.FeedSchemaMatches) -> deliver (WS.acceptRequest pending) >>= connectionLoop Nothing Native settings handle hooks stats registry
       Just (Right Feed.FeedSchemaDrift) -> reject 409 "schema_drift"
       Just (Left Budget.InspectionTimedOut) -> reject 504 "timeout"
       _ -> reject 503 "unavailable"
@@ -220,10 +221,17 @@ emptyQueue = Queue Seq.empty Nothing False
 
 -- Recompute only on purge. A dequeue transfers the reservation to the
 -- writer. It is released after delivery, including on cancellation.
-data Outbox = Outbox {queue :: !(TVar Queue), totals :: !(TVar GraphStats), capacity :: !Int, byteCap :: !Integer, frameCap :: !Int, used :: !(TVar Integer)}
+data Outbox = Outbox {counters :: !(Maybe Stats.Stats), queue :: !(TVar Queue), totals :: !(TVar GraphStats), capacity :: !Int, byteCap :: !Integer, frameCap :: !Int, used :: !(TVar Integer)}
 
 charge :: Outbox -> Int -> Integer -> STM ()
 charge box n size = do
+  forM_ box.counters \counter -> do
+    Stats.add counter Stats.Queued (toInteger n)
+    Stats.add counter Stats.QueuedBytes size
+    used <- readTVar box.used
+    q <- readTVar box.queue
+    Stats.high counter Stats.PeakQueue (toInteger (Seq.length q.pending + fromEnum (isJust q.flying) + n))
+    Stats.high counter Stats.PeakBytes (used + size)
   modifyTVar' box.used (+ size)
   modifyTVar' box.totals (\s -> s {queued = s.queued + n, bytes = s.bytes + size})
 
@@ -234,6 +242,7 @@ purge :: Outbox -> Token -> STM ()
 purge box token = do
   q <- readTVar box.queue
   let (obsolete, rest) = Seq.partition ((== Just token) . (.owner)) q.pending
+  forM_ box.counters (\counter -> Stats.add counter Stats.Dropped (toInteger (Seq.length obsolete)))
   charge box (negate (Seq.length obsolete)) (negate (sum (fmap sizeOf obsolete)))
   writeTVar box.queue q {pending = rest}
 
@@ -242,7 +251,7 @@ offer box packet = do
   q <- readTVar box.queue
   size <- readTVar box.used
   if q.closed || Seq.length q.pending + fromEnum (isJust q.flying) >= box.capacity || size + sizeOf packet > box.byteCap || BS.length packet.payload > box.frameCap
-    then pure False
+    then forM_ box.counters (\counter -> Stats.add counter Stats.Dropped 1) >> pure False
     else do
       charge box 1 (sizeOf packet)
       writeTVar box.queue q {pending = q.pending |> packet}
@@ -283,6 +292,7 @@ data SocketProtocol = Native | Operations !(Text -> Bool) !(Text -> Aeson.Object
 replacement :: Outbox -> Text -> Token -> Maybe Value -> IO ()
 replacement box name token message = do
   let stop notice = do
+        forM_ box.counters (\counter -> Stats.add counter Stats.Resyncs 1)
         purge box token
         offerControl box (Packet name (Just token) True (Lazy.toStrict (encode (tag name notice))))
         writeTVar token False
@@ -317,6 +327,7 @@ sinkFor protocol box name token = W.Sink prepare invalidate
                   )
               W.TooLarge -> problem "frame_too_large"
               _ -> control "resync"
+        forM_ box.counters (\counter -> Stats.add counter (if event == W.Stale then Stats.Stale else Stats.Resyncs) 1)
         offerControl box (packet (event /= W.Stale) body)
         when (event /= W.Stale) (writeTVar token False)
     prepare (W.Deliver frame end _) = do
@@ -335,10 +346,10 @@ sinkFor protocol box name token = W.Sink prepare invalidate
                 pure accepted
     prepare event = pure (invalidate event >> pure False)
 
-connectionLoop :: SocketProtocol -> InspectionSettings -> Feed.FeedHandle -> GraphHooks -> TVar GraphStats -> W.Registry -> WS.Connection -> IO ()
-connectionLoop protocol settings handle hooks stats registry connection = do
+connectionLoop :: Maybe Stats.Stats -> SocketProtocol -> InspectionSettings -> Feed.FeedHandle -> GraphHooks -> TVar GraphStats -> W.Registry -> WS.Connection -> IO ()
+connectionLoop counters protocol settings handle hooks stats registry connection = do
   box <-
-    Outbox
+    Outbox counters
       <$> newTVarIO emptyQueue
       <*> pure stats
       <*> pure (inspectionLimitInt settings.maxQueuedFrames)
@@ -367,7 +378,10 @@ connectionLoop protocol settings handle hooks stats registry connection = do
               Operations _ _ -> send (tag name (control "ack"))
             attach token >>= \case
               Nothing -> send (tag name (problem "view_limit")) >> pure current
-              Just sub -> pure (Map.insert name (token, sub) current)
+              Just sub -> do
+                let modifyCount n = atomically (forM_ counters (\counter -> Stats.add counter Stats.Views n))
+                modifyCount 1
+                pure (Map.insert name (token, sub `finally` modifyCount (-1)) current)
       reader = forever do
         message <- WS.receiveDataMessage connection
         let command = case message of

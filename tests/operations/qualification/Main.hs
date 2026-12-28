@@ -103,7 +103,7 @@ install rev runs = do
   let operator (name, rights) =
         object
           [ "subject" .= name,
-            "token" .= B.unpack (who keys name) . bearer,
+            "token" .= B.unpack (who keys name).bearer,
             "operations" .= rights,
             "expires" .= expires,
             "restrictions" .= object ["agent" .= (if name == "viewer" then String "portable-note" else Null), "repository" .= Null, "objective" .= Null, "run" .= Null]
@@ -138,13 +138,13 @@ type Call = String -> String -> Maybe Value -> Int -> IO Value
 request :: H.Manager -> Int -> Keys -> Call
 request manager port keys label path body code = do
   target <- H.parseRequest (address port ++ base ++ path)
-  let headers = [(hAuthorization, "Bearer " <> (who keys label) . session), (hOrigin, B.pack (address port)), (hContentType, "application/json")]
+  let headers = [(hAuthorization, "Bearer " <> (who keys label).session), (hOrigin, B.pack (address port)), (hContentType, "application/json")]
   key <- secret
   response <- H.httpLbs target {H.method = maybe methodGet (const methodPost) body, H.requestHeaders = headers ++ [("Idempotency-Key", key) | path == "commands"], H.redirectCount = 0, H.requestBody = H.RequestBodyLBS (maybe "" encode body)} manager
   let bytes = L.toStrict (H.responseBody response)
       actual = statusCode (H.responseStatus response)
   check (label ++ " " ++ takeWhile (\c -> c /= '/' && c /= '?') path ++ " expected " ++ show code ++ " received " ++ show actual) (actual == code)
-  check "sensitive wire data" (all (\needle -> not (needle `B.isInfixOf` bytes)) (["PRIVATE_PROBE", "private-reason", "awakeableId"] ++ map (. bearer) keys))
+  check "sensitive wire data" (all (\needle -> not (needle `B.isInfixOf` bytes)) (["PRIVATE_PROBE", "private-reason", "awakeableId"] ++ map (.bearer) keys))
   maybe (fail "malformed reply") pure (decode (H.responseBody response))
 
 field :: (FromJSON a) => Value -> Key -> a
@@ -183,8 +183,8 @@ withHost manager port upstream native writes action = do
 
 exercise :: H.Manager -> Int -> Keys -> IO ()
 exercise manager port keys = do
-  capabilities <- Client.discover manager port (who keys "viewer") . session
-  check "deployment" (capabilities . deployment == "qualification")
+  capabilities <- Client.discover manager port (who keys "viewer").session
+  check "deployment" (capabilities.deployment == "qualification")
   let call = request manager port keys
   first <- call "viewer" "runs?first=1" Nothing 200
   [row] <- pure (nodes first)
@@ -192,7 +192,7 @@ exercise manager port keys = do
   _ <- call "viewer" "runs/batch" (Just (object ["ids" .= [ref]])) 200
   _ <- call "viewer" "commands/preview" (Just (object ["kind" .= String "cancel-run", "target" .= ref])) 404
   _ <- call "viewer" ("runs/" ++ ref ++ "/graph") Nothing 200
-  let headers = [(hAuthorization, "Bearer " <> (who keys "viewer") . session), (hOrigin, B.pack (address port))]
+  let headers = [(hAuthorization, "Bearer " <> (who keys "viewer").session), (hOrigin, B.pack (address port))]
   let connect = WS.runClientWith "127.0.0.1" port (base ++ "ws") WS.defaultConnectionOptions headers \peer -> do
         WS.sendTextData peer (encode (Client.subscribe "probe" (T.pack ref)))
         Just ack <- decode <$> WS.receiveData peer
@@ -222,7 +222,7 @@ command call principal action ref = do
 
 perimeter :: H.Manager -> Int -> Int -> Keys -> IO ()
 perimeter manager port upstream keys = do
-  let auth = (hAuthorization, "Bearer " <> (who keys "viewer") . session)
+  let auth = (hAuthorization, "Bearer " <> (who keys "viewer").session)
       probe p path hs code = do
         reply <- Client.fetch manager p methodGet path hs
         check ("perimeter " ++ show code) (statusCode (H.responseStatus reply) == code)
@@ -235,7 +235,7 @@ perimeter manager port upstream keys = do
   probe port "/keiro/ready" [auth] 404
   probe upstream caps [(hHost, "other.invalid")] 421
   probe upstream caps [auth] 401
-  probe port caps [(hAuthorization, "Bearer " <> (who keys "viewer") . bearer)] 401
+  probe port caps [(hAuthorization, "Bearer " <> (who keys "viewer").bearer)] 401
 
 browser :: Int -> B.ByteString -> IORef Bool -> IO ()
 browser port nonce done = do
@@ -248,13 +248,13 @@ browser port nonce done = do
 hurl :: Int -> Keys -> IO ()
 hurl port keys = do
   dir <- getCurrentDirectory
-  B.writeFile "sessions" $ B.unlines [B.pack label <> "=" <> (who keys name) . session | (label, name) <- [("operator", "viewer"), ("reviewer", "reviewer"), ("receipts", "controller"), ("auditor", "auditor")]]
+  B.writeFile "sessions" $ B.unlines [B.pack label <> "=" <> (who keys name).session | (label, name) <- [("operator", "viewer"), ("reviewer", "reviewer"), ("receipts", "controller"), ("auditor", "auditor")]]
   void (run "bash" ["web/run.sh", address port, dir ++ "/sessions", address port])
 
 revocation :: H.Manager -> Int -> IORef Keys -> Keys -> IO ()
 revocation manager port active keys = do
   let reviewer = who keys "reviewer"
-      headers = [(hAuthorization, "Bearer " <> reviewer . session), (hOrigin, B.pack (address port))]
+      headers = [(hAuthorization, "Bearer " <> reviewer.session), (hOrigin, B.pack (address port))]
   Just () <- timeout 6000000 $ WS.runClientWith "127.0.0.1" port (base ++ "ws") WS.defaultConnectionOptions headers \peer -> do
     WS.sendTextData peer (encode (Client.watchSelection "inbox" "approvals" (object [])))
     Just ack <- decode <$> WS.receiveData peer
@@ -268,9 +268,9 @@ revocation manager port active keys = do
           void (WS.receiveData peer :: IO L.ByteString)
           fail "a revoked session received new data"
     closed `catch` (\(_ :: WS.ConnectionException) -> pure ())
-  reply <- Client.fetch manager port methodGet (base ++ "approvals") [(hAuthorization, "Bearer " <> reviewer . session)]
+  reply <- Client.fetch manager port methodGet (base ++ "approvals") [(hAuthorization, "Bearer " <> reviewer.session)]
   check "revoked session admitted" (H.responseStatus reply == status401)
-  void (Client.discover manager port (who keys "viewer") . session)
+  void (Client.discover manager port (who keys "viewer").session)
 
 served :: H.Manager -> String -> IO a -> IO a
 served manager program action = do

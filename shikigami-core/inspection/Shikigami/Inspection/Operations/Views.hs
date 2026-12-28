@@ -16,6 +16,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
+import GHC.Clock (getMonotonicTimeNSec)
 import Keiro.Ops.Http.Budget qualified as Budget
 import Keiro.Ops.Http.Feed qualified as Feed
 import Relay.Pagination (Direction (..), PageRequest (..))
@@ -28,6 +29,7 @@ import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Reference (RunReference, parseReference)
 import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Operations.Resources qualified as Resources
+import Shikigami.Inspection.Operations.Stats qualified as Stats
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (AttachView)
 
@@ -49,8 +51,8 @@ parseFilters fields = do
   let get name = Keys.lookup name parsed
   Fleet.filtered Just (const Nothing) (get "agent") (get "trigger") (get "objective") (get "lifecycle") (get "activity") (get "from") (get "until")
 
-prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
-prepare (Views groups) source relations resources attention catalog settings handle scope valid view fields = do
+prepare :: Stats.Stats -> Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
+prepare counters (Views groups) source relations resources attention catalog settings handle scope valid view fields = do
   provider <- source
   filters <- case view of
     "approvals" -> do
@@ -91,7 +93,7 @@ prepare (Views groups) source relations resources attention catalog settings han
       Nothing -> do
         listeners <- newTVarIO (Map.singleton identifier listener)
         stream <- UUID.toText <$> UUID.nextRandom
-        worker <- asyncWithUnmask \unmask -> unmask (loop listeners stream provider filters 0 Nothing)
+        worker <- asyncWithUnmask \unmask -> unmask (getMonotonicTimeNSec >>= loop listeners stream provider filters 0 Nothing)
         pure (Map.insert key (Worker listeners worker) active)
     pure (release identifier)
   where
@@ -130,10 +132,11 @@ prepare (Views groups) source relations resources attention catalog settings han
                     _ -> pure Nothing
             _ -> pure Nothing
 
-    loop listeners stream provider filters serial previous = do
-      outcome <- try @SomeException (Budget.withInspectionBudget (Feed.handleBudget handle) (inspectionLimitInt settings.readDeadlineSeconds) (sample provider filters))
+    loop listeners stream provider filters serial previous lastGood = do
+      outcome <- Stats.refreshed counters $ try @SomeException (Budget.withInspectionBudget (Feed.handleBudget handle) (inspectionLimitInt settings.readDeadlineSeconds) (sample provider filters))
       viewers <- readTVarIO listeners
-      (next, latest) <- case outcome of
+      now <- getMonotonicTimeNSec
+      (next, latest, good) <- case outcome of
         Left exception | Just (_ :: SomeAsyncException) <- fromException exception -> throwIO exception
         Right (Right (Just (stamp, coverage, body))) -> do
           let stable = case body of Object fields' -> Object (Keys.delete "observedAt" fields'); other -> other
@@ -143,9 +146,10 @@ prepare (Views groups) source relations resources attention catalog settings han
           forM_ viewers \(Viewer sent deliver) -> do
             lastSent <- readIORef sent
             when (lastSent /= current) (deliver (Just frame) >> writeIORef sent current)
-          pure (current, bounded)
+          pure (current, bounded, now)
         _ -> do
           forM_ viewers \(Viewer _ deliver) -> deliver Nothing
-          pure (serial, Nothing)
+          atomically $ Stats.high counters Stats.MaxStaleMicros (toInteger (now - lastGood) `div` 1000)
+          pure (serial, Nothing, lastGood)
       threadDelay (1000 * inspectionLimitInt settings.refreshMillis)
-      loop listeners stream provider filters next latest
+      loop listeners stream provider filters next latest good

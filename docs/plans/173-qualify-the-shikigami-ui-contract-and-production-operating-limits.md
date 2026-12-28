@@ -88,6 +88,29 @@ route labels and trace context cross that boundary. The application
 gets the original request with the trace vault. The targeted checks
 passed with both in-memory exported span and request-log assertions.
 
+The isolated listener now emits bounded process counters every five
+seconds and at shutdown. All 121 server tests passed. The packaged
+macOS and Apple guest builds started independently.
+
+### Load protocol recorded before measurement
+
+Use the Apple M5 Ultra host, arm64 Darwin and local PostgreSQL 18
+over a private socket, default RTS and one server and worker. Clone one
+seed containing a parked review, suspended oldest job, five delegated
+children, an uncertain charge and 128 completed jobs. Run three
+matched rounds of disabled, enabled idle, capacity and overload.
+Warm up with four public heartbeat workflows. Measure 24 more in
+groups of four from POST to observed completion. At capacity use two
+simultaneous operators, two sockets, four views, four read slots,
+500 ms refresh, one second read deadline and a four-frame queue
+per socket. Include shared and distinct selections and at least
+12 command previews. Under overload block audit reads, flood that
+endpoint and leave a socket unread. For each matched capacity arm
+require throughput at least 90% of disabled and p95 at most 120%
+of disabled. Require all workflows to finish, overload to refuse,
+all receipts preserved and all gauges released. Do not infer limits
+for another host, pack or replica topology.
+
 ## Surprises & Discoveries
 
 The operations router branches before Keiro's composed native router.

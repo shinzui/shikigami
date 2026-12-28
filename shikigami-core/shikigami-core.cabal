@@ -919,6 +919,7 @@ library inspection
     Shikigami.Inspection.Operations.Resources
     Shikigami.Inspection.Operations.ReviewControl
     Shikigami.Inspection.Operations.Selection
+    Shikigami.Inspection.Operations.Stats
     Shikigami.Inspection.Operations.Supervision
     Shikigami.Inspection.Operations.Timeline
     Shikigami.Inspection.Operations.Views

@@ -56,6 +56,7 @@ import Shikigami.Flow.Pack (ObservationProvider, SiteReader, WatchdogReader)
 import Shikigami.Inspection.Catalog (loadInspectionHooks)
 import Shikigami.Inspection.Operations qualified as Operations
 import Shikigami.Inspection.Operations.Reference (References)
+import Shikigami.Inspection.Operations.Stats qualified as Stats
 import Shikigami.Inspection.Settings (InspectionSettings (..), MutationAccess (..), OperationsSettings (..), inspectionHostText, inspectionLimitInt, inspectionOriginText, inspectionPortInt, revealInspectionCredential)
 import Shikigami.Inspection.TaskGraph (GraphHooks (..), GraphStats (..), defaultGraphHooks, withGraphs)
 import Shikigami.Log qualified as Log
@@ -173,11 +174,12 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
     Pgmq.withInspectRuntime pgmqConfig (Pgmq.poolEnv pool Nothing) \pgmq ->
       Ops.withFeedHandle http feeds inspectionStore \handle -> do
         keiro <- Ops.opsApplicationWithFeeds http handle hooks inspectionStore
+        counters <- Stats.new
         operations <- case (graphs, settings.operations) of
           (Just (graphHooks, Just inputs), Just config) -> do
             verify <- Operations.fileVerifier settings config
             let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations inputs.sites inputs.watchdogs (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) inputs.workers control
-            Just . inputs.monitor <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
+            Just . inputs.monitor <$> Operations.measuredApplication counters settings handle verify graphHooks operationsProviders
           _ -> pure Nothing
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras
             boundedCompanions = map (\surface -> surface {Ops.application = boundedCompanion settings companionBudget surface.application}) companions
@@ -189,7 +191,8 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
                     _ : "shikigami" : "ops" : _ -> respond (failure status404 "not_found")
                     "shikigami" : "ops" : _ -> respond (failure status404 "not_found")
                     _ -> native req respond
-              Ops.withOpsHttpServer server application \listener -> do
+              let report = if isJust operations then Stats.report logger counters else id
+              report $ Ops.withOpsHttpServer server application \listener -> do
                 Log.logInfo logger "inspection.listening" ["host" .= (inspectionHostText settings.host), "port" .= listener.serverPort, "scope" .= ("this-process" :: Text)]
                 result <- race (wait listener.serverThread >> fail "inspection listener stopped unexpectedly") (action (Just (InspectionRuntime listener.serverPort handle stats (readTVar metricsState.connectionCount))))
                 either pure pure result

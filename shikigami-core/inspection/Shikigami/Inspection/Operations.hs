@@ -3,6 +3,7 @@
 -- | Operator requests keep their complete path and never enter native auth.
 module Shikigami.Inspection.Operations
   ( operationsApplication,
+    measuredApplication,
     Providers (..),
     WorkerProvider (..),
     WorkerReview (..),
@@ -24,8 +25,9 @@ where
 
 import Control.Concurrent.Async (race, wait, withAsync)
 import Control.Concurrent.MVar
+import Control.Concurrent.STM (atomically)
 import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson qualified as A
 import Data.ByteString qualified as BS
@@ -70,6 +72,7 @@ import Shikigami.Inspection.Operations.Reference (References, RunReference, Veri
 import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Operations.Resources qualified as Resources
 import Shikigami.Inspection.Operations.ReviewControl qualified as ReviewControl
+import Shikigami.Inspection.Operations.Stats qualified as Stats
 import Shikigami.Inspection.Operations.Timeline qualified as Activity
 import Shikigami.Inspection.Operations.Worker (WorkerProvider (..), WorkerReview (..))
 import Shikigami.Inspection.Settings
@@ -104,7 +107,12 @@ commandTargets settings providers scope runs
 
 operationsApplication :: InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application
 operationsApplication native handle verify hooks providers = do
-  live <- newLive
+  counters <- Stats.new
+  measuredApplication counters native handle verify hooks providers
+
+measuredApplication :: Stats.Stats -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application
+measuredApplication counters native handle verify hooks providers = do
+  live <- newLive counters
   catalog <- Agents.newCatalog hooks.clock providers.catalog providers.directory
   inventory <- traverse (Fleet.newSource hooks.clock) providers.inventory
   relations <- traverse (Relations.newSource hooks.clock providers.graphs providers.sites) providers.inventory
@@ -117,7 +125,13 @@ operationsApplication native handle verify hooks providers = do
 application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Maybe Activity.Source -> Commands.History -> Application
 application live native handle verify hooks providers catalog inventory relations resources attention activity history request respond = do
   requestId <- UUID.toASCIIBytes <$> UUID.nextRandom
-  let send = respond . mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>)
+  let send response = do
+        let code = statusCode (responseStatus response)
+        atomically do
+          when (code `elem` [401, 403]) (Stats.add (countersOf live) Stats.Denied 1)
+          when (code == 429) (Stats.add (countersOf live) Stats.Overload 1)
+          when (mutationPath request && code >= 500) (Stats.add (countersOf live) Stats.CommandUnavailable 1)
+        respond (mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>) response)
       reject = send . failure
   case native.operations of
     Just settings | settings.reads -> case checkRequest native settings request of
@@ -150,7 +164,7 @@ application live native handle verify hooks providers catalog inventory relation
         let (budget, deadline) = case providers.control of
               Just (_, capacity) | mutationPath request -> (capacity, inspectionLimitInt native.mutationDeadlineSeconds)
               _ -> (Feed.handleBudget handle, inspectionLimitInt native.readDeadlineSeconds)
-        result <- Budget.withInspectionAdmission budget do
+        result <- Budget.withInspectionAdmission budget $ Stats.counted (countersOf live) (if mutationPath request then Stats.Commands else Stats.Reads) do
           ready <- newEmptyMVar
           delivered <- newEmptyMVar
           let serveRequest = do
