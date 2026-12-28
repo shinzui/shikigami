@@ -68,8 +68,8 @@ effects are still unresolved.
 ## Progress
 
 - [x] 2026-12-28. M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
-- [ ] M2. A run and its eligible descendants can be cancelled without touching a successor.
-- [ ] M3. Eligible worker recovery and disabled controls are distinguishable to clients.
+- [x] 2026-12-28. M2. A run and its eligible descendants can be cancelled without touching a successor.
+- [x] 2026-12-28. M3. Eligible worker recovery and disabled controls are distinguishable to clients.
 
 
 2026-12-27. M1 is in progress. The owner transaction commits a final
@@ -350,6 +350,23 @@ that entry and checking both required private file arguments, all 121
 server tests passed. The trials used disposable databases and private
 temporary credentials. No deployment or gateway was changed.
 
+
+M2 and M3 passed on the migrated development profile. The full
+PostgreSQL run passed 661 cases. The additional boundary test
+verified refusal at 100 children. The final 143 focused cases passed. Worker follow-up checks
+retained the old result without allowing the prior run to control a
+new assignment. An authorized worker or handoff edge links back to
+run detail for capability discovery. The regression runs passed
+1,007 core, 314 worker and 121 server tests. The HTTP, socket and
+CLI comparisons, 11 kernel checks and Keiro conformance passed.
+
+[FRIC-166](../friction-log/166-reviewed-generations-cannot-be-held-through-a-resource-transaction.md)
+is resolved by the pinned workflow guard. Keep the owner receipt
+and the request separate even after recovery. A confirmed workflow
+stop cannot establish settlement of another owner's work. Worker
+mutations were exercised at the owner boundary. The listening
+fixture exercises refusal without a qualified provider. Production
+enablement still requires the appropriate provider and Plan 173.
 
 ## Context and Orientation
 

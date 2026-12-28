@@ -57,8 +57,8 @@ cannot list requests, see protected context or submit decisions.
 
 ## Progress
 
-- [ ] M1. Only the right approver sees a current request and its notification.
-- [ ] M2. Approval, rejection, timeout and retries converge on one attributable owner outcome.
+- [x] 2026-12-28. M1. Only the right approver sees a current request and its notification.
+- [x] 2026-12-28. M2. Approval, rejection, timeout and retries converge on one attributable owner outcome.
 
 
 2026-12-28. M1 owner and contract checkpoint. Migration 0066 retains a
@@ -169,6 +169,22 @@ Keep the public review reference, decision receipt and private wake token distin
 
 ## Outcomes & Retrospective
 
+
+Both milestones passed on disposable migrated databases. Each
+listener passed the contract check, including the review inbox,
+batch and scoped denial. A parked review disappeared immediately
+after its decision. Only the winning remote operation had an
+operator receipt. Local resolution and timeout retained their
+owner outcomes. The paired cancellation trial left no actionable
+wait. A protected Skill ran once after approval and never after
+rejection. A retried notification used the same link.
+
+Regression passed 661 PostgreSQL, 1,007 core, 314 worker, 127 agent,
+121 server, 91 Kikan and 115 watchdog tests. All 11 kernel checks
+and Keiro conformance passed. [FRIC-167](../friction-log/167-the-watchdog-suite-recompiles-core-fixtures-outside-their-package.md)
+is resolved by sharing core's compiled fixtures. Neither notification
+transport delivery guarantees nor an external identity provider or
+UI deployment were tested. Plan 173 owns the gateway trial.
 
 ## Context and Orientation
 

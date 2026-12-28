@@ -2,6 +2,7 @@ GET {{url}}/v1/shikigami/ops/capabilities
 Authorization: Bearer {{operator}}
 HTTP 200
 [Asserts]
+header "Content-Type" startsWith "application/json"
 header "X-Request-Id" exists
 header "Cache-Control" == "no-store"
 jsonpath "$.major" == 1

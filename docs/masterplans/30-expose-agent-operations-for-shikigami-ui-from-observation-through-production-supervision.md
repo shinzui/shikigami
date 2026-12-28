@@ -109,9 +109,9 @@ live reads. A stream of runtime events would expose internals and miss retained 
 | 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | Complete |
 | 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | Complete |
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | Complete |
-| 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | In Progress |
-| 6 | List and resolve pending agent approvals under operator authority | [docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) | EP-5 M1 | EP-4 | In Progress |
-| 7 | Qualify the shikigami-ui contract and production operating limits | [docs/plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md) | EP-1 through EP-6 complete | None | Not Started |
+| 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | Complete |
+| 6 | List and resolve pending agent approvals under operator authority | [docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) | EP-5 M1 | EP-4 | Complete |
+| 7 | Qualify the shikigami-ui contract and production operating limits | [docs/plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md) | EP-1 through EP-6 complete | None | In Progress |
 
 
 ## Dependency Graph
@@ -227,33 +227,20 @@ without relying on either UI repository.
 
 ## Progress
 
-2026-12-28. EP-1 through EP-4 are complete. Observe still needs EP-7. Both
-hosts passed the fleet checks and the 654-case PostgreSQL suite passed.
-The measured batch read releases EP-3 and EP-4. EP-3 verified direct
-delegation and parallel wait evidence before display filtering and tested live
-relations on both hosts. Worker and optional machine observations are wired.
-The retained timeline survived restart on both hosts. EP-3 M1 supplies the
-owner inventory for EP-5 M2. The read alone cannot
-fence cancellation. EP-3 passed regression and replay checks. EP-4 proved that
-root and execution capacity polls can read committed balances during admission.
-Both hosts passed late settlement and attention isolation checks.
-EP-4 passed all six suites, including 656 PostgreSQL tests. The attention feed now includes personal command outcomes.
-Repeat with the EP-6 review source.
-
-EP-5 serves receipt and audit reads. The root owner now holds the reviewed
-workflow incarnations through commit. Enrollment and legacy seeding
-serialize and root-backed record appends lock the root. Both hosts passed
-trusted grant replacement, opt-in stop submission and lost-reply recovery.
-EP-5 M1 released EP-6 and EP-5 M2. Both listening fixtures passed
-the output review race against a competing decision and against
-cancellation. The nested approval withheld its result from the cancelled
-parent and the completed execution remained separately identified.
-Worker closure and reviewed handoff recovery have owner tests.
-The features remain opt-in. Regression and release checks are open.
-EP-7 awaits all six children. Neither
-release is ready and no gateway or production trial has run.
+2026-12-28. EP-1 through EP-6 are complete. Both serving compositions
+passed 26 Hurl requests each and the paired review, cancellation,
+authority and receipt checks. Worker mutations have owner evidence.
+EP-7 is in progress. Observe and Supervise still require the combined
+gateway trial and production operating limits. No managed deployment
+has been changed.
 
 ## Surprises & Discoveries
+
+The same worker session can serve a later assignment within one epoch.
+Keep the prior result visible without transferring control over its
+successor. A worker relation directs the client back to its owning
+run to discover candidate operations. Recheck on preview and admission.
+
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
 and [FRIC-166](../friction-log/166-reviewed-generations-cannot-be-held-through-a-resource-transaction.md)
