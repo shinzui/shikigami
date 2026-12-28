@@ -12,13 +12,14 @@ okf_version: "0.2"
 - [Addressed durable conversations](addressed-conversations.md) - Consume addressed messages, preserve conversation turns, and rotate a durable workflow generation after every reply.
 - [Advisory practice-review orchestration](advisory-practice-review.md) - In the Kikan distribution, run a registered advisory review flow with pinned evidence contracts, validated verdicts, review memory, and deduplicated attention.
 - [Agent memory and sessions](agent-memory-and-sessions.md) - Recall prior agent learnings and record session outcomes with configurable automatic memory policy.
+- [Scoped agent operations](agent-operations-observation.md) - Discover admitted runs, follow live dependencies and inspect retained evidence, usage, shared budgets and attention within operator grants.
 - [Governed assignment execution selection](assignment-execution-selection.md) - Admit and retain exact provider, model and option bindings for whole assignments.
 - [Authorized sink delivery and outbox](authorized-sink-outbox.md) - Dispatch declared external outputs with permission checks, durable intents, retry classification, and delivery receipts.
 - [CLI sessions as governed Skill model providers](cli-session-model-providers.md) - Use the local operator's Claude Code or Codex login as a Skill's model while every action it takes stays a Shikigami tool call.
 - [Continuing worker session primitives](continuing-worker-primitives.md) - Retain ordered assignments, results and event cursors and admit scoped worker control with conditional ownership.
 - [Database migrations and bootstrap](database-migrations-and-bootstrap.md) - Apply a dependency-ordered database plan, reconcile memory read models, and refuse incompatible migration history at runtime startup.
 - [Declared-agent HTTP catalog](declared-agent-http-catalog.md) - Discover boot-loaded declarations and current lifecycle admission through authenticated HTTP, Relay pages, and a typed client.
-- [Durable Dhall playbooks](declared-playbooks.md) - Compose coding, tool, approval and reflection steps across repositories in a pinned Dhall bundle.
+- [Durable Dhall playbooks](declared-playbooks.md) - Compose coding, tool, approval, gate and reflection steps across repositories in a pinned Dhall bundle.
 - [Declared CLI and MCP tools](declared-tools.md) - Attach exact CLI argument patterns or approved MCP tools to the agent declaration and record admitted and refused calls.
 - [Durable agent runs and Flows](durable-agent-flows.md) - Resume agent lifecycles and composed Haskell Flows from journaled steps after suspension or restart.
 - [Durable coding-agent workers](durable-coding-agents.md) - Run Claude Code or Codex against a granted checkout and recover the same attempt after interruption.
@@ -39,6 +40,7 @@ okf_version: "0.2"
 - [Program and Skill execution](program-and-skill-execution.md) - Execute registered programs or instruction-directory Skills and return JSON, with a bounded tool loop for Skills.
 - [Recoverable Skill execution](recoverable-skill-execution.md) - Retain protected model and tool operations, compose bounded harness policies and recover accepted durable work.
 - [Repository catalog admission](repository-catalog-admission.md) - Resolve only operator-approved canonical repository identities and immutable base revisions.
+- [Reviewed agent supervision](reviewed-agent-supervision.md) - Decide pending reviews, stop root admissions, cancel a verified run tree or control an eligible worker with attributed, recoverable receipts.
 - [Revision-pinned tool overlays](revision-pinned-tool-overlays.md) - Resolve additive Skill tools against an operator catalog, acquire exact-revision leases, and release them on every exit.
 - [Root resource accounting](root-resource-accounting.md) - Reserve root-wide time, capacity, token and cost allowances across descendants and retain uncertain usage.
 - [Per-run action record](run-action-record.md) - Inspect admissions, authority decisions and delivery evidence and check the invariants observable from a run.

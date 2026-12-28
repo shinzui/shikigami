@@ -1,5 +1,14 @@
 # Bundle Update Log
 
+## 2026-12-28
+
+- Added [DOC-26](agent-operations.md) for fleet observation, approvals,
+  command confirmation and lost-reply recovery. Distinguished the public
+  API, native inspection, private operations and local controls.
+- Updated setup, CLI syntax, Skill tool selection and summaries, playbook
+  verdicts, watchdog coverage and approval guidance. Checked the built
+  command help, migration plan, stock validation and deterministic behavior example.
+
 ## 2026-12-27
 
 * **Update**: DOC-21 explains the local run watch, action expiry and recovery after a missed update.

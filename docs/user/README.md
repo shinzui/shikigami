@@ -3,11 +3,11 @@ type: "Navigation"
 title: "Shikigami — User Guide"
 description: "Find the right guide for declaring, running, and operating Shikigami agents."
 docId: "DOC-1"
-timestamp: "2026-12-03T12:00:00Z"
+timestamp: "2026-12-28T23:15:00Z"
 tags: ["navigation", "agents"]
 generated:
-  by: process:shikigami-user-docs-okf-migration
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Shikigami — User Guide
@@ -50,7 +50,10 @@ up PostgreSQL, use [Getting Started](getting-started.md).
 | Extend an executable with compiled behavior | [Flow packs](flows.md#flow-packs), [typed decisions](typed-decisions.md), [package architecture](../architecture/packages.md) |
 | Let a Flow cite committed repository files | [Reading pinned repository evidence](flows.md#reading-pinned-repository-evidence), [operator setup](../operations/repository-evidence.md) |
 | Run a Kikan integration | [Kikan outputs and grants](sinks.md), [stream detectors](detectors.md), [living-loop walkthrough](living-loop.md) |
-| Operate or inspect runs | [CLI reference](cli.md), [HTTP API](http-api.md), [configuration](../operations/configuration.md), [memory and sessions](memory.md), [Keiro UI inspection](../operations/inspection.md#connect-keiro-ui) |
+| Explain a wait or inspect token and cost coverage | [Local run graphs](local-operator.md#what-you-granted-and-what-happened), [model usage](local-operator.md#inspect-model-usage) |
+| Submit work or follow its outcome | [Public HTTP API](http-api.md), [CLI reference](cli.md), [memory and sessions](memory.md) |
+| Supervise a fleet, review an approval or recover a receipt | [Agent operations](agent-operations.md), [deployment limits](../operations/shikigami-ui.md) |
+| Inspect queues, processors and workflow topology | [Configuration](../operations/configuration.md), [Keiro UI inspection](../operations/inspection.md#connect-keiro-ui) |
 | Track longer work | [Objectives](objectives.md), [external trackers](objective-trackers.md), [adaptive delivery](adaptive-delivery.md) |
 | Use the organizational packs | [Practice reviews](architecture-practice-reviews.md), [watchdog](watchdog.md), [unrequested work](unrequested-work.md) |
 
@@ -66,7 +69,7 @@ Kikan output or Flow needs an executable composed with its pack. Use
 Durable coding-agent launches, declared CLI/MCP tools and the Claude Code or
 Codex model providers currently require local-operator authority. The Kikan
 binding still refuses coding-agent launches: Kikan-En released a launch action
-([IR-5](mori://shinzui/kikan-en/improvement-requests/IR-5)) on 2026-12-03, and
+([IR-5](mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-5)) on 2026-12-03, and
 the binding has not adopted it yet. The [portability example](outputs.md#one-declaration-two-compositions)
 shows the common subset, and the [invariant audit](../architecture/kernel-invariants.md)
 records what was checked under each composition.

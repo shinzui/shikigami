@@ -3,11 +3,11 @@ type: Use Case
 title: Adaptive autonomous delivery
 description: Deliver a verified outcome through a recoverable coordinator that adapts worker assignments, context, models, hierarchy, and concurrency within explicit authority and shared limits.
 generated:
-  by: process:claude-code
-  at: "2026-12-03T18:00:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 useCaseId: UC-1
 status: draft
-timestamp: "2026-12-03T18:00:00Z"
+timestamp: "2026-12-28T23:15:00Z"
 origin: mori://shinzui/shikigami
 tags: [autonomous-delivery, coordination, durable-agents, repository-work, recovery]
 themes: [autonomous-work]
@@ -136,15 +136,15 @@ adaptive coordination and periodic reflection rather than a mandatory delivery p
 This use case belongs to the [autonomous-work theme](themes/autonomous-work.md).
 No skill is installed and no recurring automation is started by this documentation.
 
-**Draft; not qualified end to end with a real model.** Recovery, model selection,
+**Draft pending a bounded live model trial.** Recovery, model selection,
 continuing workers, repository workspaces, objective checkpoints and recurring
 mandates are delivered. [Plan 86](../plans/86-qualify-integrated-adaptive-autonomous-delivery.md)
 qualified the integrated adaptive scenario in a two-repository native fixture and
 delivered a guarded live adapter with key-free qualification. Its remaining milestone
 integrates trusted billing reconciliation and runs the bounded actual-model trial under
-production authority. The feature states describe coverage, not a fresh live
-qualification. This documentation change (2026-12-03, at `f09d4cea`) runs catalog
-checks, not runtime acceptance.
+production authority. The [operations trials](../evidence/operations/README.md)
+used a stub provider. They cover supervision and recovery independently of
+the delivery trial.
 
 ## User journey
 
@@ -203,7 +203,24 @@ The canonical use-case identity is
 | [Declared MCP tools](../capabilities/declared-tools.md) (plans 128, 142 and 143) and [plan 12](../plans/12-per-agent-mcp-server-declaration-in-agent-dhall.md) | Approved stdio and remote MCP tools on a declaration, with authority checked before every send and durable replay. | Declared tools run only under the local-operator tier; plan 12, MCP for the other tiers, is not started. MCP configuration alone supplies neither coordination semantics nor mutation authority. |
 | [Plan 79](../plans/79-qualify-local-agent-execution-and-prioritize-production-readiness.md) | Packaging and bounded service-health qualification work. | Its supervised deployment and live/fault milestones remain unfinished; the tool-free reporter does not qualify autonomous coding. |
 
-Current runtime boundaries remain material. Ordinary Skills with delegates take the
+## Supervision during delivery
+
+Follow [UC-2](supervise-agent-runs.md) when a coordinator appears quiet.
+[Run observations](../capabilities/agent-operations-observation.md) show
+current dependencies and retained evidence within the operator's scope.
+Use [root accounting](../capabilities/root-resource-accounting.md) for
+shared reservations. One assignment's known costs can omit descendants,
+discarded work awaiting settlement and unknown provider charges.
+
+[Reviewed controls](../capabilities/reviewed-agent-supervision.md) let a
+supervisor stop further admissions or cancel a verified tree. Neither action
+accepts the objective. A [validated commit or playbook verdict](../user/http-api.md#follow-status-and-history)
+describes an individual run. The objective owner still needs evidence for
+the combined revision and requested user journey.
+
+## Runtime prerequisites
+
+Ordinary Skills with delegates take the
 fixed supervisor path; admitted `CoordinatingSkill` supplies a dedicated governed
 worker-control tool. Leaf Skills use the durable execution child, with accepted
 model/tool operations and a protected transcript; the no-database command uses an

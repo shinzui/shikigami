@@ -5,8 +5,8 @@ description: "Authenticate, discover declared agents, request an idempotent run,
 docId: "DOC-14"
 tags: ["http", "agents", "runs"]
 generated:
-  by: process:shikigami-documentation-refresh
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # HTTP API — agents and runs
@@ -217,7 +217,11 @@ before a workflow exists. Workflow state takes precedence if a redrive later
 creates a workflow. Sink delivery remains a separate receipt: successful agent
 completion is not a remote delivery acknowledgement.
 
-The current HTTP surface does not expose manifest editing, cancellation commands,
-grants, approval resolution, decision reports, or signed attestations. Use the
-[CLI reference](cli.md) and operator tools for those implemented administrative
-operations; signing remains unimplemented.
+## Operator access
+
+The public `/agents` routes handle discovery, submission and status. For a
+waiting run, use [agent operations](agent-operations.md) on the server's
+separate inspection listener. That API uses its own grants and opaque run
+references for fleet views, review decisions and cancellation. A public
+acceptance receipt confers no control. Manifest editing, grant publication
+and signed attestations are outside the public API.

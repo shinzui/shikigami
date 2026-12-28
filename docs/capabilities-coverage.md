@@ -11,6 +11,17 @@ approval channels and manual intake are covered by [CAP-9](capabilities/authoriz
 For current package and executable ownership use the [package map](architecture/packages.md).
 The [API baseline](architecture/api-baseline.md) identifies the compatibility rule for each public surface.
 
+## Agent operations, 2026-12-28
+
+The server mounts `Shikigami.Inspection.Operations` from the core inspection
+library. [CAP-41](capabilities/agent-operations-observation.md) covers the
+scoped HTTP and socket reads. [CAP-42](capabilities/reviewed-agent-supervision.md)
+covers `shikigami admin publish-root-grants`, reviewed commands, receipts and
+audit. Native inspection remains in [CAP-17](capabilities/worker-operations-and-telemetry.md),
+public run outcomes and usage in [CAP-25](capabilities/http-agent-run-lifecycle.md)
+and local explanations, watches and usage in [CAP-33](capabilities/local-operator-runs.md).
+The package counts below describe the original audit.
+
 ## Historical module census, 2026-10-29
 
 This census was checked on 2026-10-29 against the Cabal manifests, public module

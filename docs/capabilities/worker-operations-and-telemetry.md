@@ -11,8 +11,8 @@ packages: ["shikigami-workers", "shikigami-server", "shikigami-core"]
 interface: ["shikigami-worker", "shikigami admin runs", "shikigami admin wf", "--check-config", "--explain-config", "SHIKIGAMI_INSPECTION"]
 tags: ["worker-operations-and-telemetry"]
 generated:
-  by: "process:claude-code"
-  at: "2026-12-19T12:00:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 evidence:
   - kind: module
     resource: "shikigami-server/src/Shikigami/Server/Command/Runs.hs"
@@ -93,5 +93,12 @@ Each role can run an optional, separately authenticated inspection listener (`SH
 - [InspectionHttpSpec.hs](../../shikigami-server/test/Shikigami/InspectionHttpSpec.hs) covers the topology, category aliases and refusals over the real listener.
 - [ConsumerSpec.hs](../../shikigami-workers/test/Shikigami/Inspection/ConsumerSpec.hs) covers a worker's host inspecting its own master.
 - [inspection.md](../../docs/operations/inspection.md) gives the listener settings, the gateway routes and the browser checks.
+
+The server also serves [native run graphs](../operations/inspection.md#watch-one-agent-run-on-the-server)
+over `/shikigami/runs/{id}/graph` and `/shikigami/ws` with its inspection
+read token. [Scoped operations](agent-operations-observation.md) use a
+separate policy and opaque run references. Configure the proxy with a
+loopback Host. Use `/keiro/health` for liveness and `/keiro/ready` for schema
+readiness. See the [rollout guide](../operations/keiro-0.29-rollout.md).
 
 The repository supplies a local gateway example and a catalog entry. Verification of a managed console deployment, owned by `mori://tan/tan-app-infrastructure/packages/tan-keiro-ui`, is still a MasterPlan 23 integration gate.

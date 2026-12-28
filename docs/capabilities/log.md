@@ -1,5 +1,15 @@
 # Bundle Update Log
 
+## 2026-12-28
+
+- Added [CAP-41](agent-operations-observation.md) for scoped observation
+  and [CAP-42](reviewed-agent-supervision.md) for reviewed commands.
+  Documented the single-server qualification boundary.
+- Updated CAP-10, CAP-17, CAP-19, CAP-25, CAP-28 and CAP-33 for approval
+  channels, native graphs, schema verification, task outcomes, tool menus,
+  background summaries, local watches and usage. Reviewed existing contracts,
+  tests and trial records without rerunning the operations trials.
+
 ## 2026-12-19
 
 - Updated every capability whose interface or adoption text names a command a person types to its `shikigami` plane spelling (`shikigami local`, `shikigami agent run`, `shikigami agent behavior`, `shikigami agent launch`, `shikigami admin`, `shikigami api`, `shikigami db`), for Milestone 2 of [ExecPlan 152](../plans/152-package-one-command-on-the-path-and-teach-the-canonical-spellings.md). Package lists and evidence paths keep the executable and package names.

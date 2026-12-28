@@ -11,8 +11,8 @@ packages: ["shikigami-core", "shikigami-agent", "shikigami-workers", "shikigami-
 interface: ["Shikigami.Execution.Start", "Shikigami.Execution.Store", "shikigami admin executions inspect"]
 tags: [recoverable-skill-execution]
 generated:
-  by: process:shikigami-documentation-refresh
-  at: "2026-12-19T12:00:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 requires: [CAP-1]
 evidence:
   - kind: module
@@ -20,14 +20,21 @@ evidence:
     proves: "Fenced submit/observe dispatch with retained accepted input and attempt settlement."
   - kind: test
     resource: "shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs"
-    proves: "Protected replay, accepted operation recovery and retained transcript semantics."
+    proves: "Protected replay, tool discovery, cursor recovery and background summary settlement."
 ---
 
 # Recoverable Skill execution
 
 ## Provides
 
-New leaf Skills and conversation turns freeze instructions, input, model binding, tool menu and policy before the execution child starts. Accepted operations and actual attempts have separate identities. Safe recovery, output repair, compaction, summaries and human permission requirements compose under operator ceilings.
+New leaf Skills and conversation turns freeze instructions, input, model binding, tool catalog and policy before the execution child starts. Accepted operations and actual attempts have separate identities. Safe recovery, output repair, compaction, summaries and human permission requirements compose under operator ceilings.
+
+With [tool discovery and result paging](../user/declared-tools.md#discover-tools-and-read-retained-output),
+each request retains its offered menu. Reading a retained page checks the
+original grant again and never reruns the command. Optional [background summaries](../operations/durable-execution.md#optional-background-summaries)
+let a worker summarize an earlier history prefix during an ordinary turn.
+Adoption requires a matching prefix and a request that still fits. A sent
+summary counts toward usage even if discarded.
 
 ## Adopt
 
@@ -38,7 +45,7 @@ Builds on [CAP-1: Typed agent declarations](typed-agent-declarations.md).
 ## Evidence
 
 - [Executor.hs](../../shikigami-core/src/Shikigami/Execution/Executor.hs): Fenced submit/observe dispatch with retained accepted input and attempt settlement.
-- [ExecutionTranscriptSpec.hs](../../shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs): Protected replay, accepted operation recovery and retained transcript semantics.
+- [ExecutionTranscriptSpec.hs](../../shikigami-core/test-postgres/Shikigami/ExecutionTranscriptSpec.hs) covers replay, menu and cursor recovery, summary redelivery and late receipts.
 
 ## Limits
 

@@ -11,8 +11,8 @@ packages: ["shikigami-core","shikigami-api","shikigami-server","shikigami-client
 interface: ["GET /agents/{agentName}/runs/{runId}","GET /agents/{agentName}/runs","shikigami api runs show|list|wait","shikigami admin runs show --json"]
 tags: ["http-agent-run-lifecycle"]
 generated:
-  by: "process:shikigami-documentation-refresh"
-  at: "2026-12-19T12:00:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 requires: ["CAP-24"]
 evidence:
   - kind: module
@@ -23,7 +23,7 @@ evidence:
     proves: "Automatic pre-workflow exhaustion, targeted reconciliation, operator leases, receipt rollback, cancellation, completion, and refusal."
   - kind: test
     resource: "shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs"
-    proves: "HTTP status, cross-agent isolation, acceptance pagination, and terminal receipt survival after DLQ purge."
+    proves: "HTTP status, playbook verdicts, caller-scoped usage, acceptance pagination and terminal receipt survival after DLQ purge."
 ---
 
 # Agent-run lifecycle and HTTP acceptance history
@@ -31,6 +31,14 @@ evidence:
 ## Provides
 
 Status reads derive `accepted`, `running`, `succeeded`, `failed`, or `cancelled` from durable facts, including timestamps, session linkage, bounded successful summary, and structured failure kind/reason. Suspended workflows remain running. Workflow completion without a successful `complete` step is failed. An unavailable read is 503, never a fabricated agent failure.
+
+For new playbooks, status distinguishes passed checks from approved
+exceptions and reports the stopping step when available. A Skill with
+`validatedCommit` reports bounded workspace and check evidence for the
+candidate revision. A stopped task fails with `task_failed` and absent
+required evidence can produce `outcome_missing`. Older runs can omit
+`outcome`. An optional [usage summary](../user/http-api.md#read-usage-on-a-run)
+requires a grant for the original verified caller and agent.
 
 The separate history connection lists HTTP acceptance receipts newest first with caller, key, time, and disposition. A pre-workflow status read can reconcile automatic retry exhaustion by original queue message ID and persist a terminal dead-letter receipt.
 
@@ -44,11 +52,10 @@ Builds on [CAP-24: Idempotent addressed runs over HTTP](idempotent-http-agent-ru
 
 - [Status.hs](../../shikigami-core/src/Shikigami/AgentRun/Status.hs): Status composes owning workflow/session reads, successful completion steps, refusals, and acceptance receipts.
 - [StatusSpec.hs](../../shikigami-workers/test/Shikigami/AgentRun/StatusSpec.hs): Automatic pre-workflow exhaustion, targeted reconciliation, operator leases, receipt rollback, cancellation, completion, and refusal.
-- [HandlerSpec.hs](../../shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs): HTTP status, cross-agent isolation, acceptance pagination, and terminal receipt survival after DLQ purge.
+- [HandlerSpec.hs](../../shikigami-server/test/Shikigami/AgentRun/HandlerSpec.hs) covers HTTP status, verdicts, usage grants, pagination and receipt survival after DLQ purge.
 
 ## Limits
 
-History includes HTTP acceptances, not every scheduled/stream/delegated run, and its disposition is not lifecycle status. Status can inspect other agent workflows after their ownership is journaled. Retain dead letters until status reconciliation commits; prior cleanup can erase the only terminal evidence. An inspection lease can delay reconciliation, which increments the DLQ read count but leaves the entry available. No HTTP cancellation endpoint or sink-delivery guarantee is added.
+History includes HTTP acceptances, not every scheduled/stream/delegated run, and its disposition is not lifecycle status. Status can inspect other agent workflows after their ownership is journaled. Retain dead letters until status reconciliation commits; prior cleanup can erase the only terminal evidence. An inspection lease can delay reconciliation, which increments the DLQ read count but leaves the entry available. The public API has no cancellation command. The [private operations API](reviewed-agent-supervision.md) offers reviewed cancellation separately. Run success alone cannot establish sink delivery.
 
 This provision is experimental and unreleased; its implementation does not establish a released compatibility promise.
-

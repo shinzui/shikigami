@@ -11,8 +11,8 @@ packages: ["shikigami-core", "shikigami-server", "shikigami-workers"]
 interface: ["Shikigami.Agent.Approval.Workflow", "Shikigami.Flow.Acknowledgement", "shikigami admin approvals resolve"]
 tags: ["durable-human-approval"]
 generated:
-  by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-12-19T12:00:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 requires: ["CAP-4"]
 evidence:
   - kind: test
@@ -46,6 +46,10 @@ Builds on [CAP-4: Durable agent runs and Flows](durable-agent-flows.md).
 
 ## Limits
 
-The default notifier is an inert composition seam; human-visible delivery requires a configured notifier. Approval does not replace sink-kind or exact-action authorization. This capability does not supply an authenticated public HTTP approval ingress.
+The default notifier is an inert composition seam; human-visible delivery requires a configured notifier. Approval does not replace sink-kind or exact-action authorization. The public agent API has no decision route.
+[Reviewed supervision](reviewed-agent-supervision.md) exposes eligible
+bound waits on the private listener. The inbox requires both run and review
+read grants. A notification link conveys no permission. Only one decision
+or timeout can win. Keep legacy waits on their original resolver.
 
 The available implementation is unreleased. No Shikigami release tags or published releases were present when this catalog was authored; the Cabal package version alone does not establish a released compatibility promise.

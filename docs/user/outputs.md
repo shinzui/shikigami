@@ -5,8 +5,8 @@ description: "Declare a run's outputs, rely on the composition's default (a loca
 docId: "DOC-23"
 tags: ["outputs", "approval", "local-operator", "triggers"]
 generated:
-  by: claude-code/claude-opus-5-5
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Where a run's result goes
@@ -86,7 +86,15 @@ then: shikigami agent run --agent <the same declaration> --resume 41854ae1-…
 
 Resume under the same trust tier as the original run. If you selected it on the command line, pass `--set trust.tier=local-operator` again.
 
-Under the local operator the ask is a file in `<state_dir>/approvals/` (mode 0600), the only
-place that holds its token. `shikigami local approvals pending` lists open asks;
-`shikigami local approvals resolve <REVIEW-ID>` approves (add `--reject REASON` to reject),
-then `--resume` delivers the output, or skips it when rejected. A run started with `--wait` continues without it.
+The local operator stores the private ask under `<state_dir>/approvals/`
+with mode 0600. Use `shikigami local approvals pending` and
+`shikigami local approvals show REVIEW-ID` to inspect it. Run
+`shikigami local approvals resolve REVIEW-ID` to approve or add
+`--reject REASON` to decline. Resume the original run unless it is still
+running with `--wait`.
+
+A deployment can also expose a [scoped review inbox](agent-operations.md#review-an-approval).
+A local answer, a remote decision and the deadline compete for the same
+bound wait. Once one wins, recheck the run. Approval allows delivery to
+proceed through the usual authorization checks. Only the delivery receipt
+confirms that the output reached its destination.

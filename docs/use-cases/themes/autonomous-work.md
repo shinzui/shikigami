@@ -4,7 +4,7 @@ title: Autonomous work
 description: Delegated outcomes that retain explicit authority, recoverable state, ownership, and acceptance evidence across agent work.
 generated:
   by: process:codex
-  at: "2026-10-10T18:29:20Z"
+  at: "2026-12-28T23:15:00Z"
 tags: [autonomous-work, coordination, recovery]
 ---
 
@@ -16,3 +16,5 @@ accepted results, ownership, pending effects, and verification remain inspectabl
 
 [UC-1: Adaptive autonomous delivery](../adaptive-autonomous-delivery.md) applies this theme
 to a coordinator and continuing workers, with optional recurring supervision.
+[UC-2: Supervise agent runs](../supervise-agent-runs.md) follows an operator
+from a quiet run to a verified wait, an authorized decision and its receipt.

@@ -5,8 +5,8 @@ description: "Try a stock declaration without services, then run a local agent w
 docId: "DOC-2"
 tags: ["getting-started", "installation"]
 generated:
-  by: process:shikigami-user-docs-okf-migration
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Getting Started
@@ -19,6 +19,7 @@ running its behavior — with no model key and no running services required.
 To use Shikigami rather than develop it, install the command from a checkout:
 
 ```bash
+$ git submodule update --init
 $ nix profile add .#shikigami
 ```
 
@@ -42,6 +43,7 @@ Shikigami is a Haskell project (GHC 9.12.4) built with a Nix dev shell. From the
 root:
 
 ```bash
+$ git submodule update --init
 $ nix develop        # or `direnv allow` if you use direnv — see .envrc
 ```
 
@@ -54,7 +56,7 @@ Build the commands for this tutorial from the repository root, and put them wher
 `shikigami` command finds them:
 
 ```bash
-cabal build exe:shikigami exe:shikigami-admin exe:shikigami-migrate
+cabal build exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-migrate
 just cli-bin
 export PATH="$PWD/build/cli-bin:$PATH"
 ```
@@ -101,14 +103,17 @@ terminal; it runs `just create-database` after PostgreSQL is ready:
 $ process-compose up
 ```
 
-If PostgreSQL is already running, create and migrate the dev database explicitly:
+For an existing deployment, read the [upgrade procedure](../operations/keiro-0.29-rollout.md)
+before changing writers. If PostgreSQL is already running locally, create
+and migrate the dev database explicitly.
 
 ```bash
 $ just create-database     # creates the DB if missing, then runs `just migrate`
 ```
 
-This applies the Kiroku, Keiro, Kioku, and Shikigami migration components in
-dependency order and reconciles Keiro's read-model registry. The connection string is exposed as
+This applies migrations for Kiroku, Keiro, Kioku, PGMQ and Shikigami in
+dependency order and reconciles Kioku's read models in Keiro's registry.
+The connection string is exposed as
 `PG_CONNECTION_STRING` by the dev shell, which is the environment variable bound to the
 `database.connection_string` setting, so runtime commands pick it up automatically. See
 [Configuration](../operations/configuration.md) for the full surface and for the
@@ -133,6 +138,7 @@ or [create your own routine agent](routine-agents.md).
 
 - **[Writing Agents](./writing-agents.md)** — author your own `.dhall` declaration.
 - **[HTTP API — agents and runs](./http-api.md)** — discover agents, submit work, and wait for its durable result.
+- **[Agent operations](agent-operations.md)** — inspect a wait, check resource use and review an intervention.
 - **[Typed decisions in Flows](./typed-decisions.md)** — run governed triage and investigation with two model aliases.
 - **[The Living Loop](./living-loop.md)** — run the worker and watch an agent's output
   trigger a second agent.

@@ -5,8 +5,8 @@ description: "Look up Shikigami commands, options, and database recipes."
 docId: "DOC-13"
 tags: ["cli", "commands"]
 generated:
-  by: process:shikigami-user-docs-okf-migration
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # CLI Reference
@@ -109,7 +109,11 @@ separate parser: `shikigami api health [--server URL]` queries both probes (defa
 $ shikigami local new <NAME> [--coder] [--every <CRON>]
 $ shikigami local run <AGENT> [TASK…] [--in <DIR|mori://…>] [--no-confirm]
 $ shikigami local runs list [--agent <NAME>] [--limit <N>] [--after <CURSOR>] [--json]
-$ shikigami local runs show <RUN-ID> [--artifacts [--tools] [--out <DIR>]]
+$ shikigami local runs show <RUN-ID> [--json] [--artifacts [--tools] [--out <DIR>]]
+$ shikigami local runs explain <RUN-ID> [--json]
+$ shikigami local runs watch <RUN-ID> [--json]
+$ shikigami local runs usage <RUN-ID> [--json] [--offset N]
+$ shikigami local conversations usage <CONVERSATION-ID> [--json] [--offset N]
 $ shikigami local doctor [--agent <AGENT.dhall>]… [--agent-only] [--workspace <DIR|mori://…>] [--payload <JSON|->]
 $ shikigami local up [--for <MINUTES>]
 $ shikigami local grants [list]
@@ -133,7 +137,7 @@ shikigami-schema at the commit the binary embeds, and, for a Skill, its `SKILL.m
 checkout (its top level, or `--in`), with the words after it as the payload's `task`, asks once,
 and prints where its report went.
 
-`runs` lists admitted runs newest first, across schedules, operator starts, streams, events
+`runs list` lists admitted runs newest first, across schedules, operator starts, streams, events
 and delegation. It shows lifecycle, start time, duration, decision counts and report locations.
 `running (parked)` means the workflow is waiting for an approval, input or timer. A
 `not retained` row still shows its admission and recorded evidence. Filter by `--agent` and
@@ -143,6 +147,16 @@ inbox-wide `pendingApprovalAsks` count. The text footer directs you to `approval
 when asks are waiting. `runs show` with a run ID shows its action record and reports;
 `--artifacts` lists the coding agents' kept answers instead, `--tools` adds the declared tools'
 output, and `--out` copies the answers to a directory.
+
+Use `runs explain` for a snapshot of current dependencies and `runs watch`
+for changes until a confirmed terminal state. With `--json` the watch emits
+one frame per line. A successful watch can report a failed or cancelled run.
+Interrupting it stops observation only. See [watch recovery](local-operator.md#what-you-granted-and-what-happened).
+
+Both `usage` commands page through 100 attempts at a time. Pass `next` as
+`--offset` to continue. Totals include all attributable calls across the
+selection. See [usage and cost coverage](local-operator.md#inspect-model-usage).
+
 The earlier spellings `runs`, `runs <RUN-ID>`, bare `approvals`, `grant` and `revoke` still
 work and do the same thing as `runs list`, `runs show`, `grants`, `grants add` and
 `grants revoke`.
@@ -309,6 +323,8 @@ shikigami admin agents render-lifecycle <FILE>
 shikigami admin flows
 shikigami admin runs enqueue <AGENT> [--payload <JSON>] [--conversation] [--key <TEXT>] [--workspace <DIR|mori://…>]
 shikigami admin approvals resolve <TOKEN> (--approve | --reject <REASON>)
+shikigami admin publish-root-grants --policy <FILE> --grants <FILE>
+shikigami admin mandates create|inspect|update|cancel ...
 shikigami admin grants list [--limit <N>] [--after <AGENT:KIND>]
 shikigami admin grants grant <AGENT> <KIND> [--by <WHO>]
 shikigami admin grants revoke <AGENT> <KIND> [--by <WHO>]
@@ -377,13 +393,35 @@ $ shikigami admin approvals resolve <TOKEN> --approve
 $ shikigami admin approvals resolve <TOKEN> --reject "reason"
 ```
 
-Resolve the opaque UUID token printed in a Danwa or Kizashi approval ask. Exactly one decision
-is required. The first successful resolution prints `resolved: true` and exits 0; an unknown,
-timed-out, or already-resolved token prints `resolved: false (unknown or already resolved)` and
-exits 1. The command only signals the durable awakeable. A running worker resumes the approval
-child and its parent, dispatching an approved sink or suppressing a rejected one.
+Use the private UUID token from the original approval channel. A successful
+answer prints `resolved: true` and exits 0. An unknown, expired or consumed
+token prints `resolved: false (unknown or already resolved)` and exits 1.
+A worker still has to resume the workflow. A notification's relative
+[operations link](agent-operations.md#review-an-approval) uses a separate
+review reference. Keep the token private, including command output.
 
 **Needs the DB** (`database.connection_string`).
+
+### Publishing operations grants
+
+```bash
+shikigami admin publish-root-grants --policy next-policy.json --grants next-grants.json
+```
+
+This replaces write authority on the configured primary. It requires inspection
+configuration and a migrated database. Close admission before rollout. Stage
+two private files for the same deployment and higher revision. The policy
+defines operators with fresh credentials. The grant manifest names the complete
+set of exact root assignments and optional run commands using trusted owner
+IDs. Decision authority comes from the staged operator policy.
+
+Publication revokes prior grants. Only after success, atomically replace
+`grantsFile` with the staged policy on every host. If the result is uncertain,
+verify the committed revision and assignments before switching files. See
+[policy publication](../../contracts/operations/v1/README.md#publish-root-grants-in-a-disposable-qualification-environment)
+and [deployment precautions](../operations/shikigami-ui.md#authority-and-exposure).
+Use [agent operations](agent-operations.md) to preview and confirm individual
+actions. The `grants` commands below manage sink permissions separately.
 
 ### `shikigami admin grants`
 
@@ -533,7 +571,12 @@ $ shikigami db up | repair
 $ shikigami db new <SLUG>
 ```
 
-`shikigami db` manages the database schema: the `shikigami-migrate` executable from
+Use `verify` to check the ledger and `verify-schema` to compare the live
+PostgreSQL 18 schema. Before upgrading an existing database, follow the
+[Keiro 0.29 rollout](../operations/keiro-0.29-rollout.md) and
+[operations restore procedure](../operations/shikigami-ui.md#upgrade-and-rollback).
+
+`shikigami db` manages the database schema through the `shikigami-migrate` executable from
 `shikigami-migrations`. It reads `DATABASE_URL` itself, not the shared configuration
 ([Configuration](../operations/configuration.md)); `shikigami db --help` groups its commands
 under Inspection, Execution and Authoring.
@@ -543,9 +586,9 @@ under Inspection, Execution and Authoring.
 | Recipe | Effect |
 | --- | --- |
 | `just create-database` | create the dev DB if missing, then `just migrate` (idempotent) |
-| `just migrate` | apply Kiroku, Keiro, Kioku, and Shikigami components and reconcile read models |
+| `just migrate` | apply Kiroku, Keiro, Kioku, PGMQ and Shikigami components and reconcile read models |
 | `just migrate-status` | inspect the migration status |
-| `just new-migration <slug>` | scaffold the next numbered migration file (e.g. `0031-<slug>.sql`) and append it to the manifest |
+| `just new-migration <slug>` | scaffold the next numbered migration file and append it to the manifest |
 
 → See [Getting Started](./getting-started.md).
 
@@ -558,7 +601,9 @@ a plane, so an operator can scale, restart, and roll them out independently, and
 process could not honestly link both the HTTP server and the worker implementations. See
 [the package architecture](../architecture/packages.md).
 
-`shikigami-server` serves the public HTTP API, `shikigami-openapi` regenerates
+`shikigami-server` serves the [public HTTP API](http-api.md) and optionally
+[private agent operations](agent-operations.md) on its inspection listener.
+`shikigami-openapi` regenerates
 `docs/api/openapi.json` (it takes no arguments and writes the file), and
 `shikigami-workspace-supervisor` is the process-backed workspace supervisor
 ([workspace setup](../operations/workspaces.md)).

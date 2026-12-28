@@ -11,15 +11,15 @@ packages: ["shikigami-migrations"]
 interface: ["Shikigami.Migrations", "shikigami db", "Shikigami.Migrations.TestSupport"]
 tags: ["migrations", "database", "bootstrap"]
 generated:
-  by: "process:shikigami-capabilities-bootstrap"
-  at: "2026-12-19T12:00:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 evidence:
   - kind: module
     resource: "shikigami-migrations/src/Shikigami/Migrations.hs"
     proves: "Embedded migration composition, read-model reconciliation, and a read-only startup ledger check."
   - kind: test
     resource: "shikigami-migrations/test/Main.hs"
-    proves: "All four components are present and ordered by dependency, with application SQL embedded."
+    proves: "All five components are present and ordered by dependency, with application SQL embedded."
   - kind: test
     resource: "shikigami-migrations/test/Migrate.hs"
     proves: "Fresh application, no-op reapplication, incompatible-ledger refusal, and isolated suite fixtures."
@@ -35,11 +35,9 @@ evidence:
 
 ## Provides
 
-The package embeds Shikigami SQL and composes it with the storage, workflow, and
-memory dependencies' migration components in dependency order. The migration
-binary exposes plan, list, check, status, verify, up, repair, and new commands
-through the mounted migration CLI. A successful `up` also reconciles the memory
-read-model registry. Runtime entry points use a read-only verification handshake
+The migration plan orders Kiroku, Keiro, Kioku, PGMQ and Shikigami by
+dependency. Shikigami depends on both Kioku and PGMQ. A successful `up`
+also reconciles Kioku's read models in Keiro's registry. Runtime entry points use a read-only verification handshake
 that refuses pending, changed, failed, or unknown migration history before
 starting work.
 
@@ -53,6 +51,11 @@ The repository's `just migrate` recipe supplies that dedicated configuration
 boundary. Embedders can consume `shikigamiMigrationPlan` and
 `verifyShikigamiMigrations`; tests can use the `test-support` sublibrary.
 
+Compare the ledger with `shikigami db verify` and live PostgreSQL 18 objects
+with `shikigami db verify-schema`. Follow the [Keiro 0.29 rollout](../operations/keiro-0.29-rollout.md)
+and [restore rehearsal](../operations/shikigami-ui.md#upgrade-and-rollback)
+before upgrading writers.
+
 ## Evidence
 
 - [Migrations.hs](../../shikigami-migrations/src/Shikigami/Migrations.hs): migration composition and startup verification.
@@ -61,8 +64,9 @@ boundary. Embedders can consume `shikigamiMigrationPlan` and
 - [Migration executable](../../shikigami-migrations/app/Main.hs): command wiring and successful-up reconciliation.
 - [TestSupport.hs](../../shikigami-migrations/test-support/Shikigami/Migrations/TestSupport.hs): suite and per-example fixture lifecycle.
 
-Application SQL files use contiguous four-digit prefixes in manifest order:
-`0001-shikigami-fired.sql` through `0030-workspace-followup-lookup.sql`.
+The [application manifest](../../shikigami-migrations/sql-migrations/manifest)
+contains 66 migrations through `0067-operator-control-grants.sql`. The
+numbering skips `0002`. Use `shikigami db list` to see the actual order.
 `just new-migration <slug>` appends the next number. This numbering follows
 [pg-migrate's authoring guide](mori://shinzui/pg-migrate/docs/user-guide).
 The timestamped names were replaced before Shikigami had users, preserving SQL

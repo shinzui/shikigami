@@ -5,8 +5,8 @@ description: "Understand quiet-work and drift notices and inspect their bounded 
 docId: DOC-20
 tags: [watchdog, supervision]
 generated:
-  by: process:codex-cli
-  at: "2026-11-06T17:20:00Z"
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Active-work watchdog notices
@@ -54,6 +54,12 @@ defaults to 60 seconds. A newer unfinished attempt does not reset the completion
 clock. Run this from an independent monitor; HTTP health probes do not check
 watchdog cadence. The independent telemetry sampler also exports sweep age when
 OTel is configured; monitor the age point's timestamp as well as its value.
+
+Where [agent operations](agent-operations.md#check-what-is-blocking-progress)
+is enabled, deployment-wide readers with the required grants can also check
+watchdog coverage in `GET /v1/shikigami/ops/attention`. Compare the latest
+attempt with the last completed sweep. A stale or unavailable source leaves
+the state unknown. Check the live approval inbox before acting on a wait.
 
 See the [operations guide](../operations/watchdog.md) for enabling the schedule,
 selecting windows, funding its independent allowance and interpreting telemetry.

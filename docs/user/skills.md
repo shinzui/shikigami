@@ -5,8 +5,8 @@ description: "Author and validate a skill directory for a Shikigami Skill behavi
 docId: "DOC-8"
 tags: ["skills", "behaviors"]
 generated:
-  by: process:shikigami-user-docs-okf-migration
-  at: 2026-09-07T14:41:30Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Skills — authoring a `SKILL.md` behavior
@@ -75,13 +75,21 @@ When a skill-agent fires, the runtime:
 1. Loads `SKILL.md` from the declared directory.
 2. Builds a `baikai` context whose system prompt / messages carry the skill's instructions
    and the trigger payload and recalled memories.
-3. Advertises the tools in the runtime-supplied registry. Agent capability
-   admission and per-action authorization govern overlay tools; the skill's
-   ignored `allowed-tools` field is not an enforcement boundary.
-4. Runs a completion. If the model requests tools, it runs a **tool-use loop** — dispatch the
-   calls, fold the results back, complete again — bounded by the runtime
-   turn limit (eight by default).
-5. Hands the final completion to the agent's sinks, exactly as a program's output.
+3. Selects tools from the admitted registry. With [tool discovery](declared-tools.md#discover-tools-and-read-retained-output),
+   the model can search for tools to include in the next request. The runtime
+   checks authorization for each call. `allowed-tools` in the Skill has no effect.
+4. Calls the model and feeds tool results back until it receives a final
+   answer or reaches its turn limit (eight by default).
+5. Checks any required outcome before dispatching outputs. A durable workspace
+   Skill can require [validation on the exact commit](http-api.md#follow-status-and-history).
+
+Durable leaf Skills retain accepted calls and the menu for each request.
+A worker can [summarize older exchanges in the background](../operations/durable-execution.md#optional-background-summaries)
+when explicitly configured with spare capacity. Local foreground runs do
+not launch background summaries. A summary consumes a turn on acceptance
+and a sent call counts toward [usage](local-operator.md#inspect-model-usage)
+even if the result is discarded. A late receipt can settle costs after the
+run finishes without changing its verdict.
 
 The default **stub provider** needs no model key. Setting `behavior.provider=anthropic`
 and supplying its credential enables real model calls. Tool-using Skills additionally

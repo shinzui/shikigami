@@ -13,6 +13,7 @@ okf_version: "0.2"
 # Guide
 
 - [Finite adaptive delivery](adaptive-delivery.md) - Run one objective through the compiled adaptive-delivery Flow with a finite resource root and cutoff.
+- [Agent operations](agent-operations.md) - Find a waiting run, inspect evidence and usage, answer a review and recover a supervision command after a lost reply.
 - [Give an agent your command-line tools](declared-tools.md) - Declare the CLI tools and MCP server tools an agent may call, grant the declaration once, bind MCP servers and bound CLI tools in the operator tools file, and read every call in the action record.
 - [Detectors — the intelligence layer as declared agents](detectors.md) - Check detector execution support and configure supported agents.
 - [Flows](flows.md) - Implement durable Flow behaviors in a flow pack, compose them into an executable, and inspect them.

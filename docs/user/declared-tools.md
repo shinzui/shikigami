@@ -5,8 +5,8 @@ description: "Declare the CLI tools and MCP server tools an agent may call, gran
 docId: "DOC-22"
 tags: ["tools", "local-operator", "authority", "record"]
 generated:
-  by: claude-code/claude-opus-5-5
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Giving an agent your command-line tools
@@ -243,8 +243,9 @@ Claude settings. Anything else is denied and recorded, and the agent is told why
 the requested MCP servers with only their requested tools enabled; a Codex step that declares
 CLI tools is refused, because Codex cannot confine shell commands.
 
-These settings reach the vendor CLI through Baikai's provider arguments, which your Baikai
-ceiling must allow:
+Baikai 0.12 takes the Claude Code settings file as policy input. Allow
+provider arguments for either CLI and Claude settings for the gate hook.
+Check the ceiling with `shikigami local doctor` before launching.
 
 ```kdl
 // ~/.config/baikai/agents.kdl

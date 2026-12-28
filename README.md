@@ -1,31 +1,18 @@
 # Shikigami
 
-Shikigami is a declared-agent runtime for the Kikan platform. It runs autonomous
-system agents from typed Dhall declarations, with an embedded Haskell `Flow` DSL
-available when the behavior is too stateful for declaration alone. When a
-trigger fires, Shikigami runs the selected behavior, dispatches the declared
-sinks, and records memory across runs through `kioku`.
+Shikigami runs agents declared in Dhall, from a local repository task to a
+durable workflow with multiple workers and human approvals. Use the stock
+`shikigami` command for local work or run the server, worker and scheduler
+against PostgreSQL. The Kikan distribution adds organizational workflows
+and service integrations.
 
-An agent is usually a declaration, not a bespoke service:
-
-```text
-behavior  = what the agent does
-trigger   = when it runs
-sinks     = what it produces
-identity  = under whose authority it acts
-memory    = what it carries forward across runs
-```
-
-For synchronous agents, Dhall names a registered `shikumi` program
-or a `baikai` skill. For lifecycle-backed work, Dhall
-names a compiled Haskell flow that ships in a flow pack; the Haskell flow owns the durable control flow, journaled
-steps, waits, mid-run sink emissions, memory writes, and timeout or
-acknowledgement branches.
-
-This makes routine coordination part of the platform's living loop: events
-become memory, memory and stream activity trigger agents, agents produce signals,
-digests, actions, or conversations, and those outputs can re-enter the stream for
-other humans and agents to observe.
+| I want to… | Start here |
+| --- | --- |
+| Try an agent without a database or model key | [Quick start](#quick-start) |
+| Automate a task in my checkout | [Routine agents](docs/user/routine-agents.md) and [local grants](docs/user/local-operator.md) |
+| Run a coding agent or a multi-repository procedure | [Behaviors](docs/user/behaviors.md) and [playbooks](docs/user/playbooks.md) |
+| Submit a run from another service | [Public HTTP API](docs/user/http-api.md) |
+| Find a wait, review an approval or recover a command receipt | [Agent operations](docs/user/agent-operations.md) |
 
 ## Why The Name
 
@@ -43,43 +30,48 @@ flows working as one inspectable system. Shikigami is one way that mechanism act
 
 ## What It Does
 
-The [capability catalog](docs/capabilities/index.md) documents the current provision
-surface with stable `CAP-N` handles, adoption steps, evidence, and implementation
-limits. Its [maintenance guide](docs/capabilities-maintenance.md) explains the OKF
-profile and validation commands.
+A [declaration](docs/user/writing-agents.md) selects behavior, trigger,
+outputs, identity and memory policy. A manual request, schedule or event can
+start a run. Choose a registered program, a Skill with authorized tools, a
+coding agent, a playbook or a compiled [Haskell Flow](docs/user/flows.md).
+A coordinating Skill can assign work to continuing workers.
 
-- Loads and validates typed Dhall agent declarations from `agents/*.dhall`.
-- Supports schedule, activity-stream, and addressed-event triggers.
-- Runs registered `shikumi` programs, `baikai` skills, and
-  durable Haskell `Flow` behaviors on `keiro`.
-- Dispatches permission-gated sinks such as Kawa digests, Kizashi signals, Rei
-  actions, and Danwa conversations.
-- Records sessions and reusable memory through `kioku` so agents do not start
-  blank on every run.
-- Provides supervised workers and command-line tools for validating, running,
-  enqueueing, and consuming agent work.
+Durable runs retain decisions, model and tool receipts, and pending waits
+across restarts. A [validated commit](docs/user/http-api.md#follow-status-and-history)
+can tie success to checks on the exact workspace tree. The
+[capability catalog](docs/capabilities/index.md) lists prerequisites, evidence
+and limits for each feature. Its [maintenance guide](docs/capabilities-maintenance.md)
+explains how to check the catalog.
+
+The Kikan distribution can consume activity and addressed messages and deliver
+authorized Kawa digests, Kizashi signals, Rei actions and Danwa conversations.
+The [living loop](docs/user/living-loop.md) shows how outputs and memory
+influence later work.
 
 ## Repository Shape
 
-Shikigami is seven Cabal packages, with dependency direction enforced by Cabal and by a test.
+Seven stock Cabal packages share the kernel with optional packs and distributions.
 See [docs/architecture/packages.md](docs/architecture/packages.md) for the authoritative map.
 
 ```text
 shikigami-core/        Domain: declarations, agent runs, behaviors, flows, sinks, memory
 shikigami-core/src/Shikigami/Flow/
                        Haskell Flow DSL definitions and registered flow bodies
-shikigami-agent/       One-off agent runs, for consumers not operating the platform
+shikigami-agent/       The shikigami command, local tasks and one-off agent runs
 shikigami-api/         Public HTTP contract: route records, DTOs, OpenAPI generation
-shikigami-server/      Servant/WAI execution and the administrative `shikigami` command
+shikigami-server/      Public API, optional private operations and shikigami-admin
 shikigami-workers/     Supervised background loops: queue, streams, scheduler, timers
 shikigami-client/      Typed HTTP client derived from the served route type
 shikigami-migrations/  Database migrations for Shikigami and composed Kioku state
+packs/                 Flow packs, bindings and distributions
+contracts/operations/  Private operations HTTP and WebSocket contracts
 domain/                The checked keiro-dsl service specification
 agents/                Example and proof agent declarations
-schema/                Dhall schema for declared agents (submodule: shinzui/shikigami-schema)
+schema/                Dhall schema for declared agents (Git submodule)
 docs/architecture/     Package map, implementation order, domain inventory
 docs/adr/              Architecture decision records
 docs/user/             User guide and CLI reference
+docs/use-cases/        User journeys and acceptance scenarios
 docs/capabilities/     Evidence-backed OKF capability catalog
 docs/plans/            ExecPlans for the runtime build-out
 docs/initial-spec.md   Original architecture spec
@@ -87,56 +79,37 @@ docs/initial-spec.md   Original architecture spec
 
 ## Quick Start
 
-`schema/` is a Git submodule of
-[shinzui/shikigami-schema](https://github.com/shinzui/shikigami-schema). A plain clone or
-a new worktree leaves it empty, which breaks every schema import and the build. Check it
-out first:
+Initialize the [schema submodule](mori://shinzui/shikigami-schema) before
+entering the development shell. The [dependency cohort](docs/dependency-cohort.md)
+describes the sources pinned in [cabal.project](cabal.project).
 
 ```sh
 git submodule update --init
-```
-
-Enter the development shell:
-
-```sh
 nix develop
 ```
 
-The current project also requires the co-developed Kikan-En contract and client
-checkout at the sibling paths listed in `cabal.project`. See the
-[dependency cohort](docs/dependency-cohort.md) for source pins, local prerequisites,
-and migration qualification status. Build inside the development shell:
+Build the tutorial commands inside the shell.
 
 ```sh
-cabal build all
+cabal build exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-migrate
 just cli-bin
 export PATH="$PWD/build/cli-bin:$PATH"
 ```
 
-`just cli-bin` links the built executables where the `shikigami` command finds them;
-an installed Shikigami (`nix profile add .#shikigami`) needs neither step. Every command
-below is a plane of `shikigami`: `local` and `agent` on this machine, `admin`, `api` and
-`db` for a deployed service. Tab completes all of them once
-`source <(shikigami completions bash)` (or `zsh`, or `fish`) is in your shell's startup.
+`just cli-bin` links the built executables where `shikigami` can find them.
+For an installation with shell completion, see [Installing](docs/user/getting-started.md#installing).
 
-Validate a sample declared agent:
+Validate a stock Skill and run a deterministic program. Neither step needs
+PostgreSQL or a model key.
 
 ```sh
-shikigami admin agents validate agents/heartbeat.dhall
+shikigami admin agents validate agents/proof/portable-note.dhall
+shikigami agent behavior --agent agents/proof/code-researcher.dhall
 ```
 
-Run only its behavior with deterministic stubs, without a database or model key:
-
-```sh
-shikigami agent behavior --agent agents/heartbeat.dhall
-```
-
-The one-off commands recognize `--workspace` for declared `workspace.read` overlays,
-but their current action authorizer denies capability acquisition. The workspace proof
-manifest therefore reports an authorization refusal; it is not a working local-read
-quick start. Ordinary agents without overlays can still run.
-
-Start the bundled PostgreSQL service in a separate dev-shell terminal:
+For an existing database, read the [Keiro 0.29 rollout](docs/operations/keiro-0.29-rollout.md)
+before switching writers. For a fresh local setup, start the bundled
+PostgreSQL service in a separate dev-shell terminal.
 
 ```sh
 process-compose up
@@ -149,21 +122,31 @@ already running, create and migrate explicitly:
 just create-database
 ```
 
-Run an agent through the full memory-backed lifecycle:
+Run the Skill from this checkout. Review the repository grant at the prompt.
+The default stub exercises the lifecycle and writes a private local report.
 
 ```sh
-shikigami agent run --agent heartbeat
+shikigami local run agents/proof/portable-note.dhall "Summarize this note: the build passed."
+shikigami local runs list
 ```
 
-For a fuller walkthrough, start with
-[docs/user/getting-started.md](docs/user/getting-started.md).
+Use [Getting Started](docs/user/getting-started.md) for setup and the
+[local operator guide](docs/user/local-operator.md) to select a real model.
 
 ## Main Commands
 
-A person types one command, `shikigami`, whose first word is a plane. Each long-running
-role is its own executable so an operator can scale and restart them independently.
+Use `shikigami local` and `shikigami agent` on this machine. Use
+`shikigami admin`, `shikigami api` and `shikigami db` to manage a service.
+Long-running roles have separate executables so operators can scale and
+restart them independently.
 
 ```text
+shikigami local runs explain <RUN-ID>
+shikigami local runs watch <RUN-ID> [--json]
+shikigami local runs usage <RUN-ID>
+shikigami local approvals pending
+shikigami api runs request <AGENT> --key <KEY>
+
 shikigami admin agents validate <FILE>    # administrative, from shikigami-server
 shikigami admin agents render-lifecycle <FILE>
 shikigami admin runs enqueue <AGENT> [--payload <JSON>]
@@ -182,24 +165,21 @@ shikigami-server                       # the public HTTP API
 shikigami db up                        # database migrations
 ```
 
-`shikigami agent behavior` and `shikigami agent run` live in `shikigami-agent`, which depends
-only on `shikigami-core`. A consumer who is not running the Kikan platform can build and use
-just those two without acquiring the messaging, queueing, or telemetry stack the deployed
-service needs. Under `trust.tier=local-operator` the operator authorizes a declaration once.
-Under a deployment tier, `shikigami agent behavior` uses a deny-all authorizer, and
-`shikigami agent run` decides actions with the authority `authorization.actions.mode` selects
-among its composed packs; the stock command composes none, so only `disabled` (deny-all) works
-there, and the Kikan distribution's `kikan-shikigami agent run` composes the Kikan-En
-authority and runs as the declaration's admitted principal. See the
-[CLI reference](docs/user/cli.md) for current one-off limitations.
-
-See [docs/user/cli.md](docs/user/cli.md) for the full command reference.
+The [CLI reference](docs/user/cli.md) covers all five command groups.
+For the deployed service, `shikigami api` uses the public listener.
+[Operations v1](contracts/operations/v1/README.md) runs on the server's
+optional loopback inspection listener with separate operator grants.
+It provides fleet views, live run graphs, usage, an approval inbox and
+previewed controls. Writes default to disabled. This repository supplies
+the API and a [qualification kit](docs/evidence/operations/README.md).
+The browser application and managed deployment are separate work.
 
 ## Documentation
 
 - [Use cases](docs/use-cases/index.md) connect intended outcomes to feature coverage,
   improvement requests, existing plans, and acceptance scenarios. Start with
-  [adaptive autonomous delivery](docs/use-cases/adaptive-autonomous-delivery.md).
+  [adaptive autonomous delivery](docs/use-cases/adaptive-autonomous-delivery.md)
+  or [supervising a run](docs/use-cases/supervise-agent-runs.md).
 - [User guide](docs/user/README.md) explains the declared-agent model.
 - [Getting started](docs/user/getting-started.md) covers local setup and the
   first validate/run path.
@@ -208,8 +188,11 @@ See [docs/user/cli.md](docs/user/cli.md) for the full command reference.
 - [Triggers](docs/user/triggers.md), [behaviors](docs/user/behaviors.md),
   [sinks](docs/user/sinks.md), and [memory](docs/user/memory.md) cover the four
   main runtime parts.
-- [Flows](docs/user/flows.md) covers the embedded Haskell DSL for durable agent
-  behaviors.
+- [Flows](docs/user/flows.md) covers the embedded Haskell DSL and
+  [typed decisions](docs/user/typed-decisions.md).
+- [Baikai execution](docs/operations/baikai-execution.md) covers provider options
+  and foreground launches. [The Skill model guide](docs/user/local-operator.md#your-claude-code-or-codex-login-as-the-model)
+  explains using a Claude Code or Codex login with authorized tools.
 - [The living loop](docs/user/living-loop.md) shows Shikigami operating end to
   end with the stream and stub services.
 - [Operator CLI](docs/operations/operator-cli.md),
@@ -221,9 +204,9 @@ See [docs/user/cli.md](docs/user/cli.md) for the full command reference.
 
 ## Status
 
-Shikigami is active Haskell work in the `shinzui/kikan` portfolio. Some adjacent
-services are still proven through stubs or fixtures in this repository; the
-contract shapes are represented here, while live service ownership remains with
-the corresponding Kikan projects.
-
-Model response options and foreground coding-agent launches are described in [Baikai execution](docs/operations/baikai-execution.md). HTTP supports Anthropic, OpenAI Chat Completions and OpenAI Responses; `shikigami-agent-launch` mounts interactive and unattended Baikai surfaces. Background CLI responses require enforced deadlines, bounded output and descendant confinement. [Typed Flow judgments](docs/shikumi-flow-decisions.md) also support an explicitly selected TypeSafe decision binding.
+The [stock operations trials](docs/operations/shikigami-ui.md#recorded-stock-profile)
+cover one server on macOS arm64. Linux checks covered binary versions and
+migrations. Larger deployments and optional workspace providers need separate
+qualification. [Finite adaptive delivery](docs/user/adaptive-delivery.md)
+has deterministic recovery evidence. Its live-model trial and trusted billing
+reconciliation remain open.

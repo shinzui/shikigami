@@ -5,8 +5,8 @@ description: "Declare a multi-step, multi-repository procedure in Dhall, check i
 docId: "DOC-25"
 tags: ["playbook", "coding-agent", "approval", "local-operator"]
 generated:
-  by: claude-code/claude-opus-5-5
-  at: 2026-12-19T12:00:00Z
+  by: process:codex
+  at: "2026-12-28T23:15:00Z"
 ---
 
 # Playbooks
@@ -373,6 +373,14 @@ take `--json`, and neither prints the token that resolves the ask. After you ans
 with `--wait` goes on; otherwise `--resume` continues it (add `--wait` to wait at the next ask); steps that finished are read from its journal and not run again. The
 report lists every step with its outcome, and `shikigami local ledger --run <WORKFLOW_ID>`
 shows each decision.
+
+## Check the run outcome
+
+For a retained run, [run status](http-api.md#follow-status-and-history)
+distinguishes checks that passed (`passedGates`) from exceptions a reviewer
+accepted (`overriddenGates`). A stopped playbook fails with `task_failed`.
+Look at `stoppedBy` and `stoppingStep` before changing the procedure. A
+missing required verdict prevents success. Older runs can omit `outcome`.
 
 ## Reading what the agents wrote
 
