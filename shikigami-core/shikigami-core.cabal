@@ -623,6 +623,7 @@ library
     Shikigami.AgentRun.Index,
     Shikigami.AgentRun.Ledger,
     Shikigami.AgentRun.Outcome,
+    Shikigami.AgentRun.Relations,
     Shikigami.AgentRun.RequestKey,
     Shikigami.AgentRun.Status,
     Shikigami.AgentRun.TaskGraph,
@@ -899,6 +900,7 @@ library inspection
   other-modules:
     Paths_shikigami_core
     Shikigami.Inspection.Operations.Agents
+    Shikigami.Inspection.Operations.Attention
     Shikigami.Inspection.Operations.Authority
     Shikigami.Inspection.Operations.Commands
     Shikigami.Inspection.Operations.Contract

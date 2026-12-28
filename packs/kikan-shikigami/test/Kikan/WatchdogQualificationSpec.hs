@@ -15,10 +15,12 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Generics.Labels ()
 import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import FlowPack.Initiative.Fixture.Proposing qualified as P
+import FlowPack.Watchdog (watchdogPack)
 import FlowPack.Watchdog.Grant
 import FlowPack.Watchdog.Inspection
 import FlowPack.Watchdog.Observation
@@ -50,6 +52,7 @@ import Shikigami.Execution.ResourcesStore qualified as Roots
 import Shikigami.Execution.Runner (OperationContext (..))
 import Shikigami.Execution.Selection (ExecutionSelection (..))
 import Shikigami.Execution.Transcript (ExecutionSnapshot (..), Operation (..), OperationSpec (..))
+import Shikigami.Flow.Pack (WatchdogReport (..), packWatchdogs)
 import Shikigami.Flow.Workers qualified as FlowWorkers
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
@@ -244,6 +247,12 @@ tests fixture = withResource (newMVar Map.empty) (const (pure ())) $ \resource -
           view <- P.runTx w.base (Ledger.inspectWatchdog w.identity AllObjectives) >>= right
           cron <- right (parseCron "* * * * *")
           assertBool "skipped cadence becomes overdue" (case overdueVerdict cron (remainingDuration 0) (addUTCTime 600 now) view.lastCompletedSweep of SweepOverdue {} -> True; _ -> False)
+          [reader] <- pure (packWatchdogs [watchdogPack] w.deps.packSettings [w.declaration])
+          Just report <- P.runTx w.base (reader (addUTCTime 600 now))
+          report.latestAttempt @?= ((.openedAt) <$> view.latestAttempt)
+          report.lastCompleted @?= (view.lastCompletedSweep >>= (.completedAt))
+          assertBool "registered source distinguishes overdue from empty" (isJust report.overdueSince && not report.complete)
+          length report.findings @?= fromIntegral view.openEpisodes
           let scheduler = SchedulerEnv w.base.pool (Map.singleton w.declaration.name cron) [w.declaration] (watchdogAllowances (Just (w.settings & #allowance .~ Nothing))) (Map.singleton w.declaration.name (Just (declarationCoordinate "agent_watchdog"))) w.directory SkipMissed Log.silentLogger
           _ <- owned w.base (runSchedulerTimerWorker w.base.env scheduler (addUTCTime 120 now))
           skips <- right =<< DirectoryStore.listRunSkips w.base.pool

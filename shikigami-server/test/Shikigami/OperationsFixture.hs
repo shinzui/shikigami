@@ -30,6 +30,7 @@ import Shikigami.Agent.Decl (AgentDecl (..), declarationCoordinate)
 import Shikigami.Agent.Loader (loadAgent)
 import Shikigami.App (noopTracer)
 import Shikigami.Directory qualified as Directory
+import Shikigami.Flow.Pack qualified as Pack
 import Shikigami.Inspection.Operations qualified as Operations
 import Shikigami.Inspection.Operations.Reference qualified as Ref
 import Shikigami.Inspection.Runtime (GraphHooks (..), InspectionRuntime (..), ServerInputs (..), defaultGraphHooks, inspectionFeedConfig, inspectionHttpConfig, withServerOperations)
@@ -68,7 +69,7 @@ tests fixture =
         Client.advance (Just pos) update @?= Just (Client.Position stream 2)
         Client.advance (Just (Client.Position stream 3)) update @?= Nothing
         Client.advance Nothing update @?= Nothing
-        forM_ ["fleet", "overview", "relations", "usage", "resources"] \view -> do
+        forM_ ["fleet", "overview", "relations", "usage", "resources", "attention"] \view -> do
           Just (Success [_, _, sample]) <- pure (fromJSON <$> Keys.lookup (Key.fromText view) examples)
           Just _ <- pure (Client.replacement view sample)
           Client.replacement "unknown" sample @?= Nothing,
@@ -89,6 +90,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
   traceToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   historyToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   wide <- UUID.toASCIIBytes <$> UUID.nextRandom
+  both <- UUID.toASCIIBytes <$> UUID.nextRandom
   narrow <- UUID.toASCIIBytes <$> UUID.nextRandom
   reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
   now <- getCurrentTime
@@ -111,10 +113,10 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       traceGrant who token extra = case entry who token 300 (["runs.list", "runs.read", "relations.read"] <> extra) of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= String "scope", "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-      spending subject token agent = case entry subject token 300 ["runs.read", "runs.list", "usage.read", "roots.read", "capacity.read"] of
+      spending subject token agent extra = case entry subject token 300 (["runs.read", "runs.list", "usage.read", "roots.read", "capacity.read", "attention.read", "evidence.read", "receipts.read"] <> extra) of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= agent, "repository" .= Null, "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-  publish "test" 1 [alice, bob, spending "wide" wide Null, spending "narrow" narrow (String "accounting"), traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
+  publish "test" 1 [alice, bob, spending "wide" wide Null [], spending "narrow" narrow (String "accounting") [], spending "both" both (String "accounting") ["reviews.read"], traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
   let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
@@ -133,8 +135,9 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       release <- newEmptyMVar
       offset <- newIORef 0
       let hooks = defaultGraphHooks {clock = addUTCTime <$> readIORef offset <*> getCurrentTime, beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
-          providers = Operations.Providers catalog directory [] [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
-          inputs = ServerInputs catalog directory [] [] refs
+          observers = [Pack.ObservationProvider (\wid -> pure (Pack.Observed [Pack.PackObservation wid kind now | kind <- [Pack.MachineWait, Pack.PendingReview, Pack.PendingReview, Pack.CommandOutcome]])), Pack.ObservationProvider (\_ -> threadDelay 600000 >> pure (Pack.Observed []))]
+          providers = Operations.Providers catalog directory observers [] [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
+          inputs = ServerInputs catalog directory observers [] [] refs
           serve credential use = case host of
             Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
               Nothing -> assertFailure "inspection did not start"
@@ -440,7 +443,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             threadDelay 500000
             counts >>= (@?= afterDetach)
             Trace.traceDelegations (host == Loopback) store manager port (bearer traceToken) (bearer historyToken) >>= putMVar retainedEvents
-            Attention.resources store manager port (bearer wide) (bearer narrow) auth
+            Attention.resources store manager port (bearer wide) (bearer narrow) auth (bearer both) (bearer reviewer)
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"

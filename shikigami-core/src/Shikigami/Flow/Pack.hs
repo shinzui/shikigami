@@ -31,6 +31,9 @@ module Shikigami.Flow.Pack
     ObservationKind (..),
     ObservationResult (..),
     packObservations,
+    WatchdogReport (..),
+    WatchdogReader,
+    packWatchdogs,
     SiteReader,
     packSiteReaders,
     observeAuthorized,
@@ -232,6 +235,23 @@ data PackService
   | DirectoryService !DirectorySourceRegistration
   | ObservationService !ObservationProvider
   | ExecutionSiteService !SiteReader
+  | WatchdogService !(PackSettings -> [AgentDecl] -> WatchdogReader)
+
+-- The pack owns its configured observation scope and schedule. Only the
+-- isolated operator store runs the transaction, after a deployment grant.
+data WatchdogReport = WatchdogReport
+  { latestAttempt :: !(Maybe UTCTime),
+    lastCompleted :: !(Maybe UTCTime),
+    overdueSince :: !(Maybe UTCTime),
+    complete :: !Bool,
+    findings :: ![(Text, Text, UTCTime)]
+  }
+  deriving stock (Eq, Show)
+
+type WatchdogReader = UTCTime -> Transaction (Maybe WatchdogReport)
+
+packWatchdogs :: [FlowPack] -> PackSettings -> [AgentDecl] -> [WatchdogReader]
+packWatchdogs packs settings declarations = [reader settings declarations | FlowPackWithServices {services} <- packs, WatchdogService reader <- services]
 
 -- | The host supplies at most 32 verified dispatch pairs in its isolated
 -- read-only transaction. A missing answer means unavailable site evidence.

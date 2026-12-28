@@ -20,6 +20,7 @@ import Keiro.Ops.Http.Budget qualified as Budget
 import Keiro.Ops.Http.Feed qualified as Feed
 import Relay.Pagination (Direction (..), PageRequest (..))
 import Shikigami.Inspection.Operations.Agents qualified as Agents
+import Shikigami.Inspection.Operations.Attention qualified as Attention
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
@@ -47,10 +48,13 @@ parseFilters fields = do
   let get name = Keys.lookup name parsed
   Fleet.filtered Just (const Nothing) (get "agent") (get "trigger") (get "objective") (get "lifecycle") (get "activity") (get "from") (get "until")
 
-prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
-prepare (Views groups) source relations resources catalog settings handle scope valid view fields = do
+prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
+prepare (Views groups) source relations resources attention catalog settings handle scope valid view fields = do
   provider <- source
   filters <- case view of
+    "attention" -> do
+      guard (Attention.enabled scope && Keys.null fields)
+      Right <$> parseFilters fields
     "resources" -> do
       guard (Resources.enabled scope && Keys.null fields)
       Right <$> parseFilters fields
@@ -94,6 +98,10 @@ prepare (Views groups) source relations resources catalog settings handle scope 
         else
           Feed.checkFeedSchema handle >>= \case
             Feed.FeedSchemaMatches
+              | view == "attention" ->
+                  Attention.list attention scope (PageRequest 20 Forward Nothing) >>= \case
+                    PageOk (Observed at coverage page) -> pure (Just (String at, coverage, toJSON page))
+                    _ -> pure Nothing
               | view == "usage" || view == "resources" ->
                   Resources.snapshot resources scope (either Just (const Nothing) filters) >>= \case
                     Ok totals -> pure (Just (toJSON totals.observedAt, totals.coverage, toJSON totals))

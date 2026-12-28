@@ -207,6 +207,13 @@ Shikigami.Pack.Sdk ToolInvoiceCost
 Shikigami.Pack.Sdk ToolInvoiceCost.NoInvoiceCost
 Shikigami.Pack.Sdk ToolInvoiceCost.UnreportedInvoiceCost
 Shikigami.Pack.Sdk Transaction
+Shikigami.Pack.Sdk WatchdogReader
+Shikigami.Pack.Sdk WatchdogReport
+Shikigami.Pack.Sdk WatchdogReport.complete
+Shikigami.Pack.Sdk WatchdogReport.findings
+Shikigami.Pack.Sdk WatchdogReport.lastCompleted
+Shikigami.Pack.Sdk WatchdogReport.latestAttempt
+Shikigami.Pack.Sdk WatchdogReport.overdueSince
 Shikigami.Pack.Sdk WorkspaceHost
 Shikigami.Pack.Sdk WorkspaceHost.capabilities
 Shikigami.Pack.Sdk WorkspaceHost.load

@@ -236,7 +236,9 @@ The retained timeline survived restart on both hosts. EP-3 M1 supplies the
 owner inventory for EP-5 M2 once EP-5 M1 is accepted. The read alone cannot
 fence cancellation. EP-3 passed regression and replay checks. EP-4 proved that
 root and execution capacity polls can read committed balances during admission.
-Scoped usage and attention still need both host trials.
+Both hosts passed late settlement and attention isolation checks.
+EP-4 full regression is running. Repeat with real decision and review
+sources when EP-5 and EP-6 register them.
 
 EP-5 serves receipt and audit reads. Its tested root transaction still uses a
 simulated workflow guard. Replace it, prove all admission writers participate,

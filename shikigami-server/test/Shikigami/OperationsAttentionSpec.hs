@@ -42,8 +42,8 @@ import System.Timeout (timeout)
 import Test.Tasty.HUnit
 
 -- Real admitted calls share a root. A hidden assignment has its own spend.
-resources :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Header -> Assertion
-resources store manager port wide narrow denied = do
+resources :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Header -> Header -> Header -> Assertion
+resources store manager port wide narrow denied both reviewOnly = do
   now <- getCurrentTime
   rid <- newExecutionRootId
   let jobFor name = do
@@ -152,3 +152,32 @@ resources store manager port wide narrow denied = do
   Just (Success [Object groupEdge]) <- pure (fromJSON @[Value] <$> Keys.lookup "edges" grouped)
   Just (Object node) <- pure (Keys.lookup "node" groupEdge)
   totals node >>= (@?= settled)
+
+  let attention auth query = get auth ("/attention" <> query)
+      nodes fields = do
+        Just (Success edges) <- pure (fromJSON @[Object] <$> Keys.lookup "edges" fields)
+        traverse (\edge' -> do Just (Object item) <- pure (Keys.lookup "node" edge'); pure item) edges
+      sources fields = map (Keys.lookup "source") <$> nodes fields
+  fetch reviewOnly "/attention" >>= \response -> Http.responseStatus response @?= status404
+  hidden <- attention narrow ""
+  exposed <- attention both ""
+  restrictedSources <- sources hidden
+  fullSources <- sources exposed
+  length (filter (== Just (String "review")) fullSources) @?= 1
+  filter (/= Just (String "review")) fullSources @?= restrictedSources
+  length (filter (== Just (String "site")) restrictedSources) @?= 1
+  length (filter (== Just (String "command")) restrictedSources) @?= 1
+  rows <- nodes exposed
+  assertBool "timed out provider isolated" (any ((== Just (String "stale")) . Keys.lookup "coverage") rows)
+  forM_ rows \item -> Keys.lookup "actions" item @?= Just (toJSON ([] :: [Value]))
+  firstPage <- attention both "?first=1"
+  Just (Object info) <- pure (Keys.lookup "pageInfo" firstPage)
+  Just (String cursor) <- pure (Keys.lookup "endCursor" info)
+  let continuation = "/attention?after=" <> T.unpack cursor
+  fetch narrow continuation >>= \response -> Http.responseStatus response @?= status400
+  remaining <- get both continuation
+  (++) <$> nodes firstPage <*> nodes remaining >>= (@?= rows)
+  full <- attention wide ""
+  allRows <- attention wide "?first=100" >>= nodes
+  assertBool "absent pack explicitly unavailable" (any (\item -> Keys.lookup "source" item == Just (String "watchdog") && Keys.lookup "coverage" item == Just (String "unavailable")) allRows)
+  socket \conn -> subscribe conn "attention" (object []) >>= (@?= full)

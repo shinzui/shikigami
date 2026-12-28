@@ -174,6 +174,28 @@ units. Known usage across allocations and uncertain holds overlap those
 amounts. Never add them again. Null held amounts mean that the bounded
 attempt inspection could not establish their distribution.
 
+## Triage attention
+
+Use `attention.read` with `runs.read` for `GET /attention` or subscribe
+to `attention` with empty filters. The first page is ordered by severity,
+then episode. Follow the Relay cursor for additional findings and source
+coverage. A replacement supersedes the first page. Discard subsequent pages
+when the selection changes. Disappearance from a page never proves resolution.
+
+The feed examines at most 20 recent admissions. A restricted or incomplete
+selection reports partial coverage. Execution evidence needs `evidence.read`,
+review rows need `reviews.read`, command outcomes need `receipts.read`, and
+shared budget findings need both usage and unrestricted root access.
+A permission deadline within five minutes is a wait observation. Only a
+registered review source can report a pending review. No intervention is
+available from an advisory observation alone.
+
+A deployment-wide viewer receives the watchdog coverage row even when
+the pack is unavailable. A configured source reports its latest attempt,
+last completed sweep and up to 100 open episodes. The due time includes the
+same 60-second grace as the operator command. Each optional provider has
+a 250 ms read budget. Treat stale sources as unknown and refresh the view.
+
 ## Recover a retained receipt
 
 With deployment-wide `receipts.read`, use `GET /v1/shikigami/ops/commands`

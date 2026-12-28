@@ -82,7 +82,7 @@ replacement view =
         _ <- fields .: "observedAt" :: Parser UTCTime
         stream <- fields .: "stream"
         serial <- fields .: "sequence"
-        let labels = if view `elem` ["relations", "usage", "resources"] then ["complete", "partial"] else ["partial", "admissions-and-own-receipts" :: Text]
+        let labels = if view `elem` ["relations", "attention", "usage", "resources"] then ["complete", "partial"] else ["partial", "admissions-and-own-receipts" :: Text]
         unless (version == (1 :: Int) && kind == ("replacement" :: Text) && actual == view && serial > 0 && coverage `elem` labels) (fail "invalid replacement")
         body <- fields .: "body"
         case view of
@@ -95,7 +95,7 @@ replacement view =
           "overview" -> do
             _ <- body .: "total" :: Parser Int
             pure ()
-          name | name `elem` ["fleet", "relations"] -> do
+          name | name `elem` ["fleet", "relations", "attention"] -> do
             _ <- body .: "edges" :: Parser [Value]
             pure ()
           _ -> fail "unknown view"

@@ -1,6 +1,6 @@
 -- | Each assignment is selected under current operator permissions. The
 -- usage owner never expands this set. Recheck membership after the snapshot.
-module Shikigami.Inspection.Operations.Resources (Source, newSource, enabled, operations, snapshot, balances, groups) where
+module Shikigami.Inspection.Operations.Resources (Source, newSource, enabled, operations, snapshot, balances, groups, render) where
 
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map

@@ -481,12 +481,18 @@ data RootBalance = RootBalance
   deriving stock (Eq, Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
+data AttentionItem = AttentionItem
+  {episode :: !Text, source :: !Text, severity :: !Text, reason :: !Text, lastEvidence :: !(Maybe UTCTime), deadline :: !(Maybe UTCTime), coverage :: !Text, run :: !(Maybe RunReference), actions :: ![CommandTarget], latestAttempt :: !(Maybe UTCTime), lastCompleted :: !(Maybe UTCTime)}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
     history :: mode :- NamedRoutes CommandRoutes,
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
+    listAttention :: mode :- "attention" :> Operator :> Description "First 20 recent admissions plus authorized advisory sources. Coverage rows describe absent or stale sources. Refresh after any change. A missing item does not establish resolution." :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses AttentionItem) (PageResult AttentionItem),
     getUsage :: mode :- "runs" :> Capture "run" RunReference :> "usage" :> Operator :> Description "Operator-only single run projection exempt from batch lookup. Includes only this assignment. Costs and models each retain up to 100 keys. Refresh after terminal status for late receipts." :> MultiVerb 'GET '[JSON] (Responses UsageSnapshot) (Result UsageSnapshot),
     getResources :: mode :- "resources" :> Operator :> Description "Scoped usage across up to 20 recent admissions and 20 pages of 100 attempts. Capacity is deployment execution concurrency and requires a separate unrestricted grant." :> MultiVerb 'GET '[JSON] (Responses UsageSnapshot) (Result UsageSnapshot),
     getRootResources :: mode :- "roots" :> Capture "root" RootReference :> "resources" :> Operator :> Description "Operator-only single root projection exempt from batch lookup. Exactly six dimensions. Reserved includes exclusive allocations. Known includes descendants. Held unknown is a subset of reservations and may be unavailable." :> MultiVerb 'GET '[JSON] (Responses RootBalance) (Result RootBalance),
@@ -513,6 +519,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & nullable "Overview" ["visibleAgents", "availableAgents"]
         & nullable "AgentDetail" ["recentRuns"]
         & nullable "VisibleNode" ["deadline"]
+        & nullable "AttentionItem" ["lastEvidence", "deadline", "run", "latestAttempt", "lastCompleted"]
         & nullable "ActivityEvent" ["at"]
         & nullable "Measurement" ["known"]
         & nullable "Summary" ["sent"]
@@ -543,6 +550,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
             ( O.operationId ?~ case path of
                 "/v1/shikigami/ops/commands" -> "listCommands"
                 "/v1/shikigami/ops/commands/{id}" -> "getCommand"
+                "/v1/shikigami/ops/attention" -> "listAttention"
                 "/v1/shikigami/ops/audit" -> "listAudit"
                 "/v1/shikigami/ops/runs/{run}/usage" -> "getUsage"
                 "/v1/shikigami/ops/resources" -> "getResources"

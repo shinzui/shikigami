@@ -55,6 +55,9 @@ an absent source without presenting an empty healthy result.
 - [x] 2026-12-28. Verified nonlocking ledger observations and bounded,
   assignment-specific usage reads in PostgreSQL.
 - [x] 2026-12-28. M1. Authorized usage and resource views account for late and uncertain attempts.
+- [x] 2026-12-28. Both hosts served the same scoped attention connection over
+  HTTP and the socket. The registered watchdog distinguished an overdue
+  completion from an unfinished attempt.
 - [ ] M2. A scoped attention feed combines owner findings without granting intervention rights.
 
 
@@ -73,6 +76,11 @@ under the same workflow and operation provide evidence of retries. Root holds
 include exclusive allocations. An uncertain charge is part of the reservation,
 so adding the two would double count it.
 
+The standalone watchdog suite compiles the shared agent workflow fixture.
+That fixture now imports the relations reader. Re-export it alongside the
+other application run readers so the test uses the built owner module.
+The pack SDK does not gain the application reader.
+
 ## Decision Log
 
 2026-12-27. Give spending and attention their own refresh schedules and evidence checks.
@@ -85,6 +93,12 @@ as membership and attempts. Never follow a parent or a session as a grant.
 Stop at 20 pages of 100 attempts across the request. Keep the public caller
 and local inventory paths separate. Bound uncertain hold attribution at 200
 attempts and require agreement with the root count before reporting amounts.
+
+2026-12-28. Page coverage notices alongside findings. Order by urgency then
+episode and invalidate a continuation if its source boundary changes. Keep
+source failures independent with a 250 ms budget per optional reader.
+Project deployment-wide watchdog facts only under an unrestricted grant.
+Use the configured schedule and the operator command's default grace period.
 
 ## Outcomes & Retrospective
 
@@ -101,8 +115,12 @@ An independently admitted hidden child spent 40 tokens. Fleet totals were
 43 and three for the two viewers. Only the unrestricted grants exposed
 capacity and the six root dimensions, with 57 of 100 tokens remaining.
 Provider groups agreed with the run. The 80 percent warning uses integer
-arithmetic over settled plus reserved units. Attention and full regression
-checks remain open.
+arithmetic over settled plus reserved units. All 94 focused watchdog and nine Kikan checks passed.
+The mounted and loopback trials verified tied urgency, duplicate provider
+rows, hidden sibling and review filtering, a cross-grant cursor refusal,
+one stalled provider and the absent watchdog report. The socket matched
+the default HTTP page. Notices can be on subsequent pages. Full regression
+and eventual command and review provider integration remain open.
 
 
 ## Context and Orientation

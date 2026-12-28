@@ -353,5 +353,55 @@
         }
       }
     }
+  ],
+  "attention": [
+    {
+      "version": 1,
+      "id": "attention",
+      "type": "subscribe",
+      "view": "attention",
+      "filters": {}
+    },
+    {
+      "version": 1,
+      "id": "attention",
+      "type": "ack"
+    },
+    {
+      "version": 1,
+      "id": "attention",
+      "type": "replacement",
+      "view": "attention",
+      "stream": "d58f8d5f-df42-4550-89e5-4c93972b8d47",
+      "sequence": 1,
+      "observedAt": "2026-12-27T18:55:01Z",
+      "coverage": "partial",
+      "body": {
+        "edges": [
+          {
+            "cursor": "c1",
+            "node": {
+              "episode": "advisory-watchdog",
+              "source": "watchdog",
+              "severity": "info",
+              "reason": "unavailable",
+              "lastEvidence": null,
+              "deadline": null,
+              "coverage": "unavailable",
+              "run": null,
+              "actions": [],
+              "latestAttempt": null,
+              "lastCompleted": null
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "hasPreviousPage": false,
+          "startCursor": "c1",
+          "endCursor": "c1"
+        }
+      }
+    }
   ]
 }

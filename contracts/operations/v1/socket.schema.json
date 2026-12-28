@@ -812,6 +812,86 @@
         "coverage",
         "body"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "subscribe"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        },
+        "view": {
+          "const": "attention"
+        },
+        "filters": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id",
+        "view",
+        "filters"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "replacement"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        },
+        "view": {
+          "const": "attention"
+        },
+        "stream": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "coverage": {
+          "enum": [
+            "partial",
+            "complete"
+          ]
+        },
+        "body": {
+          "$ref": "openapi.json#/components/schemas/Connection_AttentionItem"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "id",
+        "view",
+        "stream",
+        "sequence",
+        "observedAt",
+        "coverage",
+        "body"
+      ]
     }
   ]
 }
