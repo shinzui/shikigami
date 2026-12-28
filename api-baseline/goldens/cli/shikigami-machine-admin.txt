@@ -40,6 +40,8 @@ Agents and runs
 
 Authority
   approvals                Approve or reject pending human approval tokens
+  publish-root-grants      Replace database write grants before switching to a
+                           staged operator policy
   grants                   Inspect and change per-agent sink permission grants
                            (C11)
   mandates                 Explicitly admit, inspect, update or cancel finite

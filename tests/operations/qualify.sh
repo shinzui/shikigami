@@ -14,7 +14,10 @@ if [[ ${OPERATIONS_DEVELOPMENT:-0} == 1 ]]; then
   export RUNTIME_BIN="$PWD/build/cli-bin"
 else
   test -z "$(git status --porcelain)" || { echo 'Use a clean checkout for qualification' >&2; exit 1; }
-  git diff --exit-code --quiet "$revision" HEAD -- . ':!docs' ':!tests' ':!Justfile' || {
+  git diff --exit-code --quiet "$revision" HEAD -- . ':!docs' ':!tests' ':!Justfile' \
+    ':!api-baseline/goldens/cli/shikigami-machine-admin.txt' \
+    ':!api-baseline/goldens/exports/kernel-ports.txt' \
+    ':!api-baseline/goldens/exposed/shikigami-core.txt' || {
     echo 'Runtime or contract changed since the named candidate' >&2
     exit 1
   }

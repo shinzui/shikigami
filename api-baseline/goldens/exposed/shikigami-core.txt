@@ -30,6 +30,7 @@ Shikigami.AgentRun.Explanation
 Shikigami.AgentRun.Index
 Shikigami.AgentRun.Ledger
 Shikigami.AgentRun.Outcome
+Shikigami.AgentRun.Relations
 Shikigami.AgentRun.RequestKey
 Shikigami.AgentRun.Status
 Shikigami.AgentRun.TaskGraph

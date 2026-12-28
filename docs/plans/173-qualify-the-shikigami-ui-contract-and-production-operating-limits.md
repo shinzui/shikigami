@@ -152,6 +152,23 @@ A passing local graph test does not exercise gateway upgrades or role restart.
 
 ## Decision Log
 
+2026-12-28. The full compatibility check caught three additive
+surfaces outside the operations-only check. Keep the bounded
+`Shikigami.Record.readActivity` reader in the record port. Expose
+`Shikigami.AgentRun.Relations` alongside the owner timeline so
+authorized consumers can verify delegation through the same source
+as the listener. The shared administrative parser also offers
+`publish-root-grants` in machine-admin. Its help adds only that
+command. Pin those three additions and keep all rules unchanged.
+
+2026-12-28. Pin all roles to one immutable runtime revision. The
+independent consumer and evidence can advance separately. Refuse a
+different runtime, schema, contract or client when comparing against
+that candidate. The only baseline exclusions are the three reviewed
+goldens. Use the release kit on its build platform with its linked
+libraries and the named role closures. It contains no database or
+deployment credentials.
+
 2026-12-27. Use a standalone client, a minimal browser transport probe and packaged server
 roles. Neither console application is needed to qualify the backend. Keep managed deployment
 and browser product acceptance separate.

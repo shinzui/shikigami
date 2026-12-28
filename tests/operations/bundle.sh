@@ -23,4 +23,8 @@ if grep -ERql -- 'BEGIN (OPENSSH |RSA |EC )?PRIVATE KEY|Bearer [[:alnum:]_.-]{24
   echo 'Refusing to package a credential' >&2
   exit 1
 fi
-cabal exec -v0 -- ghc -v0 -threaded -Wall -XGHC2021 -XDerivingStrategies -XOverloadedStrings -XOverloadedRecordDot -XBlockArguments -XDuplicateRecordFields -XLambdaCase -i"$out/consumer" -outputdir "$out/object" "$out/consumer/Main.hs" -o "$out/driver"
+# The owner fixture imports a private library. A preceding build of only
+# the public executables may leave that library hidden in Cabal's environment.
+cabal build -v0 shikigami-core:lib:internal
+internal=$(jq -er '."install-plan"[]|select(."pkg-name"=="shikigami-core" and ."component-name"=="lib:internal")|.id' dist-newstyle/cache/plan.json)
+cabal exec -v0 -- ghc -package-id "$internal" -v0 -threaded -Wall -XGHC2021 -XDerivingStrategies -XOverloadedStrings -XOverloadedRecordDot -XBlockArguments -XDuplicateRecordFields -XLambdaCase -i"$out/consumer" -outputdir "$out/object" "$out/consumer/Main.hs" -o "$out/driver"

@@ -23,6 +23,7 @@ import OperationsClient qualified as Client
 import Owner (lateChild, verifyParent, withOwners)
 import System.Environment
 import System.IO
+import System.Posix.Signals (sigKILL, signalProcess)
 import System.Process
 import System.Timeout
 
@@ -124,7 +125,10 @@ revocation manager port active keys = do
   void (Client.discover manager port (who keys "viewer").session)
 
 served :: H.Manager -> String -> IO a -> IO a
-served manager program action = do
+served manager program action = withRole manager program (const action)
+
+withRole :: H.Manager -> String -> (ProcessHandle -> IO a) -> IO a
+withRole manager program action = do
   port <- free
   let args = ["--set", "agents.directory=agents/proof", "--set", "health.port=" ++ show port]
       ready path =
@@ -134,9 +138,53 @@ served manager program action = do
         )
           `catch` (\(_ :: H.HttpException) -> pure False)
   putStrLn program
-  role program args do
+  runRole program args \ph -> do
     forM_ ["/health/live", "/health/ready"] \path -> await (program ++ path) (ready path)
-    action
+    action ph
+
+-- Lose one actual update. Discard it without advancing the projection,
+-- then require a fresh stream to agree with the independent HTTP read.
+lostInbox :: Int -> Keys -> Call -> IO () -> IO ()
+lostInbox port keys call decide = do
+  let headers = [(hAuthorization, "Bearer " <> (who keys "approver").session), (hOrigin, B.pack (address port))]
+      replacement peer = do
+        Just frame <- decode <$> WS.receiveData peer
+        Just (_, body) <- pure (Client.replacement "approvals" frame)
+        pure (map ident (nodes body))
+      connect action = WS.runClientWith "127.0.0.1" port (base ++ "ws") WS.defaultConnectionOptions headers \peer -> do
+        WS.sendTextData peer (encode (Client.watchSelection "inbox" "approvals" (object [])))
+        Just ack <- decode <$> WS.receiveData peer
+        check "inbox ack" (field ack "type" == String "ack")
+        fresh <- replacement peer
+        _ <- action peer fresh
+        WS.sendClose peer ("done" :: B.ByteString)
+  Just () <- timeout 15000000 do
+    connect \peer initial -> do
+      check "initial review count" (length initial == 4)
+      decide
+      void (WS.receiveData peer :: IO L.ByteString)
+    connect \_ current -> do
+      polled <- map ident . nodes <$> call "approver" "approvals" Nothing 200
+      check "inbox recovery" (current == polled && length current == 3)
+  putStrLn "dropped approval update recovered by replacement and poll"
+
+data WorkerInterrupted = WorkerInterrupted String
+
+instance Show WorkerInterrupted where show _ = "worker interrupted after approval"
+
+instance Exception WorkerInterrupted
+
+interruptWorker :: H.Manager -> Call -> Value -> IO String
+interruptWorker manager call approval = do
+  result <- try $ withRole manager "shikigami-worker" \ph -> do
+    op <- command call "approver" "approve-review" (ident approval)
+    Just pid <- getPid ph
+    signalProcess sigKILL pid
+    void (waitForProcess ph)
+    throwIO (WorkerInterrupted op)
+  Left (WorkerInterrupted op) <- pure result
+  putStrLn "worker stopped after accepted decision"
+  pure op
 
 scenario :: IO ()
 scenario = do
@@ -199,51 +247,53 @@ scenario = do
       ["7"] <- sql "SELECT count(*) FROM keiro.keiro_workflows WHERE workflow_id LIKE 'private-trace-%' AND status='suspended'"
       ["0"] <- sql "SELECT count(*) FROM shikigami.operator_receipts"
       putStrLn "stale tree refused"
-      void (command call "approver" "approve-review" (ident pending))
+      lostInbox port keys call (void (command call "approver" "approve-review" (ident pending)))
       unsetEnv "SHIKIGAMI_INSPECTION"
       void (agent ["--resume", local])
       verifyParent local "succeeded"
       putStrLn "local owner succeeded"
-    (op, cursor) <- served manager "shikigami-scheduler" $ served manager "shikigami-worker" $ withHost manager port upstream native True do
+    (op, cursor) <- served manager "shikigami-scheduler" $ withHost manager port upstream native True do
       exercise manager port keys
       let call = request manager port keys
           inbox name = nodes <$> call name "approvals" Nothing 200
       [approval, _, _] <- inbox "approver"
-      decision <- command call "approver" "approve-review" (ident approval)
-      [cancel, _] <- inbox "controller"
-      void (command call "controller" "cancel-run" (field cancel "run"))
-      let findRun name = do
-            [runRow] <- nodes <$> call "controller" ("runs?agent=" ++ name) Nothing 200
-            pure ("runs/" ++ ident runRow)
-      root <- findRun "controlled"
-      detail <- call "controller" root Nothing 200
-      [target] <- pure [field candidate "reference" :: String | candidate <- field detail "commands", field candidate "operation" == String "stop-root"]
-      void (command call "controller" "stop-root" target)
-      void (call "approver" ("commands/" ++ decision) Nothing 200)
-      trace <- findRun "coordinator"
-      page <- call "controller" (trace ++ "/relations?first=2") Nothing 200
-      let rows = nodes page
-          relationCursor = field (field page "pageInfo") "endCursor"
-      more <- call "controller" (trace ++ "/relations?first=2&after=" ++ relationCursor) Nothing 200
-      check "relation continuation" (not (null (nodes more)) && all (`notElem` rows) (nodes more))
-      child : _ <- pure [ref | item <- rows, Just ref <- [field item "run" :: Maybe String]]
-      void (call "controller" ("runs/" ++ child ++ "/evidence") Nothing 200)
-      charged <- findRun "accounting"
-      let measure = field <$> call "controller" (charged ++ "/usage") Nothing 200 <*> pure "totals"
-      before <- measure
-      check "missing uncertain charge" (field before "uncertain" == Number 1)
-      settle
-      after <- measure
-      check "late settlement" (field after "uncertain" == Number 0 && field (field after "total") "known" == Number 3)
-      putStrLn "resume"
-      await "worker parent completion" do
-        parent <- call "approver" ("runs/" ++ field approval "run") Nothing 200
-        let verdict = field (field parent "run") "lifecycle" :: Value
-        pure (verdict == String "failed")
-      verifyParent rid "failed"
-      putStrLn "worker rejected unregistered output"
-      fleet <- call "viewer" "runs?first=1" Nothing 200
-      pure (decision, field (field fleet "pageInfo") "endCursor" :: String)
+      unsetEnv "SHIKIGAMI_INSPECTION"
+      decision <- interruptWorker manager call approval
+      served manager "shikigami-worker" do
+        [cancel, _] <- inbox "controller"
+        void (command call "controller" "cancel-run" (field cancel "run"))
+        let findRun name = do
+              [runRow] <- nodes <$> call "controller" ("runs?agent=" ++ name) Nothing 200
+              pure ("runs/" ++ ident runRow)
+        root <- findRun "controlled"
+        detail <- call "controller" root Nothing 200
+        [target] <- pure [field candidate "reference" :: String | candidate <- field detail "commands", field candidate "operation" == String "stop-root"]
+        void (command call "controller" "stop-root" target)
+        void (call "approver" ("commands/" ++ decision) Nothing 200)
+        trace <- findRun "coordinator"
+        page <- call "controller" (trace ++ "/relations?first=2") Nothing 200
+        let rows = nodes page
+            relationCursor = field (field page "pageInfo") "endCursor"
+        more <- call "controller" (trace ++ "/relations?first=2&after=" ++ relationCursor) Nothing 200
+        check "relation continuation" (not (null (nodes more)) && all (`notElem` rows) (nodes more))
+        child : _ <- pure [ref | item <- rows, Just ref <- [field item "run" :: Maybe String]]
+        void (call "controller" ("runs/" ++ child ++ "/evidence") Nothing 200)
+        charged <- findRun "accounting"
+        let measure = field <$> call "controller" (charged ++ "/usage") Nothing 200 <*> pure "totals"
+        before <- measure
+        check "missing uncertain charge" (field before "uncertain" == Number 1)
+        settle
+        after <- measure
+        check "late settlement" (field after "uncertain" == Number 0 && field (field after "total") "known" == Number 3)
+        putStrLn "resume"
+        await "worker parent completion" do
+          parent <- call "approver" ("runs/" ++ field approval "run") Nothing 200
+          let verdict = field (field parent "run") "lifecycle" :: Value
+          pure (verdict == String "failed")
+        verifyParent rid "failed"
+        putStrLn "worker rejected unregistered output"
+        fleet <- call "viewer" "runs?first=1" Nothing 200
+        pure (decision, field (field fleet "pageInfo") "endCursor" :: String)
     putStrLn "receipt recovery"
     replica <- free
     serveReplica manager replica native keys op cursor

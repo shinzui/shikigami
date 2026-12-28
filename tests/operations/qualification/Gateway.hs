@@ -70,7 +70,10 @@ serve manager (port, socket) upstream active nonce html done action = do
                 if path == B.pack base <> nonce && W.requestMethod req == methodPost && values hOrigin == [origin]
                   then do
                     case find match logins of
-                      Just login | login.role == "viewer" -> readIORef refused >>= writeIORef done >> deny status204
+                      Just login | login.role == "viewer" -> case W.rawQueryString req of
+                        "" -> readIORef refused >>= writeIORef done >> deny status204
+                        stage | stage `elem` ["?phase=login", "?phase=batch", "?phase=socket"] -> B.putStrLn ("browser " <> stage) >> deny status204
+                        _ -> deny status400
                       _ -> deny status403
                   else
                     if not (B.pack base `B.isPrefixOf` path) || B.any (`elem` ("%\\." :: String)) path
