@@ -11,12 +11,16 @@ CORE_UNITS = [entry["id"] for entry in PLAN["install-plan"]
               if entry["pkg-name"] == "shikigami-core" and entry.get("component-name") == "lib"]
 assert len(CORE_UNITS) == 1, CORE_UNITS
 CORE_UNIT = CORE_UNITS[0]
+# Shikigami.Behavior.Provider.Call is private to the core's internal library.
+INTERNAL_UNITS = [entry["id"] for entry in PLAN["install-plan"]
+                  if entry["pkg-name"] == "shikigami-core" and entry.get("component-name") == "lib:internal"]
+assert len(INTERNAL_UNITS) == 1, INTERNAL_UNITS
 # The practice-review vocabulary lives in its flow pack; its probes compile
 # against the pack's bodies component beside the core.
 REVIEW_UNITS = [entry["id"] for entry in PLAN["install-plan"]
                 if entry["pkg-name"] == "flow-pack-practice-review" and entry.get("component-name") == "lib:bodies"]
 assert len(REVIEW_UNITS) == 1, REVIEW_UNITS
-PACKAGE_FLAGS = ["-package-id", CORE_UNIT, "-package-id", REVIEW_UNITS[0]]
+PACKAGE_FLAGS = ["-package-id", CORE_UNIT, "-package-id", INTERNAL_UNITS[0], "-package-id", REVIEW_UNITS[0]]
 HEADER = '''{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE ImportQualifiedPost #-}
 {-# LANGUAGE OverloadedRecordDot #-}
