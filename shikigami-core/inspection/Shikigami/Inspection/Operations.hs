@@ -10,6 +10,7 @@ module Shikigami.Inspection.Operations
     graphRead,
     renderContract,
     fileVerifier,
+    publishRootGrants,
     Verifier,
     Operation (..),
     Target (..),
@@ -56,9 +57,11 @@ import Shikigami.Inspection.Operations.Attention qualified as Attention
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Commands qualified as Commands
 import Shikigami.Inspection.Operations.Contract
+import Shikigami.Inspection.Operations.Control qualified as Control
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Live
-import Shikigami.Inspection.Operations.Reference (References, VerifiedRun, ownerTarget)
+import Shikigami.Inspection.Operations.Publication (publishRootGrants)
+import Shikigami.Inspection.Operations.Reference (References, RunReference, VerifiedRun, ownerTarget)
 import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Operations.Resources qualified as Resources
 import Shikigami.Inspection.Operations.Timeline qualified as Activity
@@ -75,16 +78,20 @@ data Providers = Providers
     watchdogs :: ![WatchdogReader],
     inventory :: !(Maybe (References, KirokuStore)),
     graphs :: !(Maybe GraphProvider),
-    targets :: !(Maybe (Scope -> VerifiedRun -> IO [CommandTarget]))
+    control :: !(Maybe (KirokuStore, Budget.InspectionBudget))
   }
 
-commandTargets :: OperationsSettings -> Providers -> Scope -> VerifiedRun -> IO [CommandTarget]
-commandTargets settings providers scope run
-  | settings.reads && settings.mutations,
+controlSource :: OperationsSettings -> Providers -> Maybe Control.Source
+controlSource settings providers
+  | settings.reads && settings.mutations, Just (refs, _) <- providers.inventory, Just (writer, _) <- providers.control = Just (Control.Source refs writer)
+  | otherwise = Nothing
+
+commandTargets :: OperationsSettings -> Providers -> Scope -> [(RunReference, VerifiedRun)] -> IO [(RunReference, [CommandTarget])]
+commandTargets settings providers scope runs
+  | isJust (controlSource settings providers),
     settings.deployment == scope.deployment,
-    permits scope Command (ownerTarget run),
-    Just target <- providers.targets =
-      target scope run
+    Just (_, store) <- providers.inventory =
+      Control.targets store scope (filter (permits scope Command . ownerTarget . snd) runs)
   | otherwise = pure []
 
 operationsApplication :: InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application
@@ -132,7 +139,10 @@ application live native handle verify hooks providers catalog inventory relation
           _ -> reject Invalid
       Right () | WaiSocket.isWebSocketsReq request -> reject Invalid
       Right () -> do
-        result <- Budget.withInspectionAdmission (Feed.handleBudget handle) do
+        let (budget, deadline) = case providers.control of
+              Just (_, capacity) | mutationPath request -> (capacity, inspectionLimitInt native.mutationDeadlineSeconds)
+              _ -> (Feed.handleBudget handle, inspectionLimitInt native.readDeadlineSeconds)
+        result <- Budget.withInspectionAdmission budget do
           ready <- newEmptyMVar
           delivered <- newEmptyMVar
           let serveRequest = do
@@ -144,7 +154,7 @@ application live native handle verify hooks providers catalog inventory relation
                     putMVar ready (either failure (const bounded) fresh)
                     takeMVar delivered
           withAsync serveRequest \worker -> do
-            outcome <- try @SomeException (Budget.withInspectionDeadline (inspectionLimitInt native.readDeadlineSeconds) (race (takeMVar ready) (wait worker)))
+            outcome <- try @SomeException (Budget.withInspectionDeadline deadline (race (takeMVar ready) (wait worker)))
             case outcome of
               Left err | Just (_ :: SomeAsyncException) <- fromException err -> throwIO err
               Left _ -> reject Internal
@@ -187,13 +197,25 @@ checkRequest native settings request = do
           && requestMethod request == methodGet
           && all (\(key, value) -> key `elem` allowed && isJust value) query
           && length keys == Set.size (Set.fromList keys)
-  unless (batch || case requestBodyLength request of KnownLength 0 -> True; _ -> False) (Left Invalid)
+  let mutation = mutationPath request
+      idempotency = [value | (name, value) <- headers, name == "Idempotency-Key"]
+  unless (not mutation || settings.mutations) (Left Missing)
+  unless
+    ( not mutation || case reverse path of
+        "commands" : _ -> length idempotency == 1
+        _ -> null idempotency
+    )
+    (Left Invalid)
+  unless (batch || mutation || case requestBodyLength request of KnownLength 0 -> True; _ -> False) (Left Invalid)
   unless (rawPathInfo request == T.encodeUtf8 ("/" <> T.intercalate "/" path) && all (`notElem` ["", ".", ".."]) path && (BS.null (rawQueryString request) || paging)) (Left Invalid)
   unless (all ((`notElem` ["X-Operator", "X-Forwarded-User", "X-Remote-User", "Cookie", "Sec-WebSocket-Protocol"]) . fst) headers) (Left Invalid)
   case origins of
     [] | batch || requestMethod request `elem` [methodGet, methodHead] && path /= ["v1", "shikigami", "ops", "ws"] -> pure ()
     [origin] | origin `elem` map (T.encodeUtf8 . inspectionOriginText) settings.origins -> pure ()
     _ -> Left Forbidden
+
+mutationPath :: Request -> Bool
+mutationPath request = requestMethod request == methodPost && pathInfo request `elem` [["v1", "shikigami", "ops", "commands"], ["v1", "shikigami", "ops", "commands", "preview"]]
 
 batchPath :: [T.Text] -> Bool
 batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs", "commands"]
@@ -208,10 +230,10 @@ routes native settings providers catalog inventory relations resources attention
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> [ReadEvidence | Activity.enabled current] <> [ReadAttention | Attention.enabled current] <> Resources.operations current <> Commands.enabled current <> [ReadOverview | granted current ListRuns]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> [ReadEvidence | Activity.enabled current] <> [ReadAttention | Attention.enabled current] <> Resources.operations current <> Commands.enabled current <> [Command | isJust (controlSource settings providers), eligible current] <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
           pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled] <> ["relations" | ReadRelations <- enabled] <> ["attention" | ReadAttention <- enabled] <> [name | ReadUsage <- enabled, name <- ["usage", "resources"]]) limits disabled)),
-        history = Commands.handlers history,
+        history = Commands.handlers history (controlSource settings providers),
         catalog = Agents.handlers (isJust inventory) catalog,
         overview = Fleet.overview inventory catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),

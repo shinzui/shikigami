@@ -904,8 +904,10 @@ library inspection
     Shikigami.Inspection.Operations.Authority
     Shikigami.Inspection.Operations.Commands
     Shikigami.Inspection.Operations.Contract
+    Shikigami.Inspection.Operations.Control
     Shikigami.Inspection.Operations.Fleet
     Shikigami.Inspection.Operations.Live
+    Shikigami.Inspection.Operations.Publication
     Shikigami.Inspection.Operations.Relations
     Shikigami.Inspection.Operations.Resources
     Shikigami.Inspection.Operations.Selection

@@ -10,6 +10,10 @@ module Shikigami.Inspection.Operations.Authority
     permits,
     granted,
     Verifier,
+    Snapshot (..),
+    Entry (..),
+    validSnapshot,
+    eligible,
     fileVerifier,
     authenticate,
     revalidate,
@@ -127,13 +131,23 @@ instance FromJSON Snapshot where
     unless (version > 0 && length entries <= 1024 && unique [revealInspectionCredential token | Entry token _ _ _ _ <- entries] && unique [subject | Entry _ subject _ _ _ <- entries]) (fail "invalid grant snapshot")
     pure snapshot
 
+-- Retained receipt rows have no domain evidence. Root control requires
+-- unrestricted receipt inspection as well as run and submission authority.
+eligible :: Scope -> Bool
+eligible scope = all (\op -> permits scope op (Target Nothing Nothing Nothing Nothing)) [ReadReceipt, ReadRun, Command]
+
+validSnapshot :: InspectionSettings -> OperationsSettings -> Snapshot -> Bool
+validSnapshot native settings (Snapshot deployment _ entries) =
+  deployment == settings.deployment && all (\(Entry token _ _ _ _) -> revealInspectionCredential token `notElem` reserved) entries
+  where
+    reserved = revealInspectionCredential native.readToken : maybe [] (pure . revealInspectionCredential) native.writeToken
+
 type Verifier = ByteString -> IO (Either Fault Scope)
 
 fileVerifier :: InspectionSettings -> OperationsSettings -> IO Verifier
 fileVerifier native settings = do
   latest <- newMVar (Nothing, Map.empty)
-  let reserved = revealInspectionCredential native.readToken : maybe [] (pure . revealInspectionCredential) native.writeToken
-      load = withBinaryFile settings.grantsFile ReadMode (\handle -> BS.hGet handle 1048577)
+  let load = withBinaryFile settings.grantsFile ReadMode (\handle -> BS.hGet handle 1048577)
       verify state@(previous, retired) header = do
         bytes <- try @IOException load
         now <- getCurrentTime
@@ -151,8 +165,7 @@ fileVerifier native settings = do
           Right raw
             | BS.length raw <= 1048576,
               Just snapshot@(Snapshot deployment revision entries) <- decodeStrict' raw,
-              deployment == settings.deployment,
-              all (\(Entry token _ _ _ _) -> revealInspectionCredential token `notElem` reserved) entries,
+              validSnapshot native settings snapshot,
               Just retained <- rotate snapshot -> do
                 let matches (Entry token _ _ _ _) = constEq header ("Bearer " <> T.encodeUtf8 (revealInspectionCredential token))
                 pure

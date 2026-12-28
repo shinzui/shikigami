@@ -1,0 +1,6 @@
+Usage: shikigami admin publish-root-grants --policy FILE --grants FILE
+
+  Replace database write grants before switching to a staged operator policy
+
+Available options:
+  -h,--help                Show this help text

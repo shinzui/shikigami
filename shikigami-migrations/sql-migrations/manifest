@@ -60,3 +60,4 @@
 0061-background-skill-summaries.sql
 0062-operator-command-receipts.sql
 0063-operator-root-grants.sql
+0064-operator-policy-revisions.sql

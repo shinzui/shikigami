@@ -1,0 +1,10 @@
+{
+  "preview": "preview_00000000-0000-0000-0000-000000000002",
+  "operation": "operation_00000000-0000-0000-0000-000000000001",
+  "kind": "stop-root",
+  "target": "root_00000000-0000-0000-0000-000000000003",
+  "expires": "2026-06-01T15:00:30Z",
+  "revision": 3,
+  "affected": 2,
+  "consequence": "Permanently block new admissions across this root. Accepted work can still settle."
+}

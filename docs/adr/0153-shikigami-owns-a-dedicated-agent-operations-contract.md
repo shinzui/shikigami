@@ -77,9 +77,16 @@ transaction and never reactivate a retired revision. Check authority for
 every member again under the root lock. A missing reservation, admission,
 journal binding or workflow generation guard prevents confirmation.
 The file verifier alone cannot serialize revocation with a database commit.
-Leave submission unmounted until a trusted publisher coordinates those
-grants with policy changes and the workflow owner can hold the reviewed
-instances through commit.
+An offline administrator publishes the complete replacement grant set
+before activating the matching private file. Advance a durable deployment
+revision even for an empty policy. Revoke all older grants in the same
+transaction. An interrupted rotation can withhold writes until the new
+credentials reach the host. Never install authority from an HTTP request.
+A separate pool admits two control requests at a time. Root review uses
+one guard over the entire set of 1–100 workflow instances. Keep command
+submission off by default and until the matching writers and collector
+are deployed. A root stop controls local admission. Any separate agent
+action still requires its recorded kernel decision.
 
 ## Owner evidence
 

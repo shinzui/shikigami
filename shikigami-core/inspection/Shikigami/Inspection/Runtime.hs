@@ -56,7 +56,7 @@ import Shikigami.Flow.Pack (ObservationProvider, SiteReader, WatchdogReader)
 import Shikigami.Inspection.Catalog (loadInspectionHooks)
 import Shikigami.Inspection.Operations qualified as Operations
 import Shikigami.Inspection.Operations.Reference (References)
-import Shikigami.Inspection.Settings (InspectionSettings (..), MutationAccess (..), inspectionHostText, inspectionLimitInt, inspectionOriginText, inspectionPortInt, revealInspectionCredential)
+import Shikigami.Inspection.Settings (InspectionSettings (..), MutationAccess (..), OperationsSettings (..), inspectionHostText, inspectionLimitInt, inspectionOriginText, inspectionPortInt, revealInspectionCredential)
 import Shikigami.Inspection.TaskGraph (GraphHooks (..), GraphStats (..), defaultGraphHooks, withGraphs)
 import Shikigami.Log qualified as Log
 
@@ -135,10 +135,16 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
   origins <- either (const (fail "invalid inspection Origin policy")) pure (traverse Metrics.allowedOrigin (map inspectionOriginText settings.allowedOrigins))
   let http = inspectionHttpConfig settings
       feeds = inspectionFeedConfig settings
-      server = Ops.defaultOpsHttpServerConfig {Ops.bindHost = (inspectionHostText settings.host), Ops.port = (inspectionPortInt settings.port), Ops.requestTimeoutSeconds = (inspectionLimitInt settings.deliveryDeadlineSeconds) + (inspectionLimitInt settings.readDeadlineSeconds) + 1}
+      server = Ops.defaultOpsHttpServerConfig {Ops.bindHost = (inspectionHostText settings.host), Ops.port = (inspectionPortInt settings.port), Ops.requestTimeoutSeconds = inspectionLimitInt settings.deliveryDeadlineSeconds + max (inspectionLimitInt settings.readDeadlineSeconds) (inspectionLimitInt settings.mutationDeadlineSeconds) + 1}
       metricsConfig = Metrics.defaultConfig {Metrics.cors = Metrics.corsAllowOrigins origins, Metrics.wsMaxConnections = (inspectionLimitInt settings.maxConnections), Metrics.wsEventQueueCap = fromIntegral (inspectionLimitInt settings.maxQueuedFrames), Metrics.wsPushIntervalUs = (inspectionLimitInt settings.refreshMillis) * 1000}
       pgmqConfig = Pgmq.defaultInspectConfig {Pgmq.corsPolicy = maybe Pgmq.CorsDisabled (Pgmq.CorsAllowOrigins . fmap Text.encodeUtf8) (NonEmpty.nonEmpty (map inspectionOriginText settings.allowedOrigins)), Pgmq.wsMaxConnections = (inspectionLimitInt settings.maxConnections), Pgmq.wsMaxSubscriptions = (inspectionLimitInt settings.maxViews), Pgmq.wsQueueCapacity = fromIntegral (inspectionLimitInt settings.maxQueuedFrames), Pgmq.wsMaxQueues = (inspectionLimitInt settings.maxViews), Pgmq.wsMaxFrameBytes = (inspectionLimitInt settings.maxFrameBytes), Pgmq.maxConcurrentReads = (inspectionLimitInt settings.maxConcurrentReads), Pgmq.pollIntervalUs = (inspectionLimitInt settings.refreshMillis) * 1000, Pgmq.metricsMinRefreshUs = (inspectionLimitInt settings.refreshMillis) * 1000}
-  Ops.withOpsInspectionPool http.inspectionLimits bounded \pool -> do
+      withCommands serve = case (graphs, settings.operations) of
+        (Just (_, Just _), Just policy) | policy.reads && policy.mutations -> do
+          let limits = http.inspectionLimits {Ops.maxConcurrentReads = 2}
+          capacity <- Budget.newInspectionBudget limits
+          Ops.withOpsInspectionPool limits bounded \writer -> serve (Just (store {pool = writer}, capacity))
+        _ -> serve Nothing
+  withCommands \control -> Ops.withOpsInspectionPool http.inspectionLimits bounded \pool -> do
     let inspectionStore = store {pool}
     metricsState <- Metrics.newWebSocketState (inspectionLimitInt settings.maxConnections)
     -- Select actual providers explicitly. Protected history is outside browser
@@ -168,7 +174,7 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
         operations <- case (graphs, settings.operations) of
           (Just (graphHooks, Just inputs), Just config) -> do
             verify <- Operations.fileVerifier settings config
-            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations inputs.sites inputs.watchdogs (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) Nothing
+            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations inputs.sites inputs.watchdogs (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) control
             Just <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
           _ -> pure Nothing
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras

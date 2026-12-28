@@ -97,6 +97,7 @@ let adminVerbs =
       , -- The administration command under its plane: every option and command
         -- the root listed before the front door took the name (docs/adr/0145).
         [ "admin" ]
+      , [ "admin", "publish-root-grants" ]
       , -- The object-and-verb spellings of the four verb-first commands (plan 151).
         [ "admin", "runs" ]
       , [ "admin", "runs", "enqueue" ]

@@ -407,8 +407,37 @@ data CommandBatch = CommandBatch {commands :: ![CommandReceipt], missing :: ![Co
 
 type HistoryPage a = Operator :> QueryParam "from" Text :> QueryParam "until" Text :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (FilterResponses (PageResponses a)) (FilterResult (PageResult a))
 
+data CommandKind = StopRoot deriving stock (Eq, Show, Generic)
+
+commandOptions :: A.Options
+commandOptions = A.defaultOptions {A.constructorTagModifier = A.camelTo2 '-', A.rejectUnknownFields = True, A.tagSingleConstructors = True}
+
+instance A.FromJSON CommandKind where parseJSON = A.genericParseJSON commandOptions
+
+instance A.ToJSON CommandKind where toJSON = A.genericToJSON commandOptions
+
+instance O.ToSchema CommandKind where declareNamedSchema = O.genericDeclareNamedSchema (O.fromAesonOptions commandOptions)
+
+data PreviewRequest = PreviewRequest {kind :: !CommandKind, target :: !RootReference}
+  deriving stock (Generic)
+  deriving anyclass (O.ToSchema)
+
+instance A.FromJSON PreviewRequest where parseJSON = A.genericParseJSON A.defaultOptions {A.rejectUnknownFields = True}
+
+data Confirmation = Confirmation {preview :: !Text, confirm :: !Bool, reason :: !Text}
+  deriving stock (Generic)
+  deriving anyclass (O.ToSchema)
+
+instance A.FromJSON Confirmation where parseJSON = A.genericParseJSON A.defaultOptions {A.rejectUnknownFields = True}
+
+data CommandPreview = CommandPreview {preview :: !Text, operation :: !CommandReference, kind :: !CommandKind, target :: !RootReference, expires :: !UTCTime, revision :: !Integer, affected :: !Int, consequence :: !Text}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
 data CommandRoutes mode = CommandRoutes
-  { listCommands :: mode :- "commands" :> HistoryPage CommandReceipt,
+  { previewCommand :: mode :- "commands" :> "preview" :> Operator :> Description "Review the entire root without changing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds." :> ReqBody '[JSON] PreviewRequest :> MultiVerb 'POST '[JSON] (Responses CommandPreview) (Result CommandPreview),
+    confirmCommand :: mode :- "commands" :> Operator :> Description "Confirm once with an allowed Origin, a key of 1-128 characters and a reason of 1-512 characters. Recover an uncertain reply with getCommand using the preview operation." :> Header' '[Required, Strict] "Idempotency-Key" Text :> ReqBody '[JSON] Confirmation :> MultiVerb 'POST '[JSON] (Responses CommandReceipt) (Result CommandReceipt),
+    listCommands :: mode :- "commands" :> HistoryPage CommandReceipt,
     batchGetCommands :: mode :- "commands" :> "batch" :> Operator :> Description "Read only and retry safe. Looks up the caller's retained receipts without dispatch." :> ReqBody '[JSON] CommandIds :> MultiVerb 'POST '[JSON] (Responses CommandBatch) (Result CommandBatch),
     getCommand :: mode :- "commands" :> Capture "id" CommandReference :> Operator :> MultiVerb 'GET '[JSON] (Responses CommandReceipt) (Result CommandReceipt),
     listAudit :: mode :- "audit" :> HistoryPage AuditEntry
@@ -448,6 +477,9 @@ newtype RootReference = RootReference RunReference deriving stock (Eq)
 
 instance FromHttpApiData RootReference where
   parseUrlPiece raw = maybe (Left "invalid root reference") (Right . RootReference) (T.stripPrefix "root_" raw >>= parseReference . ("run_" <>))
+
+instance A.FromJSON RootReference where
+  parseJSON = A.withText "root reference" (either (fail . T.unpack) pure . parseUrlPiece)
 
 instance A.ToJSON RootReference where
   toJSON (RootReference ref) = A.String ("root_" <> T.drop 4 (referenceText ref))
@@ -540,6 +572,8 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & O.post
           %~ fmap
             ( O.operationId ?~ case path of
+                "/v1/shikigami/ops/commands" -> "confirmCommand"
+                "/v1/shikigami/ops/commands/preview" -> "previewCommand"
                 "/v1/shikigami/ops/commands/batch" -> "batchGetCommands"
                 "/v1/shikigami/ops/agents/batch" -> "batchGetAgents"
                 "/v1/shikigami/ops/runs/batch" -> "batchGetRuns"

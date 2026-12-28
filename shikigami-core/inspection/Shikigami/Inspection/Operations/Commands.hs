@@ -1,9 +1,9 @@
 {-# LANGUAGE MultilineStrings #-}
 
--- | Retained, read-only history. No target resolver, preview or mutation
--- authority enters this adapter. Domain-scoped grants cannot establish
+-- | Retained history stays available with the separate control adapter
+-- unmounted. Domain-scoped grants cannot establish
 -- historical membership from a redacted target, so fail closed for them.
-module Shikigami.Inspection.Operations.Commands (History, newHistory, enabled, handlers) where
+module Shikigami.Inspection.Operations.Commands (History, newHistory, enabled, handlers, recent) where
 
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (ToJSON, Value, object, (.=))
@@ -25,6 +25,7 @@ import Servant.Server (Handler)
 import Servant.Server.Generic (AsServer)
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
+import Shikigami.Inspection.Operations.Control qualified as Control
 import Shikigami.Inspection.Operations.Selection qualified as Selection
 
 data History = History !(Maybe KirokuStore) !(Selection.Cache CommandReference) !(Selection.Cache Int64)
@@ -39,12 +40,14 @@ type Window = (Maybe UTCTime, Maybe UTCTime)
 
 type Query key row = Scope -> Window -> Maybe [key] -> IO (Either Fault [(key, row)])
 
-handlers :: History -> CommandRoutes AsServer
-handlers (History store own audit) =
-  let receipts = readRows store ReadReceipt receiptStatement
+handlers :: History -> Maybe Control.Source -> CommandRoutes AsServer
+handlers (History store own audit) control =
+  let receipts = readRows store ReadReceipt (receiptStatement False)
       exact scope keys = receipts scope (Nothing, Nothing) (Just keys)
    in CommandRoutes
-        { listCommands = page own receipts,
+        { previewCommand = \scope body -> liftIO (Control.preview control scope body),
+          confirmCommand = \scope key body -> liftIO (Control.confirm control scope key body),
+          listCommands = page own receipts,
           listAudit = page audit (readRows store ReadAudit auditStatement),
           getCommand = \ref scope -> liftIO do
             exact scope [ref] >>= \case
@@ -108,19 +111,26 @@ text = D.column (D.nonNullable D.text)
 stamp :: D.Row UTCTime
 stamp = D.column (D.nonNullable D.timestamptz)
 
-receiptStatement :: Statement Value [(CommandReference, CommandReceipt)]
-receiptStatement =
+recent :: KirokuStore -> Scope -> IO (Either Fault [CommandReceipt])
+recent store scope = do
+  rows <- readRows (Just store) ReadReceipt (receiptStatement True) scope (Nothing, Nothing) Nothing
+  pure (map snd <$> rows)
+
+receiptStatement :: Bool -> Statement Value [(CommandReference, CommandReceipt)]
+receiptStatement short =
   preparable
-    """
-    SELECT operation_ref, command_kind, outcome, recorded_at
-      FROM shikigami.operator_receipts
-     WHERE deployment=$1::jsonb->>'deployment' AND subject=$1->>'subject'
-       AND command_kind='stop-root'
-       AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
-       AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
-       AND (($1->'ids') IS NULL OR operation_ref IN (SELECT jsonb_array_elements_text($1->'ids')))
-     ORDER BY recorded_at DESC, operation_ref LIMIT 1025
-    """
+    ( """
+      SELECT operation_ref, command_kind, outcome, recorded_at
+        FROM shikigami.operator_receipts
+       WHERE deployment=$1::jsonb->>'deployment' AND subject=$1->>'subject'
+         AND command_kind='stop-root'
+         AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
+         AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
+         AND (($1->'ids') IS NULL OR operation_ref IN (SELECT jsonb_array_elements_text($1->'ids')))
+       ORDER BY recorded_at DESC, operation_ref
+      """
+        <> if short then " LIMIT 21" else " LIMIT 1025"
+    )
     (E.param (E.nonNullable E.jsonb))
     (D.rowList ((\item -> (item.id, item)) <$> (CommandReceipt <$> D.column (D.nonNullable (D.refine parseCommandReference D.text)) <*> text <*> text <*> stamp)))
 

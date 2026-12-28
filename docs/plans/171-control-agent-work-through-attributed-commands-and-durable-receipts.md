@@ -67,7 +67,7 @@ effects are still unresolved.
 
 ## Progress
 
-- [ ] M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
+- [x] 2026-12-28. M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
 - [ ] M2. A run and its eligible descendants can be cancelled without touching a successor.
 - [ ] M3. Eligible worker recovery and disabled controls are distinguishable to clients.
 
@@ -158,7 +158,9 @@ publication, verified that neither workflow nor root was available for
 update, then retrieved the receipt after commit. Rotation, collection,
 recreation with matching timestamps, contention and a version-one
 preview all refused without a success receipt. Old receipts still decode.
-Mounted qualification is in progress.
+Both hosts passed the root control trial. M2 and M3 remain open.
+The current stop is a local admission control. It leaves effects already
+in flight available for settlement.
 
 ## Surprises & Discoveries
 
@@ -229,7 +231,37 @@ still require their separate recorded capability decisions. Keep old
 receipts readable and reject previews lacking version-two incarnation
 evidence. No workflow body or durable step changed.
 
+2026-12-28. Publish all exact root grants for a deployment in one trusted
+administrative transaction before changing the credential file. Migration
+0064 retains the last revision even when no subjects are authorized. Fail
+closed on overlap, rollback, expired authority and duplicate grants. An
+administrator may have to resume an interrupted file switch. Keep request
+credentials and grant publication separate. Limit the first provider to
+unrestricted run, command and receipt scopes with an explicit per-root
+grant. Add two dedicated control connections and use the configured mutation
+deadline. The existing read-only batch and socket retain their budgets.
+The HTTP and admin help additions were compatible and were re-pinned.
+
 ## Outcomes & Retrospective
+
+M1 passed the migrated loopback and server-mounted scenarios. Each ran
+18 Hurl requests. The independent client discovered the authorized target,
+reviewed a real admission and discarded concurrent confirmation replies.
+A new receipt lookup found the reserved operation. Exactly one root
+revision was spent. Another subject, a missing Origin, duplicate key headers,
+forged actor, negative decision and a second key could not spend the preview.
+The live old credential could not use a revoked database grant. The
+administrator could not restore that revision after publishing an empty
+policy. A fresh receipt-only login recovered the decision after restart
+with writes disabled. The real attention feed exposed one personal result
+and withheld it without receipt access. Earlier owner tests cover audit
+failure, expiry, late settlement and interrupted external claims.
+
+Migration isolation, the 12 migration tests and 11 smoke cases passed
+after reviewing and rebuilding the embedded schema. The HTTP, socket and
+CLI comparisons, 11 kernel checks and Keiro conformance against
+`api-baseline-v1` passed. The trials used disposable databases and private
+temporary credentials. No deployment or gateway was changed.
 
 
 ## Context and Orientation

@@ -81,6 +81,7 @@ import Shikigami.Directory (DirectorySourceRegistration, DirectorySources (..))
 import Shikigami.Directory qualified as Directory
 import Shikigami.Execution.Identity (parseExecutionRootId, parseOperationId)
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowPack (..))
+import Shikigami.Inspection.Operations (publishRootGrants)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Objective.Tracker.Control.Types (HistoryKind (Proposals, Publications))
@@ -277,12 +278,25 @@ packVerbNames packs = [verb | verb <- map (.name) (adminSubcommandsWith packs), 
 -- forms (@runs enqueue@, @approvals resolve@, @agents validate@ and
 -- @agents render-lifecycle@), which share their parsers, so the two
 -- spellings cannot drift.
+publicationInfo :: ParserInfo AdminAction
+publicationInfo = info (parser <**> helper) (progDesc "Replace database write grants before switching to a staged operator policy")
+  where
+    parser = (\policy grants -> (publish policy grants, [])) <$> strOption (long "policy" <> metavar "FILE") <*> strOption (long "grants" <> metavar "FILE")
+    publish policy grants config = do
+      native <- maybe (die "inspection is not configured") pure config.inspection
+      connection <- revealSecretText <$> requireDatabaseUrl "publish-root-grants" config
+      verifyShikigamiMigrations connection
+      withStore (runtimeConnectionSettings Log.silentLogger Nothing connection) \store -> do
+        accepted <- publishRootGrants store native policy grants
+        if accepted then putStrLn "Root grants committed. Activate the staged operator policy." else die "Root grant publication refused. Verify the committed revision before activating a policy."
+
 adminSubcommandsWith :: [FlowPack] -> [AdminSubcommand]
 adminSubcommandsWith packs =
   [ verb "agents" AgentsAndRuns (agentsInfo packs directorySources),
     verb "runs" AgentsAndRuns (runsInfo directorySources),
     verb "flows" AgentsAndRuns (flowsInfo packs),
     verb "approvals" Authority approvalsInfo,
+    verb "publish-root-grants" Authority publicationInfo,
     verb "grants" Authority (grantsInfo directorySources),
     verb "mandates" Authority mandatesInfo,
     verb "directory" Authority (directoryInfo directorySources),

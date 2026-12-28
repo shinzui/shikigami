@@ -19,6 +19,7 @@ import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
 import Hasql.Pool qualified as Pool
 import Keiro.Ops.Http qualified as Ops
+import Keiro.Ops.Http.Budget qualified as Budget
 import Kiroku.Store.Connection (ConnectionSettingsM (poolSize), KirokuStore (pool), defaultConnectionSettings)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types
@@ -40,6 +41,7 @@ import Shikigami.InspectionHttpSpec (Parked (..), inspectionLimit, profile, read
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, preparedExecutions, withShikigamiFreshDatabase)
 import Shikigami.OperationsAttentionSpec qualified as Attention
+import Shikigami.OperationsControlSpec qualified as Control
 import Shikigami.OperationsFleetSpec qualified as Fleet
 import Shikigami.OperationsHistorySpec qualified as History
 import Shikigami.OperationsTraceSpec qualified as Trace
@@ -256,7 +258,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
           let resolve scope = Ref.resolveRun refs store scope Operations.ReadGraph ref
           Right owner <- resolve aliceScope
           Ref.ownerId owner @?= wid
-          Operations.commandTargets settings providers aliceScope owner >>= (@?= [])
+          Operations.commandTargets settings providers aliceScope [(ref, owner)] >>= assertBool "no control links" . null
           resolve bobScope >>= \case
             Left Operations.Missing -> pure ()
             _ -> assertFailure "another credential used the run handle"
@@ -511,3 +513,14 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       serve discovery \port -> do
         manager <- Http.newManager Http.defaultManagerSettings
         takeMVar retainedEvents >>= Trace.reopen manager port (hAuthorization, "Bearer " <> reader)
+
+      Control.control store config \active use -> case host of
+        Mounted -> withServerOperations inputs hooks (Just active) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
+          Nothing -> assertFailure "inspection did not start"
+          Just runtime -> use runtime.port
+        Loopback -> do
+          let http = inspectionHttpConfig active
+          capacity <- Budget.newInspectionBudget http.inspectionLimits
+          Ops.withOpsInspectionPool http.inspectionLimits (defaultConnectionSettings connection) \writer -> do
+            Ops.withFeedHandle http (inspectionFeedConfig active) store \handle ->
+              testWithApplication (Operations.operationsApplication active handle verify hooks providers {Operations.control = Just (store {pool = writer}, capacity)}) use

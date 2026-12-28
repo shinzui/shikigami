@@ -28,6 +28,7 @@ import Shikigami.Execution.ResourcesStore qualified as Store
 import Shikigami.Execution.Transcript qualified as TScript
 import Shikigami.Flow.Pack qualified as Pack
 import Shikigami.Inspection.Operations.Authority
+import Shikigami.Inspection.Operations.Commands qualified as Commands
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Reference
 import Shikigami.Inspection.Operations.Resources qualified as Resources
@@ -81,11 +82,12 @@ list (Just (Source refs store cache observers watchdogs)) scope request
               let runs = zip keys (map snd selected)
               core <- Pool.use store.pool (Tx.transaction Tx.RepeatableRead Tx.Read (traverse (native now scope) runs))
               providers <- sampleProviders scope observers runs
+              receipts <- outcomes store scope
               advisory <- watchdog now store scope watchdogs
               latest <- resolveRows refs store scope ReadAttention keys
               case (core, latest) of
                 (Right batches, Right current) | all (\(ref, run) -> (Map.lookup ref current >>= verified) == Just run) runs -> do
-                  let items = concatMap snd batches <> providers <> advisory
+                  let items = concatMap snd batches <> providers <> advisory <> receipts
                       ranked = sortOn priority (Map.elems (Map.fromList [(row.episode, row) | row <- items]))
                       complete = not (isJust next) && length rows == length selected && all fst batches && all ((== "complete") . (.coverage)) items && scope.restrictions == Target Nothing Nothing Nothing Nothing
                       coverage = if complete then "complete" else "partial"
@@ -144,6 +146,15 @@ native now scope pair@(_, run) = do
                   waits = [record position "wait" "warning" (if permission.expiresAt <= now then "expired" else "expiring") lastAt (Just permission.expiresAt) | permitted ReadReview, Just permission <- [current.activePermission], permission.resolution == Nothing, permission.expiresAt <= addUTCTime 300 now]
               pure (covered && current.operationsComplete && current.activityComplete && either (const False) (const True) validation, base <> unresolved <> checks <> waits)
         _ -> pure (False, base)
+
+outcomes :: KirokuStore -> Scope -> IO [AttentionItem]
+outcomes store scope
+  | ReadReceipt `elem` Commands.enabled scope && permits scope ReadAttention (Target Nothing Nothing Nothing Nothing) =
+      Commands.recent store scope >>= \case
+        Left _ -> pure [notice "command" "unavailable"]
+        Right rows ->
+          pure ([entry (UUID.toText ident) "command" (if item.outcome == "final" then "info" else "warning") (item.kind <> "-" <> item.outcome) (Just item.recordedAt) Nothing | item <- take 20 rows, CommandReference ident <- [item.id]] <> [notice "command" "partial" | length rows > 20])
+  | otherwise = pure []
 
 sampleProviders :: Scope -> [Pack.ObservationProvider] -> [(RunReference, VerifiedRun)] -> IO [AttentionItem]
 sampleProviders _ [] _ = pure [notice "providers" "unavailable"]

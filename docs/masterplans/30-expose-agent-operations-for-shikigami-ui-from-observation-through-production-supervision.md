@@ -233,19 +233,20 @@ The measured batch read releases EP-3 and EP-4. EP-3 verified direct
 delegation and parallel wait evidence before display filtering and tested live
 relations on both hosts. Worker and optional machine observations are wired.
 The retained timeline survived restart on both hosts. EP-3 M1 supplies the
-owner inventory for EP-5 M2 once EP-5 M1 is accepted. The read alone cannot
+owner inventory for EP-5 M2. The read alone cannot
 fence cancellation. EP-3 passed regression and replay checks. EP-4 proved that
 root and execution capacity polls can read committed balances during admission.
 Both hosts passed late settlement and attention isolation checks.
-EP-4 passed all six suites, including 656 PostgreSQL tests. Repeat with real decision and review
-sources when EP-5 and EP-6 register them.
+EP-4 passed all six suites, including 656 PostgreSQL tests. The attention feed now includes personal command outcomes.
+Repeat with the EP-6 review source.
 
 EP-5 serves receipt and audit reads. The root owner now holds the reviewed
 workflow incarnations through commit. Enrollment and legacy seeding
-serialize and root-backed record appends lock the root. Qualify the
-trusted grant publisher, mounted submission and lost-reply recovery. That M1 acceptance releases EP-6.
-EP-5 M2 additionally needs EP-3 M1. Worker transfer checks have owner coverage
-only. No command submission is mounted. EP-7 awaits all six children. Neither
+serialize and root-backed record appends lock the root. Both hosts passed
+trusted grant replacement, opt-in stop submission and lost-reply recovery.
+EP-5 M1 releases EP-6 and EP-5 M2. Worker transfer checks have owner coverage
+only. Run cancellation, worker recovery and review decisions remain disabled.
+EP-7 awaits all six children. Neither
 release is ready and no gateway or production trial has run.
 
 ## Surprises & Discoveries

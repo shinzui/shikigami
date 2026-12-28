@@ -329,6 +329,9 @@ column	operator_audit.recorded_at	timestamp with time zone not null default cloc
 column	operator_audit.seq	bigint not null generated always as identity
 column	operator_audit.subject	text not null
 column	operator_audit.target_ref	text
+column	operator_policy_revisions.deployment	text not null
+column	operator_policy_revisions.published_at	timestamp with time zone not null default clock_timestamp()
+column	operator_policy_revisions.revision	numeric(20,0) not null
 column	operator_previews.command_kind	text not null
 column	operator_previews.deployment	text not null
 column	operator_previews.expires_at	timestamp with time zone not null
@@ -1051,6 +1054,12 @@ constraint	operator_audit.operator_audit_policy_revision_not_null	NOT NULL polic
 constraint	operator_audit.operator_audit_recorded_at_not_null	NOT NULL recorded_at
 constraint	operator_audit.operator_audit_seq_not_null	NOT NULL seq
 constraint	operator_audit.operator_audit_subject_not_null	NOT NULL subject
+constraint	operator_policy_revisions.operator_policy_revisions_deployment_check	CHECK (((length(deployment) >= 1) AND (length(deployment) <= 128)))
+constraint	operator_policy_revisions.operator_policy_revisions_deployment_not_null	NOT NULL deployment
+constraint	operator_policy_revisions.operator_policy_revisions_pkey	PRIMARY KEY (deployment)
+constraint	operator_policy_revisions.operator_policy_revisions_published_at_not_null	NOT NULL published_at
+constraint	operator_policy_revisions.operator_policy_revisions_revision_check	CHECK (((revision >= (1)::numeric) AND (revision <= '18446744073709551615'::numeric)))
+constraint	operator_policy_revisions.operator_policy_revisions_revision_not_null	NOT NULL revision
 constraint	operator_previews.operator_previews_command_kind_not_null	NOT NULL command_kind
 constraint	operator_previews.operator_previews_deployment_not_null	NOT NULL deployment
 constraint	operator_previews.operator_previews_expires_at_not_null	NOT NULL expires_at
@@ -1531,6 +1540,7 @@ index	objective_turn_admissions_pkey	CREATE UNIQUE INDEX objective_turn_admissio
 index	objectives_pkey	CREATE UNIQUE INDEX objectives_pkey ON shikigami.objectives USING btree (objective_id)
 index	operator_audit_history	CREATE INDEX operator_audit_history ON shikigami.operator_audit USING btree (deployment, seq DESC)
 index	operator_audit_pkey	CREATE UNIQUE INDEX operator_audit_pkey ON shikigami.operator_audit USING btree (seq)
+index	operator_policy_revisions_pkey	CREATE UNIQUE INDEX operator_policy_revisions_pkey ON shikigami.operator_policy_revisions USING btree (deployment)
 index	operator_previews_expiry	CREATE INDEX operator_previews_expiry ON shikigami.operator_previews USING btree (expires_at, preview_ref)
 index	operator_previews_operation_ref_key	CREATE UNIQUE INDEX operator_previews_operation_ref_key ON shikigami.operator_previews USING btree (operation_ref)
 index	operator_previews_pkey	CREATE UNIQUE INDEX operator_previews_pkey ON shikigami.operator_previews USING btree (preview_ref)
@@ -1680,6 +1690,7 @@ table	objective_tracker_verifications	kind=r
 table	objective_turn_admissions	kind=r
 table	objectives	kind=r
 table	operator_audit	kind=r
+table	operator_policy_revisions	kind=r
 table	operator_previews	kind=r
 table	operator_receipts	kind=r
 table	operator_root_grants	kind=r

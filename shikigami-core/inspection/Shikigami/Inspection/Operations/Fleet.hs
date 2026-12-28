@@ -95,7 +95,7 @@ data Source = Source !References !KirokuStore !(Selection.Cache RunReference) !(
 newSource :: IO UTCTime -> (References, KirokuStore) -> IO Source
 newSource clock (refs, store) = Source refs store <$> Selection.newCache clock <*> newTVarIO Map.empty
 
-handlers :: Maybe Source -> Bool -> (Scope -> VerifiedRun -> IO [CommandTarget]) -> FleetRoutes AsServer
+handlers :: Maybe Source -> Bool -> (Scope -> [(RunReference, VerifiedRun)] -> IO [(RunReference, [CommandTarget])]) -> FleetRoutes AsServer
 handlers source graphs targets =
   FleetRoutes
     { listRuns = \scope ->
@@ -121,10 +121,12 @@ handlers source graphs targets =
       Just (Source refs store _ _) -> do
         resolveRows refs store scope ReadRun ids >>= \case
           Left fault -> pure (Left fault)
-          Right found -> Right <$> Map.traverseWithKey (detail scope) found
-    detail scope ref row = case verified row of
-      Nothing -> pure (RunDetail (summary ref row) False [])
-      Just run -> RunDetail (summary ref row) (graphs && permits scope ReadGraph (ownerTarget run)) <$> targets scope run
+          Right found -> do
+            links <- Map.fromList <$> targets scope (Map.toList (Map.mapMaybe verified found))
+            pure (Right (Map.mapWithKey (detail links scope) found))
+    detail links scope ref row = case verified row of
+      Nothing -> RunDetail (summary ref row) False []
+      Just run -> RunDetail (summary ref row) (graphs && permits scope ReadGraph (ownerTarget run)) (Map.findWithDefault [] ref links)
 
 denied :: Fault -> PageResult a
 denied fault = PageFault fault (snd (problem fault))

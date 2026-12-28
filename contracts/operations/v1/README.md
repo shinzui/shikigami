@@ -4,7 +4,7 @@ This preview describes the server and loopback contract for the operations clien
 terminates browser sessions. It must remove caller-supplied identity and authorization
 headers and cookies before attaching exactly one operator bearer upstream. Keep
 upstream credentials on the server. Browser upgrades require an explicitly configured
-Origin. This version exposes reads only.
+Origin. Writes default to disabled. The socket always exposes reads only.
 
 ## Discover and observe
 
@@ -196,6 +196,36 @@ last completed sweep and up to 100 open episodes. The due time includes the
 same 60-second grace as the operator command. Each optional provider has
 a 250 ms read budget. Treat stale sources as unknown and refresh the view.
 
+## Stop new work on a root
+
+Use an explicitly allowed Origin on both POSTs. When capabilities include
+`commands.submit`, look for `stop-root` in the admitted run's `commands`.
+Send `{"kind":"stop-root","target":"root_…"}` with the supplied reference
+to `POST /v1/shikigami/ops/commands/preview`. The owner verifies the entire
+root and its enrolled delegations, including work beyond the displayed page.
+Only ordinary generation-zero roots with 1–100 proven members are eligible.
+An unavailable review discloses no affected count. No command follows from
+the presence of a link alone.
+
+Display the [preview](preview.json), including its scope, revision, affected
+count, irreversible consequence and deadline. Keep its operation reference
+for recovery. Only after explicit confirmation, send
+`{"preview":"preview_…","confirm":true,"reason":"incident response"}`
+to `POST /v1/shikigami/ops/commands` with exactly one `Idempotency-Key`
+of 1–128 characters. Supply 1–512 characters of nonblank reason. Never
+put credentials in either field. Do not persist the key or preview in
+browser storage. The preview lasts at most 60 seconds. On conflict (409)
+refresh the receipt and review before attempting any new effect.
+
+The [final receipt](receipt.json) confirms the admission stop. It cannot
+establish that already accepted work has settled. A timeout or an interrupted
+response leaves the outcome unknown. Look up the reserved operation first.
+An identical retry with its original key can perform the first execution
+if the preview remains authorized and unspent. Never automatically retry
+a write. A new login can use receipt history without audit authority.
+The unrestricted attention feed includes up to 20 recent personal command
+outcomes under current receipt permission.
+
 ## Recover a retained receipt
 
 With deployment-wide `receipts.read`, use `GET /v1/shikigami/ops/commands`
@@ -224,7 +254,7 @@ receipts by descending recording time with a stable reference tie-break.
 
 ## Wire conventions
 
-[OpenAPI](openapi.json) describes the HTTP reads. Times are UTC. Graph coverage
+[OpenAPI](openapi.json) describes the HTTP routes. Times are UTC. Graph coverage
 is Complete or Partial for a usable view. A missing dependency or deadline in a
 partial view cannot establish completion. Money and unbounded exact quantities
 use decimal strings. Treat future pagination cursors as opaque exclusive boundaries
@@ -298,3 +328,47 @@ remembers up to 8192 unexpired retired tokens and refuses a rotation that would
 exceed this limit or reactivate one of them. The revision high-water mark and
 retired token set are process-local, so keep the latest file
 across restart and never roll it back during an application rollback.
+
+## Publish root grants in a disposable qualification environment
+
+Complete the [writer and collector rollout](../../../docs/operations/keiro-0.29-rollout.md)
+and application migration 0064 first. Keep production writes disabled
+pending the operating trials. Use a single trusted administrative publisher.
+Stage the next complete private policy with fresh credentials and a higher
+revision. A supervisor needs unrestricted `commands.submit`, `runs.read`
+and `receipts.read`. Grant `runs.list` separately for discovery. Stage a
+separate private JSON manifest with matching deployment and revision.
+
+```json
+{
+  "deployment": "test",
+  "revision": 8,
+  "roots": [
+    {"subject": "supervisor", "root": "<owner root id>", "expires": "2027-01-01T00:00:00Z"}
+  ]
+}
+```
+
+Use exact owner ids from the deployment, never browser aliases. Include
+at most 1024 assignments, each expiring no later than its credential.
+Run the following against that deployment's primary.
+
+```sh
+shikigami admin publish-root-grants --policy next-policy.json --grants next-roots.json
+```
+
+This commits the new revision, revokes every preceding root grant and
+installs the new set atomically. Only after success, atomically replace
+`grantsFile` with that exact staged policy on every host. An empty
+`roots` array retires all writes. Never rotate an enabled write policy by
+replacing the file first. A failed activation leaves previous credentials
+without write authority. After an uncertain administrative reply inspect
+`shikigami.operator_policy_revisions` and the exact committed assignments
+on the primary. Use a fresh higher revision to correct any mismatch.
+
+Enable `operations.mutations` explicitly with reads and an Origin allowlist
+only for the trial. Two dedicated connections serve control, with the
+configured mutation deadline and database timeouts. Close writes first
+on rollback and keep reads available for receipt recovery. Preview cleanup
+must preserve committed receipts, key bindings and the independent audit
+history. No automatic deletion runs here.
