@@ -92,8 +92,10 @@ library internal
     Shikigami.App.Config.Load
     Shikigami.App.Role
     Shikigami.App.Version
+    Shikigami.Approval.Binding
     Shikigami.Approval.Channel
     Shikigami.Approval.Observation
+    Shikigami.Approval.Review
     Shikigami.Attestation.Agent
     Shikigami.Attestation.CallFacts
     Shikigami.Attestation.Compliance
@@ -902,6 +904,7 @@ library inspection
   other-modules:
     Paths_shikigami_core
     Shikigami.Inspection.Operations.Agents
+    Shikigami.Inspection.Operations.Approvals
     Shikigami.Inspection.Operations.Attention
     Shikigami.Inspection.Operations.Authority
     Shikigami.Inspection.Operations.Commands

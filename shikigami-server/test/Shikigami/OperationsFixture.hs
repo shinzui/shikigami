@@ -71,7 +71,7 @@ tests fixture =
         Client.advance (Just pos) update @?= Just (Client.Position stream 2)
         Client.advance (Just (Client.Position stream 3)) update @?= Nothing
         Client.advance Nothing update @?= Nothing
-        forM_ ["fleet", "overview", "relations", "usage", "resources", "attention"] \view -> do
+        forM_ ["fleet", "overview", "relations", "usage", "resources", "attention", "approvals"] \view -> do
           Just (Success [_, _, sample]) <- pure (fromJSON <$> Keys.lookup (Key.fromText view) examples)
           Just _ <- pure (Client.replacement view sample)
           Client.replacement "unknown" sample @?= Nothing,
@@ -95,6 +95,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
   both <- UUID.toASCIIBytes <$> UUID.nextRandom
   narrow <- UUID.toASCIIBytes <$> UUID.nextRandom
   reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
+  reviewOnly <- UUID.toASCIIBytes <$> UUID.nextRandom
   now <- getCurrentTime
   let entry subject token seconds permissions =
         object
@@ -118,7 +119,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       spending subject token agent extra = case entry subject token 300 (["runs.read", "runs.list", "usage.read", "roots.read", "capacity.read", "attention.read", "evidence.read", "receipts.read"] <> extra) of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= agent, "repository" .= Null, "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-  publish "test" 1 [alice, bob, spending "wide" wide Null [], spending "narrow" narrow (String "accounting") [], spending "both" both (String "accounting") ["reviews.read"], traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
+  publish "test" 1 [alice, bob, spending "wide" wide Null [], spending "narrow" narrow (String "accounting") [], spending "both" both (String "accounting") ["reviews.read"], traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "review-only" reviewOnly 300 ["reviews.read", "runs.read"], entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read", "attention.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
   let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
@@ -358,6 +359,36 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                   reviewPoll >>= (@?= visible view)
                   Just position <- pure (Client.advance Nothing initial)
                   pure position
+            let lookupInbox credential suffix = Client.fetch manager port methodGet ("/v1/shikigami/ops/approvals" <> suffix) [credential]
+                batchInbox credential key = do
+                  request <- Http.parseRequest ("http://127.0.0.1:" <> show port <> "/v1/shikigami/ops/approvals/batch")
+                  result <- Http.httpLbs request {Http.method = methodPost, Http.requestHeaders = [credential, (hContentType, "application/json")], Http.requestBody = Http.RequestBodyLBS (encode (object ["ids" .= [key, key]]))} manager
+                  Http.responseStatus result @?= status200
+                  pure (decode @Value (Http.responseBody result))
+            inbox <- lookupInbox reviewAuth ""
+            Http.responseStatus inbox @?= status200
+            Just page@(Object inboxFields) <- pure (decode (Http.responseBody inbox))
+            Just (Success [Object inboxEdge]) <- pure (fromJSON <$> Keys.lookup "edges" inboxFields)
+            Just row@(Object reviewFields) <- pure (Keys.lookup "node" inboxEdge)
+            Just key@(String identifier) <- pure (Keys.lookup "id" reviewFields)
+            let suffix = "/" <> T.unpack identifier
+                missing = Just (object ["approvals" .= ([] :: [Value]), "missing" .= [key]])
+            Keys.lookup "run" reviewFields @?= Just (String raw)
+            Keys.lookup "canDecide" reviewFields @?= Just (Bool False)
+            forM_ [parked.runId, parked.review, "PRIVATE_GRAPH", "Deliver the"] \secret ->
+              assertBool "review data leaked" (not (Text.encodeUtf8 secret `BS.isInfixOf` Lazy.toStrict (encode row)))
+            lookupInbox auth suffix >>= \r -> Http.responseStatus r @?= status404
+            batchInbox auth key >>= (@?= missing)
+            lookupInbox reviewAuth suffix >>= \r -> decode (Http.responseBody r) @?= Just row
+            batchInbox reviewAuth key >>= (@?= Just (object ["approvals" .= [row], "missing" .= ([] :: [Value])]))
+            connect reviewAuth \inboxPeer -> do
+              WS.sendTextData inboxPeer (encode (Client.watchSelection "reviews" "approvals" (object [])))
+              frameType inboxPeer "ack"
+              frame <- readReview inboxPeer
+              Just (_, sample) <- pure (Client.replacement "approvals" frame)
+              sample @?= page
+            advisory <- Client.fetch manager port methodGet "/v1/shikigami/ops/attention" [reviewAuth]
+            assertBool "review episode links to detail" (Text.encodeUtf8 identifier `BS.isInfixOf` Lazy.toStrict (Http.responseBody advisory))
             let relationPage credential = Client.fetch manager port methodGet ("/v1/shikigami/ops/runs/" <> T.unpack raw <> "/relations") [credential]
             relationPage auth >>= \response -> Http.responseStatus response @?= status404
             connect reviewAuth \relations -> do
@@ -384,6 +415,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                 prior@(Client.Position stream _) <- follow observer
                 assertBool "distinct scoped streams" (prior /= firstPosition)
                 parked.resolve
+                lookupInbox reviewAuth suffix >>= \r -> Http.responseStatus r @?= status404
+                batchInbox reviewAuth key >>= (@?= missing)
                 dropped <- readReview observer
                 Just next <- pure (Client.advance (Just prior) dropped)
                 assertBool "review state advanced" (next /= prior)
@@ -445,7 +478,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             threadDelay 500000
             counts >>= (@?= afterDetach)
             Trace.traceDelegations (host == Loopback) store manager port (bearer traceToken) (bearer historyToken) >>= putMVar retainedEvents
-            Attention.resources store manager port (bearer wide) (bearer narrow) auth (bearer both) (bearer reviewer)
+            Attention.resources store manager port (bearer wide) (bearer narrow) auth (bearer both) (bearer reviewOnly)
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"

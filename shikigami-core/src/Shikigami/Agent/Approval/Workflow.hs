@@ -15,13 +15,13 @@ module Shikigami.Agent.Approval.Workflow
     approvalRegistry,
     requestApproval,
     requestBoundApproval,
+    requestToolApproval,
   )
 where
 
 import Control.Exception (Exception)
 import Data.Aeson qualified as Aeson
 import Data.Map.Strict qualified as Map
-import Data.Time (NominalDiffTime)
 import Effectful (Eff, IOE, (:>))
 import Effectful.Exception (throwIO)
 import Hasql.Transaction qualified as Tx
@@ -29,7 +29,6 @@ import Keiro.Workflow
   ( JournalAppendOutcome (..),
     StepName (..),
     Workflow,
-    WorkflowId,
     WorkflowJournalEvent (..),
     WorkflowName,
     currentRunGeneration,
@@ -53,8 +52,11 @@ import Shikigami.Agent.Approval
     armApprovalDeadline,
     retireApprovalDeadline,
     reviewRequestIdFor,
+    reviewRequestIdText,
   )
+import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.App (AppEffects)
+import Shikigami.Approval.Binding qualified as Binding
 import Shikigami.Approval.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Approval.Observation (recordApprovalAssociationTx)
 import Shikigami.Duration
@@ -182,7 +184,7 @@ requestApproval requestKey sessionId request deadline = do
   (parentName, parentId) <- currentWorkflow
   generation <- currentRunGeneration
   let reviewRequestId = reviewRequestIdFor parentName parentId generation requestKey
-  requestBoundApproval reviewRequestId sessionId request deadline
+  requestWithSubject (if parentName == agentRunWorkflowName then Binding.Output requestKey else Binding.Other) reviewRequestId sessionId request deadline
 
 -- A caller that has already persisted the immutable permission binding keeps
 -- its review identity across driver rotations. Child labels and codecs are the
@@ -190,7 +192,17 @@ requestApproval requestKey sessionId request deadline = do
 requestBoundApproval ::
   (Workflow :> es, Store :> es, IOE :> es) =>
   ReviewRequestId -> SessionId -> ApprovalRequest -> Duration "approval" -> Eff es ApprovalWorkflowResult
-requestBoundApproval reviewRequestId sessionId request deadline = do
+requestBoundApproval = requestWithSubject Binding.Other
+
+requestToolApproval ::
+  (Workflow :> es, Store :> es, IOE :> es) =>
+  Text -> UTCTime -> ReviewRequestId -> SessionId -> ApprovalRequest -> Duration "approval" -> Eff es ApprovalWorkflowResult
+requestToolApproval tool expires = requestWithSubject (Binding.Permission tool expires)
+
+requestWithSubject ::
+  (Workflow :> es, Store :> es, IOE :> es) =>
+  Binding.Subject -> ReviewRequestId -> SessionId -> ApprovalRequest -> Duration "approval" -> Eff es ApprovalWorkflowResult
+requestWithSubject subject reviewRequestId sessionId request deadline = do
   let childId = approvalWorkflowId reviewRequestId
       input = ApprovalWorkflowInput {reviewRequestId, sessionId, request, deadline}
   child <-
@@ -200,19 +212,41 @@ requestBoundApproval reviewRequestId sessionId request deadline = do
       (pure (ApprovalNotificationFailed "approval child is driven from the workflow registry"))
   now <- liftIO getCurrentTime
   (parentName, parentId) <- currentWorkflow
+  generation <- currentRunGeneration
+  let encoded = Binding.stamp (Aeson.toJSON input)
+      -- Tool retries recompute remaining time from the same absolute
+      -- expiry. Only the original duration may survive in the journal.
+      matches stored = case Aeson.fromJSON stored of
+        Aeson.Success (original :: ApprovalWorkflowInput) ->
+          let expected = case subject of
+                Binding.Permission {} -> input {deadline = original.deadline}
+                _ -> input
+           in original == expected && stored == Binding.stamp (Aeson.toJSON original)
+        _ -> False
+      reject = Tx.condemn >> pure (Left "approval ingest binding changed")
+      bind fresh stored = do
+        ok <- Binding.publishTx fresh (reviewRequestIdText reviewRequestId) (parentName, parentId) generation (Generated.workflowName, childId) subject stored
+        if ok then pure (Right ()) else reject
   appendTx <-
     prepareJournalAppend
       Generated.workflowName
       childId
       0
-      StepRecorded {stepName = "ingest-approval", result = Aeson.toJSON input, recordedAt = now}
+      StepRecorded {stepName = "ingest-approval", result = encoded, recordedAt = now}
   admitted <- runTransaction do
     recordApprovalAssociationTx reviewRequestId parentName parentId >>= \case
       Left problem -> pure (Left (show problem))
       Right () ->
         appendTx >>= \case
-          JournalAppended {} -> pure (Right ())
-          JournalAlreadyPresent _ -> pure (Right ())
+          JournalAppended {} -> bind True encoded
+          JournalAlreadyPresent stored
+            | matches stored -> bind False stored
+            | Aeson.Success (original :: ApprovalWorkflowInput) <- Aeson.fromJSON stored,
+              stored == Aeson.toJSON original,
+              original == (case subject of Binding.Permission {} -> input {deadline = original.deadline}; _ -> input) -> do
+                existing <- Binding.lookupTx (unWorkflowId childId)
+                if existing == Nothing then pure (Right ()) else reject
+            | otherwise -> reject
           other -> Tx.condemn >> pure (Left (show other))
   either (liftIO . ioError . userError) pure admitted
   awaitChild child

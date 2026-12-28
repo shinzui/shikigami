@@ -1,6 +1,6 @@
 -- | Advisory reads only. Every refresh (including continuation) rebuilds the
 -- authorized inventory. No review state, action or resolution is inferred.
-module Shikigami.Inspection.Operations.Attention (Source, newSource, enabled, list) where
+module Shikigami.Inspection.Operations.Attention (Source, newSource, approvals, enabled, list) where
 
 import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (forM)
@@ -27,6 +27,7 @@ import Shikigami.Execution.Observation qualified as E
 import Shikigami.Execution.ResourcesStore qualified as Store
 import Shikigami.Execution.Transcript qualified as TScript
 import Shikigami.Flow.Pack qualified as Pack
+import Shikigami.Inspection.Operations.Approvals qualified as Approvals
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Commands qualified as Commands
 import Shikigami.Inspection.Operations.Contract
@@ -38,12 +39,15 @@ import Shikigami.StateRevision (revisionNumber)
 import Shikigami.WorkerSession.Types qualified as Worker
 import System.Timeout (timeout)
 
-data Source = Source !References !KirokuStore !(Selection.Cache AttentionItem) ![Pack.ObservationProvider] ![Pack.WatchdogReader]
+data Source = Source !References !KirokuStore !(Selection.Cache AttentionItem) ![Pack.ObservationProvider] ![Pack.WatchdogReader] !Approvals.Source
+
+approvals :: Source -> Approvals.Source
+approvals (Source _ _ _ _ _ reader) = reader
 
 newSource :: IO UTCTime -> [Pack.ObservationProvider] -> [Pack.WatchdogReader] -> (References, KirokuStore) -> IO Source
 newSource clock observers watchdogs (refs, store) = do
   cache <- Selection.newCache clock
-  pure (Source refs store cache observers watchdogs)
+  Source refs store cache observers watchdogs <$> Approvals.newSource clock (refs, store)
 
 enabled :: Scope -> Bool
 enabled scope = granted scope ReadAttention && granted scope ReadRun
@@ -67,7 +71,7 @@ bounded sample =
     Right result -> pure result
 
 list :: Maybe Source -> Scope -> PageRequest -> IO (PageResult AttentionItem)
-list (Just (Source refs store cache observers watchdogs)) scope request
+list (Just (Source refs store cache observers watchdogs inbox)) scope request
   | enabled scope,
     Right limit <- Index.mkRunIndexLimit 20 = do
       now <- getCurrentTime
@@ -82,12 +86,19 @@ list (Just (Source refs store cache observers watchdogs)) scope request
               let runs = zip keys (map snd selected)
               core <- Pool.use store.pool (Tx.transaction Tx.RepeatableRead Tx.Read (traverse (native now scope) runs))
               providers <- sampleProviders scope observers runs
+              reviews <-
+                if Approvals.enabled scope
+                  then
+                    Approvals.visible (Just inbox) scope Nothing >>= \case
+                      Left _ -> pure [notice "approval" "unavailable"]
+                      Right waits -> pure [(entry (UUID.toText ref) "approval" "warning" "pending" Nothing (Just wait.deadline)) {run = Just wait.run, episode = "review_" <> UUID.toText ref} | wait <- waits, ReviewReference ref <- [wait.id]]
+                  else pure []
               receipts <- outcomes store scope
               advisory <- watchdog now store scope watchdogs
               latest <- resolveRows refs store scope ReadAttention keys
               case (core, latest) of
                 (Right batches, Right current) | all (\(ref, run) -> (Map.lookup ref current >>= verified) == Just run) runs -> do
-                  let items = concatMap snd batches <> providers <> advisory <> receipts
+                  let items = reviews <> concatMap snd batches <> providers <> advisory <> receipts
                       ranked = sortOn priority (Map.elems (Map.fromList [(row.episode, row) | row <- items]))
                       complete = not (isJust next) && length rows == length selected && all fst batches && all ((== "complete") . (.coverage)) items && scope.restrictions == Target Nothing Nothing Nothing Nothing
                       coverage = if complete then "complete" else "partial"

@@ -133,7 +133,9 @@ runDriver worker runtime initial = do
       void (cancelAwakeable token)
       now <- liftIO getCurrentTime
       decision <-
-        Approval.requestBoundApproval
+        Approval.requestToolApproval
+          (executionCoordinateText tool)
+          permission.expiresAt
           permission.reviewRequestId
           session
           (ApprovalRequest ("Allow tool " <> executionCoordinateText tool <> "?") (Aeson.object ["executionId" .= start.executionId, "fingerprint" .= permission.fingerprint, "scopeDigest" .= permission.scopeDigest]) configuredApprovalChannel)

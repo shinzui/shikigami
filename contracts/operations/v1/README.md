@@ -372,3 +372,26 @@ configured mutation deadline and database timeouts. Close writes first
 on rollback and keep reads available for receipt recovery. Preview cleanup
 must preserve committed receipts, key bindings and the independent audit
 history. No automatic deletion runs here.
+
+## Pending approvals
+
+A caller needs both `reviews.read` and `runs.read` for the requesting run.
+Use `GET /approvals?first=20` and continue exclusively with `after`, or use
+`last` and `before` to walk backwards. The maximum page size is 100.
+Rows sort by the earlier of the permission and timer deadlines, then by
+opaque review reference. Restart on a rejected cursor. Membership changes
+invalidate a selection. The server fails closed above 1,000 outstanding
+owner bindings. Direct lookup remains independent of this scan.
+
+Follow the returned `id` with `GET /approvals/{review}`. For up to 100
+identifiers use `POST /approvals/batch` with an `ids` array. Hidden,
+expired and settled waits have the same missing response. A WebSocket
+subscription to `approvals` takes empty filters and replaces the first
+20 items. An `approval` attention episode uses the same review reference
+only for callers who can also read attention. Refresh detail before making
+a decision. An ask can arrive before the owner has parked. A missing item
+does not prove a particular decision or that a downstream action ran.
+
+The owner retains the original request, wait token and permission evidence
+privately. Display only the supplied operation, target, agent, consequence
+and deadline. An item with `canDecide` false is read-only.

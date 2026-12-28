@@ -91,6 +91,7 @@ import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.AgentRun.Watch qualified as Watch
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Approval.Channel (composeApprovalNotifier)
+import Shikigami.Approval.Review qualified as Review
 import Shikigami.Attestation.Envelope (profileDigest)
 import Shikigami.Attestation.PolicyValue qualified as PV
 import Shikigami.Attestation.Profile
@@ -1864,7 +1865,8 @@ tests databaseFixture =
                       notifier = composeApprovalNotifier Log.silentLogger fixtureChannel Nothing [(fixtureChannel, channelAdapter)]
                       deps =
                         (testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks [decl])
-                          { approvalPolicy =
+                          { actionAuthority = recordedIn Log.silentLogger Nothing kirokuStore.pool allowAllForTests,
+                            approvalPolicy =
                               ApprovalPolicySnapshot
                                 { requireFor = Set.singleton kawaDigestKind,
                                   channel = configuredApprovalChannel,
@@ -1897,7 +1899,18 @@ tests databaseFixture =
                     Right [row] -> pure row
                     other -> assertFailure ("expected one approval child relation, got " <> show other)
 
-                  driveApprovalChildToPark appEnv deps
+                  let currentReview = Review.current kirokuStore (runJobWorkflowId approvalJob) getCurrentTime
+                      beforeTimer =
+                        notifier
+                          { ApprovalWorkflow.postAsk = \review token duration request -> do
+                              answer <- notifier.postAsk review token duration request
+                              empty <- currentReview
+                              assertEqual "the posted ask does not establish an armed suspension" (Right Nothing) (fmap (fmap (.reference)) empty)
+                              pure answer
+                          }
+                  driveApprovalChildToPark appEnv deps {approvalWorkflow = ApprovalWorkflow.ApprovalWorkflowEnv beforeTimer}
+                  Right (Just pendingReview) <- currentReview
+                  assertBool "delayed review expires before delivery" . (== Right Nothing) =<< Review.current kirokuStore (runJobWorkflowId approvalJob) (addUTCTime 120 <$> getCurrentTime)
                   posted <- asks
                   (reviewId, awakeableId) <- case posted of
                     [(reviewId, awakeableId, _)] -> pure (reviewId, awakeableId)
@@ -1912,8 +1925,10 @@ tests databaseFixture =
                   -- journals, queue and published token remain in PostgreSQL.
                   restartedBehavior <- newBehaviorEnv
                   let restarted = (deps & #behaviorEnv .~ (restartedBehavior))
+                  assertBool "same suspension after restart" . (== Right (Just pendingReview)) =<< currentReview
                   resolved <- resolveApproval appEnv awakeableId (Approved (object ["approved" .= True]))
                   assertBool "first CLI-shaped signal resolves" resolved
+                  assertBool "resolution removes the item before resume" . (== Right Nothing) =<< currentReview
                   resolvedAgain <- resolveApproval appEnv awakeableId (Approved (object ["approved" .= True]))
                   assertEqual "repeated signal is idempotently refused" False resolvedAgain
                   completedCount <- resumeApprovalToCompletion appEnv restarted

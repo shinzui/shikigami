@@ -52,6 +52,21 @@ column	agent_scope_aliases.created_at	timestamp with time zone not null default 
 column	agent_scope_aliases.legacy_agent_name	text not null
 column	agent_scope_aliases.principal_id	text not null
 column	agent_scope_aliases.updated_at	timestamp with time zone not null default now()
+column	approval_bindings.binding	jsonb not null
+column	approval_bindings.child_id	text not null
+column	approval_bindings.deadline	timestamp with time zone
+column	approval_bindings.review_id	text not null
+column	approval_bindings.review_ref	uuid not null default gen_random_uuid()
+column	approval_bindings.reviewed	jsonb
+column	approval_decisions.actor	text not null
+column	approval_decisions.answer	text not null
+column	approval_decisions.attempt	uuid not null
+column	approval_decisions.decided_at	timestamp with time zone not null default clock_timestamp()
+column	approval_decisions.event_id	uuid not null
+column	approval_decisions.input_digest	text not null
+column	approval_decisions.operation_ref	text not null
+column	approval_decisions.review_id	text not null
+column	approval_decisions.target	jsonb not null
 column	approval_observation_associations.parent_id	text not null
 column	approval_observation_associations.parent_name	text not null
 column	approval_observation_associations.review_id	text not null
@@ -677,6 +692,33 @@ constraint	agent_scope_aliases.agent_scope_aliases_pkey	PRIMARY KEY (principal_i
 constraint	agent_scope_aliases.agent_scope_aliases_principal_id_check	CHECK ((principal_id ~~ like_escape('agent\_%'::text, '\'::text)))
 constraint	agent_scope_aliases.agent_scope_aliases_principal_id_not_null	NOT NULL principal_id
 constraint	agent_scope_aliases.agent_scope_aliases_updated_at_not_null	NOT NULL updated_at
+constraint	approval_bindings.approval_bindings_binding_check	CHECK ((jsonb_typeof(binding) = 'object'::text))
+constraint	approval_bindings.approval_bindings_binding_not_null	NOT NULL binding
+constraint	approval_bindings.approval_bindings_child_id_key	UNIQUE (child_id)
+constraint	approval_bindings.approval_bindings_child_id_not_null	NOT NULL child_id
+constraint	approval_bindings.approval_bindings_pkey	PRIMARY KEY (review_id)
+constraint	approval_bindings.approval_bindings_review_id_fkey	FOREIGN KEY (review_id) REFERENCES shikigami.approval_observation_associations(review_id)
+constraint	approval_bindings.approval_bindings_review_id_not_null	NOT NULL review_id
+constraint	approval_bindings.approval_bindings_review_ref_key	UNIQUE (review_ref)
+constraint	approval_bindings.approval_bindings_review_ref_not_null	NOT NULL review_ref
+constraint	approval_bindings.approval_bindings_reviewed_check	CHECK ((jsonb_typeof(reviewed) = 'object'::text))
+constraint	approval_bindings.approval_bindings_reviewed_key	UNIQUE (reviewed)
+constraint	approval_decisions.approval_decisions_actor_not_null	NOT NULL actor
+constraint	approval_decisions.approval_decisions_answer_check	CHECK ((answer = ANY (ARRAY['approved'::text, 'rejected'::text, 'timeout'::text])))
+constraint	approval_decisions.approval_decisions_answer_not_null	NOT NULL answer
+constraint	approval_decisions.approval_decisions_attempt_key	UNIQUE (attempt)
+constraint	approval_decisions.approval_decisions_attempt_not_null	NOT NULL attempt
+constraint	approval_decisions.approval_decisions_decided_at_not_null	NOT NULL decided_at
+constraint	approval_decisions.approval_decisions_event_id_not_null	NOT NULL event_id
+constraint	approval_decisions.approval_decisions_input_digest_not_null	NOT NULL input_digest
+constraint	approval_decisions.approval_decisions_operation_ref_not_null	NOT NULL operation_ref
+constraint	approval_decisions.approval_decisions_pkey	PRIMARY KEY (operation_ref)
+constraint	approval_decisions.approval_decisions_review_id_fkey	FOREIGN KEY (review_id) REFERENCES shikigami.approval_bindings(review_id)
+constraint	approval_decisions.approval_decisions_review_id_key	UNIQUE (review_id)
+constraint	approval_decisions.approval_decisions_review_id_not_null	NOT NULL review_id
+constraint	approval_decisions.approval_decisions_target_fkey	FOREIGN KEY (target) REFERENCES shikigami.approval_bindings(reviewed)
+constraint	approval_decisions.approval_decisions_target_key	UNIQUE (target)
+constraint	approval_decisions.approval_decisions_target_not_null	NOT NULL target
 constraint	approval_observation_associations.approval_observation_associations_parent_id_check	CHECK (((length(parent_id) >= 1) AND (length(parent_id) <= 512)))
 constraint	approval_observation_associations.approval_observation_associations_parent_id_not_null	NOT NULL parent_id
 constraint	approval_observation_associations.approval_observation_associations_parent_name_check	CHECK (((length(parent_name) >= 1) AND (length(parent_name) <= 512)))
@@ -1461,6 +1503,15 @@ index	agent_run_requests_pkey	CREATE UNIQUE INDEX agent_run_requests_pkey ON shi
 index	agent_run_requests_run_key_key	CREATE UNIQUE INDEX agent_run_requests_run_key_key ON shikigami.agent_run_requests USING btree (run_key)
 index	agent_scope_aliases_legacy_agent_name_key	CREATE UNIQUE INDEX agent_scope_aliases_legacy_agent_name_key ON shikigami.agent_scope_aliases USING btree (legacy_agent_name)
 index	agent_scope_aliases_pkey	CREATE UNIQUE INDEX agent_scope_aliases_pkey ON shikigami.agent_scope_aliases USING btree (principal_id, legacy_agent_name)
+index	approval_bindings_child_id_key	CREATE UNIQUE INDEX approval_bindings_child_id_key ON shikigami.approval_bindings USING btree (child_id)
+index	approval_bindings_parent	CREATE INDEX approval_bindings_parent ON shikigami.approval_bindings USING btree ((((binding -> 'parent'::text) ->> 'name'::text)), (((binding -> 'parent'::text) ->> 'id'::text)))
+index	approval_bindings_pkey	CREATE UNIQUE INDEX approval_bindings_pkey ON shikigami.approval_bindings USING btree (review_id)
+index	approval_bindings_review_ref_key	CREATE UNIQUE INDEX approval_bindings_review_ref_key ON shikigami.approval_bindings USING btree (review_ref)
+index	approval_bindings_reviewed_key	CREATE UNIQUE INDEX approval_bindings_reviewed_key ON shikigami.approval_bindings USING btree (reviewed)
+index	approval_decisions_attempt_key	CREATE UNIQUE INDEX approval_decisions_attempt_key ON shikigami.approval_decisions USING btree (attempt)
+index	approval_decisions_pkey	CREATE UNIQUE INDEX approval_decisions_pkey ON shikigami.approval_decisions USING btree (operation_ref)
+index	approval_decisions_review_id_key	CREATE UNIQUE INDEX approval_decisions_review_id_key ON shikigami.approval_decisions USING btree (review_id)
+index	approval_decisions_target_key	CREATE UNIQUE INDEX approval_decisions_target_key ON shikigami.approval_decisions USING btree (target)
 index	approval_observation_associations_pkey	CREATE UNIQUE INDEX approval_observation_associations_pkey ON shikigami.approval_observation_associations USING btree (review_id)
 index	approval_observation_parent	CREATE INDEX approval_observation_parent ON shikigami.approval_observation_associations USING btree (parent_name, parent_id, review_id)
 index	conversation_sessions_pkey	CREATE UNIQUE INDEX conversation_sessions_pkey ON shikigami.conversation_sessions USING btree (conversation_id)
@@ -1664,6 +1715,8 @@ table	agent_child_reservations	kind=r
 table	agent_load_state	kind=r
 table	agent_run_requests	kind=r
 table	agent_scope_aliases	kind=r
+table	approval_bindings	kind=r
+table	approval_decisions	kind=r
 table	approval_observation_associations	kind=r
 table	conversation_sessions	kind=r
 table	decision_attempts	kind=r

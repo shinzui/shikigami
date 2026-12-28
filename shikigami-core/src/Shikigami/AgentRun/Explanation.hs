@@ -10,6 +10,7 @@ module Shikigami.AgentRun.Explanation
     Failure (..),
     LocalEvidence,
     explainRun,
+    pendingReview,
   )
 where
 

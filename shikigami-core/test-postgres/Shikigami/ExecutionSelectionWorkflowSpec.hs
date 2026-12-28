@@ -71,6 +71,7 @@ import Shikigami.AgentRun.Index qualified as Index
 import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
+import Shikigami.Approval.Review qualified as Review
 import Shikigami.Authority (allowAllForTests, recordedIn)
 import Shikigami.Behavior.Provider.Coordinate qualified as Coordinate
 import Shikigami.Behavior.Run (BehaviorEnv (..), completeBehaviorRequest, newBehaviorEnv)
@@ -461,6 +462,9 @@ tests fixture =
             child >>= (@?= Suspended)
             actions store >>= (@?= [Explain.InspectReview review])
             nested <- inspect store
+            Right (Just approval) <- Review.current store wid getCurrentTime
+            approval.deadline @?= permission.expiresAt
+            fmap (fmap (.reference)) <$> Review.current store wid (pure permission.expiresAt) >>= (@?= Right Nothing)
             (visible, _) <- expectRight (Graph.project Graph.Local Graph.emptyAliases nested)
             length (Graph.view visible).nodes @?= 3
             length (Graph.view visible).edges @?= 2

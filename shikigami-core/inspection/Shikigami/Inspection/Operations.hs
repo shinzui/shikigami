@@ -53,6 +53,7 @@ import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Flow.Pack (ObservationProvider, SiteReader, WatchdogReader)
 import Shikigami.Inspection.Operations.Agents qualified as Agents
+import Shikigami.Inspection.Operations.Approvals qualified as Approvals
 import Shikigami.Inspection.Operations.Attention qualified as Attention
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Commands qualified as Commands
@@ -133,7 +134,7 @@ application live native handle verify hooks providers catalog inventory relation
                   Left _ -> reject Busy
                   Right (Left fault) -> reject fault
                   Right (Right scope)
-                    | (isJust sample && granted scope ReadGraph) || (isJust inventory && (granted scope ListRuns || Relations.enabled scope || Resources.enabled scope || Attention.enabled scope)) ->
+                    | (isJust sample && granted scope ReadGraph) || (isJust inventory && (granted scope ListRuns || Relations.enabled scope || Resources.enabled scope || Approvals.enabled scope || Attention.enabled scope)) ->
                         WaiSocket.websocketsOr socketOptions (upgrade live sample inventory relations resources attention catalog hooks native handle scope (revalidate verify headers scope)) (\_ reply -> reply (failure Invalid)) request send
                   Right (Right _) -> reject Forbidden
           _ -> reject Invalid
@@ -187,7 +188,7 @@ checkRequest native settings request = do
         ["v1", "shikigami", "ops", name] | name `elem` ["commands", "audit"] -> pages <> ["from", "until"]
         ["v1", "shikigami", "ops", "runs", _, collection] | collection `elem` ["relations", "timeline", "evidence"] -> pages
         ["v1", "shikigami", "ops", "resources", "groups"] -> pages <> ["run"]
-        ["v1", "shikigami", "ops", "attention"] -> pages
+        ["v1", "shikigami", "ops", name] | name `elem` ["attention", "approvals"] -> pages
         ["v1", "shikigami", "ops", "agents"] -> pages
         ["v1", "shikigami", "ops", "overview"] -> filters
         ["v1", "shikigami", "ops", "runs"] -> pages <> filters
@@ -218,7 +219,7 @@ mutationPath :: Request -> Bool
 mutationPath request = requestMethod request == methodPost && pathInfo request `elem` [["v1", "shikigami", "ops", "commands"], ["v1", "shikigami", "ops", "commands", "preview"]]
 
 batchPath :: [T.Text] -> Bool
-batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs", "commands"]
+batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs", "commands", "approvals"]
 batchPath _ = False
 
 routes :: InspectionSettings -> OperationsSettings -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Maybe Attention.Source -> Maybe Activity.Source -> Commands.History -> Scope -> Application
@@ -230,13 +231,16 @@ routes native settings providers catalog inventory relations resources attention
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> [ReadEvidence | Activity.enabled current] <> [ReadAttention | Attention.enabled current] <> Resources.operations current <> Commands.enabled current <> [Command | isJust (controlSource settings providers), eligible current] <> [ReadOverview | granted current ListRuns]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> [ReadEvidence | Activity.enabled current] <> [ReadReview | Approvals.enabled current] <> [ReadAttention | Attention.enabled current] <> Resources.operations current <> Commands.enabled current <> [Command | isJust (controlSource settings providers), eligible current] <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
-          pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled] <> ["relations" | ReadRelations <- enabled] <> ["attention" | ReadAttention <- enabled] <> [name | ReadUsage <- enabled, name <- ["usage", "resources"]]) limits disabled)),
+          pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled] <> ["relations" | ReadRelations <- enabled] <> ["attention" | ReadAttention <- enabled] <> ["approvals" | ReadReview <- enabled] <> [name | ReadUsage <- enabled, name <- ["usage", "resources"]]) limits disabled)),
         history = Commands.handlers history (controlSource settings providers),
         catalog = Agents.handlers (isJust inventory) catalog,
         overview = Fleet.overview inventory catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),
+        listApprovals = \current page -> liftIO (Approvals.list (Attention.approvals <$> attention) current page),
+        getApproval = \key current -> liftIO (Approvals.detail (Attention.approvals <$> attention) key current),
+        batchGetApprovals = \current ids -> liftIO (Approvals.batch (Attention.approvals <$> attention) current ids),
         listAttention = \current page -> liftIO (Attention.list attention current page),
         getUsage = \ref current -> liftIO (Resources.snapshot resources current (Just ref)),
         getResources = \current -> liftIO (Resources.snapshot resources current Nothing),

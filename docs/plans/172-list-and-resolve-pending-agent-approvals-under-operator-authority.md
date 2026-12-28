@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-28T19:09:41Z
       mode: "update"
       note: "Bind approval, CLI and timer decisions to one guarded wake and verified receipt."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T20:50:44Z
+      mode: "implement"
+      note: "Bind new approval admissions to the reviewed workflow owners for the inbox and cancellation checks."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -56,7 +61,29 @@ cannot list requests, see protected context or submit decisions.
 - [ ] M2. Approval, rejection, timeout and retries converge on one attributable owner outcome.
 
 
+2026-12-28. M1 owner and contract checkpoint. Migration 0066 retains a
+random public reference, both Keiro incarnations, a typed subject and a
+digest of the exact journal input. The existing ingest object carries an
+additive review version. Old decoders ignore it and no step changes its
+name, result meaning or position. Only an exact original legacy shape can
+replay without a binding. Do not backfill one from an ask.
+
+The 12 migration tests and 11 smoke checks passed after regenerating the
+embedded snapshot. Twenty focused PostgreSQL tests passed. The real output
+fixture observes no review inside the successful notifier, then one after
+parking and the same reference across restart. The nested tool fixture
+refuses a decision at the earlier permission expiry. Read-only projections
+keep the complete Keiro review private. Persist it on a write path before
+a decision, since polling and feeds must never write. The shared operations
+fixture checks both hosts, including batch, socket, attention and removal
+before worker resumption. All three operations contract tests passed,
+including 18 Hurl requests on each host. Decisions remain disabled.
+
 ## Surprises & Discoveries
+
+2026-12-28. Tool replay recalculates a relative duration. Verify the
+original duration against the retained digest and the unchanged absolute
+permission expiry. Replacing the input on retry would extend a wait.
 
 A retained approval association lacks the parent generation. A sent ask precedes timer
 arming and may outlive resolution. The existing Boolean signal result cannot attribute a

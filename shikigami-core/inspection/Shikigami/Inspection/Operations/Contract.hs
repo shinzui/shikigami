@@ -518,12 +518,59 @@ data AttentionItem = AttentionItem
   deriving stock (Eq, Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
+newtype ReviewReference = ReviewReference UUID.UUID deriving stock (Eq, Ord)
+
+instance ToHttpApiData ReviewReference where
+  toUrlPiece (ReviewReference value) = "review_" <> UUID.toText value
+
+instance FromHttpApiData ReviewReference where parseUrlPiece = parseReviewReference
+
+parseReviewReference :: Text -> Either Text ReviewReference
+parseReviewReference raw = case T.stripPrefix "review_" raw >>= UUID.fromText of
+  Just uuid | toUrlPiece (ReviewReference uuid) == raw -> Right (ReviewReference uuid)
+  _ -> Left "invalid review reference"
+
+instance A.FromJSON ReviewReference where
+  parseJSON = A.withText "review reference" (either (fail . T.unpack) pure . parseReviewReference)
+
+instance A.ToJSON ReviewReference where toJSON = A.String . toUrlPiece
+
+instance O.ToParamSchema ReviewReference where
+  toParamSchema _ = O.toParamSchema (Proxy @Text) & O.pattern ?~ "^review_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+instance O.ToSchema ReviewReference where
+  declareNamedSchema _ = pure (O.NamedSchema (Just "ReviewReference") (O.paramSchemaToSchema (Proxy @ReviewReference)))
+
+newtype ReviewIds = ReviewIds [ReviewReference] deriving stock (Generic)
+
+instance A.FromJSON ReviewIds where
+  parseJSON = A.withObject "batch" \fields -> do
+    ids <- fields .: "ids"
+    if Keys.size fields == 1 && not (null ids) && length ids <= 100 then pure (ReviewIds ids) else fail "expected 1 to 100 review ids"
+
+instance O.ToSchema ReviewIds where
+  declareNamedSchema _ = do
+    item <- O.declareSchemaRef (Proxy @ReviewReference)
+    pure (batchSchema "ReviewIds" item)
+
+data ApprovalItem = ApprovalItem
+  {id :: !ReviewReference, run :: !RunReference, agent :: !Text, operation :: !Text, target :: !Text, consequence :: !Text, deadline :: !UTCTime, canDecide :: !Bool}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data ApprovalBatch = ApprovalBatch {approvals :: ![ApprovalItem], missing :: ![ReviewReference]}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
     history :: mode :- NamedRoutes CommandRoutes,
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
+    listApprovals :: mode :- "approvals" :> Operator :> Description "Current entitled waits ordered by effective deadline and review reference. Restart the selection if membership changes." :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses ApprovalItem) (PageResult ApprovalItem),
+    batchGetApprovals :: mode :- "approvals" :> "batch" :> Operator :> Description "Read only. Missing includes inaccessible and expired waits." :> ReqBody '[JSON] ReviewIds :> MultiVerb 'POST '[JSON] (Responses ApprovalBatch) (Result ApprovalBatch),
+    getApproval :: mode :- "approvals" :> Capture "review" ReviewReference :> Operator :> MultiVerb 'GET '[JSON] (Responses ApprovalItem) (Result ApprovalItem),
     listAttention :: mode :- "attention" :> Operator :> Description "First 20 recent admissions plus authorized advisory sources. Coverage rows describe absent or stale sources. Refresh after any change. A missing item does not establish resolution." :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses AttentionItem) (PageResult AttentionItem),
     getUsage :: mode :- "runs" :> Capture "run" RunReference :> "usage" :> Operator :> Description "Operator-only single run projection exempt from batch lookup. Includes only this assignment. Costs and models each retain up to 100 keys. Refresh after terminal status for late receipts." :> MultiVerb 'GET '[JSON] (Responses UsageSnapshot) (Result UsageSnapshot),
     getResources :: mode :- "resources" :> Operator :> Description "Scoped usage across up to 20 recent admissions and 20 pages of 100 attempts. Capacity is deployment execution concurrency and requires a separate unrestricted grant." :> MultiVerb 'GET '[JSON] (Responses UsageSnapshot) (Result UsageSnapshot),
@@ -574,6 +621,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
             ( O.operationId ?~ case path of
                 "/v1/shikigami/ops/commands" -> "confirmCommand"
                 "/v1/shikigami/ops/commands/preview" -> "previewCommand"
+                "/v1/shikigami/ops/approvals/batch" -> "batchGetApprovals"
                 "/v1/shikigami/ops/commands/batch" -> "batchGetCommands"
                 "/v1/shikigami/ops/agents/batch" -> "batchGetAgents"
                 "/v1/shikigami/ops/runs/batch" -> "batchGetRuns"
@@ -584,6 +632,8 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
             ( O.operationId ?~ case path of
                 "/v1/shikigami/ops/commands" -> "listCommands"
                 "/v1/shikigami/ops/commands/{id}" -> "getCommand"
+                "/v1/shikigami/ops/approvals" -> "listApprovals"
+                "/v1/shikigami/ops/approvals/{review}" -> "getApproval"
                 "/v1/shikigami/ops/attention" -> "listAttention"
                 "/v1/shikigami/ops/audit" -> "listAudit"
                 "/v1/shikigami/ops/runs/{run}/usage" -> "getUsage"

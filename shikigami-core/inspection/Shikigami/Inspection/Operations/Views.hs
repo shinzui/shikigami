@@ -20,6 +20,7 @@ import Keiro.Ops.Http.Budget qualified as Budget
 import Keiro.Ops.Http.Feed qualified as Feed
 import Relay.Pagination (Direction (..), PageRequest (..))
 import Shikigami.Inspection.Operations.Agents qualified as Agents
+import Shikigami.Inspection.Operations.Approvals qualified as Approvals
 import Shikigami.Inspection.Operations.Attention qualified as Attention
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
@@ -52,6 +53,9 @@ prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resour
 prepare (Views groups) source relations resources attention catalog settings handle scope valid view fields = do
   provider <- source
   filters <- case view of
+    "approvals" -> do
+      guard (Approvals.enabled scope && Keys.null fields)
+      Right <$> parseFilters fields
     "attention" -> do
       guard (Attention.enabled scope && Keys.null fields)
       Right <$> parseFilters fields
@@ -98,6 +102,10 @@ prepare (Views groups) source relations resources attention catalog settings han
         else
           Feed.checkFeedSchema handle >>= \case
             Feed.FeedSchemaMatches
+              | view == "approvals" ->
+                  Approvals.list (Attention.approvals <$> attention) scope (PageRequest 20 Forward Nothing) >>= \case
+                    PageOk (Observed at coverage page) -> pure (Just (String at, coverage, toJSON page))
+                    _ -> pure Nothing
               | view == "attention" ->
                   Attention.list attention scope (PageRequest 20 Forward Nothing) >>= \case
                     PageOk (Observed at coverage page) -> pure (Just (String at, coverage, toJSON page))
