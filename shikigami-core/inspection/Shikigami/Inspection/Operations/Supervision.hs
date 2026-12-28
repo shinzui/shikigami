@@ -9,6 +9,8 @@ module Shikigami.Inspection.Operations.Supervision
     issueTx,
     lookupTx,
     existingTx,
+    targetsSql,
+    targetsRow,
     lockTx,
     publishTx,
     denyTx,
@@ -21,6 +23,7 @@ module Shikigami.Inspection.Operations.Supervision
 where
 
 import Data.Aeson (Value, object, (.=))
+import Data.Aeson qualified as A
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (UTCTime)
@@ -120,22 +123,50 @@ lookupTx (Submission args) =
       json
       ticket
 
+-- Expose the reviewed order and the owner's delivery evidence only.
+-- A workflow marker cannot establish settlement of an external effect.
+targetsSql :: Text
+targetsSql =
+  """
+  CASE WHEN r.command_kind='cancel-run' THEN COALESCE((
+    SELECT jsonb_agg(jsonb_build_object(
+      'position',w.ordinal,
+      'owner',CASE WHEN w.item#>>'{review,target,name}'='shikigami.approval' THEN 'approval' WHEN w.item#>>'{review,target,name}'='shikigami.execution' THEN 'execution' ELSE 'run' END,
+      'status',CASE WHEN b.evidence ? 'alreadyTerminal' THEN 'already-terminal'
+                    WHEN b.evidence ? 'marker' THEN 'cancelled' ELSE 'unresolved' END,
+      'delivery',COALESCE(b.evidence->>'delivery','unknown'),
+      'downstream','unconfirmed') ORDER BY w.ordinal)
+      FROM jsonb_array_elements(r.reviewed->'requests') WITH ORDINALITY w(item,ordinal)
+      LEFT JOIN shikigami.agent_cancellation_barriers b ON b.operation_ref=r.operation_ref AND b.request=w.item
+  ),'[]'::jsonb) ELSE '[]'::jsonb END
+  """
+
+targetsRow :: D.Row [CancellationTarget]
+targetsRow = D.column (D.nonNullable (D.refine decode D.jsonb))
+  where
+    decode value = case A.fromJSON value of
+      A.Error _ -> Left "invalid cancellation evidence"
+      A.Success items -> Right items
+
 existingTx :: Submission -> Transaction (Either Fault (Maybe CommandReceipt))
 existingTx (Submission args) = do
   found <-
     Tx.statement args $
       preparable
-        """
-        SELECT operation_ref,command_kind,outcome,recorded_at,request_digest=$1::jsonb->>'request'
-          FROM shikigami.operator_receipts WHERE deployment=$1->>'deployment' AND subject=$1->>'subject'
-           AND (preview_ref=$1->>'ref' OR key_digest=$1->>'key') AND ($1->>'expires')::timestamptz>clock_timestamp()
-        """
+        ( "SELECT operation_ref,command_kind,outcome,recorded_at,request_digest=$1::jsonb->>'request', "
+            <> targetsSql
+            <> " "
+            <> """
+               FROM shikigami.operator_receipts r WHERE deployment=$1->>'deployment' AND subject=$1->>'subject'
+                AND (preview_ref=$1->>'ref' OR key_digest=$1->>'key') AND ($1->>'expires')::timestamptz>clock_timestamp()
+               """
+        )
         json
-        (D.rowList ((,,,,) <$> text <*> text <*> text <*> stamp <*> D.column (D.nonNullable D.bool)))
+        (D.rowList ((,,,,,) <$> text <*> text <*> text <*> stamp <*> D.column (D.nonNullable D.bool) <*> targetsRow))
   pure $ case found of
     [] -> Right Nothing
-    [(op, kind, outcome, at, True)] | Right ref <- parseCommandReference op -> Right (Just (CommandReceipt ref kind outcome at))
-    [(_, "stop-root", _, _, _)] -> Right Nothing
+    [(op, kind, outcome, at, True, items)] | Right ref <- parseCommandReference op -> Right (Just (CommandReceipt ref kind outcome at items))
+    [(_, "stop-root", _, _, _, _)] -> Right Nothing
     _ -> Left Conflict
 
 lockTx :: Submission -> Ticket -> Transaction Bool

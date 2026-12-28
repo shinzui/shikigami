@@ -27,6 +27,7 @@ import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Control qualified as Control
 import Shikigami.Inspection.Operations.Selection qualified as Selection
+import Shikigami.Inspection.Operations.Supervision qualified as S
 
 data History = History !(Maybe KirokuStore) !(Selection.Cache CommandReference) !(Selection.Cache Int64)
 
@@ -119,20 +120,22 @@ recent store scope = do
 receiptStatement :: Bool -> Statement Value [(CommandReference, CommandReceipt)]
 receiptStatement short =
   preparable
-    ( """
-      SELECT operation_ref, command_kind, outcome, recorded_at
-        FROM shikigami.operator_receipts
-       WHERE deployment=$1::jsonb->>'deployment' AND subject=$1->>'subject'
-         AND command_kind IN ('stop-root','approve-review','reject-review')
-         AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
-         AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
-         AND (($1->'ids') IS NULL OR operation_ref IN (SELECT jsonb_array_elements_text($1->'ids')))
-       ORDER BY recorded_at DESC, operation_ref
-      """
+    ( "SELECT operation_ref, command_kind, outcome, recorded_at, "
+        <> S.targetsSql
+        <> " "
+        <> """
+            FROM shikigami.operator_receipts r
+           WHERE deployment=$1::jsonb->>'deployment' AND subject=$1->>'subject'
+             AND command_kind IN ('stop-root','approve-review','reject-review','cancel-run','cancel-worker','resume-handoff')
+             AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
+             AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
+             AND (($1->'ids') IS NULL OR operation_ref IN (SELECT jsonb_array_elements_text($1->'ids')))
+           ORDER BY recorded_at DESC, operation_ref
+           """
         <> if short then " LIMIT 21" else " LIMIT 1025"
     )
     (E.param (E.nonNullable E.jsonb))
-    (D.rowList ((\item -> (item.id, item)) <$> (CommandReceipt <$> D.column (D.nonNullable (D.refine parseCommandReference D.text)) <*> text <*> text <*> stamp)))
+    (D.rowList ((\item -> (item.id, item)) <$> (CommandReceipt <$> D.column (D.nonNullable (D.refine parseCommandReference D.text)) <*> text <*> text <*> stamp <*> S.targetsRow)))
 
 auditStatement :: Statement Value [(Int64, AuditEntry)]
 auditStatement =
@@ -140,7 +143,7 @@ auditStatement =
     """
     SELECT seq, operation_ref, subject, policy_revision, command_kind, outcome, recorded_at
       FROM shikigami.operator_audit
-     WHERE deployment=$1::jsonb->>'deployment' AND command_kind IN ('stop-root','approve-review','reject-review')
+     WHERE deployment=$1::jsonb->>'deployment' AND command_kind IN ('stop-root','approve-review','reject-review','cancel-run','cancel-worker','resume-handoff')
        AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
        AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
        AND (($1->'ids') IS NULL OR seq IN (SELECT jsonb_array_elements_text($1->'ids')::bigint))

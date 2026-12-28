@@ -181,7 +181,34 @@ Keiro conformance passed. The gate classified the change as replay-neutral.
 All 659 PostgreSQL tests and all 314 worker tests passed. The next
 cancellation case needs Plan 172 to bind a nested approval wait.
 
+2026-12-28. Both serving compositions passed the paired Plan 172 race
+and a deterministic cancellation. The unauthorized caller could not
+preview. The winning operation retained three results in order. The
+run was cancelled, the nested approval withheld its parent delivery
+and the completed driver remained already terminal. The decision loser
+had no receipt. A second confirmation returned the same receipt. All
+three operations tests passed with 18 Hurl requests per host.
+
+M3 now uses the retained worker owner through the same command authority
+as the CLI. Require an exact run grant, an idle empty session for close
+or a pending transfer for recovery. Recheck before dispatch. The session
+owner verifies revision, epoch and retained transfer identity. Recover
+only from its keyed close or the exact transfer proof and ownership
+receipt. Never call a workspace provider from a recovery read. The
+52 focused PostgreSQL cases include stale and repeated closes, unrelated
+keys, replaced handoffs and lost publication responses. The HTTP fixture
+does not configure a qualified workspace provider. Keep all production
+claims pending the regression, boundary checks and combined rehearsal.
+
 ## Surprises & Discoveries
+
+2026-12-28. A real portable Skill completed its execution driver on
+generation three before parking for output. Requiring generation zero
+for every child incorrectly refused this scope. Keep the agent and
+approval checks and require the driver header to match the exact
+reviewed generation, retained execution, caller result and terminal
+child facts. This test also exposed a reused fixture credential. Issue
+fresh tokens on every revision as the verifier requires.
 
 The action record append previously published an enrolled admission
 without taking the root lock. It now locks the named root in the same

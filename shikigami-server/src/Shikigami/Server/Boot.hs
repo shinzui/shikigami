@@ -166,7 +166,7 @@ runServerWith packs config = do
             "port" .= (.port) serverConfig,
             "probes" .= (["/health/live", "/health/ready"] :: [Text.Text])
           ]
-        withServerInspection catalog directoryRuntime.handle (packObservations (builtinPack : packs)) (packSiteReaders (builtinPack : packs)) (packWatchdogs (builtinPack : packs) config.packSettings (Map.elems catalog.declarations)) config logger settings st storeMetrics do
+        withServerInspection (concatMap (.authorities) packs) catalog directoryRuntime.handle (packObservations (builtinPack : packs)) (packSiteReaders (builtinPack : packs)) (packWatchdogs (builtinPack : packs) config.packSettings (Map.elems catalog.declarations)) config logger settings st storeMetrics do
           case directoryRuntime.refresher of
             Nothing -> Warp.runSettings (warpSettings serverConfig) application
             Just refresh -> withAsync refresh \thread -> do

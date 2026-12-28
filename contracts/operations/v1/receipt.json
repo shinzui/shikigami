@@ -2,5 +2,6 @@
   "id": "operation_00000000-0000-0000-0000-000000000001",
   "kind": "stop-root",
   "outcome": "final",
-  "recordedAt": "2026-06-01T15:00:00Z"
+  "recordedAt": "2026-06-01T15:00:00Z",
+  "targets": []
 }

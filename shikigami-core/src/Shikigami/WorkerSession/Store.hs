@@ -27,6 +27,9 @@ module Shikigami.WorkerSession.Store
     startAssignment,
     setAssignmentStatus,
     closeSession,
+    controlStateTx,
+    closedByTx,
+    establishedTx,
     recordResult,
     readResult,
     readResultSourceTx,
@@ -449,6 +452,51 @@ setAssignmentStatus access expected epoch operation assignment target =
 
 -- | Closure cannot silently discard queued or unresolved work. Final retained
 -- events may still be acknowledged after logical closure.
+-- Read evidence without entering a mutation or refreshing a stale command.
+controlStateTx :: WorkerSessionId -> Transaction (Maybe SessionState)
+controlStateTx session = do
+  saved <- Tx.statement session.value selectSession
+  pure $ case saved of
+    Just (Right (state, binding)) | state.sessionId == session && binding.sessionId == session -> Just state
+    _ -> Nothing
+
+closedByTx :: WorkerSessionId -> StateRevision "worker-session" -> StateRevision "worker-owner" -> OperationId -> Transaction Bool
+closedByTx session revision epoch operation = do
+  stored <- Tx.statement (session.value, operationKey operation) selectCommand
+  pure $ case stored of
+    Just (digest, value)
+      | digest == workerCommitmentText (commandFingerprint "close" (toJSON (epoch, AssignmentCancelled))),
+        Aeson.Success state <- Aeson.fromJSON @SessionState value ->
+          state.sessionId == session && state.phase == Cancelled && state.epoch == epoch && state.revision == advanceRevision revision
+    _ -> False
+
+-- The retained ownership receipt must be for this transfer, not merely
+-- an owner who happens to match the requested successor.
+establishedTx :: WorkerSessionId -> StateRevision "worker-owner" -> OperationId -> Transaction Bool
+establishedTx session epoch transfer = do
+  saved <- controlStateTx session
+  case saved of
+    Just state
+      | Just progress <- state.handoff,
+        progress.operationId == transfer,
+        progress.stage == TransferEstablished,
+        Just checkpoint <- progress.checkpoint,
+        Just fence <- progress.fence -> do
+          intent <- readPayloadChecked session "transfer-intent" progress.intent
+          proof <- readHandoffProofChecked session fence
+          receipt <- readPayloadChecked session "transfer-checkpoint" checkpoint
+          pure $ case (intent, proof, receipt) of
+            (Right original, Right retained, Right accepted) ->
+              original.sessionId == session
+                && original.operationId == transfer
+                && original.oldEpoch == epoch
+                && state.epoch == advanceRevision epoch
+                && state.owner == original.newOwner
+                && matchesHandoff original retained
+                && matchesOwnership original retained accepted
+            _ -> False
+    _ -> pure False
+
 closeSession :: (SessionEffects es) => SessionAccess -> StateRevision "worker-session" -> StateRevision "worker-owner" -> OperationId -> ResultDisposition -> Eff es (Either SessionError (Admission, SessionState))
 closeSession access expected epoch operation disposition =
   case disposition of

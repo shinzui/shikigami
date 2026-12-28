@@ -4,6 +4,8 @@
 module Shikigami.Inspection.Operations
   ( operationsApplication,
     Providers (..),
+    WorkerProvider (..),
+    WorkerReview (..),
     CommandTarget (..),
     commandTargets,
     GraphProvider,
@@ -67,6 +69,7 @@ import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Operations.Resources qualified as Resources
 import Shikigami.Inspection.Operations.ReviewControl qualified as ReviewControl
 import Shikigami.Inspection.Operations.Timeline qualified as Activity
+import Shikigami.Inspection.Operations.Worker (WorkerProvider (..), WorkerReview (..))
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (GraphHooks (..))
 
@@ -80,12 +83,13 @@ data Providers = Providers
     watchdogs :: ![WatchdogReader],
     inventory :: !(Maybe (References, KirokuStore)),
     graphs :: !(Maybe GraphProvider),
+    workers :: !(Maybe WorkerProvider),
     control :: !(Maybe (KirokuStore, Budget.InspectionBudget))
   }
 
 controlSource :: OperationsSettings -> Providers -> Maybe Control.Source
 controlSource settings providers
-  | settings.reads && settings.mutations, Just (refs, _) <- providers.inventory, Just (writer, _) <- providers.control = Just (Control.Source refs writer)
+  | settings.reads && settings.mutations, Just (refs, _) <- providers.inventory, Just (writer, _) <- providers.control = Just (Control.Source refs writer providers.workers)
   | otherwise = Nothing
 
 commandTargets :: OperationsSettings -> Providers -> Scope -> [(RunReference, VerifiedRun)] -> IO [(RunReference, [CommandTarget])]
@@ -93,7 +97,7 @@ commandTargets settings providers scope runs
   | isJust (controlSource settings providers),
     settings.deployment == scope.deployment,
     Just (_, store) <- providers.inventory =
-      Control.targets store scope (filter (permits scope Command . ownerTarget . snd) runs)
+      Control.targets providers.workers store scope (filter (permits scope Command . ownerTarget . snd) runs)
   | otherwise = pure []
 
 operationsApplication :: InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> IO Application

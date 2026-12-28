@@ -232,7 +232,11 @@ data RunSummary = RunSummary
   deriving stock (Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
-data RunDetail = RunDetail {run :: !RunSummary, graphAvailable :: !Bool, commands :: ![CommandTarget]}
+data DisabledCommand = DisabledCommand {operation :: !Text, reason :: !Text}
+  deriving stock (Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data RunDetail = RunDetail {run :: !RunSummary, graphAvailable :: !Bool, commands :: ![CommandTarget], disabled :: ![DisabledCommand]}
   deriving stock (Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
@@ -381,7 +385,11 @@ instance O.ToParamSchema CommandReference where
 instance O.ToSchema CommandReference where
   declareNamedSchema _ = pure (O.NamedSchema (Just "CommandReference") (O.paramSchemaToSchema (Proxy @CommandReference)))
 
-data CommandReceipt = CommandReceipt {id :: !CommandReference, kind :: !Text, outcome :: !Text, recordedAt :: !UTCTime}
+data CancellationTarget = CancellationTarget {position :: !Int, owner :: !Text, status :: !Text, delivery :: !Text, downstream :: !Text}
+  deriving stock (Generic)
+  deriving anyclass (A.FromJSON, A.ToJSON, O.ToSchema)
+
+data CommandReceipt = CommandReceipt {id :: !CommandReference, kind :: !Text, outcome :: !Text, recordedAt :: !UTCTime, targets :: ![CancellationTarget]}
   deriving stock (Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
@@ -407,7 +415,7 @@ data CommandBatch = CommandBatch {commands :: ![CommandReceipt], missing :: ![Co
 
 type HistoryPage a = Operator :> QueryParam "from" Text :> QueryParam "until" Text :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (FilterResponses (PageResponses a)) (FilterResult (PageResult a))
 
-data CommandKind = StopRoot | ApproveReview | RejectReview deriving stock (Eq, Show, Generic)
+data CommandKind = StopRoot | CancelRun | CancelWorker | ResumeHandoff | ApproveReview | RejectReview deriving stock (Eq, Show, Generic)
 
 commandOptions :: A.Options
 commandOptions = A.defaultOptions {A.constructorTagModifier = A.camelTo2 '-', A.rejectUnknownFields = True, A.tagSingleConstructors = True}
@@ -418,23 +426,26 @@ instance A.ToJSON CommandKind where toJSON = A.genericToJSON commandOptions
 
 instance O.ToSchema CommandKind where declareNamedSchema = O.genericDeclareNamedSchema (O.fromAesonOptions commandOptions)
 
-data ControlReference = RootControl RootReference | ReviewControl ReviewReference
+data ControlReference = RootControl RootReference | RunControl RunReference | ReviewControl ReviewReference
   deriving stock (Eq)
 
 instance A.FromJSON ControlReference where
   parseJSON = A.withText "command target" \raw -> case parseUrlPiece raw of
     Right root -> pure (RootControl root)
+    Left _ | Just run <- parseReference raw -> pure (RunControl run)
     Left _ -> either (fail . T.unpack) (pure . ReviewControl) (parseReviewReference raw)
 
 instance A.ToJSON ControlReference where
+  toJSON (RunControl ref) = A.toJSON ref
   toJSON (RootControl ref) = A.toJSON ref
   toJSON (ReviewControl ref) = A.toJSON ref
 
 instance O.ToSchema ControlReference where
   declareNamedSchema _ = do
     root <- O.declareSchemaRef (Proxy @RootReference)
+    run <- O.declareSchemaRef (Proxy @RunReference)
     review <- O.declareSchemaRef (Proxy @ReviewReference)
-    pure (O.NamedSchema (Just "ControlReference") (mempty & O.oneOf ?~ [root, review]))
+    pure (O.NamedSchema (Just "ControlReference") (mempty & O.oneOf ?~ [root, run, review]))
 
 data PreviewRequest = PreviewRequest {kind :: !CommandKind, target :: !ControlReference}
   deriving stock (Generic)

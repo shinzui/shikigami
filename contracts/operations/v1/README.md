@@ -417,3 +417,52 @@ reply can also be recovered from the operation reference or the caller's
 command history. Never put a wake token, tool arguments or a proposed
 answer in these requests. The server selects the configured answer. A
 competing local decision, timeout or supervisor can win first.
+
+## Following notifications
+
+The operator link on a new Danwa or Kizashi ask is a relative detail path.
+Use it on the authenticated gateway. An ask may arrive before the wait is
+armed. Refresh the inbox to check whether it is still actionable. A retried
+notification repeats the link. The link grants no authority. Keep the
+private CLI token out of browser traffic, logs and telemetry.
+
+## Cancelling a run or controlling a worker
+
+Apply migrations through 0067. The staged grant document accepts an
+optional `runs` array alongside `roots`. Each entry contains `subject`,
+`command`, `run` and `expires`. The publisher takes a trusted workflow
+identifier. The client submits only the opaque reference returned by a
+run detail. Install exact grants for each affected run, including a
+supervisor that could receive a child result. The caller needs unrestricted
+`runs.read`, `commands.submit` and `receipts.read`.
+
+Run details list preview candidates in `commands`. Check `disabled` for
+controls that cannot be offered. An unavailable action may lack a provider,
+permission or a suitable owner state. Pause, resume and retry are unsupported.
+Never infer a hidden child from refusal or turn a refused request into a
+different command. Use the same preview and confirmation protocol as root
+stop. Each action has a different effect.
+
+* `cancel-run` targets the verified workflow tree, parent first. It leaves
+  the resource root open. A partial tree, an unverified child or an
+  independently active execution prevents confirmation. Review the
+  affected count before confirming. A completed execution may already
+  have delivered its result.
+* `cancel-worker` closes an idle session with no active or queued assignment.
+  It cannot interrupt an active job.
+* `resume-handoff` asks the owner to continue the specific retained transfer.
+  This may fence a workspace and publish the successor. A changed revision,
+  owner epoch or transfer requires a fresh review.
+
+Use the original operation for receipt lookup. For cancellation each
+entry of `targets` identifies a position in the reviewed order. A
+`cancelled` entry has a matching owner marker. `already-terminal` records
+prior completion without attributing it to the operator. Parent delivery
+may have been withheld. `downstream` remains `unconfirmed` because an
+external effect may still settle. For other commands the array is empty.
+
+A read never dispatches work. An authorized resubmission with identical
+inputs may issue the next outstanding cancellation or recover a marker
+after a lost reply. An expired worker claim can only check retained owner
+evidence. Treat unresolved outcomes as uncertain. Do not submit a new
+blanket command to fill missing receipts.

@@ -66,6 +66,8 @@ tests fixture =
           readIORef calls >>= (@?= [])
           writeIORef owner.inFlight False
           recover inspection >>= (@?= Right (Handoff.HandoffEstablished successor (fixtureRevision 1)))
+          run env (runTransaction (Store.establishedTx intent.sessionId requested.epoch intent.operationId)) >>= (@?= True)
+          run env (runTransaction (Store.establishedTx intent.sessionId requested.epoch (fixtureOperationId "unrelated"))) >>= (@?= False)
           recover inspection >>= assertLeft
           established <- current env admission
           next <- expectRight =<< run env (Handoff.requestHandoff services intent.sessionId established.revision established.epoch (fixtureOperationId "replacement") workspaceRef (fixtureAgentName "worker"))

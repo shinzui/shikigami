@@ -20,6 +20,8 @@ module Shikigami.Inspection.Command
     claimExternalTx,
     claimCancellationTx,
     recordCancellationTx,
+    recordTerminalTx,
+    unresolvedCancellationTx,
     originalOperation,
     mayDispatchTx,
     OwnerResult (..),
@@ -347,7 +349,7 @@ claimExternalTx deployment operation = do
         WITH candidate AS (
           SELECT operation_ref, outcome FROM shikigami.operator_receipts
            WHERE deployment=$1::jsonb->>'deployment' AND operation_ref=$1->>'operation'
-             AND command_kind IN ('cancel-run','cancel-worker','reconcile-worker','decide-review')
+             AND command_kind IN ('cancel-run','cancel-worker','resume-handoff','reconcile-worker','decide-review')
              AND outcome IN ('accepted','in_progress','unresolved')
              AND (claim_until IS NULL OR claim_until<=clock_timestamp())
            FOR UPDATE SKIP LOCKED
@@ -493,7 +495,23 @@ recordCancellationTx claim proof = do
         K.DeliveryWithheld K.ParentFailed -> "withheld-failed"
         K.DeliveryWithheld K.ParentCancelled -> "withheld-cancelled"
       evidence = object ["marker" .= marker, "at" .= proof.receiptTime, "delivery" .= delivery]
-      input = object ["claim" .= claimKey claim "", "request" .= proof.request, "evidence" .= evidence]
+  recordEvidence claim proof.request evidence
+
+-- A terminal result has no marker attributable to this operation. Retain
+-- that distinction even when the status already happens to be cancelled.
+recordTerminalTx :: Claim -> K.CancellationRequest -> K.WorkflowStatus -> Transaction Bool
+recordTerminalTx claim request status
+  | status `elem` [K.WfCompleted, K.WfFailed, K.WfCancelled] =
+      recordEvidence claim request (object ["alreadyTerminal" .= show status])
+  | otherwise = pure False
+
+unresolvedCancellationTx :: Claim -> K.CancellationRequest -> Transaction Bool
+unresolvedCancellationTx (Claim deployment op token initial) request =
+  finishExternalTx (Claim deployment op ("cancel:" <> UUID.toText request.operationId <> ":" <> token) initial) NoEvidence
+
+recordEvidence :: Claim -> K.CancellationRequest -> Value -> Transaction Bool
+recordEvidence claim request evidence = do
+  let input = object ["claim" .= claimKey claim "", "request" .= request, "evidence" .= evidence]
   updated <- Tx.statement input record
   if not updated
     then pure False

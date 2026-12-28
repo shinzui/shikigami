@@ -110,6 +110,23 @@ tests fixture =
             historical = "{\"after\":0,\"generation\":3,\"ownerId\":\"listener-historical\",\"ownerName\":\"listener-name\",\"token\":\"00000000-0000-0000-0000-000000000000\"}"
         Aeson.encode listener @?= historical
         Aeson.eitherDecode historical @?= Right listener,
+      testCase "an idle worker closes once and recovery reads the exact owner key" $
+        withCapabilityFixture fixture \env admission host scope authorizer _ _ -> do
+          grant <- permit env host scope authorizer
+          let session = Session.sessionIdFor admission
+              op = fixtureOperationId "operation_worker"
+              cancel key revision epoch = run env (executeCommand host authorizer grant key (CancelWorker session (fixtureRevision revision) (fixtureRevision epoch)))
+              observed key = run env (runTransaction (Store.closedByTx session initialRevision initialRevision key))
+          observed op >>= (@?= False)
+          cancel op 1 0 >>= (@?= Left Session.SessionRevisionConflict)
+          cancel op 0 1 >>= either (const (pure ())) (const (assertFailure "accepted wrong worker epoch"))
+          closed <- expectRight =<< cancel op 0 0
+          case closed of
+            WorkerClosed state -> state.phase @?= Session.Cancelled
+            _ -> assertFailure "missing close acknowledgement"
+          observed op >>= (@?= True)
+          observed (fixtureOperationId "unrelated") >>= (@?= False)
+          cancel op 0 0 >>= (@?= Right closed),
       testCase "admitted commands retain acknowledgements across objective changes and reject fresh revoked writes" $
         withCapabilityFixture fixture \env admission host scope authorizer revoked _ -> do
           grant <- permit env host scope authorizer

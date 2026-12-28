@@ -18,9 +18,12 @@ import Kiroku.Store.Connection (KirokuStore)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types
 import OperationsClient qualified as Client
+import Relay.Pagination
+import Relay.Pagination.Conformance
+import Shikigami.Agent.Approval (parseReviewRequestId, reviewDetailPath)
 import Shikigami.Inspection.Operations qualified as Operations
 import Shikigami.Inspection.Settings
-import Shikigami.InspectionHttpSpec (Parked (..), withParked)
+import Shikigami.InspectionHttpSpec (Parked (..), withOtherAgentParked, withParked)
 import System.Directory (renameFile)
 import Test.Tasty.HUnit
 
@@ -42,10 +45,11 @@ decisions connection store native serve = withParked connection \parked -> do
             "operations" .= (["runs.read", "reviews.read", "reviews.decide", "commands.submit", "receipts.read"] :: [Text]),
             "restrictions" .= object ["agent" .= Null, "objective" .= Null, "repository" .= Null, "run" .= Null]
           ]
-      policy revision operators = do
+      policy revision operators = publish revision operators []
+      publish revision operators grants = do
         let document field = object ["deployment" .= settings.deployment, "revision" .= (revision :: Int), field]
         encodeFile staging (document ("operators" .= (operators :: [Value])))
-        encodeFile manifest (document ("roots" .= ([] :: [Value])))
+        encodeFile manifest (object ["deployment" .= settings.deployment, "revision" .= revision, "roots" .= ([] :: [Value]), "runs" .= (grants :: [Value])])
         Operations.publishRootGrants store config staging manifest >>= (@?= True)
       base = "/v1/shikigami/ops/"
       auth token = (hAuthorization, "Bearer " <> token)
@@ -55,7 +59,7 @@ decisions connection store native serve = withParked connection \parked -> do
         Http.httpLbs req {Http.method = methodPost, Http.requestHeaders = auth token : (hOrigin, "https://ops.example") : (hContentType, "application/json") : headers, Http.requestBody = Http.RequestBodyLBS (encode body)} manager
       check code request = do
         response <- request
-        Http.responseStatus response @?= code
+        assertEqual (show (Http.path (Http.getOriginalRequest response))) code (Http.responseStatus response)
         let bytes = Lazy.toStrict (Http.responseBody response)
         forM_ [T.encodeUtf8 parked.review, T.encodeUtf8 parked.runId, "PRIVATE_GRAPH", "incarnation", "promiseId", "private-reason"] \secret -> assertBool "private approval data leaked" (not (secret `BS.isInfixOf` bytes))
         Just (Object body) <- pure (decode (Http.responseBody response))
@@ -78,6 +82,8 @@ decisions connection store native serve = withParked connection \parked -> do
   renameFile staging path
   serve config \port -> do
     review <- inbox port old
+    Right key <- pure (parseReviewRequestId parked.review)
+    reviewDetailPath key @?= T.pack base <> "approvals/" <> review
     (ref, _) <- preview port old review "reject-review"
     policy 11 []
     -- The verifier still has revision 10. The application grant must veto.
@@ -108,3 +114,76 @@ decisions connection store native serve = withParked connection \parked -> do
     _ <- check status404 (get port winner ("approvals/" <> T.unpack review))
     pure ()
   parked.resume
+  forM_ [(13, False), (14, True)] \(revision, race) -> withParked connection \nested -> do
+    a <- issue
+    b <- issue
+    let subject = "controller-" <> T.pack (show revision)
+        other = "reviewer-" <> T.pack (show revision)
+        grant = object ["subject" .= subject, "run" .= nested.runId, "command" .= String "cancel-run", "expires" .= addUTCTime 500 now]
+    publish revision [operator subject a, operator other b] [grant]
+    renameFile staging path
+    serve config \port -> do
+      review <- inbox port a
+      detail <- check status200 (get port a ("approvals/" <> T.unpack review))
+      Just (String run) <- pure (Keys.lookup "run" detail)
+      _ <- check status404 (post port b "commands/preview" [] (object ["kind" .= String "cancel-run", "target" .= run]))
+      (cancel, operation) <- preview port a run "cancel-run"
+      (approve, decision) <- preview port b review "approve-review"
+      let stop = decide port a cancel "private-reason"
+          vote = decide port b approve "private-reason"
+          reject reply = assertBool "expected stale confirmation" (Http.responseStatus reply `elem` [status404, status409])
+          receipt token ref = get port token ("commands/" <> T.unpack ref)
+      (stopped, voted) <- if race then concurrently stop vote else (,) <$> stop <*> vote
+      if Http.responseStatus stopped == status200
+        then do
+          reject voted
+          _ <- check status404 (receipt b decision)
+          saved <- check status200 (receipt a operation)
+          check status200 stop >>= (@?= saved)
+          Keys.lookup "outcome" saved @?= Just (String "final")
+          let target position owner delivery = object ["position" .= (position :: Int), "owner" .= (owner :: Text), "delivery" .= (delivery :: Text), "downstream" .= String "unconfirmed", "status" .= String "cancelled"]
+          Keys.lookup "targets" saved @?= Just (toJSON [target 1 "run" "no-parent", target 2 "approval" "withheld-cancelled", object ["position" .= (3 :: Int), "owner" .= String "execution", "status" .= String "already-terminal", "delivery" .= String "unknown", "downstream" .= String "unconfirmed"]])
+        else do
+          assertBool ("cancel failed " <> show (Http.responseStatus stopped)) race
+          reject stopped
+          _ <- check status404 (receipt a operation)
+          _ <- check status200 (receipt b decision)
+          Http.responseStatus voted @?= status200
+          nested.resume
+      _ <- check status404 (get port a ("approvals/" <> T.unpack review))
+      pure ()
+  withParked connection \first ->
+    withOtherAgentParked connection \hidden ->
+      withParked connection \lastWait -> do
+        reader <- issue
+        let limited = case operator "reader" reader of
+              Object fields -> Object (Keys.insert "operations" (toJSON (["reviews.read", "runs.read"] :: [Text])) (Keys.insert "restrictions" (object ["agent" .= String "portable-note", "objective" .= Null, "repository" .= Null, "run" .= Null]) fields))
+              _ -> error "operator fixture"
+            identity pending = case parseReviewRequestId pending.review of
+              Right key -> T.takeWhileEnd (/= '/') (reviewDetailPath key)
+              _ -> error "fixture review"
+        policy 15 [limited]
+        renameFile staging path
+        serve config \port -> do
+          let readPage page = do
+                let forward = page.direction == Forward
+                    query = (if forward then "?first=" else "?last=") <> show page.pageSize <> maybe "" (\c -> (if forward then "&after=" else "&before=") <> T.unpack (cursorToText c)) page.cursor
+                reply <- get port reader ("approvals" <> query)
+                Http.responseStatus reply @?= status200
+                either fail pure (eitherDecode @(Connection Value) (Http.responseBody reply))
+              batch ids = post port reader "approvals/batch" [] (object ["ids" .= (ids :: [Text])])
+          page <- readPage (PageRequest 20 Forward Nothing)
+          let expected = map (.node) page.edges
+              ids = map identity [first, hidden, lastWait]
+          [Keys.lookup "id" node | Object node <- expected] @?= map (Just . String . identity) [first, lastWait]
+          report <- checkConformance (defaultConformanceConfig 1) show readPage expected
+          assertBool (T.unpack (renderConformanceReport report)) (conformancePassed report)
+          _ <- check status404 (get port reader ("approvals/" <> T.unpack (identity hidden)))
+          selected <- check status200 (batch ids)
+          Keys.lookup "approvals" selected @?= Just (toJSON expected)
+          Keys.lookup "missing" selected @?= Just (toJSON [identity hidden])
+          first.resolve
+          after <- check status200 (batch ids)
+          Keys.lookup "approvals" after @?= Just (toJSON (drop 1 expected))
+          _ <- check status404 (get port reader ("approvals/" <> T.unpack (identity first)))
+          pure ()

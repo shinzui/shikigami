@@ -7,6 +7,7 @@ module Shikigami.Inspection.Operations.Control (Source (..), targets, preview, c
 import Data.Aeson (object, (.=))
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.UUID qualified as UUID
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Pool qualified as Pool
@@ -22,24 +23,28 @@ import Shikigami.Execution.Resources (Cancellation (..), Root (..))
 import Shikigami.Execution.ResourcesStore qualified as Store
 import Shikigami.Inspection.Command qualified as C
 import Shikigami.Inspection.Operations.Authority
+import Shikigami.Inspection.Operations.Cancel qualified as Cancel
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Reference
 import Shikigami.Inspection.Operations.ReviewControl qualified as Review
 import Shikigami.Inspection.Operations.Supervision qualified as S
+import Shikigami.Inspection.Operations.Worker qualified as Worker
 import Shikigami.StateRevision (revisionNumber)
 
-data Source = Source References KirokuStore
+data Source = Source References KirokuStore (Maybe Worker.WorkerProvider)
 
 -- One grant query for a batch. No workflow locks and no lookups in the
 -- mutation pool on the read path.
-targets :: KirokuStore -> Scope -> [(RunReference, VerifiedRun)] -> IO [(RunReference, [CommandTarget])]
-targets store scope rows
+targets :: Maybe Worker.WorkerProvider -> KirokuStore -> Scope -> [(RunReference, VerifiedRun)] -> IO [(RunReference, [CommandTarget])]
+targets workers store scope rows
   | eligible scope,
     not (null rows) = do
       let candidates = [object ["id" .= unWorkflowId (ownerId run), "root" .= root, "ref" .= referenceText ref] | (ref, run) <- rows, ownerGeneration run == 0, Just root <- [(ownerProof run).rootId]]
           input = object ["subject" .= scope.subject, "revision" .= scope.revision, "deployment" .= scope.deployment, "rows" .= candidates]
       result <- Pool.use store.pool (Session.statement input query)
-      pure [(ref, [CommandTarget "stop-root" (rootText ref)]) | Right found <- [result], raw <- found, Just ref <- [parseReference raw]]
+      runs <- Cancel.targets store scope rows
+      sessions <- Worker.targets workers store scope rows
+      pure (sessions <> runs <> [(ref, [CommandTarget "stop-root" (rootText ref)]) | Right found <- [result], raw <- found, Just ref <- [parseReference raw]])
   | otherwise = pure []
   where
     query =
@@ -75,8 +80,9 @@ submit store action render = do
       C.Unavailable -> Unavailable
 
 preview :: Maybe Source -> Scope -> PreviewRequest -> IO (Result CommandPreview)
-preview (Just (Source _ store)) scope (PreviewRequest kind (ReviewControl ref)) = Review.preview store scope kind ref
-preview (Just (Source refs store)) scope (PreviewRequest StopRoot target@(RootControl (RootReference ref)))
+preview (Just (Source refs store _)) scope (PreviewRequest CancelRun (RunControl ref)) = Cancel.preview refs store scope ref
+preview (Just (Source _ store _)) scope (PreviewRequest kind (ReviewControl ref)) = Review.preview store scope kind ref
+preview (Just (Source refs store _)) scope (PreviewRequest StopRoot target@(RootControl (RootReference ref)))
   | eligible scope =
       resolveRun refs store scope ReadRun ref >>= \case
         Right run
@@ -93,10 +99,11 @@ preview (Just (Source refs store)) scope (PreviewRequest StopRoot target@(RootCo
                 Right operation -> Ok (CommandPreview review.reference operation StopRoot target review.expires (revisionNumber review.revision) review.affected "Permanently block new admissions across this root. Accepted work can still settle.")
         Left fault -> pure (refuse fault)
         _ -> pure (refuse Missing)
+preview (Just (Source refs store workers)) scope (PreviewRequest kind (RunControl ref)) = Worker.preview workers refs store scope kind ref
 preview _ _ _ = pure (refuse Missing)
 
 confirm :: Maybe Source -> Scope -> Text -> Confirmation -> IO (Result CommandReceipt)
-confirm (Just (Source _ store)) scope key body@(Confirmation ref decision reason)
+confirm (Just (Source refs store workers)) scope key body@(Confirmation ref decision reason)
   | permits scope ReadReceipt (Target Nothing Nothing Nothing Nothing) =
       case S.input scope key body of
         Nothing -> pure (refuse Invalid)
@@ -104,11 +111,15 @@ confirm (Just (Source _ store)) scope key body@(Confirmation ref decision reason
           S.submit store ((,) <$> S.existingTx submission <*> S.lookupTx submission) >>= \case
             Left err -> pure (refuse err)
             Right (Left err, _) -> pure (refuse err)
+            Right (Right (Just receipt), _) | receipt.kind == "cancel-run", CommandReference ident <- receipt.id -> Cancel.recover store scope submission ("operation_" <> UUID.toText ident)
+            Right (Right (Just receipt), Just ticket) | receipt.outcome `elem` ["in_progress", "unresolved"], ticket.kind `elem` ["cancel-worker", "resume-handoff"] -> Worker.recover store scope submission ticket
             Right (Right (Just receipt), _) -> pure (Ok receipt)
+            Right (_, Just ticket) | ticket.kind `elem` ["cancel-worker", "resume-handoff"] -> Worker.confirm workers refs store scope submission ticket
+            Right (_, Just ticket) | ticket.kind == "cancel-run" -> Cancel.confirm store scope submission ticket
             Right (_, Just ticket) | ticket.kind `elem` ["approve-review", "reject-review"] -> Review.confirm store scope submission ticket
             _ -> root
   where
     root = submit store (C.confirmStopTx (actor scope) ref key decision reason) \receipt -> case parseCommandReference receipt.operation of
       Left _ -> refuse Internal
-      Right operation -> Ok (CommandReceipt operation "stop-root" "final" receipt.recordedAt)
+      Right operation -> Ok (CommandReceipt operation "stop-root" "final" receipt.recordedAt [])
 confirm _ _ _ _ = pure (refuse Missing)

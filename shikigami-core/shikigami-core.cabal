@@ -908,6 +908,7 @@ library inspection
     Shikigami.Inspection.Operations.Approvals
     Shikigami.Inspection.Operations.Attention
     Shikigami.Inspection.Operations.Authority
+    Shikigami.Inspection.Operations.Cancel
     Shikigami.Inspection.Operations.Commands
     Shikigami.Inspection.Operations.Contract
     Shikigami.Inspection.Operations.Control
@@ -921,6 +922,7 @@ library inspection
     Shikigami.Inspection.Operations.Supervision
     Shikigami.Inspection.Operations.Timeline
     Shikigami.Inspection.Operations.Views
+    Shikigami.Inspection.Operations.Worker
     Shikigami.Inspection.TaskGraph
 
   exposed-modules:

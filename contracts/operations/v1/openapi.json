@@ -310,6 +310,35 @@
         ],
         "type": "object"
       },
+      "CancellationTarget": {
+        "properties": {
+          "delivery": {
+            "type": "string"
+          },
+          "downstream": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "position": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "owner",
+          "status",
+          "delivery",
+          "downstream"
+        ],
+        "type": "object"
+      },
       "Capabilities": {
         "properties": {
           "deployment": {
@@ -397,6 +426,9 @@
       "CommandKind": {
         "enum": [
           "stop-root",
+          "cancel-run",
+          "cancel-worker",
+          "resume-handoff",
           "approve-review",
           "reject-review"
         ],
@@ -456,13 +488,20 @@
           },
           "recordedAt": {
             "$ref": "#/components/schemas/UTCTime"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/CancellationTarget"
+            },
+            "type": "array"
           }
         },
         "required": [
           "id",
           "kind",
           "outcome",
-          "recordedAt"
+          "recordedAt",
+          "targets"
         ],
         "type": "object"
       },
@@ -672,6 +711,9 @@
             "$ref": "#/components/schemas/RootReference"
           },
           {
+            "$ref": "#/components/schemas/RunReference"
+          },
+          {
             "$ref": "#/components/schemas/ReviewReference"
           }
         ]
@@ -791,6 +833,21 @@
         "type": "object"
       },
       "Disabled": {
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "DisabledCommand": {
         "properties": {
           "operation": {
             "type": "string"
@@ -1425,6 +1482,12 @@
             },
             "type": "array"
           },
+          "disabled": {
+            "items": {
+              "$ref": "#/components/schemas/DisabledCommand"
+            },
+            "type": "array"
+          },
           "graphAvailable": {
             "type": "boolean"
           },
@@ -1435,7 +1498,8 @@
         "required": [
           "run",
           "graphAvailable",
-          "commands"
+          "commands",
+          "disabled"
         ],
         "type": "object"
       },

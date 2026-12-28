@@ -122,11 +122,15 @@ handlers source graphs targets =
         resolveRows refs store scope ReadRun ids >>= \case
           Left fault -> pure (Left fault)
           Right found -> do
-            links <- Map.fromList <$> targets scope (Map.toList (Map.mapMaybe verified found))
+            links <- Map.fromListWith (<>) <$> targets scope (Map.toList (Map.mapMaybe verified found))
             pure (Right (Map.mapWithKey (detail links scope) found))
-    detail links scope ref row = case verified row of
-      Nothing -> RunDetail (summary ref row) False []
-      Just run -> RunDetail (summary ref row) (graphs && permits scope ReadGraph (ownerTarget run)) (Map.findWithDefault [] ref links)
+    detail links scope ref row =
+      let available = Map.findWithDefault [] ref links
+          visible = maybe False (permits scope ReadGraph . ownerTarget) (verified row)
+          disabled =
+            [DisabledCommand name "unsupported" | name <- ["pause", "resume", "retry"]]
+              <> [DisabledCommand name "unavailable" | name <- ["stop-root", "cancel-run", "cancel-worker", "resume-handoff"], name `notElem` map (.operation) available]
+       in RunDetail (summary ref row) (graphs && visible) available disabled
 
 denied :: Fault -> PageResult a
 denied fault = PageFault fault (snd (problem fault))

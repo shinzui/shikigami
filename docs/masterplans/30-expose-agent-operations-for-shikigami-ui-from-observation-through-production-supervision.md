@@ -244,8 +244,12 @@ EP-5 serves receipt and audit reads. The root owner now holds the reviewed
 workflow incarnations through commit. Enrollment and legacy seeding
 serialize and root-backed record appends lock the root. Both hosts passed
 trusted grant replacement, opt-in stop submission and lost-reply recovery.
-EP-5 M1 releases EP-6 and EP-5 M2. Worker transfer checks have owner coverage
-only. Run cancellation, worker recovery and review decisions remain disabled.
+EP-5 M1 released EP-6 and EP-5 M2. Both listening fixtures passed
+the output review race against a competing decision and against
+cancellation. The nested approval withheld its result from the cancelled
+parent and the completed execution remained separately identified.
+Worker closure and reviewed handoff recovery have owner tests.
+The features remain opt-in. Regression and release checks are open.
 EP-7 awaits all six children. Neither
 release is ready and no gateway or production trial has run.
 

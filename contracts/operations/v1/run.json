@@ -10,5 +10,14 @@
     "activity": "waiting"
   },
   "graphAvailable": true,
-  "commands": []
+  "commands": [],
+  "disabled": [
+    { "operation": "pause", "reason": "unsupported" },
+    { "operation": "resume", "reason": "unsupported" },
+    { "operation": "retry", "reason": "unsupported" },
+    { "operation": "stop-root", "reason": "unavailable" },
+    { "operation": "cancel-run", "reason": "unavailable" },
+    { "operation": "cancel-worker", "reason": "unavailable" },
+    { "operation": "resume-handoff", "reason": "unavailable" }
+  ]
 }

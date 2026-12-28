@@ -9,16 +9,20 @@ module Shikigami.AgentRun.Relations
     Work (..),
     readWork,
     retainedWork,
+    reviewedSession,
     readDelegations,
     readDelegationsWith,
+    readAlongside,
   )
 where
 
 import Control.Monad (guard)
 import Data.Aeson qualified as A
 import Data.Int (Int32)
+import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (catMaybes)
+import Data.Text (Text)
 import Data.Time (UTCTime)
 import Hasql.Pool qualified as Pool
 import Hasql.Transaction (Transaction)
@@ -71,7 +75,12 @@ readDelegations = readDelegationsWith (pure ())
 
 -- | The interleaving point lets the owner exercise rotation between reads.
 readDelegationsWith :: IO () -> KirokuStore -> WorkflowId -> IO (Either Failure Inventory)
-readDelegationsWith between store parent = do
+readDelegationsWith between = readAlongside between []
+
+-- A second owner may establish exact non-delegation children. It must
+-- verify that edge independently. Never ignore an entire family of links.
+readAlongside :: IO () -> [(Text, Text)] -> KirokuStore -> WorkflowId -> IO (Either Failure Inventory)
+readAlongside between other store parent = do
   let name = agentRunWorkflowName
       owner = unWorkflowName name
       changed = Inventory Changed [] Unknown
@@ -118,7 +127,8 @@ readDelegationsWith between store parent = do
           | first /= second || children /= latest -> Right changed
           | otherwise ->
               let links = catMaybes (zipWith verify evidence children)
-                  complete = next == Nothing && length links == length items
+                  extra = [(link.childName, link.childId) | link <- items, link.childName /= owner]
+                  complete = next == Nothing && sort extra == sort other && length links + length extra == length items
                   active = [link.child | link <- links, link.unresolved]
                   waiting
                     | I.statusClassOf row /= I.ClassAwaiting = NotWaiting
@@ -144,8 +154,18 @@ readWork wid proof = do
   pure (coverage, work)
 
 retainedWork :: WorkflowId -> Proof -> Transaction (Coverage, Maybe Work, Maybe (Worker.ResultDisposition, Bool))
-retainedWork wid proof = case proof.association of
-  Nothing -> pure (Complete, Nothing, Nothing)
+retainedWork wid proof = do
+  (summary, _) <- workOwner wid proof
+  pure summary
+
+-- Even an idle worker needs a retained finished message for the exact
+-- selected child and epoch. Return the same observation we verified.
+reviewedSession :: WorkflowId -> Proof -> Transaction (Maybe Sessions.SessionObservation)
+reviewedSession wid proof = snd <$> workOwner wid proof
+
+workOwner :: WorkflowId -> Proof -> Transaction ((Coverage, Maybe Work, Maybe (Worker.ResultDisposition, Bool)), Maybe Sessions.SessionObservation)
+workOwner wid proof = case proof.association of
+  Nothing -> pure ((Complete, Nothing, Nothing), Nothing)
   Just ref -> do
     retained <- Associations.lookupRunTx wid
     if retained /= Right (Just ref)
@@ -160,7 +180,7 @@ retainedWork wid proof = case proof.association of
               assignment.owner == proof.identity -> do
                 let work = Work assignment.state
                 case assignment.sessionId of
-                  Nothing -> pure (Complete, Just (work Nothing), Nothing)
+                  Nothing -> pure ((Complete, Just (work Nothing), Nothing), Nothing)
                   Just sid -> do
                     sessions <- Sessions.observeSessionsFor (sid :| [])
                     case sessions of
@@ -176,14 +196,14 @@ retainedWork wid proof = case proof.association of
                             case progress of
                               Just facts
                                 | facts.owner == proof.identity && current.childWorkflowId == Just wid ->
-                                    pure (Complete, Just (work (Just (current.phase, facts))), Nothing)
+                                    pure ((Complete, Just (work (Just (current.phase, facts))), Nothing), Just current)
                               Just facts | facts.owner == proof.identity -> do
                                 result <- Sessions.observedResult current wid
                                 pure case result of
-                                  Just (disposition, cursor) -> (Complete, Just (work Nothing), Just (disposition, cursor <= current.consumedCursor))
-                                  Nothing -> (Partial, Just (work Nothing), Nothing)
-                              _ -> pure (Partial, Just (work Nothing), Nothing)
-                      _ -> pure (Partial, Just (work Nothing), Nothing)
+                                  Just (disposition, cursor) -> ((Complete, Just (work Nothing), Just (disposition, cursor <= current.consumedCursor)), Just current)
+                                  Nothing -> ((Partial, Just (work Nothing), Nothing), Nothing)
+                              _ -> pure ((Partial, Just (work Nothing), Nothing), Nothing)
+                      _ -> pure ((Partial, Just (work Nothing), Nothing), Nothing)
           _ -> pure unknown
   where
-    unknown = (Partial, Nothing, Nothing)
+    unknown = ((Partial, Nothing, Nothing), Nothing)

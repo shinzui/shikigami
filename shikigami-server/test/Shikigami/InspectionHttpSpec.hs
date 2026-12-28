@@ -1,4 +1,4 @@
-module Shikigami.InspectionHttpSpec (tests, withGraphsFixture, Parked (..), withParked, graphPath, withFixture, profile, inspectionLimit, readCredential, request, Result (..), field) where
+module Shikigami.InspectionHttpSpec (tests, withGraphsFixture, Parked (..), withParked, withOtherAgentParked, graphPath, withFixture, profile, inspectionLimit, readCredential, request, Result (..), field) where
 
 import Control.Concurrent.Async qualified as Async
 import Control.Concurrent.MVar
@@ -60,7 +60,7 @@ import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
 import Shikigami.Workflow.Identity (knownWorkflowId)
-import System.Directory (doesFileExist, findExecutable)
+import System.Directory (doesFileExist, findExecutable, makeAbsolute)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.IO.Temp (withSystemTempDirectory)
@@ -339,17 +339,31 @@ graphPath parked = "/shikigami/runs/" <> Text.unpack parked.runId <> "/graph"
 -- Drive a real workflow through the installed local owner. The listener has
 -- neither this environment nor the private operator directory.
 withParked :: Text -> (Parked -> IO a) -> IO a
-withParked connection action = withSystemTempDirectory "graph-owner" \state -> do
+withParked = park False
+
+withOtherAgentParked :: Text -> (Parked -> IO a) -> IO a
+withOtherAgentParked = park True
+
+park :: Bool -> Text -> (Parked -> IO a) -> IO a
+park alternate connection action = withSystemTempDirectory "graph-owner" \state -> do
   program <- findExecutable "shikigami" >>= maybe (fail "missing test front door") pure
   environment <- getEnvironment
   root <- doesFileExist "agents/proof/portable-note.dhall"
+  declaration <-
+    if alternate
+      then do
+        original <- makeAbsolute ((if root then "" else "../") <> "agents/proof/portable-note.dhall")
+        let hidden = state <> "/hidden.dhall"
+        writeFile hidden ("(" <> original <> ") with name = \"other-note\"")
+        pure hidden
+      else pure "agents/proof/portable-note.dhall"
   let config = [("PG_CONNECTION_STRING", Text.unpack connection), ("SHIKIGAMI_TRUST_LOCAL_OPERATOR_STATE_DIR", state), ("XDG_CONFIG_HOME", state), ("XDG_STATE_HOME", state), ("SHIKIGAMI_BEHAVIOR_PROVIDER", "stub")]
       invoke args = do
         let command = (proc program args) {cwd = Just (if root then "." else ".."), env = Just (config <> filter (\(name, _) -> name `notElem` map fst config) environment)}
         (exit, out, _) <- readCreateProcessWithExitCode command ""
         assertEqual "fixture owner command" ExitSuccess exit
         pure (map words (lines out))
-      run = ["agent", "run", "--set", "trust.tier=local-operator", "--set", "approval.require_outputs=local.report", "--agent", "agents/proof/portable-note.dhall"]
+      run = ["agent", "run", "--set", "trust.tier=local-operator", "--set", "approval.require_outputs=local.report", "--agent", declaration]
   output <- invoke (run <> ["--payload", "{\"topic\":\"PRIVATE_GRAPH\"}"])
   [rid] <- pure [key | ("Run" : key : "waits" : _) <- output]
   [review] <- pure [key | ("shikigami" : "local" : "approvals" : "resolve" : key : _) <- output]

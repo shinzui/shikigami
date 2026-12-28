@@ -97,6 +97,22 @@ A registration alone cannot authorize dispatch. Require fresh authority
 for every recovery call that can initiate a write, and preserve the exact
 owner marker and parent delivery before advancing to the next target.
 
+A completed execution driver can be a sibling of an output approval.
+Require its terminal journal and delivered result, matching execution,
+empty descendant set and complete accounting. The driver may have
+continued as new. Bind its actual generation and incarnation to the
+same cancellation barrier. Keep its previous completion separate from
+an operator cancellation. Lock the original approval binding before
+checking for a competing decision.
+
+For a worker, require the current session or a retained assignment result
+for the exact run and epoch. The server reacquires the accepted admission,
+directory and coordination authority through the same path as the CLI.
+An idle close uses the command key. A handoff uses the original transfer,
+revision and epoch. Reconciliation reads the retained close or ownership
+receipt and never repeats fencing. Expose a generic unavailable reason
+where more detail could reveal a protected relationship.
+
 Keep the version of an approval binding in the immutable ingest object.
 Retain the original digest and both workflow incarnations at admission.
 A posted notification may precede the timer and suspension. Only the exact
