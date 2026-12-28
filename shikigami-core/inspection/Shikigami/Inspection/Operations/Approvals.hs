@@ -3,7 +3,6 @@
 module Shikigami.Inspection.Operations.Approvals (Source, newSource, enabled, list, batch, detail, visible) where
 
 import Control.Monad (forM)
-import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
@@ -38,7 +37,7 @@ visible (Just (Source control refs store _)) scope wanted
         Right (Just rows) -> do
           result <- load rows
           now <- getCurrentTime
-          pure (sortOn (\row -> (row.deadline, row.id)) . filter (\row -> row.deadline > now) <$> result)
+          pure (R.inbox now <$> result)
         _ -> pure (Left Unavailable)
   where
     load [] = pure (Right [])
@@ -78,7 +77,7 @@ visible (Just (Source control refs store _)) scope wanted
             R.Output label -> ("deliver-output", Text.take 128 label, "Permit delivery of this output after the agent rechecks authority.")
             R.Permission tool _ -> ("run-tool", Text.take 128 tool, "Permit this tool request subject to fresh execution authorization.")
             R.Other -> ("unknown", "unavailable", "Insufficient context.")
-       in ApprovalItem (ReviewReference wait.reference) ref (agentNameText row.agent) operation target consequence wait.deadline (authorized && Control.actionable wait.subject)
+       in (wait, ApprovalItem (ReviewReference wait.reference) ref (agentNameText row.agent) operation target consequence wait.deadline (authorized && Control.actionable wait.subject))
 visible _ _ _ = pure (Left Missing)
 
 list :: Maybe Source -> Scope -> PageRequest -> IO (PageResult ApprovalItem)

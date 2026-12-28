@@ -280,7 +280,11 @@ just operations-contract
 
 Use `bash tests/operations/run.sh "$FIXTURE_URL" "$SECRETS_FILE"` to rerun the
 read-only Hurl cases. Supply an absolute path to a private Hurl secrets file
-containing disposable variables `operator`, `receipts` and `auditor`. Give
+containing disposable variables `operator`, `reviewer`, `receipts` and `auditor`.
+Grant `reviewer` both `reviews.read` and `runs.read` with a pending output
+approval. Withhold review access from `operator` and command submission
+from both viewers. Keep Hurl concurrency below the read budget so the
+contract check can run independently of overload qualification. Give
 `receipts` only unrestricted `receipts.read` with a retained stop-root
 receipt. Give `auditor` unrestricted `audit.read` with at least one
 retained decision. Seed at least one visible run for `operator` and grant `agents.list`, `agents.read`, `overview.read`, `runs.list` and `runs.read` for that agent. Never commit the file.

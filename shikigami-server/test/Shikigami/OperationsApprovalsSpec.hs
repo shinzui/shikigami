@@ -187,3 +187,17 @@ decisions connection store native serve = withParked connection \parked -> do
           Keys.lookup "approvals" after @?= Just (toJSON (drop 1 expected))
           _ <- check status404 (get port reader ("approvals/" <> T.unpack (identity first)))
           pure ()
+        hidden.resolve
+        remote <- issue
+        policy 16 [operator "remote-contender" remote]
+        renameFile staging path
+        serve config \port -> do
+          review <- inbox port remote
+          review @?= identity lastWait
+          (previewRef, operation) <- preview port remote review "reject-review"
+          (localWon, reply) <- concurrently lastWait.tryResolve (decide port remote previewRef "private-reason")
+          let status = Http.responseStatus reply
+          assertBool "only the winning operator receives a success" (if localWon then status `elem` [status404, status409] else status == status200)
+          _ <- check (if localWon then status404 else status200) (get port remote ("commands/" <> T.unpack operation))
+          _ <- check status404 (get port remote ("approvals/" <> T.unpack review))
+          lastWait.resume

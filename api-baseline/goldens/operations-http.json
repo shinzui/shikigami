@@ -129,6 +129,66 @@
         "pattern": "^catalog_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "type": "string"
       },
+      "ApprovalBatch": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalItem"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewReference"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals",
+          "missing"
+        ],
+        "type": "object"
+      },
+      "ApprovalItem": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "canDecide": {
+            "type": "boolean"
+          },
+          "consequence": {
+            "type": "string"
+          },
+          "deadline": {
+            "$ref": "#/components/schemas/UTCTime"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ReviewReference"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunReference"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run",
+          "agent",
+          "operation",
+          "target",
+          "consequence",
+          "deadline",
+          "canDecide"
+        ],
+        "type": "object"
+      },
       "AttentionItem": {
         "properties": {
           "actions": {
@@ -250,6 +310,35 @@
         ],
         "type": "object"
       },
+      "CancellationTarget": {
+        "properties": {
+          "delivery": {
+            "type": "string"
+          },
+          "downstream": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "position": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "owner",
+          "status",
+          "delivery",
+          "downstream"
+        ],
+        "type": "object"
+      },
       "Capabilities": {
         "properties": {
           "deployment": {
@@ -336,7 +425,12 @@
       },
       "CommandKind": {
         "enum": [
-          "stop-root"
+          "stop-root",
+          "cancel-run",
+          "cancel-worker",
+          "resume-handoff",
+          "approve-review",
+          "reject-review"
         ],
         "type": "string"
       },
@@ -366,7 +460,7 @@
             "type": "integer"
           },
           "target": {
-            "$ref": "#/components/schemas/RootReference"
+            "$ref": "#/components/schemas/ControlReference"
           }
         },
         "required": [
@@ -394,13 +488,20 @@
           },
           "recordedAt": {
             "$ref": "#/components/schemas/UTCTime"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/CancellationTarget"
+            },
+            "type": "array"
           }
         },
         "required": [
           "id",
           "kind",
           "outcome",
-          "recordedAt"
+          "recordedAt",
+          "targets"
         ],
         "type": "object"
       },
@@ -465,6 +566,24 @@
           "edges": {
             "items": {
               "$ref": "#/components/schemas/Edge_AgentDetail"
+            },
+            "type": "array"
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "edges",
+          "pageInfo"
+        ],
+        "type": "object"
+      },
+      "Connection_ApprovalItem": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge_ApprovalItem"
             },
             "type": "array"
           },
@@ -585,6 +704,19 @@
           "pageInfo"
         ],
         "type": "object"
+      },
+      "ControlReference": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RootReference"
+          },
+          {
+            "$ref": "#/components/schemas/RunReference"
+          },
+          {
+            "$ref": "#/components/schemas/ReviewReference"
+          }
+        ]
       },
       "CostGroup": {
         "properties": {
@@ -715,6 +847,21 @@
         ],
         "type": "object"
       },
+      "DisabledCommand": {
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Edge": {
         "properties": {
           "dependency": {
@@ -752,6 +899,21 @@
           },
           "node": {
             "$ref": "#/components/schemas/AgentDetail"
+          }
+        },
+        "required": [
+          "node",
+          "cursor"
+        ],
+        "type": "object"
+      },
+      "Edge_ApprovalItem": {
+        "properties": {
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ApprovalItem"
           }
         },
         "required": [
@@ -1078,7 +1240,7 @@
             "$ref": "#/components/schemas/CommandKind"
           },
           "target": {
-            "$ref": "#/components/schemas/RootReference"
+            "$ref": "#/components/schemas/ControlReference"
           }
         },
         "required": [
@@ -1212,6 +1374,27 @@
         ],
         "type": "object"
       },
+      "ReviewIds": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewReference"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "ReviewReference": {
+        "pattern": "^review_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "type": "string"
+      },
       "RootBalance": {
         "properties": {
           "active": {
@@ -1299,6 +1482,12 @@
             },
             "type": "array"
           },
+          "disabled": {
+            "items": {
+              "$ref": "#/components/schemas/DisabledCommand"
+            },
+            "type": "array"
+          },
           "graphAvailable": {
             "type": "boolean"
           },
@@ -1309,7 +1498,8 @@
         "required": [
           "run",
           "graphAvailable",
-          "commands"
+          "commands",
+          "disabled"
         ],
         "type": "object"
       },
@@ -2000,6 +2190,441 @@
               }
             },
             "description": "`agent` or Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too large"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Busy"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/shikigami/ops/approvals": {
+      "get": {
+        "description": "Current entitled waits ordered by effective deadline and review reference. Restart the selection if membership changes.",
+        "operationId": "listApprovals",
+        "parameters": [
+          {
+            "description": "Forward page size (0..100). Defaults to 20 when neither 'first' nor 'last' is given. Cannot be combined with 'last' or 'before'.",
+            "in": "query",
+            "name": "first",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: return items after this position (forward pagination).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "base64url",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Backward page size (0..100). Cannot be combined with 'first' or 'after'.",
+            "in": "query",
+            "name": "last",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: return items before this position (backward pagination).",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "format": "base64url",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection_ApprovalItem"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection_ApprovalItem"
+                }
+              }
+            },
+            "description": "Authorized selection",
+            "headers": {
+              "X-Coverage": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Observed-At": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayPageError"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayPageError"
+                }
+              }
+            },
+            "description": "Invalid pagination"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Operator credential required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too large"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Busy"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/shikigami/ops/approvals/batch": {
+      "post": {
+        "description": "Read only. Missing includes inaccessible and expired waits.",
+        "operationId": "batchGetApprovals",
+        "requestBody": {
+          "content": {
+            "application/json;charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewIds"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBatch"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBatch"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or `body`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Operator credential required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too large"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Busy"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/shikigami/ops/approvals/{review}": {
+      "get": {
+        "operationId": "getApproval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "review",
+            "required": true,
+            "schema": {
+              "pattern": "^review_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalItem"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalItem"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Operator credential required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`review` or Not found"
           },
           "409": {
             "content": {
@@ -3030,7 +3655,7 @@
     },
     "/v1/shikigami/ops/commands/preview": {
       "post": {
-        "description": "Review the entire root without changing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds.",
+        "description": "Review the requested action without performing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds.",
         "operationId": "previewCommand",
         "requestBody": {
           "content": {

@@ -200,6 +200,19 @@ keys, replaced handoffs and lost publication responses. The HTTP fixture
 does not configure a qualified workspace provider. Keep all production
 claims pending the regression, boundary checks and combined rehearsal.
 
+2026-12-28. The listening fixture now verifies disabled retry and
+handoff labels and refuses direct worker, handoff and cancellation
+previews for a viewer. Both hosts passed 26 Hurl requests each in
+the 121-test server run. Run two Hurl files at a time. The fifth
+concurrent file correctly encountered the host's read limit.
+Measure overload separately in Plan 173.
+
+The 100-child fixture registers the supervisor before spawning and
+accounts for every visible entry on its first 99-child owner page.
+The second page contains only the hidden specialist. Its cursor
+forces partial coverage on the first page. The preview refused and
+the specialist remained running.
+
 ## Surprises & Discoveries
 
 2026-12-28. A real portable Skill completed its execution driver on
@@ -240,6 +253,15 @@ request if no receipt exists. The worker owner also distinguishes
 
 
 ## Decision Log
+
+2026-12-28. Accept the provisional HTTP baseline change to the target
+of PreviewRequest and CommandPreview. The root-only schema cannot
+represent run and review controls. ControlReference now accepts exactly
+one of three distinct opaque string formats. Existing root values are
+unchanged. Regenerate clients to handle all target kinds and the new
+receipt and disabled-control fields. The ABI comparison labels the
+property type change breaking. Pin the tested contract before release.
+
 
 2026-12-27. Make an irreversible root stop, workflow cancellation and worker control distinct
 commands. A recorded request proves intent. The owning service determines the actual result.

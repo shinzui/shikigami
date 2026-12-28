@@ -331,7 +331,7 @@ withGraphsFixture fixture settings hooks action = withShikigamiFreshDatabase fix
       Nothing -> fail "missing server inspection"
       Just runtime -> bracket (Http.newManager Http.defaultManagerSettings) Http.closeManager \manager -> action runtime store manager connection
 
-data Parked = Parked {runId :: !Text, review :: !Text, resolve :: !(IO ()), resume :: !(IO ())}
+data Parked = Parked {runId :: !Text, review :: !Text, tryResolve :: !(IO Bool), resolve :: !(IO ()), resume :: !(IO ())}
 
 graphPath :: Parked -> String
 graphPath parked = "/shikigami/runs/" <> Text.unpack parked.runId <> "/graph"
@@ -358,13 +358,21 @@ park alternate connection action = withSystemTempDirectory "graph-owner" \state 
         pure hidden
       else pure "agents/proof/portable-note.dhall"
   let config = [("PG_CONNECTION_STRING", Text.unpack connection), ("SHIKIGAMI_TRUST_LOCAL_OPERATOR_STATE_DIR", state), ("XDG_CONFIG_HOME", state), ("XDG_STATE_HOME", state), ("SHIKIGAMI_BEHAVIOR_PROVIDER", "stub")]
-      invoke args = do
+      attempt args = do
         let command = (proc program args) {cwd = Just (if root then "." else ".."), env = Just (config <> filter (\(name, _) -> name `notElem` map fst config) environment)}
-        (exit, out, _) <- readCreateProcessWithExitCode command ""
+        readCreateProcessWithExitCode command ""
+      invoke args = do
+        (exit, out, _) <- attempt args
         assertEqual "fixture owner command" ExitSuccess exit
         pure (map words (lines out))
       run = ["agent", "run", "--set", "trust.tier=local-operator", "--set", "approval.require_outputs=local.report", "--agent", declaration]
   output <- invoke (run <> ["--payload", "{\"topic\":\"PRIVATE_GRAPH\"}"])
   [rid] <- pure [key | ("Run" : key : "waits" : _) <- output]
   [review] <- pure [key | ("shikigami" : "local" : "approvals" : "resolve" : key : _) <- output]
-  action (Parked (Text.pack rid) (Text.pack review) (void (invoke ["local", "approvals", "resolve", review])) (void (invoke (run <> ["--resume", rid]))))
+  let tryResolve = do
+        (exit, _, err) <- attempt ["local", "approvals", "resolve", review]
+        case exit of
+          ExitSuccess -> pure True
+          ExitFailure _ | "was already resolved or has expired" `Text.isInfixOf` Text.pack err -> pure False
+          _ -> assertFailure "unexpected local approval failure"
+  action (Parked (Text.pack rid) (Text.pack review) tryResolve (tryResolve >>= assertBool "expected the local approver to win") (void (invoke (run <> ["--resume", rid]))))

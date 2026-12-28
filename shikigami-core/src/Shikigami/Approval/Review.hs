@@ -1,9 +1,10 @@
 -- | Private owner evidence. Call only for an already entitled run. Keep
 -- the token with the reviewed observation, never in a response or cursor.
-module Shikigami.Approval.Review (Pending (..), Subject (..), candidates, current) where
+module Shikigami.Approval.Review (Pending (..), Subject (..), candidates, current, inbox) where
 
 import Control.Monad (guard)
 import Data.Aeson (toJSON)
+import Data.List (sortOn)
 import Data.Maybe (catMaybes)
 import Data.Time (UTCTime)
 import Data.UUID (UUID)
@@ -34,6 +35,12 @@ import Shikigami.Workflow.Identity (checkWorkflowId)
 data Pending = Pending
   {reference :: !UUID, subject :: !Subject, deadline :: !UTCTime, reviewed :: !ReviewedAwakeable}
   deriving stock (Eq)
+
+-- Establish a total order over the entire authorized population before
+-- freezing the Relay selection. Tied deadlines never inherit scan order.
+inbox :: UTCTime -> [(Pending, a)] -> [a]
+inbox now rows =
+  map snd (sortOn (\(wait, _) -> (wait.deadline, wait.reference)) (filter ((> now) . (.deadline) . fst) rows))
 
 -- The foreground path checks the active operation, permission, parent
 -- journal, child relation, timer and sole pending allocation. Bind the
@@ -90,7 +97,7 @@ candidates ids = do
   rows <-
     Tx.statement (toJSON <$> ids) $
       preparable
-        "SELECT b.review_ref,b.binding#>>'{parent,name}',b.binding#>>'{parent,id}' FROM shikigami.approval_bindings b WHERE ($1::jsonb IS NULL OR b.review_ref IN (SELECT value::uuid FROM jsonb_array_elements_text($1))) AND NOT EXISTS (SELECT 1 FROM shikigami.approval_decisions d WHERE d.review_id=b.review_id) ORDER BY b.review_ref LIMIT 1001"
+        "SELECT b.review_ref,b.binding#>>'{parent,name}',b.binding#>>'{parent,id}' FROM shikigami.approval_bindings b WHERE ($1::jsonb IS NULL OR b.review_ref IN (SELECT value::uuid FROM jsonb_array_elements_text($1))) AND NOT EXISTS (SELECT 1 FROM shikigami.approval_decisions d WHERE d.review_id=b.review_id) AND NOT EXISTS (SELECT 1 FROM shikigami.agent_cancellation_barriers c WHERE c.target IN (b.binding->'parent',b.binding->'child')) ORDER BY b.review_ref LIMIT 1001"
         (E.param (E.nullable E.jsonb))
         (D.rowList ((,,) <$> D.column (D.nonNullable D.uuid) <*> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text)))
   if length rows > 1000 then pure Nothing else Just . catMaybes <$> traverse root rows

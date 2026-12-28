@@ -14,6 +14,9 @@ Authorization: Bearer {{operator}}
 HTTP 200
 [Asserts]
 jsonpath "$.run.id" == "{{run}}"
+jsonpath "$.commands" count == 0
+jsonpath "$.disabled[?(@.operation == 'retry')].reason" == "unsupported"
+jsonpath "$.disabled[?(@.operation == 'resume-handoff')].reason" == "unavailable"
 
 POST {{url}}/v1/shikigami/ops/runs/batch
 Authorization: Bearer {{operator}}

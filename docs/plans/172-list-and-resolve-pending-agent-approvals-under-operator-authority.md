@@ -116,6 +116,22 @@ resumption and rejection executes the protected tool zero times. The
 approval path invokes it once. All 52 focused PostgreSQL tests passed,
 including the worker owner and delegation cases.
 
+2026-12-28. The two mounted inboxes passed bidirectional Relay
+conformance with a hidden agent between the two visible waits.
+Detail and batch agreed before and after local resolution. The
+owner test fixes a common deadline, varies encounter order and
+checks the UUID tie break and expired item exclusion. Both mounts
+raced a real administrative CLI against a remote rejection. Only a
+remote winner produced a successful operator receipt. The timer
+case races a guarded remote decision, local resolution and an actual
+due timeout. The fixture retains the original attempt evidence.
+
+A socket can report a stale read while awaiting a ping response.
+The independent client now discards that view and checks a complete
+replacement and the pong in either order. All 121 server tests
+passed. Each host exercised 26 Hurl requests including the private
+review fixture and a denied preview.
+
 ## Surprises & Discoveries
 
 2026-12-28. The scheduler's claimed time can be synthetic in a test.
@@ -140,6 +156,12 @@ remains a prerequisite for this work.
 
 
 ## Decision Log
+
+2026-12-28. Publish the additive approvals socket example and refresh
+the provisional socket baseline after testing reconnection. The shared
+HTTP target now includes review references. The compatibility decision
+is recorded in [Plan 171](171-control-agent-work-through-attributed-commands-and-durable-receipts.md).
+
 
 2026-12-27. Resolve through one approval owner with a private binding to the committed wait.
 Keep the public review reference, decision receipt and private wake token distinct.

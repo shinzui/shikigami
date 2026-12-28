@@ -3,6 +3,7 @@ module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, missin
 import Baikai.Trace (TraceEvent (CallStarted), TraceSink (..))
 import Contravariant.Extras (contrazip5)
 import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (concurrently)
 import Control.Concurrent.MVar
 import Control.Exception (SomeException, throwIO, try)
 import Control.Lens (view, (&), (.~))
@@ -43,11 +44,12 @@ import Keiro.Timer qualified as Timer
 import Keiro.Wake qualified as Wake
 import Keiro.Workflow (StepName (..), Workflow, WorkflowInstanceRow (..), WorkflowOutcome (..), completedStepName, defaultWorkflowRunOptions, loadStepIndex, patchSetStepName, runWorkflow, runWorkflowWith, unWorkflowId, unWorkflowName)
 import Keiro.Workflow qualified as Reviewed
-import Keiro.Workflow.Awakeable (AwakeableId (..), signalAwakeable)
+import Keiro.Workflow.Awakeable (AwakeableId (..), ReviewedAwakeable (..), signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
-import Keiro.Workflow.Child (childResultStepName, runChildWorkflow)
+import Keiro.Workflow.Child (awaitChild, childResultStepName, runChildWorkflow)
 import Keiro.Workflow.Child.Schema (ChildRow (..), ChildStatus (..), lookupChildrenOfParent)
 import Keiro.Workflow.Gc qualified as Gc
+import Keiro.Workflow.Inspection qualified as OwnerPage
 import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, markInstanceSuspendedAwaitingTraced, upsertInstanceTx)
 import Keiro.Workflow.Resume (ResumeSummary (..), defaultWorkflowResumeOptions, resumeWorkflowsOnce)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
@@ -1566,6 +1568,34 @@ tests databaseFixture =
                 case refused of
                   Left err -> assertEqual "the zero budget is exhausted" DelegationBudgetExhausted err
                   Right outcome -> assertFailure ("over-budget delegation should fail before spawning, got " <> show outcome),
+          testCase "a hidden child beyond the reviewed page prevents cancellation" do
+            withShikigamiFreshDatabase databaseFixture \connStr ->
+              withStore (defaultConnectionSettings connStr) \store -> do
+                tracer <- noopTracer
+                let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Just store}
+                    parent = knownWorkflowId "wide-supervisor"
+                    auxiliary = knownWorkflowName "test.auxiliary"
+                    visible = ["auxiliary-" <> Text.pack (show n) | n <- [1 .. 99 :: Int]]
+                    hidden = knownWorkflowId "hidden-specialist"
+                    page cursor = runAppIO appEnv (OwnerPage.listWorkflowChildrenPage agentRunWorkflowName parent (OwnerPage.OwnerPageQuery 99 cursor))
+                Right () <- runAppIO appEnv (runTransaction (upsertInstanceTx (unWorkflowId parent) (unWorkflowName agentRunWorkflowName) 0 WfRunning Nothing))
+                Right Suspended <-
+                  runAppIO
+                    appEnv
+                    ( runWorkflow agentRunWorkflowName parent do
+                        forM_ visible \name -> void (ChildAdmission.spawnChild auxiliary (knownWorkflowId name) (pure ()))
+                        ChildAdmission.spawnChild agentRunWorkflowName hidden (pure ()) >>= awaitChild
+                    )
+                Right (Right first) <- page Nothing
+                assertEqual "first page is entirely accounted for" (Set.fromList visible) (Set.fromList (map (.childId) first.items))
+                Just cursor <- pure first.nextCursor
+                Right (Right lastPage) <- page (Just cursor)
+                assertEqual "only the hidden child remains" [unWorkflowId hidden] (map (.childId) lastPage.items)
+                Right inventory <- Relations.readAlongside (pure ()) [(unWorkflowName auxiliary, name) | name <- visible] store parent
+                assertEqual "a cursor alone disqualifies the reviewed set" Relations.Partial inventory.coverage
+                Cancellation.review store (/= hidden) parent >>= assertEqual "cannot preview a prefix" Nothing
+                Right (Just running) <- runAppIO appEnv (lookupInstance agentRunWorkflowName hidden)
+                assertEqual "untouched" WfRunning running.status,
           testCase "reviewed cancellation checks all parallel branches and recovers the exact owner receipt" do
             withShikigamiFreshDatabase databaseFixture \connStr ->
               withStore (defaultConnectionSettings connStr) \kirokuStore -> do
@@ -1913,6 +1943,11 @@ tests databaseFixture =
                           }
                   driveApprovalChildToPark appEnv deps {approvalWorkflow = ApprovalWorkflow.ApprovalWorkflowEnv beforeTimer}
                   Right (Just pendingReview) <- currentReview
+                  let sameDeadline i = (pendingReview {Review.reference = UUID.fromWords 0 0 0 i}, i)
+                      past = (pendingReview {Review.deadline = addUTCTime (-10) pendingReview.deadline}, 0)
+                      ordered = Review.inbox (addUTCTime (-10) pendingReview.deadline) (past : map sameDeadline [4, 2, 1, 3])
+                  assertEqual "ties use the review reference, excluding expired rows" [1, 2, 3, 4] ordered
+                  assertEqual "backward order is independent of encounter order" [4, 3, 2, 1] (reverse (Review.inbox (addUTCTime (-10) pendingReview.deadline) (map sameDeadline [3, 4, 1, 2])))
                   assertBool "delayed review expires before delivery" . (== Right Nothing) =<< Review.current kirokuStore (runJobWorkflowId approvalJob) (addUTCTime 120 <$> getCurrentTime)
                   posted <- asks
                   (reviewId, awakeableId) <- case posted of
@@ -2229,22 +2264,35 @@ tests databaseFixture =
                 behaviorEnv <- newBehaviorEnv
                 aidRef <- newIORef Nothing
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
-                    deps = testDepsWithApprovalAndDeadline appEnv behaviorEnv defaultAgentRunHooks (approvalEnv aidRef) (Just (secondsToNominalDiffTime 1))
-
+                    deps =
+                      (testDepsWithApprovalAndDeadline appEnv behaviorEnv defaultAgentRunHooks (approvalEnv aidRef) (Just (secondsToNominalDiffTime 2)))
+                        { actionAuthority = recordedIn Log.silentLogger Nothing kirokuStore.pool allowAllForTests
+                        }
+                _ <- either (assertFailure . show) pure =<< Enqueue.ensureRunQueue kirokuStore.pool
                 parked <- runAgentRunWorkflow deps timeoutJob
                 case parked of
                   Right Suspended -> pure ()
                   other -> assertEqual "workflow parks for approval deadline" "Suspended" (show other)
 
                 driveApprovalChildToPark appEnv deps
+                Right (Just pending) <- Review.current kirokuStore (runJobWorkflowId timeoutJob) getCurrentTime
+                let child = unWorkflowId (snd pending.reviewed.owner.key)
+                Right (Just entry) <- runAppIO appEnv (runTransaction (Binding.lookupTx child))
+                aid <- readCapturedAwakeable aidRef
+                let late = Guarded.Call "remote-after-expiry" "operator" "approved" (toJSON (Approved (object []))) entry pending.reviewed pending.deadline (pure True) (pure True) (pure True) (pure True)
                 now <- getCurrentTime
                 Right (Just timer) <- runAppIO appEnv (Timer.claimDueTimer (addUTCTime 3 now))
                 let fire = runAppIO appEnv . approvalTimeoutFireAction
                 assertEqual "claiming ahead of time cannot resolve" (Right Nothing) =<< fire timer
-                threadDelay 1100000
+                threadDelay 2100000
                 assertEqual "wrong deadline" (Right Nothing) =<< fire (timer & #fireAt .~ now)
                 assertEqual "wrong claim" (Right Nothing) =<< fire timer {Timer.attempts = 9}
-                Right (Just event) <- fire timer
+                (Right (Just event), (False, Right outcome)) <-
+                  concurrently
+                    (fire timer)
+                    (concurrently (resolveApproval appEnv aid (Rejected "local")) (runAppIO appEnv (Guarded.deliver late)))
+                assertBool "expired operator cannot beat the due timer" (outcome `elem` [Guarded.Lost, Guarded.Refused])
+                assertEqual "timer won the exact wait" (Right (Just event)) =<< runAppIO appEnv (runTransaction (Guarded.winnerTx entry pending.reviewed))
                 assertEqual "lost timer acknowledgement" (Right (Just event)) =<< fire timer
                 completedCount <- resumeApprovalToCompletion appEnv deps
                 assertEqual "resume passes complete child and parent" 2 completedCount

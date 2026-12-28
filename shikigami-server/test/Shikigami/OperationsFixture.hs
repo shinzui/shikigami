@@ -245,7 +245,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         root <- doesFileExist "tests/operations/run.sh"
         let bearer token = (hAuthorization, "Bearer " <> token)
         History.history store manager port (bearer receiptToken) (bearer auditor) auth
-        BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\nreceipts=" <> receiptToken <> "\nauditor=" <> auditor <> "\n")
+        BS.writeFile (dir <> "/secrets") ("operator=" <> first <> "\nreceipts=" <> receiptToken <> "\nauditor=" <> auditor <> "\nreviewer=" <> reviewer <> "\n")
         Right aliceScope <- verify (snd auth)
         Right bobScope <- verify ("Bearer " <> second)
         withParked connection \parked -> do
@@ -429,7 +429,22 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                 Just (Object following) <- pure (decode (Http.responseBody unchanged))
                 visible following @?= visible graph
                 WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "ping"]))
-                frameType peer "pong"
+                -- A transient read refusal can race a ping. Discard the
+                -- view on stale and require both the full replacement and
+                -- pong. No protected change may reach this subscriber.
+                let pong = object ["version" .= Number 1, "type" .= String "pong"]
+                    stale = object ["version" .= Number 1, "type" .= String "stale", "id" .= String "panel"]
+                nextFrame <- readFrame peer
+                if nextFrame /= stale
+                  then nextFrame @?= pong
+                  else do
+                    pair <- sequence [readFrame peer, readFrame peer]
+                    [Object restored] <- pure (filter (/= pong) pair)
+                    Keys.lookup "id" restored @?= Just (String "panel")
+                    Just (Object latest) <- pure (Keys.lookup "graph" restored)
+                    visible latest @?= visible graph
+                    Just _ <- pure (Client.advance Nothing (Object restored))
+                    pure ()
               changed <- readRelations
               assertBool "the review wait changed after resolution" (changed /= edges)
             WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "panel"]))
