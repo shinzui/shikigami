@@ -50,6 +50,7 @@ where
 import Baikai.Options qualified as BaikaiOptions
 import Baikai.Provider.Registry (ApiProvider (..))
 import Baikai.Stream (liftCompleteToStream)
+import Control.Concurrent (threadDelay)
 import Control.Lens ((&), (.~))
 import Control.Monad (forM, replicateM_)
 import Data.Aeson (Value, object, (.=))
@@ -157,6 +158,7 @@ data Options = Options
     notificationsPerWindow :: !Int,
     evaluationCutoffSeconds :: !Int,
     suppressionSeconds :: !Int,
+    proposalSeconds :: !Int,
     creationGranted :: !Bool
   }
 
@@ -168,6 +170,7 @@ defaultOptions =
       notificationsPerWindow = 50,
       evaluationCutoffSeconds = 3600,
       suppressionSeconds = 604800,
+      proposalSeconds = 86400,
       creationGranted = True
     }
 
@@ -230,7 +233,7 @@ settingsWith options =
                    "proposalsPerWindow" .= options.proposalsPerWindow,
                    "notificationsPerWindow" .= options.notificationsPerWindow,
                    "window" .= (3600 :: Int),
-                   "proposalExpiry" .= (86400 :: Int),
+                   "proposalExpiry" .= options.proposalSeconds,
                    "rejectionSuppression" .= options.suppressionSeconds,
                    "notices" .= object ["kizashiRecipient" .= ("recipient_ops" :: Text)]
                  ]
@@ -535,15 +538,14 @@ reject fixture ask reason = do
   answered <- resolveApproval fixture.env ask.token (Rejected reason)
   if answered then settle fixture else assertFailure "the approval was already answered"
 
--- | Fire due durable timers as if the approval's deadline had passed, as the
--- scheduler's drain does. A session's idle timer is also due by then, and this
--- action does not claim it, so a single-claim worker would only ever see that one.
+-- | Use the real database deadline. Moving the scheduler clock cannot
+-- authorize timeout before the owner has actually reached expiry.
 expire :: Proposing -> Ask -> IO ()
 expire fixture ask = do
+  if durationTime ask.deadline > 5 then assertFailure "expiry fixture needs a short approval window" else pure ()
+  threadDelay (ceiling (durationTime ask.deadline * 1000000) + 100000)
   now <- getCurrentTime
-  let past :: NominalDiffTime
-      past = durationTime ask.deadline + 2
-  fired <- runAppIO fixture.env (drainWorkflowSleepTimers Nothing (addUTCTime past now) 20 approvalTimeoutFireAction) >>= either (assertFailure . show) pure
+  fired <- runAppIO fixture.env (drainWorkflowSleepTimers Nothing now 20 approvalTimeoutFireAction) >>= either (assertFailure . show) pure
   if fired > 0 then settle fixture else assertFailure "no timer was due at the proposal's expiry"
 
 data CandidateRow = CandidateRow

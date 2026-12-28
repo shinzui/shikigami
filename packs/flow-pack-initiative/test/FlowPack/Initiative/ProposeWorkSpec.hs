@@ -140,7 +140,7 @@ tests fixture =
         h.calls >>= (@?= 2)
         rows <- proposals h
         map (.status) rows @?= ["rejected", "pending"],
-      testCase "silence expires the proposal" $ withProposing fixture defaultOptions \h -> do
+      testCase "silence expires the proposal" $ withProposing fixture defaultOptions {proposalSeconds = 1} \h -> do
         _ <- deliver h "act-1" "thread-1" plainReport
         _ <- drain h
         settle h

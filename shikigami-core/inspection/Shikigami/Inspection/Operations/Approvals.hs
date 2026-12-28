@@ -18,18 +18,20 @@ import Shikigami.Approval.Review qualified as R
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Reference
+import Shikigami.Inspection.Operations.ReviewControl qualified as Control
 import Shikigami.Inspection.Operations.Selection qualified as Selection
+import Shikigami.Inspection.Operations.Supervision qualified as S
 
-data Source = Source !References !KirokuStore !(Selection.Cache ApprovalItem)
+data Source = Source !Bool !References !KirokuStore !(Selection.Cache ApprovalItem)
 
-newSource :: IO UTCTime -> (References, KirokuStore) -> IO Source
-newSource clock (refs, store) = Source refs store <$> Selection.newCache clock
+newSource :: Bool -> IO UTCTime -> (References, KirokuStore) -> IO Source
+newSource control clock (refs, store) = Source control refs store <$> Selection.newCache clock
 
 enabled :: Scope -> Bool
 enabled scope = granted scope ReadReview && granted scope ReadRun
 
 visible :: Maybe Source -> Scope -> Maybe [ReviewReference] -> IO (Either Fault [ApprovalItem])
-visible (Just (Source refs store _)) scope wanted
+visible (Just (Source control refs store _)) scope wanted
   | enabled scope = do
       let keys = map (\(ReviewReference key) -> key) <$> wanted
       Pool.use store.pool (Tx.transaction Tx.ReadCommitted Tx.Read (R.candidates keys)) >>= \case
@@ -63,21 +65,26 @@ visible (Just (Source refs store _)) scope wanted
                   case latest of
                     Right owners | all (same owners) (zip handles selected) -> do
                       more <- load rest
-                      pure ((zipWith render handles selected <>) <$> more)
+                      grantedNow <-
+                        if control && Control.enabled scope
+                          then
+                            Pool.use store.pool (Tx.transaction Tx.ReadCommitted Tx.Read (S.grantedTx scope "reviews.decide" ""))
+                          else pure (Right False)
+                      pure ((zipWith (render (either (const False) id grantedNow)) handles selected <>) <$> more)
                     _ -> pure (Left Unavailable)
     same owners (ref, (_, run, _)) = (Map.lookup ref owners >>= verified) == Just run
-    render ref (row, _, wait) =
+    render authorized ref (row, _, wait) =
       let (operation, target, consequence) = case wait.subject of
             R.Output label -> ("deliver-output", Text.take 128 label, "Permit delivery of this output after the agent rechecks authority.")
             R.Permission tool _ -> ("run-tool", Text.take 128 tool, "Permit this tool request subject to fresh execution authorization.")
             R.Other -> ("unknown", "unavailable", "Insufficient context.")
-       in ApprovalItem (ReviewReference wait.reference) ref (agentNameText row.agent) operation target consequence wait.deadline False
+       in ApprovalItem (ReviewReference wait.reference) ref (agentNameText row.agent) operation target consequence wait.deadline (authorized && Control.actionable wait.subject)
 visible _ _ _ = pure (Left Missing)
 
 list :: Maybe Source -> Scope -> PageRequest -> IO (PageResult ApprovalItem)
 list source scope request =
   visible source scope Nothing >>= \case
-    Right rows | Just (Source _ _ cache) <- source -> do
+    Right rows | Just (Source _ _ _ cache) <- source -> do
       now <- getCurrentTime
       page <- case request.cursor of
         Nothing -> Just <$> Selection.freeze cache scope "approvals" "complete" rows request

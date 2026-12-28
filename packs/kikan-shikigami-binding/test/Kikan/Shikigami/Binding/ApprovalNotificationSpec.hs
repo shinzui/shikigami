@@ -59,7 +59,12 @@ tests =
           let notifier = approvalNotifier sinkHttp danwaConfig kizashiConfig
           outcome <- (.postAsk) notifier reviewId awakeableId (either (error . show) id (parseDuration 60)) request
           outcome @?= Right ()
+          firstDelivery <- readIORef messages
+          -- Transport may deliver more than once. Each attempt must
+          -- name the same review and the same allocation.
+          (.postAsk) notifier reviewId awakeableId (either (error . show) id (parseDuration 60)) request >>= (@?= Right ())
           posted <- readIORef messages
+          posted @?= firstDelivery <> firstDelivery
           assertBool "Danwa receives the review id" (any (Text.isInfixOf "review_a6ef7db1-ecd3-5923-a9ce-3f95ffa4cde4") posted)
           assertBool "Danwa receives the opaque token" (any (Text.isInfixOf awakeableToken) posted),
       testCase "Danwa notifier classifies retryable and permanent HTTP failures" do

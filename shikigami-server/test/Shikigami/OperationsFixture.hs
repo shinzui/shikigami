@@ -40,6 +40,7 @@ import Shikigami.Inspection.Store (withObservedStore)
 import Shikigami.InspectionHttpSpec (Parked (..), inspectionLimit, profile, readCredential, withParked)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, preparedExecutions, withShikigamiFreshDatabase)
+import Shikigami.OperationsApprovalsSpec qualified as Approvals
 import Shikigami.OperationsAttentionSpec qualified as Attention
 import Shikigami.OperationsControlSpec qualified as Control
 import Shikigami.OperationsFleetSpec qualified as Fleet
@@ -547,13 +548,15 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         manager <- Http.newManager Http.defaultManagerSettings
         takeMVar retainedEvents >>= Trace.reopen manager port (hAuthorization, "Bearer " <> reader)
 
-      Control.control store config \active use -> case host of
-        Mounted -> withServerOperations inputs hooks (Just active) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
-          Nothing -> assertFailure "inspection did not start"
-          Just runtime -> use runtime.port
-        Loopback -> do
-          let http = inspectionHttpConfig active
-          capacity <- Budget.newInspectionBudget http.inspectionLimits
-          Ops.withOpsInspectionPool http.inspectionLimits (defaultConnectionSettings connection) \writer -> do
-            Ops.withFeedHandle http (inspectionFeedConfig active) store \handle ->
-              testWithApplication (Operations.operationsApplication active handle verify hooks providers {Operations.control = Just (store {pool = writer}, capacity)}) use
+      let controlHost active use = case host of
+            Mounted -> withServerOperations inputs hooks (Just active) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
+              Nothing -> assertFailure "inspection did not start"
+              Just runtime -> use runtime.port
+            Loopback -> do
+              let http = inspectionHttpConfig active
+              capacity <- Budget.newInspectionBudget http.inspectionLimits
+              Ops.withOpsInspectionPool http.inspectionLimits (defaultConnectionSettings connection) \writer -> do
+                Ops.withFeedHandle http (inspectionFeedConfig active) store \handle ->
+                  testWithApplication (Operations.operationsApplication active handle verify hooks providers {Operations.control = Just (store {pool = writer}, capacity)}) use
+      Control.control store config controlHost
+      Approvals.decisions connection store config controlHost

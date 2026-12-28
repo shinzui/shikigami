@@ -2,6 +2,7 @@ module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, missin
 
 import Baikai.Trace (TraceEvent (CallStarted), TraceSink (..))
 import Contravariant.Extras (contrazip5)
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar
 import Control.Exception (SomeException, throwIO, try)
 import Control.Lens (view, (&), (.~))
@@ -90,7 +91,9 @@ import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.AgentRun.Watch qualified as Watch
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
+import Shikigami.Approval.Binding qualified as Binding
 import Shikigami.Approval.Channel (composeApprovalNotifier)
+import Shikigami.Approval.Decision qualified as Guarded
 import Shikigami.Approval.Review qualified as Review
 import Shikigami.Attestation.Envelope (profileDigest)
 import Shikigami.Attestation.PolicyValue qualified as PV
@@ -1925,6 +1928,10 @@ tests databaseFixture =
                   -- journals, queue and published token remain in PostgreSQL.
                   restartedBehavior <- newBehaviorEnv
                   let restarted = (deps & #behaviorEnv .~ (restartedBehavior))
+                  Right (Just saved) <- runAppIO appEnv (runTransaction (Binding.lookupTx (childId child)))
+                  let call = Guarded.Call "rolled-back" "fixture" "rejected" (toJSON (Rejected "not published")) saved pendingReview.reviewed pendingReview.deadline (pure True) (pure False) (pure True) (pure True)
+                  assertEqual "a veto after reservation rolls back the wake and its receipt" (Right Guarded.Refused) =<< runAppIO appEnv (Guarded.deliver call)
+                  assertEqual "rollback left no winning event" (Right Nothing) =<< runAppIO appEnv (runTransaction (Guarded.winnerTx saved pendingReview.reviewed))
                   assertBool "same suspension after restart" . (== Right (Just pendingReview)) =<< currentReview
                   resolved <- resolveApproval appEnv awakeableId (Approved (object ["approved" .= True]))
                   assertBool "first CLI-shaped signal resolves" resolved
@@ -2230,10 +2237,19 @@ tests databaseFixture =
                   other -> assertEqual "workflow parks for approval deadline" "Suspended" (show other)
 
                 driveApprovalChildToPark appEnv deps
-                fireDueApprovalTimer appEnv
+                now <- getCurrentTime
+                Right (Just timer) <- runAppIO appEnv (Timer.claimDueTimer (addUTCTime 3 now))
+                let fire = runAppIO appEnv . approvalTimeoutFireAction
+                assertEqual "claiming ahead of time cannot resolve" (Right Nothing) =<< fire timer
+                threadDelay 1100000
+                assertEqual "wrong deadline" (Right Nothing) =<< fire (timer & #fireAt .~ now)
+                assertEqual "wrong claim" (Right Nothing) =<< fire timer {Timer.attempts = 9}
+                Right (Just event) <- fire timer
+                assertEqual "lost timer acknowledgement" (Right (Just event)) =<< fire timer
                 completedCount <- resumeApprovalToCompletion appEnv deps
                 assertEqual "resume passes complete child and parent" 2 completedCount
 
+                assertEqual "cleanup racing acknowledgement preserves the owner event" (Right (Just event)) =<< fire timer
                 afterOutbox <- runAppIO appEnv (listOutbox "shinzui/shikigami")
                 assertEqual "timed-out sink is suppressed" (Right 0) (length <$> afterOutbox),
           testCase "approved answer before deadline wins over late timer" do
@@ -2663,6 +2679,7 @@ conversationSessionState appEnv sid = do
 
 fireDueApprovalTimer :: AppEnv -> IO ()
 fireDueApprovalTimer appEnv = do
+  threadDelay 1100000
   now <- getCurrentTime
   fired <- runAppIO appEnv (runWorkflowTimerWorker Nothing (addUTCTime 2 now) approvalTimeoutFireAction)
   assertBool "approval timeout timer should fire" (either (const False) (maybe False (const True)) fired)

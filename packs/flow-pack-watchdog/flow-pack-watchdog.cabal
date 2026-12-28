@@ -137,17 +137,11 @@ library
     uuid,
     vector,
 
--- The specs use the kernel's own database fixtures. Those live in the
--- kernel's spec modules, so this suite compiles them from the kernel's test
--- directories instead of keeping a second copy.
+-- The kernel owns compilation of its database fixtures.
 test-suite flow-pack-watchdog-test
   import: common
   type: exitcode-stdio-1.0
-  hs-source-dirs:
-    test
-    ../../shikigami-core/test-postgres
-    ../../shikigami-core/test
-
+  hs-source-dirs: test
   main-is: Main.hs
   other-modules:
     FlowPack.Watchdog.ClassifySpec
@@ -162,27 +156,6 @@ test-suite flow-pack-watchdog-test
     FlowPack.Watchdog.StoreSpec
     FlowPack.Watchdog.SweepSpec
     FlowPack.Watchdog.TypesSpec
-    Shikigami.AgentWorkflowSpec
-    Shikigami.ExecutionSelectionWorkflowSpec
-    Shikigami.ExecutionTranscriptSpec
-    Shikigami.Fixture.AcknowledgementFlow
-    Shikigami.Fixture.DecisionExampleFlow
-    Shikigami.Fixture.DecisionExamples
-    Shikigami.Fixture.ExamplePack
-    Shikigami.Fixture.ExecutionIdentity
-    Shikigami.Fixture.JudgmentExample
-    Shikigami.Fixture.JudgmentExampleFlow
-    Shikigami.Fixture.ObjectiveExampleFlow
-    Shikigami.Fixture.Outputs
-    Shikigami.Fixture.RawOutput
-    Shikigami.FlowLifecycleSpec
-    Shikigami.ObjectiveStoreSpec
-    Shikigami.RouterWorkflowSpec
-    Shikigami.RunEvidenceSpec
-    Shikigami.WorkerSessionCapabilitySpec
-    Shikigami.WorkerSessionSpec
-    Shikigami.WorkerSessionStoreSpec
-    Shikigami.WorkspaceProcessProfileStoreSpec
 
   ghc-options:
     -threaded
@@ -240,6 +213,7 @@ test-suite flow-pack-watchdog-test
     shibuya-core,
     shikigami-core,
     shikigami-core:local-host,
+    shikigami-core:postgres-fixtures,
     shikigami-migrations:test-support,
     shikigami-server,
     shikigami-workers,

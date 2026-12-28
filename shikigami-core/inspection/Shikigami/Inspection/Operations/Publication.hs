@@ -25,16 +25,26 @@ import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Inspection.Command qualified as Command
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Settings
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import System.IO (IOMode (ReadMode), withBinaryFile)
 
-data Publication = Publication Text Word64 [Assignment]
+data Publication = Publication Text Word64 [Assignment] [RunGrant]
+
+data RunGrant = RunGrant Text Text Text UTCTime
+
+instance FromJSON RunGrant where
+  parseJSON = withObject "run grant" \fields -> do
+    guard (Keys.size fields == 4)
+    grant@(RunGrant _ kind wid _) <- RunGrant <$> fields .: "subject" <*> fields .: "command" <*> fields .: "run" <*> fields .: "expires"
+    guard (kind `elem` ["cancel-run", "cancel-worker", "resume-handoff"])
+    either (fail . show) (const (pure grant)) (checkWorkflowId wid)
 
 data Assignment = Assignment Text ExecutionRootId UTCTime
 
 instance FromJSON Publication where
   parseJSON = withObject "publication" \fields -> do
-    guard (Keys.size fields == 3)
-    Publication <$> fields .: "deployment" <*> fields .: "revision" <*> fields .: "roots"
+    guard (all (`elem` ["deployment", "revision", "roots", "runs"]) (Keys.keys fields))
+    Publication <$> fields .: "deployment" <*> fields .: "revision" <*> fields .: "roots" <*> (if Keys.member "runs" fields then fields .: "runs" else pure [])
 
 instance FromJSON Assignment where
   parseJSON = withObject "assignment" \fields -> do
@@ -46,19 +56,24 @@ publishRootGrants store native policyPath assignmentsPath = do
   snapshot <- readBounded policyPath
   manifest <- readBounded assignmentsPath
   case (native.operations, snapshot, manifest) of
-    (Just settings, Just policy@(Snapshot deployment revision operators), Just (Publication expected number assignments))
+    (Just settings, Just policy@(Snapshot deployment revision operators), Just (Publication expected number assignments runs))
       | validSnapshot native settings policy,
         expected == deployment,
         revision == number,
-        length assignments <= 1024 -> do
+        length assignments + length runs <= 1024 -> do
           let allowed = Map.fromList [(subject, expires) | Entry _ subject expires permissions target <- operators, let scope = Scope deployment revision subject expires permissions target, eligible scope]
               grant (Assignment subject root expiry) = do
                 deadline <- Map.lookup subject allowed
                 guard (expiry <= deadline)
                 pure (Command.RootGrant deployment subject (T.pack (show revision)) root, expiry)
-          case traverse grant assignments of
-            Nothing -> pure False
-            Just grants -> do
+              control subject kind target expires = object ["deployment" .= deployment, "subject" .= subject, "revision" .= revision, "permission" .= (kind :: Text), "target" .= (target :: Text), "expires" .= expires]
+              approvals = [control subject "reviews.decide" "" expires | Entry _ subject expires permissions target <- operators, Map.member subject allowed, let scope = Scope deployment revision subject expires permissions target, granted scope ReadReview && granted scope DecideReview]
+              runGrant (RunGrant subject kind wid expiry) = do
+                deadline <- Map.lookup subject allowed
+                guard (expiry <= deadline)
+                pure (control subject kind wid expiry)
+          case (traverse grant assignments, traverse runGrant runs) of
+            (Just grants, Just controls) -> do
               result <-
                 Pool.use
                   store.pool
@@ -68,10 +83,13 @@ publishRootGrants store native policyPath assignmentsPath = do
                         then pure False
                         else do
                           Tx.statement deployment retire
+                          Tx.statement deployment (preparable "DELETE FROM shikigami.operator_control_grants WHERE deployment=$1" (E.param (E.nonNullable E.text)) D.noResult)
+                          Tx.statement (toJSON (approvals <> controls)) install
                           installed <- traverse (uncurry Command.installGrantTx) grants
                           if and installed then pure True else Tx.condemn >> pure False
                   )
               pure (either (const False) id result)
+            _ -> pure False
     _ -> pure False
   where
     readBounded :: (FromJSON a) => FilePath -> IO (Maybe a)
@@ -89,4 +107,9 @@ publishRootGrants store native policyPath assignmentsPath = do
         """
         (E.param (E.nonNullable E.jsonb))
         ((== 1) <$> D.rowsAffected)
+    install =
+      preparable
+        "INSERT INTO shikigami.operator_control_grants(deployment,subject,policy_revision,permission,target,expires_at) SELECT r->>'deployment',r->>'subject',r->>'revision',r->>'permission',r->>'target',(r->>'expires')::timestamptz FROM jsonb_array_elements($1) r"
+        (E.param (E.nonNullable E.jsonb))
+        D.noResult
     retire = preparable "UPDATE shikigami.operator_root_grants SET revoked_at=clock_timestamp() WHERE deployment=$1 AND revoked_at IS NULL" (E.param (E.nonNullable E.text)) D.noResult

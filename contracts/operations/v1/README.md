@@ -395,3 +395,25 @@ does not prove a particular decision or that a downstream action ran.
 The owner retains the original request, wait token and permission evidence
 privately. Display only the supplied operation, target, agent, consequence
 and deadline. An item with `canDecide` false is read-only.
+
+## Confirming a review
+
+With mutations enabled, an unrestricted supervisor needs `runs.read`,
+`receipts.read`, `commands.submit`, `reviews.read` and `reviews.decide`.
+The offline policy publication installs decision authority for these
+subjects with the same expiry. Publishing an empty or newer replacement
+revokes earlier grants before the gateway switches credentials. An old
+file cannot authorize another decision.
+
+If `canDecide` is true, pass the opaque review reference as `target` and
+`approve-review` or `reject-review` as `kind` to `POST /commands/preview`.
+The preview expires at the earliest of the review deadline, grant expiry
+and 60 seconds. Confirm with the ordinary command protocol. A successful
+receipt records the decision. The protected action can still fail or be
+refused. Poll the run for that outcome.
+
+Keep the same idempotency key, preview and reason on a retry. A lost
+reply can also be recovered from the operation reference or the caller's
+command history. Never put a wake token, tool arguments or a proposed
+answer in these requests. The server selects the configured answer. A
+competing local decision, timeout or supervisor can win first.

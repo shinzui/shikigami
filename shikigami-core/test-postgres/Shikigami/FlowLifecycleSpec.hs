@@ -2,6 +2,7 @@
 
 module Shikigami.FlowLifecycleSpec (tests, SpikeFlow (..), runFlowBodyWithDecision, spikeRuntime) where
 
+import Control.Concurrent (threadDelay)
 import Control.Lens ((&), (.~))
 import Data.Aeson (Value (Bool, Object, String), object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -661,8 +662,9 @@ readCapturedAwakeable aidRef =
 
 fireDueApprovalTimer :: AppEnv -> IO ()
 fireDueApprovalTimer appEnv = do
+  threadDelay 1100000
   now <- getCurrentTime
-  fired <- runAppIO appEnv (runWorkflowTimerWorker Nothing (addUTCTime 2 now) Approval.approvalTimeoutFireAction)
+  fired <- runAppIO appEnv (runWorkflowTimerWorker Nothing now Approval.approvalTimeoutFireAction)
   assertBool "approval timeout timer should fire" (either (const False) (maybe False (const True)) fired)
 
 -- | How many active memories carry the at-risk flow's acknowledged note.

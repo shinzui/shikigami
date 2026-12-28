@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+* **Addition**: FRIC-167 records detour tooling friction with mori://shinzui/shikigami: The watchdog suite recompiles core fixtures outside their package
+
+
 * **Update**: FRIC-166 resolved: The workflow guard is available. Plan 171 still owns membership, authorization and mounted recovery.
 
 

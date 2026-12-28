@@ -24,6 +24,8 @@ import Shikigami.Inspection.Command qualified as C
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Reference
+import Shikigami.Inspection.Operations.ReviewControl qualified as Review
+import Shikigami.Inspection.Operations.Supervision qualified as S
 import Shikigami.StateRevision (revisionNumber)
 
 data Source = Source References KirokuStore
@@ -73,7 +75,8 @@ submit store action render = do
       C.Unavailable -> Unavailable
 
 preview :: Maybe Source -> Scope -> PreviewRequest -> IO (Result CommandPreview)
-preview (Just (Source refs store)) scope (PreviewRequest StopRoot target@(RootReference ref))
+preview (Just (Source _ store)) scope (PreviewRequest kind (ReviewControl ref)) = Review.preview store scope kind ref
+preview (Just (Source refs store)) scope (PreviewRequest StopRoot target@(RootControl (RootReference ref)))
   | eligible scope =
       resolveRun refs store scope ReadRun ref >>= \case
         Right run
@@ -93,9 +96,19 @@ preview (Just (Source refs store)) scope (PreviewRequest StopRoot target@(RootRe
 preview _ _ _ = pure (refuse Missing)
 
 confirm :: Maybe Source -> Scope -> Text -> Confirmation -> IO (Result CommandReceipt)
-confirm (Just (Source _ store)) scope key (Confirmation ref decision reason)
+confirm (Just (Source _ store)) scope key body@(Confirmation ref decision reason)
   | permits scope ReadReceipt (Target Nothing Nothing Nothing Nothing) =
-      submit store (C.confirmStopTx (actor scope) ref key decision reason) \receipt -> case parseCommandReference receipt.operation of
-        Left _ -> refuse Internal
-        Right operation -> Ok (CommandReceipt operation "stop-root" "final" receipt.recordedAt)
+      case S.input scope key body of
+        Nothing -> pure (refuse Invalid)
+        Just submission ->
+          S.submit store ((,) <$> S.existingTx submission <*> S.lookupTx submission) >>= \case
+            Left err -> pure (refuse err)
+            Right (Left err, _) -> pure (refuse err)
+            Right (Right (Just receipt), _) -> pure (Ok receipt)
+            Right (_, Just ticket) | ticket.kind `elem` ["approve-review", "reject-review"] -> Review.confirm store scope submission ticket
+            _ -> root
+  where
+    root = submit store (C.confirmStopTx (actor scope) ref key decision reason) \receipt -> case parseCommandReference receipt.operation of
+      Left _ -> refuse Internal
+      Right operation -> Ok (CommandReceipt operation "stop-root" "final" receipt.recordedAt)
 confirm _ _ _ _ = pure (refuse Missing)

@@ -123,7 +123,7 @@ receiptStatement short =
       SELECT operation_ref, command_kind, outcome, recorded_at
         FROM shikigami.operator_receipts
        WHERE deployment=$1::jsonb->>'deployment' AND subject=$1->>'subject'
-         AND command_kind='stop-root'
+         AND command_kind IN ('stop-root','approve-review','reject-review')
          AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
          AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
          AND (($1->'ids') IS NULL OR operation_ref IN (SELECT jsonb_array_elements_text($1->'ids')))
@@ -140,7 +140,7 @@ auditStatement =
     """
     SELECT seq, operation_ref, subject, policy_revision, command_kind, outcome, recorded_at
       FROM shikigami.operator_audit
-     WHERE deployment=$1::jsonb->>'deployment' AND command_kind='stop-root'
+     WHERE deployment=$1::jsonb->>'deployment' AND command_kind IN ('stop-root','approve-review','reject-review')
        AND (($1->>'from') IS NULL OR recorded_at >= ($1->>'from')::timestamptz)
        AND (($1->>'until') IS NULL OR recorded_at < ($1->>'until')::timestamptz)
        AND (($1->'ids') IS NULL OR seq IN (SELECT jsonb_array_elements_text($1->'ids')::bigint))

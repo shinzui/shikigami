@@ -44,10 +44,10 @@ data Source = Source !References !KirokuStore !(Selection.Cache AttentionItem) !
 approvals :: Source -> Approvals.Source
 approvals (Source _ _ _ _ _ reader) = reader
 
-newSource :: IO UTCTime -> [Pack.ObservationProvider] -> [Pack.WatchdogReader] -> (References, KirokuStore) -> IO Source
-newSource clock observers watchdogs (refs, store) = do
+newSource :: Bool -> IO UTCTime -> [Pack.ObservationProvider] -> [Pack.WatchdogReader] -> (References, KirokuStore) -> IO Source
+newSource control clock observers watchdogs (refs, store) = do
   cache <- Selection.newCache clock
-  Source refs store cache observers watchdogs <$> Approvals.newSource clock (refs, store)
+  Source refs store cache observers watchdogs <$> Approvals.newSource control clock (refs, store)
 
 enabled :: Scope -> Bool
 enabled scope = granted scope ReadAttention && granted scope ReadRun

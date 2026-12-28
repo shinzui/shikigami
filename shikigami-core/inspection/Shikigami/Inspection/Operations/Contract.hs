@@ -407,7 +407,7 @@ data CommandBatch = CommandBatch {commands :: ![CommandReceipt], missing :: ![Co
 
 type HistoryPage a = Operator :> QueryParam "from" Text :> QueryParam "until" Text :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (FilterResponses (PageResponses a)) (FilterResult (PageResult a))
 
-data CommandKind = StopRoot deriving stock (Eq, Show, Generic)
+data CommandKind = StopRoot | ApproveReview | RejectReview deriving stock (Eq, Show, Generic)
 
 commandOptions :: A.Options
 commandOptions = A.defaultOptions {A.constructorTagModifier = A.camelTo2 '-', A.rejectUnknownFields = True, A.tagSingleConstructors = True}
@@ -418,7 +418,25 @@ instance A.ToJSON CommandKind where toJSON = A.genericToJSON commandOptions
 
 instance O.ToSchema CommandKind where declareNamedSchema = O.genericDeclareNamedSchema (O.fromAesonOptions commandOptions)
 
-data PreviewRequest = PreviewRequest {kind :: !CommandKind, target :: !RootReference}
+data ControlReference = RootControl RootReference | ReviewControl ReviewReference
+  deriving stock (Eq)
+
+instance A.FromJSON ControlReference where
+  parseJSON = A.withText "command target" \raw -> case parseUrlPiece raw of
+    Right root -> pure (RootControl root)
+    Left _ -> either (fail . T.unpack) (pure . ReviewControl) (parseReviewReference raw)
+
+instance A.ToJSON ControlReference where
+  toJSON (RootControl ref) = A.toJSON ref
+  toJSON (ReviewControl ref) = A.toJSON ref
+
+instance O.ToSchema ControlReference where
+  declareNamedSchema _ = do
+    root <- O.declareSchemaRef (Proxy @RootReference)
+    review <- O.declareSchemaRef (Proxy @ReviewReference)
+    pure (O.NamedSchema (Just "ControlReference") (mempty & O.oneOf ?~ [root, review]))
+
+data PreviewRequest = PreviewRequest {kind :: !CommandKind, target :: !ControlReference}
   deriving stock (Generic)
   deriving anyclass (O.ToSchema)
 
@@ -430,12 +448,12 @@ data Confirmation = Confirmation {preview :: !Text, confirm :: !Bool, reason :: 
 
 instance A.FromJSON Confirmation where parseJSON = A.genericParseJSON A.defaultOptions {A.rejectUnknownFields = True}
 
-data CommandPreview = CommandPreview {preview :: !Text, operation :: !CommandReference, kind :: !CommandKind, target :: !RootReference, expires :: !UTCTime, revision :: !Integer, affected :: !Int, consequence :: !Text}
+data CommandPreview = CommandPreview {preview :: !Text, operation :: !CommandReference, kind :: !CommandKind, target :: !ControlReference, expires :: !UTCTime, revision :: !Integer, affected :: !Int, consequence :: !Text}
   deriving stock (Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
 data CommandRoutes mode = CommandRoutes
-  { previewCommand :: mode :- "commands" :> "preview" :> Operator :> Description "Review the entire root without changing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds." :> ReqBody '[JSON] PreviewRequest :> MultiVerb 'POST '[JSON] (Responses CommandPreview) (Result CommandPreview),
+  { previewCommand :: mode :- "commands" :> "preview" :> Operator :> Description "Review the requested action without performing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds." :> ReqBody '[JSON] PreviewRequest :> MultiVerb 'POST '[JSON] (Responses CommandPreview) (Result CommandPreview),
     confirmCommand :: mode :- "commands" :> Operator :> Description "Confirm once with an allowed Origin, a key of 1-128 characters and a reason of 1-512 characters. Recover an uncertain reply with getCommand using the preview operation." :> Header' '[Required, Strict] "Idempotency-Key" Text :> ReqBody '[JSON] Confirmation :> MultiVerb 'POST '[JSON] (Responses CommandReceipt) (Result CommandReceipt),
     listCommands :: mode :- "commands" :> HistoryPage CommandReceipt,
     batchGetCommands :: mode :- "commands" :> "batch" :> Operator :> Description "Read only and retry safe. Looks up the caller's retained receipts without dispatch." :> ReqBody '[JSON] CommandIds :> MultiVerb 'POST '[JSON] (Responses CommandBatch) (Result CommandBatch),

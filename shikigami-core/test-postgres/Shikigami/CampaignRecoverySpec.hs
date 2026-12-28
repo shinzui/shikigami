@@ -2,6 +2,7 @@
 -- Only the external vendor, notification sink and inline output are fixtures.
 module Shikigami.CampaignRecoverySpec (tests) where
 
+import Control.Concurrent (threadDelay)
 import Control.Exception (bracket, try)
 import Control.Lens ((&), (.~))
 import Control.Monad
@@ -49,6 +50,7 @@ import Shikigami.CodingAgent.Types qualified as CodingTypes
 import Shikigami.CodingAgent.Workflow qualified as Coding
 import Shikigami.DeclaredTool.Local
 import Shikigami.DeclaredTool.Workflow qualified as Tool
+import Shikigami.Duration (remainingDuration)
 import Shikigami.Memory.Access (shikigamiMemorySpace)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Output qualified as Output
@@ -278,6 +280,7 @@ exercise root env scenario schedule progress = do
             deps =
               (Fixture.testDepsWithAgents current behavior Agent.defaultAgentRunHooks [campaign])
                 { Agent.outputs = outputs,
+                  Agent.approvalPolicy = Review.autoApprovePolicy (remainingDuration (if scenario == Expire then 1 else 900)),
                   Agent.approvalWorkflow = Approval.ApprovalWorkflowEnv notifier,
                   Agent.codingAgents = coding,
                   Agent.declaredTools = tools
@@ -310,8 +313,9 @@ exercise root env scenario schedule progress = do
                           let decision = if scenario == Decline then Review.Rejected "declined" else Review.Approved Null
                           if scenario == Expire
                             then do
+                              threadDelay 1100000
                               now <- getCurrentTime
-                              fired <- drive (runWorkflowTimerWorker Nothing (addUTCTime 1800 now) Review.approvalTimeoutFireAction)
+                              fired <- drive (runWorkflowTimerWorker Nothing now Review.approvalTimeoutFireAction)
                               assertBool "the deadline was delivered" (isJust fired)
                             else drive (Awake.signalAwakeable aid decision) >>= (@?= True)
                           drive (Awake.signalAwakeable aid decision) >>= (@?= False)

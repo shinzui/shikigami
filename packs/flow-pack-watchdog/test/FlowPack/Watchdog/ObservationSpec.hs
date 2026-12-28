@@ -2,6 +2,7 @@
 
 module FlowPack.Watchdog.ObservationSpec (tests, fixtureGrant, start) where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (wait, withAsync)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (finally)
@@ -30,7 +31,7 @@ import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Timer qualified as Timer
-import Keiro.Workflow (WorkflowOutcome (Suspended), defaultWorkflowRunOptions, runWorkflow, unWorkflowName)
+import Keiro.Workflow (WorkflowOutcome (Suspended), defaultWorkflowRunOptions, runWorkflow, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
 import Kioku.Id (genSessionId)
@@ -194,7 +195,7 @@ tests fixture =
           parent <- maybe (assertFailure "missing child parent") pure message.childWorkflowId
           session <- genSessionId
           token <- newIORef Nothing
-          duration <- right (parseDuration 900)
+          duration <- right (parseDuration 2)
           let review = Approval.reviewRequestIdFor agentRunWorkflowName parent 0 "watchdog-observation-approval"
               childEnv = ApprovalWorkflow.ApprovalWorkflowEnv (ApprovalWorkflow.ApprovalNotifier (\_ _ opaque _ -> writeIORef token (Just opaque)) (\_ _ _ _ -> pure (Right ())))
               parentBody = ApprovalWorkflow.requestBoundApproval review session (Approval.ApprovalRequest "WATCHDOG_PRIVATE_SENTINEL" (object []) Approval.configuredApprovalChannel) duration
@@ -203,10 +204,10 @@ tests fixture =
           grant <- fixtureGrant
           linked <- right =<< run env (Watchdog.observePage grant Watchdog.defaultObservationBounds Watchdog.initialCursor)
           assertBool "approval admission publishes its exact parent association" (any (any isApprovalWait . (.waits)) linked.subjects)
-          run env (runTransaction (Tx.statement (Approval.reviewRequestIdText review) (preparable "DELETE FROM shikigami.approval_observation_associations WHERE review_id=$1" (E.param (E.nonNullable E.text)) D.noResult)))
+          run env (runTransaction (Tx.statement (Approval.reviewRequestIdText review) (preparable "UPDATE shikigami.approval_observation_associations SET parent_id='unrelated-parent' WHERE review_id=$1" (E.param (E.nonNullable E.text)) D.noResult)))
           unknown <- right =<< run env (Watchdog.observePage grant Watchdog.defaultObservationBounds Watchdog.initialCursor)
           assertBool "uncorrelated approval is not a wait" (all (not . any isApprovalWait . (.waits)) unknown.subjects)
-          run env (runTransaction (ApprovalMetadata.recordApprovalAssociationTx review agentRunWorkflowName parent)) >>= (@?= Right ())
+          run env (runTransaction (Tx.statement (object ["review" .= Approval.reviewRequestIdText review, "parent" .= unWorkflowId parent]) (preparable "UPDATE shikigami.approval_observation_associations SET parent_id=$1::jsonb->>'parent' WHERE review_id=$1->>'review'" (E.param (E.nonNullable E.jsonb)) D.noResult)))
           run env (runTransaction (ApprovalMetadata.recordApprovalAssociationTx review agentRunWorkflowName parent)) >>= (@?= Right ())
           timerPage <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just (unWorkflowName ApprovalWorkflow.approvalWorkflowName)) (Just (Approval.reviewRequestIdText review))) (Timer.PendingTimerPageRequest 1 Nothing))
           deadline <- case timerPage.timers of
@@ -221,8 +222,9 @@ tests fixture =
               map (.phase) subject.approvals @?= [Waiting.ApprovalPending]
             _ -> assertFailure (show page)
           assertBool "approval request body excluded" (not ("WATCHDOG_PRIVATE_SENTINEL" `Text.isInfixOf` Text.pack (Lazy.unpack (encode page))))
+          threadDelay 2100000
           now <- getCurrentTime
-          fired <- run env (runWorkflowTimerWorker Nothing (addUTCTime 901 now) Approval.approvalTimeoutFireAction)
+          fired <- run env (runWorkflowTimerWorker Nothing now Approval.approvalTimeoutFireAction)
           assertBool "exact approval timer fired" (maybe False (const True) fired)
           expired <- right =<< run env (Watchdog.observePage grant Watchdog.defaultObservationBounds Watchdog.initialCursor)
           assertBool "fired timer no longer waits" (all (not . any isApprovalWait . (.waits)) expired.subjects)

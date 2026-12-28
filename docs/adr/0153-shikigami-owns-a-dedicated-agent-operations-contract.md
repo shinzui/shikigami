@@ -97,6 +97,22 @@ A registration alone cannot authorize dispatch. Require fresh authority
 for every recovery call that can initiate a write, and preserve the exact
 owner marker and parent delivery before advancing to the next target.
 
+Keep the version of an approval binding in the immutable ingest object.
+Retain the original digest and both workflow incarnations at admission.
+A posted notification may precede the timer and suspension. Only the exact
+parked decision is eligible. The CLI, timer and operator command all
+reserve a winner inside the guarded wake. Require the primary clock to
+be before the earlier permission or timer deadline for human decisions
+and past or at expiry for timeout. A transaction veto discards both
+receipt and wake. Preserve only a positively identified legacy ingest
+or an independent inline wait on the original signaling path.
+
+Publish decision authority with the same revision boundary as root grants.
+Require review, run, command and receipt access as well as an unexpired
+decision grant. Bind one answer per preview. Only offer decisions when
+the server can describe their consequences without private arguments.
+A decision authorizes no downstream action by itself.
+
 ## Owner evidence
 
 The [Keiro 0.29 cohort](../dependency-cohort.md) supports these checks via

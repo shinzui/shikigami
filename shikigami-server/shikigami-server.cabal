@@ -151,6 +151,7 @@ test-suite shikigami-server-test
     Shikigami.InspectionSpec
     Shikigami.Objective.HandlerSpec
     Shikigami.Objective.TrackerHandlerSpec
+    Shikigami.OperationsApprovalsSpec
     Shikigami.OperationsAttentionSpec
     Shikigami.OperationsControlSpec
     Shikigami.OperationsFixture

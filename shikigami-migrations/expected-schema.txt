@@ -352,6 +352,12 @@ column	operator_audit.recorded_at	timestamp with time zone not null default cloc
 column	operator_audit.seq	bigint not null generated always as identity
 column	operator_audit.subject	text not null
 column	operator_audit.target_ref	text
+column	operator_control_grants.deployment	text not null
+column	operator_control_grants.expires_at	timestamp with time zone not null
+column	operator_control_grants.permission	text not null
+column	operator_control_grants.policy_revision	text not null
+column	operator_control_grants.subject	text not null
+column	operator_control_grants.target	text not null
 column	operator_policy_revisions.deployment	text not null
 column	operator_policy_revisions.published_at	timestamp with time zone not null default clock_timestamp()
 column	operator_policy_revisions.revision	numeric(20,0) not null
@@ -1118,6 +1124,16 @@ constraint	operator_audit.operator_audit_policy_revision_not_null	NOT NULL polic
 constraint	operator_audit.operator_audit_recorded_at_not_null	NOT NULL recorded_at
 constraint	operator_audit.operator_audit_seq_not_null	NOT NULL seq
 constraint	operator_audit.operator_audit_subject_not_null	NOT NULL subject
+constraint	operator_control_grants.operator_control_grants_check	CHECK (((permission = 'reviews.decide'::text) = (target = ''::text)))
+constraint	operator_control_grants.operator_control_grants_deployment_fkey	FOREIGN KEY (deployment) REFERENCES shikigami.operator_policy_revisions(deployment)
+constraint	operator_control_grants.operator_control_grants_deployment_not_null	NOT NULL deployment
+constraint	operator_control_grants.operator_control_grants_expires_at_not_null	NOT NULL expires_at
+constraint	operator_control_grants.operator_control_grants_permission_check	CHECK ((permission = ANY (ARRAY['reviews.decide'::text, 'cancel-run'::text, 'cancel-worker'::text, 'resume-handoff'::text])))
+constraint	operator_control_grants.operator_control_grants_permission_not_null	NOT NULL permission
+constraint	operator_control_grants.operator_control_grants_pkey	PRIMARY KEY (deployment, subject, permission, target)
+constraint	operator_control_grants.operator_control_grants_policy_revision_not_null	NOT NULL policy_revision
+constraint	operator_control_grants.operator_control_grants_subject_not_null	NOT NULL subject
+constraint	operator_control_grants.operator_control_grants_target_not_null	NOT NULL target
 constraint	operator_policy_revisions.operator_policy_revisions_deployment_check	CHECK (((length(deployment) >= 1) AND (length(deployment) <= 128)))
 constraint	operator_policy_revisions.operator_policy_revisions_deployment_not_null	NOT NULL deployment
 constraint	operator_policy_revisions.operator_policy_revisions_pkey	PRIMARY KEY (deployment)
@@ -1617,6 +1633,7 @@ index	objective_turn_admissions_pkey	CREATE UNIQUE INDEX objective_turn_admissio
 index	objectives_pkey	CREATE UNIQUE INDEX objectives_pkey ON shikigami.objectives USING btree (objective_id)
 index	operator_audit_history	CREATE INDEX operator_audit_history ON shikigami.operator_audit USING btree (deployment, seq DESC)
 index	operator_audit_pkey	CREATE UNIQUE INDEX operator_audit_pkey ON shikigami.operator_audit USING btree (seq)
+index	operator_control_grants_pkey	CREATE UNIQUE INDEX operator_control_grants_pkey ON shikigami.operator_control_grants USING btree (deployment, subject, permission, target)
 index	operator_policy_revisions_pkey	CREATE UNIQUE INDEX operator_policy_revisions_pkey ON shikigami.operator_policy_revisions USING btree (deployment)
 index	operator_previews_expiry	CREATE INDEX operator_previews_expiry ON shikigami.operator_previews USING btree (expires_at, preview_ref)
 index	operator_previews_operation_ref_key	CREATE UNIQUE INDEX operator_previews_operation_ref_key ON shikigami.operator_previews USING btree (operation_ref)
@@ -1771,6 +1788,7 @@ table	objective_tracker_verifications	kind=r
 table	objective_turn_admissions	kind=r
 table	objectives	kind=r
 table	operator_audit	kind=r
+table	operator_control_grants	kind=r
 table	operator_policy_revisions	kind=r
 table	operator_previews	kind=r
 table	operator_receipts	kind=r

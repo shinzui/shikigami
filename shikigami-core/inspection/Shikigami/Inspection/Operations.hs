@@ -65,6 +65,7 @@ import Shikigami.Inspection.Operations.Publication (publishRootGrants)
 import Shikigami.Inspection.Operations.Reference (References, RunReference, VerifiedRun, ownerTarget)
 import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Operations.Resources qualified as Resources
+import Shikigami.Inspection.Operations.ReviewControl qualified as ReviewControl
 import Shikigami.Inspection.Operations.Timeline qualified as Activity
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (GraphHooks (..))
@@ -101,7 +102,7 @@ operationsApplication native handle verify hooks providers = do
   catalog <- Agents.newCatalog hooks.clock providers.catalog providers.directory
   inventory <- traverse (Fleet.newSource hooks.clock) providers.inventory
   relations <- traverse (Relations.newSource hooks.clock providers.graphs providers.sites) providers.inventory
-  attention <- traverse (Attention.newSource hooks.clock providers.observations providers.watchdogs) providers.inventory
+  attention <- traverse (Attention.newSource (isJust (native.operations >>= (\s -> controlSource s providers))) hooks.clock providers.observations providers.watchdogs) providers.inventory
   resources <- traverse (Resources.newSource hooks.clock) providers.inventory
   activity <- traverse (Activity.newSource hooks.clock) providers.inventory
   history <- Commands.newHistory hooks.clock (snd <$> providers.inventory)
@@ -231,7 +232,7 @@ routes native settings providers catalog inventory relations resources attention
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> [ReadEvidence | Activity.enabled current] <> [ReadReview | Approvals.enabled current] <> [ReadAttention | Attention.enabled current] <> Resources.operations current <> Commands.enabled current <> [Command | isJust (controlSource settings providers), eligible current] <> [ReadOverview | granted current ListRuns]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> [ReadEvidence | Activity.enabled current] <> [ReadReview | Approvals.enabled current] <> [ReadAttention | Attention.enabled current] <> Resources.operations current <> Commands.enabled current <> [DecideReview | isJust (controlSource settings providers), ReviewControl.enabled current] <> [Command | isJust (controlSource settings providers), eligible current] <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
           pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled] <> ["relations" | ReadRelations <- enabled] <> ["attention" | ReadAttention <- enabled] <> ["approvals" | ReadReview <- enabled] <> [name | ReadUsage <- enabled, name <- ["usage", "resources"]]) limits disabled)),
         history = Commands.handlers history (controlSource settings providers),

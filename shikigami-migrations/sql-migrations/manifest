@@ -63,3 +63,4 @@
 0064-operator-policy-revisions.sql
 0065-agent-child-admission.sql
 0066-operator-review-decisions.sql
+0067-operator-control-grants.sql

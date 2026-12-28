@@ -396,7 +396,9 @@
       },
       "CommandKind": {
         "enum": [
-          "stop-root"
+          "stop-root",
+          "approve-review",
+          "reject-review"
         ],
         "type": "string"
       },
@@ -426,7 +428,7 @@
             "type": "integer"
           },
           "target": {
-            "$ref": "#/components/schemas/RootReference"
+            "$ref": "#/components/schemas/ControlReference"
           }
         },
         "required": [
@@ -663,6 +665,16 @@
           "pageInfo"
         ],
         "type": "object"
+      },
+      "ControlReference": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RootReference"
+          },
+          {
+            "$ref": "#/components/schemas/ReviewReference"
+          }
+        ]
       },
       "CostGroup": {
         "properties": {
@@ -1171,7 +1183,7 @@
             "$ref": "#/components/schemas/CommandKind"
           },
           "target": {
-            "$ref": "#/components/schemas/RootReference"
+            "$ref": "#/components/schemas/ControlReference"
           }
         },
         "required": [
@@ -3579,7 +3591,7 @@
     },
     "/v1/shikigami/ops/commands/preview": {
       "post": {
-        "description": "Review the entire root without changing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds.",
+        "description": "Review the requested action without performing it. Requires an allowed Origin and an exact write grant. Expires within 60 seconds.",
         "operationId": "previewCommand",
         "requestBody": {
           "content": {

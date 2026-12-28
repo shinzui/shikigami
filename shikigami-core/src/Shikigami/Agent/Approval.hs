@@ -41,7 +41,8 @@ where
 
 import Data.Aeson (Value)
 import Data.Aeson qualified as Aeson
-import Data.Aeson.Types (parseMaybe)
+import Data.Aeson.KeyMap qualified as Keys
+import Data.Aeson.Types (Parser, parseMaybe)
 import Data.Bits ((.&.))
 import Data.Foldable (traverse_)
 import Data.Set (Set)
@@ -55,8 +56,10 @@ import GHC.Records (HasField (..))
 import Keiro.Timer (TimerId (..), TimerRequest (..), TimerRow (..), cancelTimer, scheduleTimerOnceTx)
 import Keiro.Timer qualified as Timer
 import Keiro.Workflow
-  ( StepName (..),
+  ( CancellationReview (..),
+    StepName (..),
     Workflow,
+    WorkflowExpectation (..),
     WorkflowId,
     WorkflowJournalEvent (StepRecorded),
     WorkflowName,
@@ -64,10 +67,13 @@ import Keiro.Workflow
     awakeableStepPrefix,
     currentRunGeneration,
     currentWorkflow,
+    previewWorkflowCancellation,
     step,
   )
-import Keiro.Workflow.Awakeable (AwakeableId, awakeableIdText, awakeableIdToUuid, awakeableNamed, signalAwakeable)
+import Keiro.Workflow.Awakeable (AwakeableId, ReviewedAwakeable (..), awakeableIdText, awakeableIdToUuid, awakeableNamed, reviewAwakeable, signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), lookupAwakeable)
+import Keiro.Workflow.Child (childResultStepName)
+import Keiro.Workflow.Schema (lookupStepResult)
 import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Id (SessionId)
 import Kiroku.Store.Effect (Store)
@@ -76,6 +82,9 @@ import Kiroku.Store.Transaction (runTransaction)
 import Kiroku.Store.Types (EventId)
 import Shikigami.Agent.Workflow.Input (awaitInput, deliverInput)
 import Shikigami.App (AppEffects, AppEnv (..), runAppIO)
+import Shikigami.Approval.Binding qualified as Binding
+import Shikigami.Approval.Decision qualified as Decision
+import Shikigami.Approval.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Authority (OutputKind, mkOutputKind, outputKindText)
 import Shikigami.Duration
 import Shikigami.Prelude
@@ -302,30 +311,113 @@ requestChannel ApprovalRequest {channel} = channel
 
 resolveApproval :: AppEnv -> AwakeableId -> ApprovalDecision -> IO Bool
 resolveApproval appEnv aid decision = do
-  result <- runApp appEnv (signalAwakeable aid decision)
-  case result of
-    Right resolved -> pure resolved
-    Left err -> ioError (userError (show err))
+  result <-
+    runApp
+      appEnv
+      ( classifyWait aid >>= \case
+          Legacy -> signalAwakeable aid decision
+          Bound saved timer
+            | timer.status == Timer.Scheduled && decision /= TimedOut ->
+                attemptDecision saved timer aid decision >>= \case
+                  Decision.Won _ -> pure True
+                  _ -> pure False
+          _ -> pure False
+      )
+  either (ioError . userError . show) pure result
+
+data Wait = Legacy | Bound Binding.Stored TimerRow | InvalidWait
+
+-- The approval workflow never rotates. Require the exact v0 ingest
+-- shape for its legacy path. Inline named waits belong to other workflows.
+classifyWait :: (Store :> es) => AwakeableId -> Eff es Wait
+classifyWait aid =
+  lookupAwakeable (awakeableIdToUuid aid) >>= \case
+    Just row
+      | Right (owner, wid) <- awakeableOwner row ->
+          if owner /= Generated.workflowName
+            then pure Legacy
+            else do
+              input <- lookupStepResult owner wid 0 "ingest-approval"
+              saved <- runTransaction (Binding.lookupTx (unWorkflowId wid))
+              case (input, saved) of
+                (Just value, Nothing) | parseMaybe (oldInput wid) value == Just True -> pure Legacy
+                (Just value, Just entry)
+                  | entry.binding.child.key == (owner, wid),
+                    entry.binding.child.generation == 0,
+                    entry.review == unWorkflowId wid,
+                    Binding.stamp value == value,
+                    Binding.inputDigest value == entry.binding.digest -> do
+                      Timer.lookupTimer (approvalTimeoutTimerId owner wid 0 (StepName "decision")) >>= \case
+                        Just timer
+                          | timer.processManagerName == unWorkflowName owner,
+                            timer.correlationId == unWorkflowId wid,
+                            timer.payload == toJSON (approvalTimeoutPayload aid) ->
+                              pure (Bound entry timer)
+                        _ -> pure InvalidWait
+                _ -> pure InvalidWait
+    _ -> pure InvalidWait
+  where
+    oldInput wid = Aeson.withObject "legacy approval" \fields -> do
+      review <- fields Aeson..: "reviewRequestId"
+      _ <- fields Aeson..: "sessionId" :: Parser SessionId
+      _ <- fields Aeson..: "request" :: Parser ApprovalRequest
+      _ <- fields Aeson..: "deadline" :: Parser (Duration "approval")
+      pure (Keys.size fields == 4 && approvalWorkflowId review == wid)
+
+attemptDecision :: (Store :> es, IOE :> es) => Binding.Stored -> TimerRow -> AwakeableId -> ApprovalDecision -> Eff es Decision.Outcome
+attemptDecision entry timer aid decision = do
+  let b = entry.binding
+      (name, wid) = b.child.key
+      deadline = case b.subject of
+        Binding.Permission _ expires -> min expires timer.fireAt
+        _ -> timer.fireAt
+      actor = if decision == TimedOut then "scheduler" else "local-operator"
+      answer = case decision of Approved _ -> "approved"; Rejected _ -> "rejected"; TimedOut -> "timeout"
+  observed <- previewWorkflowCancellation name wid
+  target <- reviewAwakeable name wid 0 (StepName "decision") aid
+  case (observed, target) of
+    (Right link, Right wait)
+      | link == CancellationReview b.child (Just (b.parent, childResultStepName wid)),
+        wait.owner == b.child ->
+          Decision.deliver (Decision.Call (actor <> "/" <> UUID.toText entry.reference) actor answer (toJSON decision) entry wait deadline (pure True) (pure True) (pure True) (pure True))
+    _ -> pure Decision.Refused
 
 approvalTimeoutFireAction ::
   (Store :> es, IOE :> es) =>
   TimerRow ->
   Eff es (Maybe EventId)
-approvalTimeoutFireAction TimerRow {payload = timerPayload} =
+approvalTimeoutFireAction claimed@TimerRow {payload = timerPayload} =
   case parseApprovalTimeoutPayload timerPayload of
     Nothing -> pure Nothing
-    Just aid -> do
-      _ <- signalAwakeable aid TimedOut
-      lookupAwakeable (awakeableIdToUuid aid) >>= \case
-        Just row@AwakeableRow {payload = storedPayload} | Right (owner, workflowId) <- awakeableOwner row -> do
-          now <- liftIO getCurrentTime
-          let eventPayload = fromMaybe (toJSON TimedOut) storedPayload
-          Just
-            <$> appendJournalEntryReturningId
-              owner
-              workflowId
-              (StepRecorded (awakeableStepPrefix <> awakeableIdText aid) eventPayload now)
-        _ -> pure Nothing
+    Just aid ->
+      classifyWait aid >>= \case
+        InvalidWait -> pure Nothing
+        Bound entry actual
+          | claimed.status == Timer.Firing,
+            claimed.attempts > 0,
+            actual == claimed
+              || ( actual.status `elem` [Timer.Cancelled, Timer.Fired]
+                     && actual {Timer.status = Timer.Firing, Timer.firedEventId = Nothing} == claimed
+                 ) -> do
+              now <- liftIO getCurrentTime
+              if now < actual.fireAt
+                then pure Nothing
+                else do
+                  let wait = ReviewedAwakeable entry.binding.child (StepName "decision") aid
+                      winner = runTransaction (Decision.winnerTx entry wait)
+                  winner >>= \case
+                    Just event -> pure (Just event)
+                    Nothing | actual.status == Timer.Firing -> attemptDecision entry actual aid TimedOut >> winner
+                    Nothing -> pure Nothing
+          | otherwise -> pure Nothing
+        Legacy -> do
+          _ <- signalAwakeable aid TimedOut
+          lookupAwakeable (awakeableIdToUuid aid) >>= \case
+            Just row@AwakeableRow {payload = storedPayload} | Right (owner, workflowId) <- awakeableOwner row -> do
+              now <- liftIO getCurrentTime
+              let eventPayload = fromMaybe (toJSON TimedOut) storedPayload
+              Just <$> appendJournalEntryReturningId owner workflowId (StepRecorded (awakeableStepPrefix <> awakeableIdText aid) eventPayload now)
+            _ -> pure Nothing
 
 -- | Use the shared service interpreter for store ownership and command options.
 runApp :: AppEnv -> Eff AppEffects a -> IO (Either StoreError a)

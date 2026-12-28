@@ -79,7 +79,35 @@ fixture checks both hosts, including batch, socket, attention and removal
 before worker resumption. All three operations contract tests passed,
 including 18 Hurl requests on each host. Decisions remain disabled.
 
+2026-12-28. M2 checkpoint. Migration 0067 mirrors expiry and the
+published decision revision. A stale credential file cannot resurrect
+a withdrawn grant. Keep command admission off unless the host has a
+dedicated control pool. For a versioned child, CLI, timeout and HTTP
+now converge through a single guarded wake. The receipt records actor,
+operation, answer digest, fresh attempt and owner event. The completion
+query checks both unique keys on the primary. A timer can acknowledge
+the actual winner even if it lost its first response. Human delivery is
+strictly before expiry. Source time is the database clock.
+
+Both operations hosts passed the 18-request contract and the real
+approver race. A publication revoking a grant before activation of its
+replacement disabled confirmation. Competing approve and reject previews
+produced one success, one retrievable receipt and no actionable wait.
+Identical retries recover the receipt and a changed reason conflicts.
+The 54 PostgreSQL checks include veto rollback, early timeout, incorrect
+timer identity, acknowledgement loss and child cleanup. All 23 migration
+checks, 120 initiative tests and 91 Kikan binding tests passed. Watchdog
+requalification and the cancellation race are still open. Keep both
+milestones open through pagination, notification linkage, the additional
+owner races and full regression.
+
 ## Surprises & Discoveries
+
+2026-12-28. The scheduler's claimed time can be synthetic in a test.
+Use short actual deadlines for expiry fixtures. Moving the scheduler
+clock must never advance an approval against the primary clock.
+[FRIC-167](../friction-log/167-the-watchdog-suite-recompiles-core-fixtures-outside-their-package.md)
+records why the watchdog test now imports kernel-compiled fixtures.
 
 2026-12-28. Tool replay recalculates a relative duration. Verify the
 original duration against the retained digest and the unchanged absolute

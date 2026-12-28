@@ -94,6 +94,7 @@ library internal
     Shikigami.App.Version
     Shikigami.Approval.Binding
     Shikigami.Approval.Channel
+    Shikigami.Approval.Decision
     Shikigami.Approval.Observation
     Shikigami.Approval.Review
     Shikigami.Attestation.Agent
@@ -915,7 +916,9 @@ library inspection
     Shikigami.Inspection.Operations.Publication
     Shikigami.Inspection.Operations.Relations
     Shikigami.Inspection.Operations.Resources
+    Shikigami.Inspection.Operations.ReviewControl
     Shikigami.Inspection.Operations.Selection
+    Shikigami.Inspection.Operations.Supervision
     Shikigami.Inspection.Operations.Timeline
     Shikigami.Inspection.Operations.Views
     Shikigami.Inspection.TaskGraph
@@ -1311,8 +1314,101 @@ test-suite shikigami-core-test
     wai,
     warp,
 
+common postgres-dependencies
+  build-depends:
+    aeson,
+    async,
+    baikai,
+    baikai-claude,
+    baikai-openai,
+    base,
+    bytestring,
+    containers,
+    contravariant-extras ^>=0.3,
+    directory,
+    effectful,
+    effectful-core,
+    filepath,
+    generic-lens,
+    hasql,
+    hasql-pool,
+    hasql-transaction,
+    hs-opentelemetry-api,
+    hs-opentelemetry-exporter-in-memory,
+    hs-opentelemetry-propagator-w3c,
+    hs-opentelemetry-sdk,
+    http-client,
+    http-types,
+    keiki,
+    keiro,
+    keiro-pgmq,
+    kioku-api,
+    kioku-core,
+    kiroku-store,
+    lens,
+    pgmq-hasql,
+    process,
+    relay-pagination,
+    servant-client,
+    settei,
+    settei-env,
+    settei-optparse-applicative,
+    settei-yaml,
+    shibuya-core,
+    shikigami-core:internal,
+    shikigami-core:local-host,
+    shikigami-migrations:test-support,
+    shikumi,
+    shikumi-tools,
+    stm,
+    streamly-core,
+    tasty,
+    tasty-hunit,
+    text,
+    time,
+    unix,
+    unordered-containers,
+    uuid,
+    vector,
+    wai,
+    warp,
+
+-- Watchdog exercises the same fixtures as the core PostgreSQL suite.
+-- Keep command owners private to this package and out of the pack SDK.
+library postgres-fixtures
+  import: common, postgres-dependencies
+  visibility: public
+  hs-source-dirs:
+    test-postgres
+    test
+
+  exposed-modules:
+    Shikigami.AgentWorkflowSpec
+    Shikigami.ExecutionTranscriptSpec
+    Shikigami.Fixture.ExecutionIdentity
+    Shikigami.FlowLifecycleSpec
+    Shikigami.ObjectiveStoreSpec
+    Shikigami.RouterWorkflowSpec
+    Shikigami.WorkerSessionCapabilitySpec
+    Shikigami.WorkerSessionStoreSpec
+    Shikigami.WorkspaceProcessProfileStoreSpec
+
+  other-modules:
+    Shikigami.ExecutionSelectionWorkflowSpec
+    Shikigami.Fixture.AcknowledgementFlow
+    Shikigami.Fixture.DecisionExampleFlow
+    Shikigami.Fixture.DecisionExamples
+    Shikigami.Fixture.ExamplePack
+    Shikigami.Fixture.JudgmentExample
+    Shikigami.Fixture.JudgmentExampleFlow
+    Shikigami.Fixture.ObjectiveExampleFlow
+    Shikigami.Fixture.Outputs
+    Shikigami.Fixture.RawOutput
+    Shikigami.RunEvidenceSpec
+    Shikigami.WorkerSessionSpec
+
 test-suite shikigami-core-postgres-test
-  import: common
+  import: common, postgres-dependencies
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
@@ -1384,64 +1480,6 @@ test-suite shikigami-core-postgres-test
     -threaded
     -rtsopts
     -with-rtsopts=-N
-
-  build-depends:
-    aeson,
-    async,
-    baikai,
-    baikai-claude,
-    baikai-openai,
-    base,
-    bytestring,
-    containers,
-    contravariant-extras ^>=0.3,
-    directory,
-    effectful,
-    effectful-core,
-    filepath,
-    generic-lens,
-    hasql,
-    hasql-pool,
-    hasql-transaction,
-    hs-opentelemetry-api,
-    hs-opentelemetry-exporter-in-memory,
-    hs-opentelemetry-propagator-w3c,
-    hs-opentelemetry-sdk,
-    http-client,
-    http-types,
-    keiki,
-    keiro,
-    keiro-pgmq,
-    kioku-api,
-    kioku-core,
-    kiroku-store,
-    lens,
-    pgmq-hasql,
-    process,
-    relay-pagination,
-    servant-client,
-    settei,
-    settei-env,
-    settei-optparse-applicative,
-    settei-yaml,
-    shibuya-core,
-    shikigami-core:internal,
-    shikigami-core:local-host,
-    shikigami-migrations:test-support,
-    shikumi,
-    shikumi-tools,
-    stm,
-    streamly-core,
-    tasty,
-    tasty-hunit,
-    text,
-    time,
-    unix,
-    unordered-containers,
-    uuid,
-    vector,
-    wai,
-    warp,
 
 test-suite shikigami-core-domain-test
   import: common
