@@ -25,6 +25,7 @@ import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Reference (RunReference, parseReference)
 import Shikigami.Inspection.Operations.Relations qualified as Relations
+import Shikigami.Inspection.Operations.Resources qualified as Resources
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (AttachView)
 
@@ -46,10 +47,17 @@ parseFilters fields = do
   let get name = Keys.lookup name parsed
   Fleet.filtered Just (const Nothing) (get "agent") (get "trigger") (get "objective") (get "lifecycle") (get "activity") (get "from") (get "until")
 
-prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
-prepare (Views groups) source relations catalog settings handle scope valid view fields = do
+prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
+prepare (Views groups) source relations resources catalog settings handle scope valid view fields = do
   provider <- source
   filters <- case view of
+    "resources" -> do
+      guard (Resources.enabled scope && Keys.null fields)
+      Right <$> parseFilters fields
+    "usage" -> do
+      guard (Resources.enabled scope && Keys.size fields == 1)
+      String key <- Keys.lookup "run" fields
+      Left <$> parseReference key
     "relations" -> do
       guard (Relations.enabled scope && Keys.size fields == 1)
       String key <- Keys.lookup "run" fields
@@ -86,6 +94,10 @@ prepare (Views groups) source relations catalog settings handle scope valid view
         else
           Feed.checkFeedSchema handle >>= \case
             Feed.FeedSchemaMatches
+              | view == "usage" || view == "resources" ->
+                  Resources.snapshot resources scope (either Just (const Nothing) filters) >>= \case
+                    Ok totals -> pure (Just (toJSON totals.observedAt, totals.coverage, toJSON totals))
+                    _ -> pure Nothing
               | Left key <- filters,
                 Just reader <- relations ->
                   Relations.list reader scope key (PageRequest 20 Forward Nothing) >>= \case

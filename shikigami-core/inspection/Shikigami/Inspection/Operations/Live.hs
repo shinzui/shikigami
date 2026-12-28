@@ -28,6 +28,7 @@ import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Reference
 import Shikigami.Inspection.Operations.Relations qualified as Relations
+import Shikigami.Inspection.Operations.Resources qualified as Resources
 import Shikigami.Inspection.Operations.Views qualified as Views
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph
@@ -95,8 +96,8 @@ withGroup (Live groups _) scope limits source budget = bracket acquire release
       Just (Group count registry thread) -> pure (Map.insert scope (Group (count - 1) registry thread) current)
       Nothing -> pure current
 
-upgrade :: Live -> Maybe GraphProvider -> Maybe Fleet.Source -> Maybe Relations.Source -> Agents.Catalog -> GraphHooks -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO (Either Fault ()) -> WS.ServerApp
-upgrade live@(Live _ replacements) provider inventory relations catalog hooks settings handle scope current pending = do
+upgrade :: Live -> Maybe GraphProvider -> Maybe Fleet.Source -> Maybe Relations.Source -> Maybe Resources.Source -> Agents.Catalog -> GraphHooks -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO (Either Fault ()) -> WS.ServerApp
+upgrade live@(Live _ replacements) provider inventory relations resources catalog hooks settings handle scope current pending = do
   let deliver :: IO a -> IO a
       deliver = Budget.withInspectionDelivery (inspectionLimitInt settings.deliveryDeadlineSeconds)
       valid = (== Just (Right ())) <$> timeout 500000 current
@@ -122,7 +123,7 @@ upgrade live@(Live _ replacements) provider inventory relations catalog hooks se
               ok <- valid
               unless ok (fail "operator grant changed")
           }
-      protocol = Operations (\raw -> isJust provider && granted scope ReadGraph && isJust (parseReference raw)) (Views.prepare replacements inventory relations catalog settings handle scope valid)
+      protocol = Operations (\raw -> isJust provider && granted scope ReadGraph && isJust (parseReference raw)) (Views.prepare replacements inventory relations resources catalog settings handle scope valid)
       monitor = do
         remaining <- diffUTCTime scope.expires <$> getCurrentTime
         if remaining <= 0

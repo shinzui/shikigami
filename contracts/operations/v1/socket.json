@@ -198,5 +198,160 @@
         }
       }
     }
+  ],
+  "usage": [
+    {
+      "version": 1,
+      "id": "usage",
+      "type": "subscribe",
+      "view": "usage",
+      "filters": {
+        "run": "run_52e32ba0-0d67-48c9-8824-6d44b5758044"
+      }
+    },
+    {
+      "version": 1,
+      "id": "usage",
+      "type": "ack"
+    },
+    {
+      "version": 1,
+      "id": "usage",
+      "type": "replacement",
+      "view": "usage",
+      "stream": "d58f8d5f-df42-4550-89e5-4c93972b8d47",
+      "sequence": 1,
+      "observedAt": "2026-12-27T18:55:01Z",
+      "coverage": "complete",
+      "body": {
+        "observedAt": "2026-12-27T18:55:01Z",
+        "coverage": "complete",
+        "runs": 1,
+        "totals": {
+          "input": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "output": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "cacheRead": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "cacheWrite": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "total": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "reasoning": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "inventoryComplete": true,
+          "sent": 1,
+          "uncertain": 0,
+          "refused": 0,
+          "costs": [],
+          "costObserved": 0,
+          "models": [
+            "sample"
+          ],
+          "groupsTruncated": false
+        },
+        "retries": 0,
+        "root": null,
+        "capacity": null
+      }
+    }
+  ],
+  "resources": [
+    {
+      "version": 1,
+      "id": "resources",
+      "type": "subscribe",
+      "view": "resources",
+      "filters": {}
+    },
+    {
+      "version": 1,
+      "id": "resources",
+      "type": "ack"
+    },
+    {
+      "version": 1,
+      "id": "resources",
+      "type": "replacement",
+      "view": "resources",
+      "stream": "d58f8d5f-df42-4550-89e5-4c93972b8d47",
+      "sequence": 1,
+      "observedAt": "2026-12-27T18:55:01Z",
+      "coverage": "complete",
+      "body": {
+        "observedAt": "2026-12-27T18:55:01Z",
+        "coverage": "complete",
+        "runs": 1,
+        "totals": {
+          "input": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "output": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "cacheRead": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "cacheWrite": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "total": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "reasoning": {
+            "known": null,
+            "observed": 0,
+            "eligible": 1
+          },
+          "inventoryComplete": true,
+          "sent": 1,
+          "uncertain": 0,
+          "refused": 0,
+          "costs": [],
+          "costObserved": 0,
+          "models": [
+            "sample"
+          ],
+          "groupsTruncated": false
+        },
+        "retries": 0,
+        "root": null,
+        "capacity": {
+          "active": 1,
+          "maximum": 2,
+          "waiting": 0,
+          "revision": 1
+        }
+      }
+    }
   ]
 }

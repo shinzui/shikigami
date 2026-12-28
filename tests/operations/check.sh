@@ -7,8 +7,8 @@ cabal run -v0 shikigami-operations-openapi > "$work/openapi.json"
 cmp "$root/openapi.json" "$work/openapi.json"
 jq -e '
   .openapi == "3.1.0" and
-  (.paths | keys == ["/v1/shikigami/ops/agents","/v1/shikigami/ops/agents/batch","/v1/shikigami/ops/agents/{agent}","/v1/shikigami/ops/audit","/v1/shikigami/ops/capabilities","/v1/shikigami/ops/commands","/v1/shikigami/ops/commands/batch","/v1/shikigami/ops/commands/{id}","/v1/shikigami/ops/overview","/v1/shikigami/ops/runs","/v1/shikigami/ops/runs/batch","/v1/shikigami/ops/runs/{run}","/v1/shikigami/ops/runs/{run}/evidence","/v1/shikigami/ops/runs/{run}/graph","/v1/shikigami/ops/runs/{run}/relations","/v1/shikigami/ops/runs/{run}/timeline"]) and
-  ([.paths[][].operationId] | sort == ["batchGetAgents","batchGetCommands","batchGetRuns","getAgent","getCapabilities","getCommand","getOverview","getRun","getRunGraph","listAgents","listAudit","listCommands","listEvidence","listRelations","listRuns","listTimeline"]) and
+  (.paths | keys == ["/v1/shikigami/ops/agents","/v1/shikigami/ops/agents/batch","/v1/shikigami/ops/agents/{agent}","/v1/shikigami/ops/audit","/v1/shikigami/ops/capabilities","/v1/shikigami/ops/commands","/v1/shikigami/ops/commands/batch","/v1/shikigami/ops/commands/{id}","/v1/shikigami/ops/overview","/v1/shikigami/ops/resources","/v1/shikigami/ops/resources/groups","/v1/shikigami/ops/roots/{root}/resources","/v1/shikigami/ops/runs","/v1/shikigami/ops/runs/batch","/v1/shikigami/ops/runs/{run}","/v1/shikigami/ops/runs/{run}/evidence","/v1/shikigami/ops/runs/{run}/graph","/v1/shikigami/ops/runs/{run}/relations","/v1/shikigami/ops/runs/{run}/timeline","/v1/shikigami/ops/runs/{run}/usage"]) and
+  ([.paths[][].operationId] | sort == ["batchGetAgents","batchGetCommands","batchGetRuns","getAgent","getCapabilities","getCommand","getOverview","getResources","getRootResources","getRun","getRunGraph","getUsage","listAgents","listAudit","listCommands","listEvidence","listRelations","listRuns","listTimeline","listUsageGroups"]) and
   (.components.schemas.CommandIds.properties.ids | .minItems == 1 and .maxItems == 100 and .items."$ref" == "#/components/schemas/CommandReference") and
   (.components.schemas.CommandBatch.properties.commands.items."$ref" == .paths["/v1/shikigami/ops/commands/{id}"].get.responses["200"].content["application/json"].schema."$ref") and
   (.components.schemas.AgentIds.properties.ids | .minItems == 1 and .maxItems == 100 and .items."$ref" == "#/components/schemas/AgentReference") and
@@ -21,7 +21,7 @@ jq -e '
     .security == [{"operator":[]}] and
     ((.operationId == "listRuns" or .operationId == "listCommands" or .operationId == "listAudit" or .operationId == "getOverview") == (.responses | has("422"))) and
     (.responses | del(."422") | keys == ["200","400","401","403","404","409","413","429","500","503"]) and
-    (if .operationId == "listRuns" or .operationId == "listCommands" or .operationId == "listAudit" or .operationId == "listAgents" or .operationId == "listRelations" or .operationId == "listEvidence" or .operationId == "listTimeline" then
+    (if .operationId == "listRuns" or .operationId == "listCommands" or .operationId == "listAudit" or .operationId == "listAgents" or .operationId == "listRelations" or .operationId == "listEvidence" or .operationId == "listTimeline" or .operationId == "listUsageGroups" then
        .responses["400"].content["application/json"].schema."$ref" == "#/components/schemas/RelayPageError"
      else .responses["400"].content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem" end) and
     (.responses | del(."200",."400") | all(.[]; .content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem")))
@@ -47,7 +47,7 @@ if check-jsonschema --schemafile "$work/200.json" "$work/invalid.json" >/dev/nul
   exit 1
 fi
 jq '{ "$defs": ."$defs", type: "array", items: {oneOf} }' "$root/socket.schema.json" > "$work/sequence.json"
-jq '.observe + .fleet + .overview + .relations' "$root/socket.json" > "$work/observe.json"
+jq '.observe + .fleet + .overview + .relations + .usage + .resources' "$root/socket.json" > "$work/observe.json"
 check-jsonschema --schemafile "$work/sequence.json" "$work/observe.json"
 jq '.observe[0] + {subject:"forged"}' "$root/socket.json" > "$work/bad-command.json"
 if check-jsonschema --schemafile "$root/socket.schema.json" "$work/bad-command.json" >/dev/null; then

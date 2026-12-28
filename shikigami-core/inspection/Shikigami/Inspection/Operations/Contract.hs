@@ -33,6 +33,7 @@ import Servant.Server.Experimental.Auth (AuthServerData)
 import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.Status (lifecycleText)
 import Shikigami.AgentRun.TaskGraph qualified as Graph
+import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Reference (RunReference, parseReference, referenceText)
 
@@ -437,12 +438,59 @@ data ActivityEvent = ActivityEvent
 
 type ActivityPage = Operator :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses ActivityEvent) (PageResult ActivityEvent)
 
+instance O.ToSchema Usage.Measurement
+
+instance O.ToSchema Usage.CostGroup
+
+instance O.ToSchema Usage.Summary
+
+newtype RootReference = RootReference RunReference deriving stock (Eq)
+
+instance FromHttpApiData RootReference where
+  parseUrlPiece raw = maybe (Left "invalid root reference") (Right . RootReference) (T.stripPrefix "root_" raw >>= parseReference . ("run_" <>))
+
+instance A.ToJSON RootReference where
+  toJSON (RootReference ref) = A.String ("root_" <> T.drop 4 (referenceText ref))
+
+instance O.ToParamSchema RootReference where
+  toParamSchema _ = O.toParamSchema (Proxy @Text) & O.pattern ?~ "^root_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+instance O.ToSchema RootReference where
+  declareNamedSchema _ = pure (O.NamedSchema (Just "RootReference") (O.paramSchemaToSchema (Proxy @RootReference)))
+
+data UsageGroup = UsageGroup {provider :: !Text, model :: !Text, totals :: !Usage.Summary}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data ExecutionCapacity = ExecutionCapacity {maximum :: !Int, active :: !Int, waiting :: !Int, revision :: !Integer}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data UsageSnapshot = UsageSnapshot
+  {observedAt :: !UTCTime, coverage :: !Text, runs :: !Int, totals :: !Usage.Summary, retries :: !Integer, root :: !(Maybe RootReference), capacity :: !(Maybe ExecutionCapacity)}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data DimensionBalance = DimensionBalance
+  {dimension :: !Text, limit :: !Text, allocated :: !(Maybe Integer), reserved :: !Integer, settled :: !Integer, known :: !Integer, heldUnknown :: !(Maybe Integer), remaining :: !(Maybe Integer), exhausted :: !Bool, warning :: !Bool}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+data RootBalance = RootBalance
+  {observedAt :: !UTCTime, coverage :: !Text, revision :: !Integer, cutoff :: !UTCTime, cancelled :: !Bool, overage :: !Bool, active :: !Integer, unknown :: !Integer, warningPercent :: !Integer, warningBasis :: !Text, dimensions :: ![DimensionBalance]}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
     history :: mode :- NamedRoutes CommandRoutes,
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
+    getUsage :: mode :- "runs" :> Capture "run" RunReference :> "usage" :> Operator :> Description "Operator-only single run projection exempt from batch lookup. Includes only this assignment. Costs and models each retain up to 100 keys. Refresh after terminal status for late receipts." :> MultiVerb 'GET '[JSON] (Responses UsageSnapshot) (Result UsageSnapshot),
+    getResources :: mode :- "resources" :> Operator :> Description "Scoped usage across up to 20 recent admissions and 20 pages of 100 attempts. Capacity is deployment execution concurrency and requires a separate unrestricted grant." :> MultiVerb 'GET '[JSON] (Responses UsageSnapshot) (Result UsageSnapshot),
+    getRootResources :: mode :- "roots" :> Capture "root" RootReference :> "resources" :> Operator :> Description "Operator-only single root projection exempt from batch lookup. Exactly six dimensions. Reserved includes exclusive allocations. Known includes descendants. Held unknown is a subset of reservations and may be unavailable." :> MultiVerb 'GET '[JSON] (Responses RootBalance) (Result RootBalance),
+    listUsageGroups :: mode :- "resources" :> "groups" :> Operator :> QueryParam "run" RunReference :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses UsageGroup) (PageResult UsageGroup),
     listTimeline :: mode :- "runs" :> Capture "run" RunReference :> "timeline" :> ActivityPage,
     listEvidence :: mode :- "runs" :> Capture "run" RunReference :> "evidence" :> ActivityPage,
     listRelations :: mode :- "runs" :> Capture "run" RunReference :> "relations" :> Operator :> RelayPage 20 99 :> MultiVerb 'GET '[JSON] (PageResponses Relation) (PageResult Relation),
@@ -466,6 +514,10 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & nullable "AgentDetail" ["recentRuns"]
         & nullable "VisibleNode" ["deadline"]
         & nullable "ActivityEvent" ["at"]
+        & nullable "Measurement" ["known"]
+        & nullable "Summary" ["sent"]
+        & nullable "UsageSnapshot" ["capacity", "root"]
+        & nullable "DimensionBalance" ["allocated", "heldUnknown", "remaining"]
         & nullable "Relation" ["run", "blocking"]
         & nullable "RunSummary" ["disposition", "lifecycle", "trigger", "activity"]
         & O.paths %~ Map.mapWithKey assign
@@ -492,6 +544,10 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
                 "/v1/shikigami/ops/commands" -> "listCommands"
                 "/v1/shikigami/ops/commands/{id}" -> "getCommand"
                 "/v1/shikigami/ops/audit" -> "listAudit"
+                "/v1/shikigami/ops/runs/{run}/usage" -> "getUsage"
+                "/v1/shikigami/ops/resources" -> "getResources"
+                "/v1/shikigami/ops/roots/{root}/resources" -> "getRootResources"
+                "/v1/shikigami/ops/resources/groups" -> "listUsageGroups"
                 "/v1/shikigami/ops/overview" -> "getOverview"
                 "/v1/shikigami/ops/agents" -> "listAgents"
                 "/v1/shikigami/ops/agents/{agent}" -> "getAgent"

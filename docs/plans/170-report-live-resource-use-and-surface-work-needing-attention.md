@@ -54,7 +54,7 @@ an absent source without presenting an empty healthy result.
 
 - [x] 2026-12-28. Verified nonlocking ledger observations and bounded,
   assignment-specific usage reads in PostgreSQL.
-- [ ] M1. Authorized usage and resource views account for late and uncertain attempts.
+- [x] 2026-12-28. M1. Authorized usage and resource views account for late and uncertain attempts.
 - [ ] M2. A scoped attention feed combines owner findings without granting intervention rights.
 
 
@@ -94,7 +94,15 @@ read-only poll returned both prior values within two seconds. After commit
 both matched the locking reads. A partially billed attempt held only cost
 until reconciliation. The operations summary matched native usage before
 and after execution, across a parked approval, restart and replay. Duplicate
-and stale grants failed closed. Transport and attention checks remain open.
+and stale grants failed closed. Both hosts passed the independent client and 16 Hurl
+requests. A completed run with an uncertain attempt retained its subscription.
+Late reconciliation produced three tokens once, including after reconnect.
+An independently admitted hidden child spent 40 tokens. Fleet totals were
+43 and three for the two viewers. Only the unrestricted grants exposed
+capacity and the six root dimensions, with 57 of 100 tokens remaining.
+Provider groups agreed with the run. The 80 percent warning uses integer
+arithmetic over settled plus reserved units. Attention and full regression
+checks remain open.
 
 
 ## Context and Orientation

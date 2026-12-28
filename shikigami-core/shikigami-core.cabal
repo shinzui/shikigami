@@ -905,6 +905,7 @@ library inspection
     Shikigami.Inspection.Operations.Fleet
     Shikigami.Inspection.Operations.Live
     Shikigami.Inspection.Operations.Relations
+    Shikigami.Inspection.Operations.Resources
     Shikigami.Inspection.Operations.Selection
     Shikigami.Inspection.Operations.Timeline
     Shikigami.Inspection.Operations.Views

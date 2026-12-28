@@ -38,6 +38,7 @@ import Shikigami.Inspection.Store (withObservedStore)
 import Shikigami.InspectionHttpSpec (Parked (..), inspectionLimit, profile, readCredential, withParked)
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, preparedExecutions, withShikigamiFreshDatabase)
+import Shikigami.OperationsAttentionSpec qualified as Attention
 import Shikigami.OperationsFleetSpec qualified as Fleet
 import Shikigami.OperationsHistorySpec qualified as History
 import Shikigami.OperationsTraceSpec qualified as Trace
@@ -67,7 +68,7 @@ tests fixture =
         Client.advance (Just pos) update @?= Just (Client.Position stream 2)
         Client.advance (Just (Client.Position stream 3)) update @?= Nothing
         Client.advance Nothing update @?= Nothing
-        forM_ ["fleet", "overview", "relations"] \view -> do
+        forM_ ["fleet", "overview", "relations", "usage", "resources"] \view -> do
           Just (Success [_, _, sample]) <- pure (fromJSON <$> Keys.lookup (Key.fromText view) examples)
           Just _ <- pure (Client.replacement view sample)
           Client.replacement "unknown" sample @?= Nothing,
@@ -87,6 +88,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
   auditor <- UUID.toASCIIBytes <$> UUID.nextRandom
   traceToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   historyToken <- UUID.toASCIIBytes <$> UUID.nextRandom
+  wide <- UUID.toASCIIBytes <$> UUID.nextRandom
+  narrow <- UUID.toASCIIBytes <$> UUID.nextRandom
   reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
   now <- getCurrentTime
   let entry subject token seconds permissions =
@@ -108,7 +111,10 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       traceGrant who token extra = case entry who token 300 (["runs.list", "runs.read", "relations.read"] <> extra) of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= String "scope", "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-  publish "test" 1 [alice, bob, traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
+      spending subject token agent = case entry subject token 300 ["runs.read", "runs.list", "usage.read", "roots.read", "capacity.read"] of
+        Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= agent, "repository" .= Null, "objective" .= Null, "run" .= Null]) fields)
+        _ -> error "expected an operator"
+  publish "test" 1 [alice, bob, spending "wide" wide Null, spending "narrow" narrow (String "accounting"), traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
   let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
@@ -434,6 +440,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             threadDelay 500000
             counts >>= (@?= afterDetach)
             Trace.traceDelegations (host == Loopback) store manager port (bearer traceToken) (bearer historyToken) >>= putMVar retainedEvents
+            Attention.resources store manager port (bearer wide) (bearer narrow) auth
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"

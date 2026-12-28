@@ -146,6 +146,34 @@ The verifier has a 500 ms socket deadline. Expiry shortens the idle interval.
 Lost authority ends the connection and discards pending work. The loopback test
 requires disconnect within two seconds, including a writer held before delivery.
 
+## Follow resource use
+
+With `runs.read` and `usage.read`, request `GET /runs/{run}/usage` or
+subscribe to `usage` with a single `run` filter. A run reports its own
+assignment. Parentage and conversation links grant no access to other
+assignments. Keep the subscription open after completion to receive late
+settlements. A fresh snapshot supersedes everything received before reconnect.
+
+Use `GET /resources` or a `resources` subscription with empty filters for
+a fleet snapshot. The reader examines at most 20 recent admissions and 20
+pages of 100 calls in total. Restricted, truncated and uncertain inventories
+are partial. A null measurement means no observation. Compare `observed`
+with `eligible` before interpreting a known subtotal. Each currency, unit,
+basis and revision has a separate charge group. Follow the Relay connection
+at `GET /resources/groups` for provider and selected model subtotals.
+Supply an optional `run` selector to match the single assignment. Refresh
+the first page when the inventory changes.
+
+Unrestricted `capacity.read` adds shared execution concurrency and waiting
+tickets to the fleet view. Unrestricted `roots.read` allows a verified
+origin run to link to `GET /roots/{root}/resources`. Both permissions
+supplement the run and usage grants. The six effective limits distinguish
+denied, finite and explicitly unbounded capacity. The warning threshold is
+80 percent of a finite positive limit, measured against settled plus reserved
+units. Known usage across allocations and uncertain holds overlap those
+amounts. Never add them again. Null held amounts mean that the bounded
+attempt inspection could not establish their distribution.
+
 ## Recover a retained receipt
 
 With deployment-wide `receipts.read`, use `GET /v1/shikigami/ops/commands`
@@ -239,7 +267,7 @@ and native-token overlap. The maximum file size is 1 MiB with 1024 operators.
 Grant `graph.read` for the scoped run root. The graph also requires
 `evidence.read` for an execution dependency and `reviews.read` for a review
 dependency. An invisible dependency cuts off its entire path. A review grant
-does not enable a decision. Other permissions have no active handler yet.
+does not enable a decision. Use capabilities to check which other operations are enabled.
 
 Replace the whole file atomically, increasing its revision on every change.
 The verifier reopens it for each check. A missing or invalid source fails
