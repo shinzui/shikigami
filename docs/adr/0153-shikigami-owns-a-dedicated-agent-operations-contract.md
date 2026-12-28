@@ -2,7 +2,7 @@
 
 Date: 2026-12-27
 
-Status: Proposed under [MasterPlan 30](../masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md).
+Status: Accepted under [MasterPlan 30](../masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md).
 
 ## Context
 
@@ -136,6 +136,18 @@ canonical request commitment. Use a separate namespace for navigation.
 A link can resolve only through a stored public reference and a live
 authorized review. Keep CLI resolution tokens outside the operator API.
 
+Check the loopback Host before authentication and upgrades on the
+dedicated prefix. It branches outside the native router and must
+apply the same guard. The gateway forwards a loopback Host, checks
+the browser Origin and replaces credentials on both transports.
+
+Close the isolated listener before reporting final slot counts. Release
+every attached view even if joining another sampler is interrupted.
+Keep diagnostic labels finite and count missing receipt-age samples.
+Use the inspection budget for that observation. Suppress credentials,
+query strings, identifiers and submitted reasons from transport
+instrumentation.
+
 ## Owner evidence
 
 The [Keiro 0.29 cohort](../dependency-cohort.md) supports these checks via
@@ -157,16 +169,18 @@ Adding application logic to a generic console would couple the release and permi
 of unrelated services. Giving a browser a shared inspection secret would prevent individual
 revocation and attribution. Reconstructing truth from a stream would leave gaps across restarts.
 
-Check the loopback Host before authentication and upgrades on the
-dedicated prefix. It branches outside the native router and must
-apply the same guard. The gateway forwards a loopback Host, checks
-the browser Origin and replaces credentials on both transports.
-
 ## Consequences
 
 The server must demonstrate a standalone consumer against the packaged contract and gateway.
 The browser project can build and release separately. Pack-specific observations remain optional
 through typed registrations under [ADR 143](0143-keep-the-v1-flow-pack-constructor-stable.md). Deployments can enable observation with every write
 disabled. Approval, cancellation and handoff recovery remain unavailable wherever the owner cannot enforce
-the reviewed target, current authority and durable outcome. Revisit this proposal with the
-cross-role, restart and upgrade evidence from [Plan 173](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md).
+the reviewed target, current authority and durable outcome.
+
+The [stock qualification](../evidence/operations/README.md) exercises
+separate principals, the gateway, worker interruption, overload,
+migration and receipt recovery. It authorizes no managed change.
+The supported load and installed providers are properties of the
+qualified deployment profile. Advertise only operations that the
+current owner and verified scope can actually perform. Rehearse
+additional providers and higher limits before granting them.

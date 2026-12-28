@@ -91,6 +91,40 @@ for unavailable reads. Close writes if audit, verifier or owner evidence
 is unavailable. Do not log bearer, body, captures, raw URLs, query,
 private reasons or browser storage.
 
+## Recorded stock profile
+
+Use server, worker, scheduler, migrator and CLI v0.1.0.0 from
+`d360c9c6cec94721d957fb43cb83623477df6c7f`, Keiro 0.29 and
+PostgreSQL 18.6. Use the recorded harness at
+`7cd46d3237dc68b7a23583816516ce460b945390` or its documentation-only
+successors. Chrome for Testing 161.0.8219.4 ran the browser probe.
+Only the arm64 macOS stock configuration on the Apple M5 Ultra was
+tested end to end. The arm64 Apple Linux guest ran the binary version
+and database migration checks. Neither a multi-replica production
+topology nor an optional machine or workspace provider was load tested.
+
+Each row below compares the same cloned seed, four warmup workflows
+and 24 timed public workflows, four at a time. The predeclared floors
+were 90% throughput and a p95 ceiling of 120% of the disabled arm.
+
+| Round | Disabled runs/s | Capacity runs/s | Throughput retained | Disabled p95 ms | Capacity p95 ms | p95 ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.830 | 3.867 | 101.0% | 1034 | 1041 | 100.7% |
+| 2 | 3.888 | 3.815 | 98.1% | 1031 | 1034 | 100.3% |
+| 3 | 3.817 | 3.896 | 102.1% | 1136 | 1030 | 90.7% |
+
+The largest measured workload was two operators with four simultaneous
+subscriptions across two sockets on one server. Every overload trial
+refused 12 excess reads immediately and four blocked reads at the
+deadline. All 288 timed workflows finished. Six durable confirmations
+took 10.5 ms at p50 and 13.1 ms at p95 and p99. With six samples both
+upper percentiles are the maximum. The highest sampled server RSS was
+322,624 KiB and database occupancy reached 20 connections including the
+sampler. These are sampled values, unsuitable as hard memory or pool
+ceilings. The busiest observed socket queue held 7,390 bytes. The
+workload did not saturate the 256 KiB frame ceiling. Do not size larger
+frames, wider fleet scans or additional replicas by extrapolation.
+
 ## Limits and alerts
 
 The single-replica trial configures four inspection reads, two command

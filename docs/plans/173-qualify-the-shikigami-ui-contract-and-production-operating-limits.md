@@ -58,9 +58,15 @@ gateway against packaged roles. State exactly which deployment profile passed.
 ## Progress
 
 - [x] M1. A client built from the published contract can observe and supervise through the gateway.
-- [ ] M2. Measured limits protect normal work during overload, revocation and failure.
-- [ ] M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
+- [x] M2. Measured limits protect normal work during overload, revocation and failure.
+- [x] M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
 
+
+2026-12-28. Packaged M2 and M3 passed for the stock arm64 macOS
+profile at `d360c9c6cec94721d957fb43cb83623477df6c7f`.
+See the [evidence index](../evidence/operations/README.md) for
+the exact transcripts, scope and reproduction commands. Earlier
+development entries below record the sequence of discoveries.
 
 2026-12-28. Packaged M1 passed on arm64 macOS. The
 [smoke transcript](../evidence/operations/smoke.json) was identical
@@ -202,6 +208,41 @@ and browser product acceptance separate.
 
 ## Outcomes & Retrospective
 
+The [operator guide](../operations/shikigami-ui.md) and independent
+kit cover the stock profile. On the Apple M5 Ultra each capacity
+trial exceeded 90% of its paired baseline throughput and kept p95
+under 120%. The minimum throughput ratio was 98.1% and maximum p95
+ratio was 100.7%. All 288 measured runs completed. The three overload
+bursts refused 48 blocked reads. Six approvals each recorded a single
+decision and receipt. No shutdown held a live slot or queued bytes.
+The same observer recovered two consecutive cursor expiries.
+
+The pre-operations roles at `b9f2e8f0d93eaa283a6ec86ddb6b9d4459181045`
+seeded a public acceptance and parked review. The test fixture
+also retained an uncertain charge and a finished composite id.
+The upgraded copy passed migration through Keiro 0037 and Shikigami
+0067, a repeated up, legacy resolution and owner replay. The prior
+backup worked with the prior roles and inbox. A second backup of
+the candidate retained four final operations, audit rows, the root
+state, both decision event ids and both cancellation markers. A
+separate interrupted claim was recovered after lease expiry on a
+replacement server. Duplicate confirmation returned the same outcome.
+A separate restored timer returned the original winning event.
+
+Keep larger deployments and workspace controls outside this result.
+The Linux guest tested versions and database setup. It did not host
+the browser workload. The stock profile has no configured workspace
+transfer owner for a live replacement race. The owner race in Plan 171
+and gateway denial without that provider do not certify such a
+deployment. The slow-reader trial did not fill a kernel send buffer.
+Retain the separate deterministic queue and resync tests.
+No managed service, existing database or live authority was changed.
+
+[FRIC-168](../friction-log/168-a-fresh-apple-guest-lost-an-apt-signature-file-during-bootstrap.md)
+was handled by recreating the disposable guest with signature checks
+enabled. For [FRIC-169](../friction-log/169-desktop-chrome-intermittently-stalls-before-the-loopback-login.md)
+the headless shell completed the same browser checks reliably.
+
 
 ## Context and Orientation
 
@@ -219,7 +260,7 @@ rehearsal. `shikigami-server/src/Shikigami/Server/Boot.hs` owns server lifetime.
 Instrument the isolated host independently. [ADR 133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md) protects existing surfaces. [ADR 152](../adr/0152-live-run-graphs-share-only-authorized-observations.md)
 requires snapshot recovery. [ADR 123](../adr/0123-the-kernel-owns-its-action-vocabulary-authority-port-and-action-record.md) requires a durable decision before an effect.
 
-[ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md) proposes an opt-in, server-only API for the future `shikigami-ui`. Paths below are
+[ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md) specifies an opt-in, server-only API for the future `shikigami-ui`. Paths below are
 relative to `/v1/shikigami/ops`. [ADR 71](../adr/0071-first-release-inspection-is-an-isolated-administrative-runtime.md) keeps its pool and listener separate from the public
 agent API. The browser never receives upstream credentials. A scope is the verified operator,
 deployment, grant revision and permitted resources. Recheck it before returning protected data.

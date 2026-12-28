@@ -1,0 +1,510 @@
+{
+  "runs": [
+    {
+      "arm": "disabled",
+      "blocks": 91802,
+      "confirmMs": [],
+      "maxDbConnections": 14,
+      "maxServerKiB": 311088,
+      "preview": null,
+      "receivedBytes": 0,
+      "refusals": 0,
+      "round": 1,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1026.11,
+        "p95ms": 1034.024,
+        "p99ms": 1129.341
+      },
+      "workflowsPerSecond": 3.830254606599337,
+      "shutdown": null
+    },
+    {
+      "arm": "idle",
+      "blocks": 100447,
+      "confirmMs": [],
+      "maxDbConnections": 16,
+      "maxServerKiB": 314320,
+      "preview": null,
+      "receivedBytes": 0,
+      "refusals": 0,
+      "round": 1,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1025.678,
+        "p95ms": 1039.6,
+        "p99ms": 1129.132
+      },
+      "workflowsPerSecond": 3.827456353840685,
+      "shutdown": {
+        "AuditUnavailable": 0,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 0,
+        "MaxStaleMicros": 0,
+        "Overload": 0,
+        "PeakBytes": 0,
+        "PeakQueue": 0,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 0,
+        "Refreshes": 0,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "capacity",
+      "blocks": 348711,
+      "confirmMs": [
+        10.533
+      ],
+      "maxDbConnections": 18,
+      "maxServerKiB": 321904,
+      "preview": {
+        "n": 12,
+        "p50ms": 5.147,
+        "p95ms": 15.268,
+        "p99ms": 15.268
+      },
+      "receivedBytes": 54930,
+      "refusals": 0,
+      "round": 1,
+      "workflow": {
+        "n": 24,
+        "p50ms": 934.55,
+        "p95ms": 1040.958,
+        "p99ms": 1041.149
+      },
+      "workflowsPerSecond": 3.8673854202470195,
+      "shutdown": {
+        "AuditUnavailable": 0,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 17430,
+        "MaxStaleMicros": 0,
+        "Overload": 0,
+        "PeakBytes": 7374,
+        "PeakQueue": 1,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 414645,
+        "Refreshes": 52,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "overload",
+      "blocks": 456024,
+      "confirmMs": [
+        9.852
+      ],
+      "maxDbConnections": 20,
+      "maxServerKiB": 322336,
+      "preview": {
+        "n": 12,
+        "p50ms": 5.741,
+        "p95ms": 14.726,
+        "p99ms": 14.726
+      },
+      "receivedBytes": 38395,
+      "refusals": 16,
+      "round": 1,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1028.578,
+        "p95ms": 1033.338,
+        "p99ms": 1033.489
+      },
+      "workflowsPerSecond": 3.8799253631690975,
+      "shutdown": {
+        "AuditUnavailable": 4,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 13393,
+        "MaxStaleMicros": 0,
+        "Overload": 12,
+        "PeakBytes": 7388,
+        "PeakQueue": 1,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 578162,
+        "Refreshes": 64,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "disabled",
+      "blocks": 87793,
+      "confirmMs": [],
+      "maxDbConnections": 14,
+      "maxServerKiB": 311216,
+      "preview": null,
+      "receivedBytes": 0,
+      "refusals": 0,
+      "round": 2,
+      "workflow": {
+        "n": 24,
+        "p50ms": 928.238,
+        "p95ms": 1031.183,
+        "p99ms": 1031.697
+      },
+      "workflowsPerSecond": 3.887543097059803,
+      "shutdown": null
+    },
+    {
+      "arm": "idle",
+      "blocks": 99017,
+      "confirmMs": [],
+      "maxDbConnections": 15,
+      "maxServerKiB": 314096,
+      "preview": null,
+      "receivedBytes": 0,
+      "refusals": 0,
+      "round": 2,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1026.375,
+        "p95ms": 1126.618,
+        "p99ms": 1126.805
+      },
+      "workflowsPerSecond": 3.8245073795463433,
+      "shutdown": {
+        "AuditUnavailable": 0,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 0,
+        "MaxStaleMicros": 0,
+        "Overload": 0,
+        "PeakBytes": 0,
+        "PeakQueue": 0,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 0,
+        "Refreshes": 0,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "capacity",
+      "blocks": 328431,
+      "confirmMs": [
+        10.5
+      ],
+      "maxDbConnections": 18,
+      "maxServerKiB": 321728,
+      "preview": {
+        "n": 12,
+        "p50ms": 5.201,
+        "p95ms": 12.8,
+        "p99ms": 12.8
+      },
+      "receivedBytes": 62243,
+      "refusals": 0,
+      "round": 2,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1028.061,
+        "p95ms": 1034.004,
+        "p99ms": 1130.227
+      },
+      "workflowsPerSecond": 3.81542136082726,
+      "shutdown": {
+        "AuditUnavailable": 0,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 15347,
+        "MaxStaleMicros": 0,
+        "Overload": 0,
+        "PeakBytes": 7390,
+        "PeakQueue": 1,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 421685,
+        "Refreshes": 52,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "overload",
+      "blocks": 454044,
+      "confirmMs": [
+        11.504
+      ],
+      "maxDbConnections": 19,
+      "maxServerKiB": 322224,
+      "preview": {
+        "n": 12,
+        "p50ms": 5.399,
+        "p95ms": 13.528,
+        "p99ms": 13.528
+      },
+      "receivedBytes": 34496,
+      "refusals": 16,
+      "round": 2,
+      "workflow": {
+        "n": 24,
+        "p50ms": 931.95,
+        "p95ms": 1034.364,
+        "p99ms": 1040.966
+      },
+      "workflowsPerSecond": 3.871091991501017,
+      "shutdown": {
+        "AuditUnavailable": 4,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 16561,
+        "MaxStaleMicros": 0,
+        "Overload": 12,
+        "PeakBytes": 7390,
+        "PeakQueue": 1,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 583018,
+        "Refreshes": 64,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "disabled",
+      "blocks": 90247,
+      "confirmMs": [],
+      "maxDbConnections": 14,
+      "maxServerKiB": 311040,
+      "preview": null,
+      "receivedBytes": 0,
+      "refusals": 0,
+      "round": 3,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1028.353,
+        "p95ms": 1136.005,
+        "p99ms": 1136.033
+      },
+      "workflowsPerSecond": 3.816961431513215,
+      "shutdown": null
+    },
+    {
+      "arm": "idle",
+      "blocks": 99406,
+      "confirmMs": [],
+      "maxDbConnections": 15,
+      "maxServerKiB": 314032,
+      "preview": null,
+      "receivedBytes": 0,
+      "refusals": 0,
+      "round": 3,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1026.685,
+        "p95ms": 1143.371,
+        "p99ms": 1148.074
+      },
+      "workflowsPerSecond": 3.7537232242230263,
+      "shutdown": {
+        "AuditUnavailable": 0,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 0,
+        "MaxStaleMicros": 0,
+        "Overload": 0,
+        "PeakBytes": 0,
+        "PeakQueue": 0,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 0,
+        "Refreshes": 0,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "capacity",
+      "blocks": 345595,
+      "confirmMs": [
+        9.886
+      ],
+      "maxDbConnections": 18,
+      "maxServerKiB": 321824,
+      "preview": {
+        "n": 12,
+        "p50ms": 5.207,
+        "p95ms": 13.951,
+        "p99ms": 13.951
+      },
+      "receivedBytes": 3642424,
+      "refusals": 0,
+      "round": 3,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1027.023,
+        "p95ms": 1030.281,
+        "p99ms": 1030.367
+      },
+      "workflowsPerSecond": 3.896143110531307,
+      "shutdown": {
+        "AuditUnavailable": 0,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 19864,
+        "MaxStaleMicros": 0,
+        "Overload": 0,
+        "PeakBytes": 7387,
+        "PeakQueue": 1,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 17648614,
+        "Refreshes": 1948,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    },
+    {
+      "arm": "overload",
+      "blocks": 411707,
+      "confirmMs": [
+        13.098
+      ],
+      "maxDbConnections": 19,
+      "maxServerKiB": 322624,
+      "preview": {
+        "n": 12,
+        "p50ms": 6.037,
+        "p95ms": 14.012,
+        "p99ms": 14.012
+      },
+      "receivedBytes": 45938,
+      "refusals": 16,
+      "round": 3,
+      "workflow": {
+        "n": 24,
+        "p50ms": 1026.03,
+        "p95ms": 1029.092,
+        "p99ms": 1129.325
+      },
+      "workflowsPerSecond": 3.890952174361349,
+      "shutdown": {
+        "AuditUnavailable": 4,
+        "CommandUnavailable": 0,
+        "Commands": 0,
+        "Connections": 0,
+        "Denied": 0,
+        "Dropped": 0,
+        "MaxRefreshMicros": 15076,
+        "MaxStaleMicros": 0,
+        "Overload": 12,
+        "PeakBytes": 7389,
+        "PeakQueue": 1,
+        "Queued": 0,
+        "QueuedBytes": 0,
+        "Reads": 0,
+        "ReceiptProbeFailures": 0,
+        "RefreshMicros": 587557,
+        "Refreshes": 64,
+        "Resyncs": 0,
+        "Stale": 0,
+        "UnresolvedSeconds": 0,
+        "Views": 0
+      }
+    }
+  ],
+  "comparisons": [
+    {
+      "latencyRatio": 1.0067058404833933,
+      "round": 1,
+      "throughputRatio": 1.0096940849790268
+    },
+    {
+      "latencyRatio": 1.002735692888653,
+      "round": 2,
+      "throughputRatio": 0.9814479905606476
+    },
+    {
+      "latencyRatio": 0.9069335082151926,
+      "round": 3,
+      "throughputRatio": 1.0207446893134315
+    }
+  ],
+  "confirmationLatency": {
+    "n": 6,
+    "p50ms": 10.5,
+    "p95ms": 13.098,
+    "p99ms": 13.098
+  },
+  "result": {
+    "candidate": "d360c9c6cec94721d957fb43cb83623477df6c7f",
+    "harness": "7cd46d3237dc68b7a23583816516ce460b945390",
+    "mode": "load",
+    "passed": true,
+    "productionQualified": false,
+    "profile": "packaged",
+    "versions": [
+      "shikigami-server v0.1.0.0 (d360c9c)",
+      "shikigami-migrate v0.1.0.0 (d360c9c)",
+      "shikigami-worker v0.1.0.0 (d360c9c)",
+      "shikigami-scheduler v0.1.0.0 (d360c9c)",
+      "shikigami v0.1.0.0 (d360c9c)"
+    ]
+  }
+}

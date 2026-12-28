@@ -95,7 +95,7 @@ decision under [ADR 66](../adr/0066-worker-commands-require-retained-scopes-and-
 
 **Operate in production.** EP-7 exercises a real gateway, mixed clients, upgrade, rollback,
 revocation, audit, failover and capacity limits. [ADR 71](../adr/0071-first-release-inspection-is-an-isolated-administrative-runtime.md) protects ordinary workflows from
-inspection load. [Proposed ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md)
+inspection load. [ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md)
 records the dedicated contract. Follow `mori://shinzui/keiro/okf/adrs/concepts/ADR-28`
 for supported owner operations and `mori://shinzui/keiro/okf/adrs/concepts/ADR-56` for bounded
 live reads. A stream of runtime events would expose internals and miss retained evidence.
@@ -111,7 +111,7 @@ live reads. A stream of runtime events would expose internals and miss retained 
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | Complete |
 | 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | Complete |
 | 6 | List and resolve pending agent approvals under operator authority | [docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) | EP-5 M1 | EP-4 | Complete |
-| 7 | Qualify the shikigami-ui contract and production operating limits | [docs/plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md) | EP-1 through EP-6 complete | None | In Progress |
+| 7 | Qualify the shikigami-ui contract and production operating limits | [docs/plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md](../plans/173-qualify-the-shikigami-ui-contract-and-production-operating-limits.md) | EP-1 through EP-6 complete | None | Complete |
 
 
 ## Dependency Graph
@@ -227,15 +227,19 @@ without relying on either UI repository.
 
 ## Progress
 
-2026-12-28. EP-1 through EP-6 are complete. Both serving compositions
-passed 26 Hurl requests each and the paired review, cancellation,
-authority and receipt checks. Worker mutations have owner evidence.
-EP-7 is in progress. The stock Observe and Supervise gateway trial
-passed twice with the packaged roles, including from the standalone
-kit. Production acceptance still needs packaged load and recovery. No managed deployment
-has been changed.
+2026-12-28. All seven children are complete for the stock profile.
+The [handoff](../operations/shikigami-ui.md) and
+[release evidence](../evidence/operations/README.md) cover observation,
+supervision, load, upgrade and recovery. No managed rollout was made.
+The optional workspace transfer path requires its own qualification.
 
 ## Surprises & Discoveries
+
+The operations prefix branches outside the native router. Enforce
+the same Host check before authentication and upgrade on that branch.
+The load gate also found a view left behind when two subscribers
+disconnected during shutdown. Finalize every subscription even if
+an earlier sampler join is interrupted.
 
 The same worker session can serve a later assignment within one epoch.
 Keep the prior result visible without transferring control over its
@@ -284,6 +288,22 @@ Require the first mounted consumer proof at each handoff.
 
 
 ## Outcomes & Retrospective
+
+The [versioned contract](../../contracts/operations/v1/README.md)
+can be consumed independently of either UI. The same packaged
+scenario passed through the gateway and from the kit outside the
+checkout. The stock profile sustained two operators with four views.
+It recovered command history, the original decision and cancellation
+evidence across restart and a populated restore. Qualify other packs
+and higher limits before enabling them. [ADR 153](../adr/0153-shikigami-owns-a-dedicated-agent-operations-contract.md)
+records the authority, listener, recovery and release boundaries.
+
+The recurring workflow ownership friction in FRIC-165 and FRIC-166
+was resolved through the four upstream operations listed above.
+The watchdog fixture ownership issue in FRIC-167 is resolved.
+The two environment issues in FRIC-168 and FRIC-169 have bounded
+workarounds in Plan 173. Recreate an affected guest and use the
+headless browser shell. Neither workaround relaxes verification.
 
 Revision 2026-12-27. Apply the shared HTTP standards across the operations contract and release gate. This keeps the UI and server on one HTTP contract.
 
