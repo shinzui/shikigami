@@ -106,7 +106,7 @@ live reads. A stream of runtime events would expose internals and miss retained 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 1 | Serve a versioned operator contract and scoped live graphs | [docs/plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) | None for M1. [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) accepted for M2 | None | Complete |
-| 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | In Progress |
+| 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | Complete |
 | 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | In Progress |
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | Not Started |
 | 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | In Progress |
@@ -227,8 +227,8 @@ without relying on either UI repository.
 
 ## Progress
 
-2026-12-28. Observe is In Progress. EP-1 and both fleet milestones
-passed their mounted checks. EP-2 awaits the broad PostgreSQL suite.
+2026-12-28. Observe is In Progress. EP-1 and EP-2 are complete. Both
+hosts passed the fleet checks and the 654-case PostgreSQL suite passed.
 The measured batch read releases EP-3 and EP-4. EP-3 is verifying
 current-generation delegation and wait evidence before display filtering.
 

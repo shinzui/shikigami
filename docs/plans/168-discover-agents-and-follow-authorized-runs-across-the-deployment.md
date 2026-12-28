@@ -74,7 +74,7 @@ The three contract scenarios passed with 16 Hurl requests per host.
 Seven GETs found the oldest active run in 60 ms on loopback and 58 ms
 on the mounted listener. These timings describe disposable fixtures.
 The full core, public API, server and kernel checks passed 1,007, 38,
-120 and 11 tests respectively. The broad PostgreSQL suite is running.
+120 and 11 tests respectively. All 654 PostgreSQL tests passed.
 
 2026-12-27. Before the upgrade all twelve RunIndex PostgreSQL tests and
 three operations scenarios passed, with 16 Hurl requests on each host.
@@ -147,6 +147,15 @@ The socket comparator reported two added examples. Refresh that pin and
 preserve the original graph sequence.
 
 ## Outcomes & Retrospective
+
+The fleet now supplies bounded observation and exact navigation for
+Plans 169 and 170. The original admission and the current journal
+must agree before any run can expose a graph or a command target.
+[FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
+is resolved by the 0.29 batch API. Prepare the finite receipt query
+shapes so each lane can be measured independently on one connection.
+The shared scan refreshed 120 prior admissions in two workflow queries.
+The later command provider still owns the mounted preview walkthrough.
 
 
 ## Context and Orientation
