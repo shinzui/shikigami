@@ -83,13 +83,19 @@ With `relations.read` and `runs.read`, use
 Use 1–99 rows. Keep the selected run as `root` even on an empty page.
 The server rechecks membership on every continuation. Restart pagination
 if the selection changes. A `partial` result cannot establish absence.
-The current preview covers immediate delegations, graph waits and recorded
-execution operations. A child requires its own verified admission and scope.
+A restricted scope always has partial coverage. Expand one level at a
+time by following a child reference. Preserve the root and merge pages by
+their connection cursors within the selected view. A child requires its own verified admission and scope.
 Only a non-null `run` can open another run. The `source` and `destination`
 aliases are local to this selection. A null `blocking` means that waiting
 is unconfirmed. A recorded operation can coexist with foreground work.
 Graph waits require `graph.read` and the corresponding review or evidence
-grant. Operation metadata requires `evidence.read`.
+grant. Operation metadata, current assignments, worker state, pending
+checkpoints, handoffs, processes and execution sites require `evidence.read`.
+A `resource` row additionally needs `usage.read`. It confirms admission of
+the operation and gives no amount. An `execution-site` row confirms that
+at least one verified attempt reached the enrolled machine command store.
+An absent site row leaves the location unknown.
 
 Open `/v1/shikigami/ops/ws` on the same gateway. Send the first message in the
 [example sequence](socket.json). An ack reserves the local subscription id.

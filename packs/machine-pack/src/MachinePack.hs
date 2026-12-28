@@ -10,6 +10,7 @@ import MachinePack.Admin (machinesVerb)
 import MachinePack.Metrics (machineGauges)
 import MachinePack.Setting (daemonSetting, gatewaySetting, relaySettings)
 import MachinePack.Site (machinesSite)
+import MachinePack.Store (observeDispatchSites)
 import Shikigami.Flow.Sdk
 
 machinePack :: FlowPack
@@ -29,5 +30,5 @@ machinePack =
       approvalChannels = [],
       trackerProviders = [],
       conversationChannels = [],
-      services = [WorkspaceSiteService machinesSite]
+      services = [WorkspaceSiteService machinesSite, ExecutionSiteService observeDispatchSites]
     }

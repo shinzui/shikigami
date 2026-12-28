@@ -28,6 +28,8 @@ import Shikigami.Agent.Principal (AgentIdentity, compatibilityIdentity)
 import Shikigami.Agent.Run.Key (parseRunKey)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (AgentWorkflowRoute), TriggerKind (TriggeredByEvent), runJobWorkflowId)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.AgentRun.Fleet qualified as Fleet
+import Shikigami.AgentRun.Relations qualified as Relations
 import Shikigami.App (AppEffects, AppEnv, runAppIO)
 import Shikigami.Authority (allowAllForTests, denyAll)
 import Shikigami.Delegation.BudgetStore qualified as Budgets
@@ -502,6 +504,10 @@ retainCoordinatorSource env objective actor worker = do
       workflow = runJobWorkflowId job
       coordinator = Worker.CoordinatorRun workflow actor memory worker.context.executionRootId worker.context.executionPermissions
   right =<< run env (runTransaction (Association.admitRunTx Association.NewRun (defaultObjectiveSettings & #enabled .~ ObjectivesEnabled) (VerifiedCaller (checked parseCallerId "owner")) actor workflow reference))
+  let proof = Fleet.Proof now 0 Nothing (Just (objectiveIdText objective)) (Just reference) actor
+  run env (runTransaction (Relations.readWork workflow proof)) >>= (@?= (Relations.Complete, Just (Relations.Work Pending Nothing)))
+  let wrong = proof {Fleet.association = Just (ObjectiveAssociation objective (assignment "foreign"))}
+  run env (runTransaction (Relations.readWork workflow wrong)) >>= (@?= (Relations.Partial, Nothing))
   outcome <-
     run
       env

@@ -36,6 +36,7 @@ import Shikigami.Execution.Identity
 import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources
 import Shikigami.Execution.ResourcesStore
+import Shikigami.Execution.RootObservation qualified as RootObservation
 import Shikigami.Fixture.ExecutionIdentity (fixtureAllocationId, fixtureAttemptId, fixtureOperationId, fixtureRootId)
 import Shikigami.Inspection.Command qualified as Command hiding (RootGrant (..))
 import Shikigami.Inspection.Command qualified as Grant (RootGrant (..))
@@ -179,6 +180,9 @@ tests fixture =
       testCase "replay after lost response spends nothing and cannot widen" $ withFixture fixture \env -> do
         seed env []
         reserveModel env "one"
+        let charges key = run env (runTransaction (RootObservation.observeCharges key (fixtureOperationId "one" :| [fixtureOperationId "other"])))
+        charges rid >>= (@?= Right [fixtureOperationId "one"])
+        charges (fixtureRootId "sibling") >>= (@?= Right [])
         run env (begin "a" "one") >>= (@?= Right Accepted)
         before <- root env
         run env (begin "a" "one") >>= (@?= Right AlreadyAccepted)

@@ -8,6 +8,7 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (getCurrentTime)
+import Hasql.Pool qualified as Pool
 import Keiro.Workflow (unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema (registerChildTx)
@@ -26,6 +27,7 @@ import Shikigami.Agent.Principal (compatibilityIdentity, identityText)
 import Shikigami.Agent.Run.Key (parseRunKey, runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
+import Shikigami.Migrations.TestSupport (preparedExecutions)
 import Shikigami.Record
 import Shikigami.Trigger.Enqueue (addressedRunJob)
 import Test.Tasty.HUnit
@@ -40,8 +42,8 @@ instance FromJSON Link where
 
 -- The same transaction timestamp deliberately ties all five children.
 -- The last sibling belongs to another repository.
-traceDelegations :: KirokuStore -> Http.Manager -> Int -> Header -> Assertion
-traceDelegations store manager port auth = do
+traceDelegations :: Bool -> KirokuStore -> Http.Manager -> Int -> Header -> Assertion
+traceDelegations local store manager port auth = do
   stamp <- getCurrentTime
   let input name = do
         Right agent <- pure (mkAgentName name)
@@ -102,7 +104,14 @@ traceDelegations store manager port auth = do
         forM_ ["private-trace", "hidden", "scope"] \secret -> assertBool "private link escaped" (not (BS.isInfixOf secret body))
         either fail pure (eitherDecodeStrict' @(Connection Link) body)
       key (Link _ target _) = target
-  initial <- readPage (PageRequest 20 Forward Nothing)
+      counts = do
+        Right values <- Pool.use store.pool (traverse preparedExecutions ["keiro-workflow-batch-v1", "SELECT 1 FROM keiro.keiro_workflow_steps"])
+        pure values
+  before <- counts
+  initial <- readPage (PageRequest 99 Forward Nothing)
+  after <- counts
+  zipWith (-) after before @?= if local then [5, 20] else [0, 0]
+  fetch (path <> "?first=100") >>= \response -> Http.responseStatus response @?= status400
   let rows = map (.node) initial.edges
   length rows @?= 4
   length [() | Link _ _ (Just True) <- rows] @?= 1

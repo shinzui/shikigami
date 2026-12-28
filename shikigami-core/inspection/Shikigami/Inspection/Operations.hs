@@ -50,7 +50,7 @@ import Shikigami.Agent.Catalog (AgentCatalog)
 import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.Directory (DirectoryHandle)
-import Shikigami.Flow.Pack (ObservationProvider)
+import Shikigami.Flow.Pack (ObservationProvider, SiteReader)
 import Shikigami.Inspection.Operations.Agents qualified as Agents
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Commands qualified as Commands
@@ -68,6 +68,7 @@ data Providers = Providers
   { catalog :: !AgentCatalog,
     directory :: !DirectoryHandle,
     observations :: ![ObservationProvider],
+    sites :: ![SiteReader],
     inventory :: !(Maybe (References, KirokuStore)),
     graphs :: !(Maybe GraphProvider),
     targets :: !(Maybe (Scope -> VerifiedRun -> IO [CommandTarget]))
@@ -87,7 +88,7 @@ operationsApplication native handle verify hooks providers = do
   live <- newLive
   catalog <- Agents.newCatalog hooks.clock providers.catalog providers.directory
   inventory <- traverse (Fleet.newSource hooks.clock) providers.inventory
-  relations <- traverse (Relations.newSource hooks.clock providers.graphs) providers.inventory
+  relations <- traverse (Relations.newSource hooks.clock providers.graphs providers.sites) providers.inventory
   history <- Commands.newHistory hooks.clock (snd <$> providers.inventory)
   pure (application live native handle verify hooks providers catalog inventory relations history)
 

@@ -1,3 +1,5 @@
+{-# LANGUAGE MultilineStrings #-}
+
 -- | The enrolled-machine registry (plan 119, Milestone 2).
 --
 -- Every change to @shikigami.machines@, @shikigami.machine_enrollments@ and
@@ -59,6 +61,7 @@ module MachinePack.Store
     defaultCommandPage,
     commandPageRows,
     originKey,
+    observeDispatchSites,
     requestDigest,
     workspaceResource,
     commandsChannel,
@@ -105,9 +108,10 @@ import MachinePack.Bounds (registryPageRows)
 import MachinePack.Protocol
 import MachinePack.Types
 import Numeric.Natural (Natural)
+import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.AssignmentKey (AssignmentKey)
-import Shikigami.Execution.Identity (OperationId, attemptIdText, operationIdText)
+import Shikigami.Execution.Identity (AttemptId, OperationId, attemptIdText, operationIdText, parseOperationId)
 import Shikigami.StateRevision (StateRevision)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.Workspace.Process (ProcessRouting)
@@ -629,11 +633,46 @@ defaultCommandPage = CommandPage 16
 commandPageRows :: CommandPage -> Int
 commandPageRows (CommandPage rows') = rows'
 
+-- | Read only the binding of the exact dispatched attempt. Site control,
+-- unrelated assignments and other owners cannot supply the relation.
+observeDispatchSites :: AssignmentKey -> AgentIdentity -> [(OperationId, AttemptId)] -> Transaction (Maybe [OperationId])
+observeDispatchSites assignment owner pairs
+  | length pairs > 32 = pure Nothing
+  | null pairs = pure (Just [])
+  | otherwise = do
+      let input (op, attempt) = object ["key" .= dispatchKey op attempt, "operation" .= op, "attempt" .= attempt]
+          params = object ["pairs" .= map input pairs, "assignment" .= assignment, "owner" .= owner]
+      matches <-
+        Tx.statement
+          params
+          ( preparable
+              """
+              SELECT pair->>'operation',
+                COALESCE(c.envelope#>'{binding,assignment}'=$1->'assignment'
+                AND c.envelope#>'{binding,owner}'=$1->'owner'
+                AND c.envelope#>>'{binding,machine}'=c.machine_id
+                AND c.envelope#>>'{binding,origin,kind}'='tool-dispatch'
+                AND c.envelope#>'{binding,origin,operationId}'=pair->'operation'
+                AND c.envelope#>'{binding,origin,attemptId}'=pair->'attempt',false)
+              FROM jsonb_array_elements($1->'pairs') pair JOIN shikigami.machine_commands c
+                ON c.origin_key=pair->>'key' LIMIT 32
+              """
+              (E.param (E.nonNullable E.jsonb))
+              (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.bool)))
+          )
+      pure (traverse matched matches)
+  where
+    matched (key, True) = either (const Nothing) Just (parseOperationId key)
+    matched _ = Nothing
+
+dispatchKey :: OperationId -> AttemptId -> Text
+dispatchKey operation attempt = "dispatch/" <> operationIdText operation <> "/" <> attemptIdText attempt
+
 -- | The convergence key: the operation and attempt of a dispatch, the
 -- operation of a control command.
 originKey :: CommandOrigin -> Text
 originKey = \case
-  ToolDispatch operation attempt _ _ -> "dispatch/" <> operationIdText operation <> "/" <> attemptIdText attempt
+  ToolDispatch operation attempt _ _ -> dispatchKey operation attempt
   SiteControl operation -> "control/" <> operationIdText operation
 
 -- | Over the binding and the operation only, so a redelivered dispatch that

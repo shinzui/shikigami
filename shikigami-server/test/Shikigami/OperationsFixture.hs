@@ -126,8 +126,8 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       release <- newEmptyMVar
       offset <- newIORef 0
       let hooks = defaultGraphHooks {clock = addUTCTime <$> readIORef offset <*> getCurrentTime, beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
-          providers = Operations.Providers catalog directory [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
-          inputs = ServerInputs catalog directory [] refs
+          providers = Operations.Providers catalog directory [] [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
+          inputs = ServerInputs catalog directory [] [] refs
           serve use = case host of
             Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
               Nothing -> assertFailure "inspection did not start"
@@ -431,7 +431,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             zipWith (-) afterDetach before @?= if host == Loopback then [14, 13, 20] else [0, 0, 0]
             threadDelay 500000
             counts >>= (@?= afterDetach)
-            Trace.traceDelegations store manager port (bearer traceToken)
+            Trace.traceDelegations (host == Loopback) store manager port (bearer traceToken)
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"

@@ -31,6 +31,8 @@ module Shikigami.Flow.Pack
     ObservationKind (..),
     ObservationResult (..),
     packObservations,
+    SiteReader,
+    packSiteReaders,
     observeAuthorized,
     PackFlow (..),
     kernelCapabilityFlow,
@@ -109,6 +111,7 @@ import Data.Time (UTCTime)
 import Effectful (Eff, IOE, (:>))
 import Effectful.Error.Static (Error)
 import GHC.Records (HasField (..))
+import Hasql.Transaction (Transaction)
 import Keiro.Workflow.Types (WorkflowId, WorkflowName)
 import Kioku.Id (SessionId)
 import Kiroku.Store.Effect (Store)
@@ -128,7 +131,8 @@ import Shikigami.Behavior.Run (BehaviorEnv (..), completeBehaviorRequest)
 import Shikigami.Decision.Contract (DecisionFailure)
 import Shikigami.Decision.ModelCatalog (ModelCatalog, slotErrors)
 import Shikigami.Directory (DirectoryHandle, DirectorySourceRegistration, DirectorySources (..))
-import Shikigami.Execution.Identity (ExecutionRootId)
+import Shikigami.Execution.AssignmentKey (AssignmentKey)
+import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId)
 import Shikigami.Flow (FlowDef (..), FlowEffects, flowDecisionSlotsFor)
 import Shikigami.Flow.Decision (DecisionServices (..), decisionProviders)
 import Shikigami.Flow.RepositoryEvidence (EvidenceReader, RepositoryEvidence, runRepositoryEvidence)
@@ -227,6 +231,14 @@ data PackService
   = WorkspaceSiteService !WorkspaceSiteRegistration
   | DirectoryService !DirectorySourceRegistration
   | ObservationService !ObservationProvider
+  | ExecutionSiteService !SiteReader
+
+-- | The host supplies at most 32 verified dispatch pairs in its isolated
+-- read-only transaction. A missing answer means unavailable site evidence.
+type SiteReader = AssignmentKey -> AgentIdentity -> [(OperationId, AttemptId)] -> Transaction (Maybe [OperationId])
+
+packSiteReaders :: [FlowPack] -> [SiteReader]
+packSiteReaders packs = [reader | FlowPackWithServices {services} <- packs, ExecutionSiteService reader <- services]
 
 -- | Packs supply owner facts for one admitted run. The host owns access
 -- checks and presentation. No arbitrary payloads or command grants cross

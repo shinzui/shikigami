@@ -52,7 +52,7 @@ import Pgmq.Inspect.Server qualified as Pgmq
 import PostgresqlConnectionString qualified as ConnectionString
 import Shikigami.Agent.Catalog (AgentCatalog)
 import Shikigami.Directory (DirectoryHandle)
-import Shikigami.Flow.Pack (ObservationProvider)
+import Shikigami.Flow.Pack (ObservationProvider, SiteReader)
 import Shikigami.Inspection.Catalog (loadInspectionHooks)
 import Shikigami.Inspection.Operations qualified as Operations
 import Shikigami.Inspection.Operations.Reference (References)
@@ -118,6 +118,7 @@ data ServerInputs = ServerInputs
   { catalog :: !AgentCatalog,
     directory :: !DirectoryHandle,
     observations :: ![ObservationProvider],
+    sites :: ![SiteReader],
     references :: !References
   }
 
@@ -166,7 +167,7 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
         operations <- case (graphs, settings.operations) of
           (Just (graphHooks, Just inputs), Just config) -> do
             verify <- Operations.fileVerifier settings config
-            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) Nothing
+            let operationsProviders = Operations.Providers inputs.catalog inputs.directory inputs.observations inputs.sites (Just (inputs.references, inspectionStore)) (Just (Operations.graphRead inputs.references inspectionStore)) Nothing
             Just <$> Operations.operationsApplication settings handle verify graphHooks operationsProviders
           _ -> pure Nothing
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras

@@ -414,7 +414,7 @@ data CommandRoutes mode = CommandRoutes
   }
   deriving stock (Generic)
 
-data RelationKind = Delegation | Execution | Approval | Model | Tool | Summary | Repair | Decision
+data RelationKind = Delegation | Execution | Approval | Model | Tool | Summary | Repair | Decision | Assignment | WorkerSession | Checkpoint | Handoff | Resource | Process | ExecutionSite
   deriving stock (Eq, Generic)
 
 instance A.ToJSON RelationKind where

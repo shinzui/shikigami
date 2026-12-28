@@ -716,7 +716,14 @@
           "tool",
           "summary",
           "repair",
-          "decision"
+          "decision",
+          "assignment",
+          "worker-session",
+          "checkpoint",
+          "handoff",
+          "resource",
+          "process",
+          "execution-site"
         ],
         "type": "string"
       },

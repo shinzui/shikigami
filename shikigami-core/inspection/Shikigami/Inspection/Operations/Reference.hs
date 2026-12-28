@@ -16,6 +16,7 @@ module Shikigami.Inspection.Operations.Reference
     ownerTarget,
     ownerId,
     ownerGeneration,
+    ownerProof,
   )
 where
 
@@ -54,6 +55,9 @@ ownerTarget (VerifiedRun _ _ _ target) = target
 
 ownerId :: VerifiedRun -> WorkflowId
 ownerId (VerifiedRun wid _ _ _) = wid
+
+ownerProof :: VerifiedRun -> Fleet.Proof
+ownerProof (VerifiedRun _ _ proof _) = proof
 
 ownerGeneration :: VerifiedRun -> Int32
 ownerGeneration (VerifiedRun _ _ proof _) = proof.generation

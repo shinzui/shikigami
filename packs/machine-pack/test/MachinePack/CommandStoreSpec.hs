@@ -38,6 +38,14 @@ tests fixture =
         f <- newFixture
         first' <- envelopeFor f machine f.first (revisionAt 3) GitStatus 0
         expectStored env (enqueueCommandTx first' Nothing) >>= (@?= Enqueued first')
+        ToolDispatch op attempt _ _ <- pure first'.binding.origin
+        let sites aid pairs = transact env (observeDispatchSites aid f.identity pairs)
+        sites first'.binding.assignment [(op, attempt)] >>= (@?= Just [op])
+        different <- newAttemptId
+        sites first'.binding.assignment [(op, different)] >>= (@?= Just [])
+        Right otherAssignment <- pure (parseAssignmentKey "foreign")
+        sites otherAssignment [(op, attempt)] >>= (@?= Nothing)
+        sites first'.binding.assignment (replicate 33 (op, attempt)) >>= (@?= Nothing)
         -- A redelivered dispatch builds a fresh envelope: new ID, later issue.
         fresh <- newMachineCommandId
         let again = first' {commandId = fresh, issuedAt = at 5, deadline = at 905} :: CommandEnvelope

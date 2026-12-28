@@ -54,6 +54,9 @@ access can verify a result without opening protected model or tool content.
 
 - [x] 2026-12-28. Verified direct delegation, traced waits and rotation against the
   owner. Tested the relations page and replacement stream on both hosts.
+- [x] 2026-12-28. Added assignment, worker, checkpoint, handoff, resource,
+  process and optional enrolled-machine relations. Tested owner projections,
+  machine dispatch bindings and request budgets.
 - [ ] M1. A live relationship view separates delegated work, assignments and current waits.
 - [ ] M2. A retained timeline survives restart and explains verified outcomes and gaps.
 
@@ -77,15 +80,26 @@ unfiltered owner inventory independent of display and command authority.
 Reviewed the compatible HTTP addition and new relations socket example.
 Refreshed both provisional baselines and verified both clean.
 
+2026-12-28. Bind the optional execution site reader to the inspection
+transaction. Under [ADR 143](../adr/0143-keep-the-v1-flow-pack-constructor-stable.md)
+the added service preserves both existing pack constructors. Reviewed and
+pinned the additive SDK export and seven new HTTP relation kinds. Both
+SDKs and both operations baselines passed. No workflow steps changed.
+
 
 ## Outcomes & Retrospective
 
 Two proof supervisor scenarios and 14 RunIndex tests passed together. Both
 hosts passed the contract tests, including tied child pagination, a hidden sibling,
-alias refusal, invalidation on trace loss and live approval resolution. M1 remains
-open for worker, resource and site links and qualification of expansion limits.
-The current read checks two journal steps twice per candidate. This is bounded
-but needs measurement. No command provider is mounted.
+alias refusal, invalidation on trace loss and live approval resolution. The 99-row request for five candidates used five batched workflow reads and
+20 journal presence checks on loopback, with zero on the mounted writer pool.
+The inventory checks two steps twice per candidate, at most 396 checks. It
+never recurses. Each execution samples at most 32 operations, and at most four
+site providers see at most 32 verified dispatches each. A missing provider or
+a restricted scope cannot imply complete coverage. Native byte and deadline
+limits apply to the host. All 150 machine tests and the 58 focused PostgreSQL
+tests passed. No command provider is mounted. Confirm the remaining cycle and
+recovery cases before releasing the full milestone.
 
 
 ## Context and Orientation

@@ -29,7 +29,7 @@ import Keiro.Workflow.Instance (WorkflowStatus (..))
 import Kiroku.Store.Connection (KirokuStore (..))
 import Relay.Pagination qualified as Relay
 import Shikigami.Agent.Name (AgentName)
-import Shikigami.Agent.Principal (identityText)
+import Shikigami.Agent.Principal (AgentIdentity, identityText)
 import Shikigami.Agent.Run.Key (RunKey, runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), runJobWorkflowId)
 import Shikigami.AgentRun.Index qualified as Index
@@ -56,7 +56,9 @@ data Proof = Proof
   { createdAt :: !UTCTime,
     generation :: !Int32,
     repository :: !(Maybe Text),
-    objective :: !(Maybe Text)
+    objective :: !(Maybe Text),
+    association :: !(Maybe ObjectiveAssociation),
+    identity :: !AgentIdentity
   }
   deriving stock (Eq)
 
@@ -101,7 +103,7 @@ fromOwner wid admission result =
           guard (Just (runKeyText job.idempotencyKey) == admission.idempotencyKey && identityText job.identity == Right admission.principal)
           guard (row.createdAt <= admission.admittedAt && row.generation == 0 && row.streamShare == 0)
           guard (all (\receipt -> receipt.runKey == job.idempotencyKey && receipt.payloadFingerprint == Ledger.runRequestFingerprint job) facts.request)
-          let proof = Proof row.createdAt row.generation job.repository (objectiveIdText . (.objectiveId) <$> job.objective)
+          let proof = Proof row.createdAt row.generation job.repository (objectiveIdText . (.objectiveId) <$> job.objective) job.objective job.identity
               status = Status.classifyRun admission.agent wid facts
               activity = case (status.lifecycle, row.status) of
                 (Status.Running, WfSuspended) -> Just Waiting

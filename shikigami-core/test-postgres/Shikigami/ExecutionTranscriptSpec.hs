@@ -107,6 +107,7 @@ import Shikigami.Execution.Counter (AttemptCount, AttemptLimit, attemptNumber, p
 import Shikigami.Execution.Driver qualified as Driver
 import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Identity
+import Shikigami.Execution.Observation qualified as Observation
 import Shikigami.Execution.Policy (ContextProvenance (..), ContextView (..), Coverage (..), ModelOperationInput (..), Repair (..), SummaryReference (..), formatRepair, prepareSnapshotInput)
 import Shikigami.Execution.Policy qualified as Policy
 import Shikigami.Execution.Policy.Limits (PolicyNumber (..))
@@ -2078,6 +2079,7 @@ recoverTool fixture recovery refuseReplacement =
     unknown.phase @?= Unresolved
     unknown.cursor @?= (fixtureRevision 1)
     Just old <- expectRight =<< run env (Store.inspectExecutionAttempt first.attemptId)
+    run env (runTransaction (Observation.observedDispatches snapshot.executionId (first.operationId :| []))) >>= (@?= Just [(first.operationId, first.attemptId)])
     let former = Attempt.AttemptClaim first (fromMaybe (fixtureOwner "missing-owner") old.owner) old.generation
     proposed <- run env (Store.recoverExecutionAttemptWith access unknown.revision first.attemptId (submission secondRequest) (\_ -> pure ()))
     if recovery == UncertainEffect

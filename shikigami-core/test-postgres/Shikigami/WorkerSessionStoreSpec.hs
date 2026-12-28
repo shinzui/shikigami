@@ -8,6 +8,7 @@ import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
 import Data.IORef
 import Data.Int (Int64)
+import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as AliasText
 import Data.Text qualified as Text
@@ -44,6 +45,7 @@ import Shikigami.WorkerSession.Checkpoint qualified as Checkpoint
 import Shikigami.WorkerSession.Identity (assignmentChildWorkflowIdV2)
 import Shikigami.WorkerSession.Input (InstructionText, SessionLimit (..), parseInstructionText)
 import Shikigami.WorkerSession.Input qualified as WorkerInput
+import Shikigami.WorkerSession.Observation qualified as Observation
 import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Types
 import Shikigami.Workflow.Identity (knownWorkflowId)
@@ -302,6 +304,10 @@ tests fixture =
           (_, pending) <- current env admission
           pending.checkpointIntent @?= Just (fixtureOperationId "checkpoint")
           pending.consumedCursor @?= (fixtureRevision 0)
+          let progress = do
+                Right [(_, Right session)] <- run env (runTransaction (Observation.observeSessionsFor (pending.sessionId NE.:| [])))
+                run env (runTransaction (Observation.observeProgress session))
+          progress >>= (@?= Just (Observation.ProgressObservation pending.owner True Nothing))
           run env (Store.prepareCheckpoint access (fixtureRevision 4) (fixtureRevision 0) (fixtureOperationId "overlap") version (fixtureRevision 0) (fixtureRevision 3)) >>= (@?= Left AssignmentConflict)
           run env (Store.consumeEventsWith access (fixtureRevision 4) (fixtureRevision 0) (fixtureOperationId "bypass") (fixtureRevision 0) (fixtureRevision 3) (error "pending checkpoint bypass")) >>= (@?= Left AssignmentConflict)
           restarted <- expectRight =<< run env (Store.authorizeSession pending.sessionId admission.context.identity (pure (Right ())))
@@ -313,6 +319,7 @@ tests fixture =
           count >>= (@?= 1)
           (_, integrated) <- current env admission
           integrated.consumedCursor @?= (fixtureRevision 3)
+          progress >>= (@?= Just (Observation.ProgressObservation integrated.owner False Nothing))
           integrated.checkpointIntent @?= Nothing,
       testCase "checkpoint conflicts and local faults preserve the exact pending intent" $
         withFixture fixture \env admission access -> do

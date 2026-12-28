@@ -6,6 +6,8 @@ module Shikigami.AgentRun.Relations
     Inventory (..),
     Coverage (..),
     Wait (..),
+    Work (..),
+    readWork,
     readDelegations,
     readDelegationsWith,
   )
@@ -14,9 +16,11 @@ where
 import Control.Monad (guard)
 import Data.Aeson qualified as A
 import Data.Int (Int32)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (catMaybes)
 import Data.Time (UTCTime)
 import Hasql.Pool qualified as Pool
+import Hasql.Transaction (Transaction)
 import Keiro.Workflow (WorkflowId, WorkflowInstanceRow (..), unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema qualified as Child
@@ -27,7 +31,14 @@ import Kiroku.Store.Connection (KirokuStore (..))
 import Kiroku.Store.Effect (runStoreIO)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
-import Shikigami.AgentRun.Fleet (Failure (..))
+import Shikigami.AgentRun.Fleet (Failure (..), Proof (..))
+import Shikigami.Objective.Association qualified as Associations
+import Shikigami.Objective.Observation qualified as Goals
+import Shikigami.Objective.Reference (ObjectiveAssociation (..))
+import Shikigami.Objective.Store qualified as Objectives
+import Shikigami.Objective.Types qualified as Objective
+import Shikigami.WorkerSession.Observation qualified as Sessions
+import Shikigami.WorkerSession.Types qualified as Worker
 import Shikigami.Workflow.Identity (checkWorkflowId)
 
 data Coverage = Complete | Partial | Changed deriving stock (Eq, Show)
@@ -117,3 +128,50 @@ readDelegationsWith between store parent = do
                in Right (Inventory (if complete then Complete else Partial) links waiting)
         _ -> Left Unavailable
     _ -> pure (Left Unavailable)
+
+data Work = Work
+  { state :: !Objective.AssignmentState,
+    worker :: !(Maybe (Worker.SessionPhase, Sessions.ProgressObservation))
+  }
+  deriving stock (Eq, Show)
+
+-- A job alone cannot authorize inspection of an objective. Require its
+-- retained assignment, the exact owner and, for a worker, the active child.
+readWork :: WorkflowId -> Proof -> Transaction (Coverage, Maybe Work)
+readWork wid proof = case proof.association of
+  Nothing -> pure (Complete, Nothing)
+  Just ref -> do
+    retained <- Associations.lookupRunTx wid
+    if retained /= Right (Just ref)
+      then pure unknown
+      else do
+        goals <- Goals.observeObjectivesFor (ref.objectiveId :| [])
+        case goals of
+          Right [(_, Right goal)]
+            | goal.relationshipsComplete,
+              goal.objectiveId == ref.objectiveId,
+              [assignment] <- filter ((== ref.assignmentId) . (.assignmentId)) goal.assignments,
+              assignment.owner == proof.identity -> do
+                let work = Work assignment.state
+                case assignment.sessionId of
+                  Nothing -> pure (Complete, Just (work Nothing))
+                  Just sid -> do
+                    sessions <- Sessions.observeSessionsFor (sid :| [])
+                    case sessions of
+                      Right [(key, Right current)]
+                        | key == sid,
+                          current.sessionId == sid,
+                          current.boundObjective == Just ref.objectiveId,
+                          current.objective == Objectives.referenceFor ref.objectiveId ref.assignmentId,
+                          current.epoch == assignment.ownerEpoch,
+                          Just current.rootId == assignment.rootId,
+                          current.assignmentObserved,
+                          current.childWorkflowId == Just wid -> do
+                            progress <- Sessions.observeProgress current
+                            pure case progress of
+                              Just facts | facts.owner == proof.identity -> (Complete, Just (work (Just (current.phase, facts))))
+                              _ -> (Partial, Just (work Nothing))
+                      _ -> pure (Partial, Just (work Nothing))
+          _ -> pure unknown
+  where
+    unknown = (Partial, Nothing)

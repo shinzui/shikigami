@@ -5,6 +5,8 @@
 module Shikigami.WorkerSession.Observation
   ( SessionObservation (..),
     SessionObservationScope (..),
+    ProgressObservation (..),
+    observeProgress,
     observeOpenSessions,
     observeSessionsFor,
     observeSessionsUnderObjectives,
@@ -12,7 +14,7 @@ module Shikigami.WorkerSession.Observation
   )
 where
 
-import Contravariant.Extras (contrazip3)
+import Contravariant.Extras (contrazip2, contrazip3)
 import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Int (Int64)
@@ -104,6 +106,39 @@ instance ToJSON SessionObservation where
         "assignmentObserved" .= value.assignmentObserved,
         "updatedAt" .= value.updatedAt
       ]
+
+-- | Match the exact session revision before attaching private worker state.
+-- Neither the checkpoint key nor the transfer operation leaves the owner.
+data ProgressObservation = ProgressObservation
+  { owner :: !AgentIdentity,
+    pending :: !Bool,
+    handoff :: !(Maybe HandoffStage)
+  }
+  deriving stock (Eq, Show)
+
+instance FromJSON ProgressObservation where
+  parseJSON = withObject "ProgressObservation" \fields ->
+    ProgressObservation <$> fields .: "owner" <*> fields .: "pending" <*> fields .: "handoff"
+
+observeProgress :: SessionObservation -> Transaction (Maybe ProgressObservation)
+observeProgress session = do
+  value <-
+    Tx.statement
+      (workerSessionIdText session.sessionId, toJSON session.revision)
+      ( preparable
+          """
+          SELECT jsonb_build_object('owner',state->'owner',
+            'pending',COALESCE(state->'checkpointIntent'<>'null'::jsonb,false),
+            'handoff',state#>'{handoff,stage}')
+          FROM shikigami.worker_sessions WHERE session_id=$1 AND state->'revision'=$2
+            AND state->>'sessionId'=session_id AND state->'format'='1'::jsonb
+          """
+          (contrazip2 (E.param (E.nonNullable E.text)) (E.param (E.nonNullable E.jsonb)))
+          (D.rowMaybe (D.column (D.nonNullable D.jsonb)))
+      )
+  pure do
+    Aeson.Success progress <- Aeson.fromJSON <$> value
+    pure progress
 
 -- | Return each row's identity even on corruption so the caller can report a
 -- refusal and advance past that row. SQL filters scope before the keyset LIMIT.

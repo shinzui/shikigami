@@ -13,12 +13,13 @@ module Shikigami.Execution.Observation
     observeExecutionsForSessions,
     observeExecutionsUnderObjectives,
     observationSql,
+    observedDispatches,
     summaryCounts,
     summaryWait,
   )
 where
 
-import Contravariant.Extras (contrazip3)
+import Contravariant.Extras (contrazip2, contrazip3)
 import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Int (Int64)
@@ -34,7 +35,7 @@ import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
 import Keiro.Workflow.Types (WorkflowId, mkWorkflowId, unWorkflowId)
 import Shikigami.Execution.Attempt (AttemptPhase)
-import Shikigami.Execution.Identity (ExecutionRootId, OperationId)
+import Shikigami.Execution.Identity (AttemptId, ExecutionRootId, OperationId, parseAttemptId, parseOperationId)
 import Shikigami.Execution.Progress (PendingReceiptCount)
 import Shikigami.Execution.Transcript (ExecutionError (CorruptReplay), ExecutionId, ExecutionPhase, OperationSpec (..), OperationUncertainty, PermissionBinding, executionIdText, executionIdentity, operationIdFor)
 import Shikigami.Generated.Nominals (ObjectiveId)
@@ -188,6 +189,36 @@ observationSql =
   'uncertainOperations',(SELECT count(*) FROM shikigami.execution_transcript_operations o WHERE o.execution_id=e.execution_id AND o.state->'uncertain'='true'::jsonb),
   'updatedAt',e.updated_at) AS value) metadata
   """
+
+-- | Bound the input to a registered site reader. Verify both sides of the
+-- dispatch before trusting a locator. No execution payload is selected.
+observedDispatches :: ExecutionId -> NonEmpty OperationId -> Transaction (Maybe [(OperationId, AttemptId)])
+observedDispatches identifier keys
+  | NonEmpty.length keys > 32 = pure Nothing
+  | otherwise = do
+      rows <-
+        Tx.statement
+          (executionIdText identifier, toJSON keys)
+          ( preparable
+              """
+              SELECT o.operation_id,d.key,
+                COALESCE(d.value->>'executionId'=o.execution_id AND d.value->>'operationId'=o.operation_id
+                  AND d.value#>>'{request,operationId}'=o.operation_id AND d.value#>>'{request,attemptId}'=d.key,false)
+              FROM shikigami.execution_transcript_operations o
+              CROSS JOIN LATERAL jsonb_each(o.dispatches) d
+              WHERE o.execution_id=$1 AND o.operation_id IN (SELECT jsonb_array_elements_text($2))
+              LIMIT 33
+              """
+              (contrazip2 (E.param (E.nonNullable E.text)) (E.param (E.nonNullable E.jsonb)))
+              (D.rowList ((,,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.bool)))
+          )
+      pure (if length rows > 32 then Nothing else traverse decodePair rows)
+  where
+    decodePair (operation, attempt, True) = do
+      Right op <- pure (parseOperationId operation)
+      Right key <- pure (parseAttemptId attempt)
+      pure (op, key)
+    decodePair _ = Nothing
 
 -- Count accepted opportunities, including skipped worker submissions. Never
 -- expose the protected request, caller identifiers or an unchecked reason.
