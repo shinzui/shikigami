@@ -76,13 +76,17 @@ prepare counters (Views groups) source relations resources attention catalog set
       guard (granted scope ListRuns && (view == "fleet" || view == "overview" && granted scope ReadOverview))
       Right <$> parseFilters fields
   let key = (scope, view, filters)
-      release identifier = modifyMVarMasked_ groups \active -> case Map.lookup key active of
-        Nothing -> pure active
-        Just (Worker listeners thread) -> do
-          empty <- atomically do
-            modifyTVar' listeners (Map.delete identifier)
-            Map.null <$> readTVar listeners
-          if empty then cancel thread >> pure (Map.delete key active) else pure active
+      -- Never wait for a query to stop while holding the registry.
+      -- Another disconnect can arrive concurrently with server shutdown.
+      release identifier = do
+        retire <- modifyMVarMasked groups \active -> case Map.lookup key active of
+          Nothing -> pure (active, Nothing)
+          Just (Worker listeners thread) -> do
+            empty <- atomically do
+              modifyTVar' listeners (Map.delete identifier)
+              Map.null <$> readTVar listeners
+            pure (if empty then (Map.delete key active, Just thread) else (active, Nothing))
+        forM_ retire cancel
   pure \send -> do
     identifier <- UUID.nextRandom
     listener <- Viewer <$> newIORef 0 <*> pure send

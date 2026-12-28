@@ -130,6 +130,7 @@ application live native handle verify hooks providers catalog inventory relation
         atomically do
           when (code `elem` [401, 403]) (Stats.add (countersOf live) Stats.Denied 1)
           when (code == 429) (Stats.add (countersOf live) Stats.Overload 1)
+          when (pathInfo request == ["v1", "shikigami", "ops", "audit"] && code >= 500) (Stats.add (countersOf live) Stats.AuditUnavailable 1)
           when (mutationPath request && code >= 500) (Stats.add (countersOf live) Stats.CommandUnavailable 1)
         respond (mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>) response)
       reject = send . failure

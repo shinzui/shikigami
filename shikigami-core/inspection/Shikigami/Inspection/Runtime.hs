@@ -191,7 +191,9 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
                     _ : "shikigami" : "ops" : _ -> respond (failure status404 "not_found")
                     "shikigami" : "ops" : _ -> respond (failure status404 "not_found")
                     _ -> native req respond
-              let report = if isJust operations then Stats.report logger counters else id
+              let report = case (operations, settings.operations) of
+                    (Just _, Just config) -> Stats.report logger counters (Stats.probe counters inspectionStore handle (inspectionLimitInt settings.readDeadlineSeconds) config.deployment)
+                    _ -> id
               report $ Ops.withOpsHttpServer server application \listener -> do
                 Log.logInfo logger "inspection.listening" ["host" .= (inspectionHostText settings.host), "port" .= listener.serverPort, "scope" .= ("this-process" :: Text)]
                 result <- race (wait listener.serverThread >> fail "inspection listener stopped unexpectedly") (action (Just (InspectionRuntime listener.serverPort handle stats (readTVar metricsState.connectionCount))))

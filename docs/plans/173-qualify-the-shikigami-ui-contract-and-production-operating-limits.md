@@ -113,6 +113,16 @@ for another host, pack or replica topology.
 
 ## Surprises & Discoveries
 
+The first development load rehearsal failed the second capacity
+shutdown. It reported one view after the connection count had
+reached zero. A cancellation interrupting a sampler join could skip
+later entries. Disconnect now finalizes every entry, counts detach
+once even if unsubscribe is retried and removes retiring samplers
+before joining them. Keep all thresholds and rerun the full matrix.
+The operational snapshot also samples unresolved receipt age under
+the existing read budget. A missed probe increments an explicit
+counter. Audit endpoint failures have their own counter.
+
 The operations router branches before Keiro's composed native router.
 A guard on the native composition alone cannot protect this prefix.
 The development server also correctly refused a newer migration head

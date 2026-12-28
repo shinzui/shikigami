@@ -380,8 +380,17 @@ connectionLoop counters protocol settings handle hooks stats registry connection
               Nothing -> send (tag name (problem "view_limit")) >> pure current
               Just sub -> do
                 let modifyCount n = atomically (forM_ counters (\counter -> Stats.add counter Stats.Views n))
+                -- A cancelled unsubscribe can restore the old map entry.
+                -- Retry its idempotent detach without charging twice.
+                counted <- newTVarIO True
+                let release =
+                      sub `finally` atomically do
+                        charged <- readTVar counted
+                        when charged do
+                          writeTVar counted False
+                          forM_ counters (\counter -> Stats.add counter Stats.Views (-1))
                 modifyCount 1
-                pure (Map.insert name (token, sub `finally` modifyCount (-1)) current)
+                pure (Map.insert name (token, release) current)
       reader = forever do
         message <- WS.receiveDataMessage connection
         let command = case message of
@@ -414,5 +423,7 @@ connectionLoop counters protocol settings handle hooks stats registry connection
           used <- readTVar box.used
           charge box (negate (Seq.length q.pending + fromEnum (isJust q.flying))) (negate used)
           writeTVar box.queue emptyQueue {closed = True}
-        mapM_ snd current
+        -- A second cancellation while joining a sampler must not skip
+        -- the remaining views owned by this connection.
+        foldr (finally . snd) (pure ()) current
   (race_ reader writer `catch` (\(_ :: WS.ConnectionException) -> pure ())) `finally` cleanup
