@@ -239,6 +239,7 @@ test-suite flow-pack-watchdog-test
     settei-yaml,
     shibuya-core,
     shikigami-core,
+    shikigami-core:local-host,
     shikigami-migrations:test-support,
     shikigami-server,
     shikigami-workers,
