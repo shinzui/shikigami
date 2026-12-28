@@ -36,6 +36,7 @@ import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID4
 import Data.Vector qualified as Vector
 import Effectful (Eff)
+import Effectful.Dispatch.Static (unsafeEff_)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Pool qualified as Pool
@@ -423,72 +424,81 @@ tests fixture =
         refusedAssignmentSettlement fixture False,
       testCase "assignment unknown-count underflow refuses before coupled root reconciliation" $
         refusedAssignmentSettlement fixture True,
-      testCase "a gated Skill explains only the live review and accounts both model turns once" $
-        withRuntime fixture \app store base -> do
-          _ <- expectRight =<< run app Catalog.registerProjectionCatalog
-          ensureRunQueue store.pool >>= expectRight
-          let request = Fixture.routerJob "gated-usage"
-              wid = runJobWorkflowId request
-              declaration = workerDecl & #execution .~ Nothing
-              tool = mkDynTool "observe" "Observe fixture." (object []) (\_ -> pure (Right (ToolOutput.textToolOutput "observed")))
-              deps =
-                workflowDeps app store (base & #tools .~ mkRegistry [tool]) (mustRight (modelCatalog [])) declaration
-                  & #harness
-                  . #humanTools
-                  .~ [ExecutionValue.executionCoordinate "observe"]
-              execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId wid))
-              script n response
-                | n == 0 = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])))
-                | otherwise = response
-          (scripted, calls, _) <- Transcript.scriptedDriverRuntime app False script
-          let executor = (Agent.executionRuntime deps) {Executor.selectionRuntime = scripted.selectionRuntime}
-              drive = expectRight =<< driveExecutionForeground executor (Driver.ExecutionStart execution) 24
-          Agent.runAgentRunWorkflow deps request >>= (@?= Right Suspended)
-          drive >>= (@?= Nothing)
-          Just (state, _, ops) <- expectRight =<< run app (Durable.inspectExecution execution)
-          state.phase @?= Replay.Parked
-          [permission] <- pure [p | op <- ops, Just p <- [op.permission]]
-          let review = permission.reviewRequestId
-          tmp <- getTemporaryDirectory
-          unique <- UUID.toString <$> UUID4.nextRandom
-          let inbox = tmp <> "/usage-" <> unique
-              child = run app (runChildWorkflow (shikigamiWorkflowRunOptions app) Approval.approvalWorkflowName (approvalWorkflowId review) (Approval.approvalWorkflow (Approval.ApprovalWorkflowEnv (Inbox.localInboxNotifier inbox)) Nothing))
-              inspect db = expectRight =<< Explain.explainRun db wid getCurrentTime (Just (Inbox.matchesPendingApproval inbox))
-              actions db = do
-                view <- inspect db
-                pure [a | n <- view.nodes, Just a <- [n.action]]
-              usage db = compareUsage db wid
-          bracket_ (createDirectory inbox) (removeDirectoryRecursive inbox) do
-            child >>= (@?= Suspended)
-            actions store >>= (@?= [Explain.InspectReview review])
-            nested <- inspect store
-            Right (Just approval) <- Review.current store wid getCurrentTime
-            approval.deadline @?= permission.expiresAt
-            fmap (fmap (.reference)) <$> Review.current store wid (pure permission.expiresAt) >>= (@?= Right Nothing)
-            (visible, _) <- expectRight (Graph.project Graph.Local Graph.emptyAliases nested)
-            length (Graph.view visible).nodes @?= 3
-            length (Graph.view visible).edges @?= 2
-            Graph.expiry visible @?= Just permission.expiresAt
-            expired <- expectRight =<< Explain.explainRun store wid (pure permission.expiresAt) (Just (Inbox.matchesPendingApproval inbox))
-            [a | n <- expired.nodes, Just a <- [n.action]] @?= []
-            before <- usage store
-            before.summary.sent @?= Just 1
-            withStore app.connectionSettings \reopened -> do
-              actions reopened >>= (@?= [Explain.InspectReview review])
-              usage reopened >>= (@?= before)
-              [ask] <- Inbox.listPendingApprovals inbox
-              Just token <- pure (Inbox.pendingToken ask)
-              resolveApproval app token (Approved (object [])) >>= (@?= True)
-              actions reopened >>= (@?= [])
-              child >>= (@?= Completed (Approval.ApprovalResolved (Approved (object []))))
-              Just done <- drive
-              done.phase @?= Replay.Succeeded
-              assertCompleted =<< Agent.runAgentRunWorkflow deps request
-              after <- usage reopened
-              after.summary.sent @?= Just 2
-              assertCompleted =<< Agent.runAgentRunWorkflow deps request
-              usage reopened >>= (@?= after)
-              length <$> calls >>= (@?= 2),
+      testGroup
+        "gated Skill"
+        [ testCase (if allow then "accounts both model turns once" else "rejection removes the wait without executing the tool") $
+            withRuntime fixture \app store base -> do
+              _ <- expectRight =<< run app Catalog.registerProjectionCatalog
+              ensureRunQueue store.pool >>= expectRight
+              executions <- newIORef (0 :: Int)
+              let request = Fixture.routerJob "gated-usage"
+                  wid = runJobWorkflowId request
+                  declaration = workerDecl & #execution .~ Nothing
+                  tool = mkDynTool "observe" "Observe fixture." (object []) (\_ -> unsafeEff_ (modifyIORef' executions (+ 1)) >> pure (Right (ToolOutput.textToolOutput "observed")))
+                  deps =
+                    workflowDeps app store (base & #tools .~ mkRegistry [tool]) (mustRight (modelCatalog [])) declaration
+                      & #harness
+                      . #humanTools
+                      .~ [ExecutionValue.executionCoordinate "observe"]
+                  execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId wid))
+                  script n response
+                    | n == 0 = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])))
+                    | otherwise = response
+              (scripted, calls, _) <- Transcript.scriptedDriverRuntime app False script
+              let executor = (Agent.executionRuntime deps) {Executor.selectionRuntime = scripted.selectionRuntime}
+                  drive = expectRight =<< driveExecutionForeground executor (Driver.ExecutionStart execution) 24
+              Agent.runAgentRunWorkflow deps request >>= (@?= Right Suspended)
+              drive >>= (@?= Nothing)
+              Just (state, _, ops) <- expectRight =<< run app (Durable.inspectExecution execution)
+              state.phase @?= Replay.Parked
+              [permission] <- pure [p | op <- ops, Just p <- [op.permission]]
+              let review = permission.reviewRequestId
+              tmp <- getTemporaryDirectory
+              unique <- UUID.toString <$> UUID4.nextRandom
+              let inbox = tmp <> "/usage-" <> unique
+                  child = run app (runChildWorkflow (shikigamiWorkflowRunOptions app) Approval.approvalWorkflowName (approvalWorkflowId review) (Approval.approvalWorkflow (Approval.ApprovalWorkflowEnv (Inbox.localInboxNotifier inbox)) Nothing))
+                  inspect db = expectRight =<< Explain.explainRun db wid getCurrentTime (Just (Inbox.matchesPendingApproval inbox))
+                  actions db = do
+                    view <- inspect db
+                    pure [a | n <- view.nodes, Just a <- [n.action]]
+                  usage db = compareUsage db wid
+              bracket_ (createDirectory inbox) (removeDirectoryRecursive inbox) do
+                child >>= (@?= Suspended)
+                actions store >>= (@?= [Explain.InspectReview review])
+                nested <- inspect store
+                Right (Just approval) <- Review.current store wid getCurrentTime
+                approval.deadline @?= permission.expiresAt
+                fmap (fmap (.reference)) <$> Review.current store wid (pure permission.expiresAt) >>= (@?= Right Nothing)
+                (visible, _) <- expectRight (Graph.project Graph.Local Graph.emptyAliases nested)
+                length (Graph.view visible).nodes @?= 3
+                length (Graph.view visible).edges @?= 2
+                Graph.expiry visible @?= Just permission.expiresAt
+                expired <- expectRight =<< Explain.explainRun store wid (pure permission.expiresAt) (Just (Inbox.matchesPendingApproval inbox))
+                [a | n <- expired.nodes, Just a <- [n.action]] @?= []
+                before <- usage store
+                before.summary.sent @?= Just 1
+                withStore app.connectionSettings \reopened -> do
+                  actions reopened >>= (@?= [Explain.InspectReview review])
+                  usage reopened >>= (@?= before)
+                  [ask] <- Inbox.listPendingApprovals inbox
+                  Just token <- pure (Inbox.pendingToken ask)
+                  let decision = if allow then Approved (object []) else Rejected "operator refused"
+                  resolveApproval app token decision >>= (@?= True)
+                  fmap (fmap (.reference)) <$> Review.current reopened wid getCurrentTime >>= (@?= Right Nothing)
+                  actions reopened >>= (@?= [])
+                  child >>= (@?= Completed (Approval.ApprovalResolved decision))
+                  Just done <- drive
+                  readIORef executions >>= (@?= if allow then 1 else 0)
+                  when allow do
+                    done.phase @?= Replay.Succeeded
+                    assertCompleted =<< Agent.runAgentRunWorkflow deps request
+                    after <- usage reopened
+                    after.summary.sent @?= Just 2
+                    assertCompleted =<< Agent.runAgentRunWorkflow deps request
+                    usage reopened >>= (@?= after)
+                    length <$> calls >>= (@?= 2)
+        | allow <- [True, False]
+        ],
       testCase "new Skill parent awaits the driver and completes after its provider binding is retired" $
         withRuntime fixture \app store base -> withHttp \bindings observed -> do
           _ <- expectRight =<< run app Catalog.registerProjectionCatalog

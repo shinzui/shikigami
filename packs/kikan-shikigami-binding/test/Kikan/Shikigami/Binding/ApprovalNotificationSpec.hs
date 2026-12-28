@@ -20,7 +20,7 @@ import Kikan.Shikigami.Binding.Outputs (Priority (..), SignalType (..))
 import Network.HTTP.Types (Status, hContentType, status200, status204, status403, status404, status500)
 import Network.Wai (Application, pathInfo, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (testWithApplication)
-import Shikigami.Agent.Approval (ApprovalRequest (..), ReviewRequestId, parseReviewRequestId)
+import Shikigami.Agent.Approval (ApprovalRequest (..), ReviewRequestId, parseReviewRequestId, reviewDetailPath)
 import Shikigami.Agent.Approval.Workflow (ApprovalNotificationError (..), ApprovalNotifier (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Approval.Channel (composeApprovalNotifier)
@@ -43,6 +43,7 @@ tests =
         mapM_
           (\fragment -> assertBool ("missing approval message fragment: " <> Text.unpack fragment) (fragment `Text.isInfixOf` message))
           [ "Review: review_a6ef7db1-ecd3-5923-a9ce-3f95ffa4cde4",
+            reviewDetailPath reviewId,
             awakeableToken,
             "Deadline: 60 seconds",
             "--approve",
@@ -65,6 +66,7 @@ tests =
           (.postAsk) notifier reviewId awakeableId (either (error . show) id (parseDuration 60)) request >>= (@?= Right ())
           posted <- readIORef messages
           posted @?= firstDelivery <> firstDelivery
+          assertBool "both deliveries link to the same operator review" (length (filter (Text.isInfixOf (reviewDetailPath reviewId)) posted) == 2)
           assertBool "Danwa receives the review id" (any (Text.isInfixOf "review_a6ef7db1-ecd3-5923-a9ce-3f95ffa4cde4") posted)
           assertBool "Danwa receives the opaque token" (any (Text.isInfixOf awakeableToken) posted),
       testCase "Danwa notifier classifies retryable and permanent HTTP failures" do

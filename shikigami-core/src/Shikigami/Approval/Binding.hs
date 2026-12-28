@@ -2,7 +2,7 @@
 
 -- | Private approval metadata. The version lives in the original ingest
 -- object so a missing row cannot turn a guarded wait into a legacy one.
-module Shikigami.Approval.Binding (Subject (..), Binding (..), Stored (..), stamp, inputDigest, publishTx, lookupTx) where
+module Shikigami.Approval.Binding (Subject (..), Binding (..), Stored (..), stamp, publicReference, inputDigest, publishTx, lookupTx) where
 
 import Data.Aeson (FromJSON, ToJSON (..), Value (..), object, (.=))
 import Data.Aeson qualified as A
@@ -11,6 +11,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Data.UUID (UUID)
+import Data.UUID.V5 qualified as UUID
 import GHC.Generics (Generic)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
@@ -20,6 +21,7 @@ import Hasql.Transaction qualified as Tx
 import Keiro.Workflow (WorkflowExpectation (..), WorkflowKey, unWorkflowId)
 import Keiro.Workflow.Guard qualified as Guard
 import Shikigami.Decision.Contract (versionedDigest)
+import Shikigami.Prelude (nameBytes)
 
 data Subject = Output Text | Permission Text UTCTime | Other
   deriving stock (Eq, Show, Generic)
@@ -41,6 +43,11 @@ stamp :: Value -> Value
 stamp (Object fields) = Object (KM.insert "reviewVersion" (Number 1) fields)
 stamp value = value
 
+-- Derive an opaque navigation key distinct from both the workflow id
+-- and its secret allocation. Only a live binding can resolve this key.
+publicReference :: Text -> UUID
+publicReference key = UUID.generateNamed UUID.namespaceURL (nameBytes ("shikigami.operations.review/1/" <> key))
+
 inputDigest :: Value -> Text
 inputDigest = versionedDigest "shikigami.approval.ingest/1"
 
@@ -59,11 +66,11 @@ publishTx fresh identifier parent generation child subject stored =
               key = unWorkflowId (snd child)
           if fresh
             then
-              Tx.statement (object ["review" .= identifier, "id" .= key, "binding" .= binding]) $
+              Tx.statement (object ["reference" .= publicReference identifier, "review" .= identifier, "id" .= key, "binding" .= binding]) $
                 preparable
                   """
-                  INSERT INTO shikigami.approval_bindings(review_id,child_id,binding)
-                  VALUES ($1::jsonb->>'review',$1->>'id',$1->'binding')
+                  INSERT INTO shikigami.approval_bindings(review_ref,review_id,child_id,binding)
+                  VALUES (($1::jsonb->>'reference')::uuid,$1->>'review',$1->>'id',$1->'binding')
                   ON CONFLICT DO NOTHING RETURNING true
                   """
                   (E.param (E.nonNullable E.jsonb))

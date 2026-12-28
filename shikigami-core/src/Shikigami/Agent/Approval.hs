@@ -13,6 +13,7 @@ module Shikigami.Agent.Approval
     ReviewRequestId,
     parseReviewRequestId,
     reviewRequestIdText,
+    reviewDetailPath,
     ApprovalPolicySnapshot (..),
     reviewRequestIdFor,
     approvalWorkflowId,
@@ -207,6 +208,11 @@ reviewRequestIdFor (unWorkflowName -> workflowName) (unWorkflowId -> workflowId)
 
 reviewRequestIdText :: ReviewRequestId -> Text
 reviewRequestIdText (ReviewRequestId reviewId) = reviewId
+
+-- | The notifier may run before parking. Navigation still requires
+-- a current wait and an independently authenticated operator.
+reviewDetailPath :: ReviewRequestId -> Text
+reviewDetailPath key = "/v1/shikigami/ops/approvals/review_" <> UUID.toText (Binding.publicReference (reviewRequestIdText key))
 
 approvalWorkflowId :: ReviewRequestId -> WorkflowId
 approvalWorkflowId = knownWorkflowId . reviewRequestIdText

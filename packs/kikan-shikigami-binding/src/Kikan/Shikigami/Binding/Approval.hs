@@ -28,6 +28,7 @@ import Shikigami.Agent.Approval
   ( ApprovalChannel,
     ApprovalRequest (..),
     ReviewRequestId,
+    reviewDetailPath,
     reviewRequestIdText,
   )
 import Shikigami.Agent.Approval.Workflow (ApprovalNotificationError (..))
@@ -82,6 +83,7 @@ renderApprovalMessage reviewId awakeableId deadline ApprovalRequest {prompt, con
     "\n"
     [ "Approval required",
       "Review: " <> reviewRequestIdText reviewId,
+      "Operator review " <> reviewDetailPath reviewId,
       "Prompt: " <> bounded 1_000 prompt,
       "Context: " <> bounded 2_000 (LazyText.toStrict (encodeToLazyText context)),
       "Deadline: " <> Text.pack (show (floor (nominalDiffTimeToSeconds (durationTime deadline)) :: Integer)) <> " seconds",

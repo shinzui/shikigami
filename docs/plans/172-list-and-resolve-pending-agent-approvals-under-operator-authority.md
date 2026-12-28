@@ -105,6 +105,17 @@ owner races and full regression.
 journals its parent input before the spawn, as an actual agent does.
 The guard correctly refused the former unregistered synthetic parent.
 
+2026-12-28. A retry of the same Danwa ask now carries the same operator
+detail path. Derive a separate navigation UUID from the canonical review
+commitment when admitting a new wait. Existing private allocations and
+stored references remain unchanged. The request can precede suspension
+and never grants access. All four binding notification tests passed.
+The listening fixture verifies the actual path against the parked item.
+A gated Skill now exercises both decisions. The wait disappears before
+resumption and rejection executes the protected tool zero times. The
+approval path invokes it once. All 52 focused PostgreSQL tests passed,
+including the worker owner and delegation cases.
+
 ## Surprises & Discoveries
 
 2026-12-28. The scheduler's claimed time can be synthetic in a test.

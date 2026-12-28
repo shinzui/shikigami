@@ -113,6 +113,11 @@ decision grant. Bind one answer per preview. Only offer decisions when
 the server can describe their consequences without private arguments.
 A decision authorizes no downstream action by itself.
 
+A notification may include a relative detail path derived from the
+canonical request commitment. Use a separate namespace for navigation.
+A link can resolve only through a stored public reference and a live
+authorized review. Keep CLI resolution tokens outside the operator API.
+
 ## Owner evidence
 
 The [Keiro 0.29 cohort](../dependency-cohort.md) supports these checks via
