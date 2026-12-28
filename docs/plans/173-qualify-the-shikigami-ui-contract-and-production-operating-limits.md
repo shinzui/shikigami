@@ -111,6 +111,20 @@ of disabled. Require all workflows to finish, overload to refuse,
 all receipts preserved and all gauges released. Do not infer limits
 for another host, pack or replica topology.
 
+The second development matrix ran all three pairs with zero active
+slots at shutdown. The extended driver also measures durable review
+confirmations, observes database occupancy and holds the last capacity
+arm across two full selection expiry periods. It asserts the original
+thresholds. The fresh child race returned 409 and left the entire
+seven-member tree suspended. Restored decisions, owner markers,
+audit and root rows compared equal in the development trial. A
+separate claim survived SIGKILL with an open socket and finished
+once after the lease expired. The previous binary upgrade, clean
+candidate and independent kit still need acceptance evidence.
+[FRIC-168](../friction-log/168-a-fresh-apple-guest-lost-an-apt-signature-file-during-bootstrap.md)
+records a transient guest signature verification failure. Recreating
+the guest preserved package verification.
+
 ## Surprises & Discoveries
 
 The first development load rehearsal failed the second capacity

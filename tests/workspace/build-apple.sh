@@ -5,8 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 attribute=${1:-packages.aarch64-linux.shikigami-runtime}
 [[ "$attribute" =~ ^packages\.aarch64-linux\.[a-zA-Z0-9._-]+$ ]] || { echo 'Expected a packages.aarch64-linux.<package> attribute' >&2; exit 64; }
+source_ref=.
+if [[ -n ${SHIKIGAMI_BUILD_REV:-} ]]; then
+  revision=$(git rev-parse --verify "$SHIKIGAMI_BUILD_REV^{commit}")
+  source_ref="git+file:$PWD?rev=$revision"
+fi
 probe=${2:-}
-[[ $# -le 2 && ( -z "$probe" || "$probe" =~ ^bin/[a-zA-Z0-9_-]+$ ) ]] || { echo 'Optional probe must be bin/<executable>' >&2; exit 64; }
+[[ $# -le 2 && ( -z "$probe" || "$probe" == operations || "$probe" =~ ^bin/[a-zA-Z0-9_-]+$ ) ]] || { echo 'Optional probe must be operations or bin/<executable>' >&2; exit 64; }
 taskdir=$(mktemp -d /tmp/shikigami-workspace-build.XXXXXX)
 name="shikigami-workspace-build-$(date -u +%Y%m%d%H%M%S)-$$"
 port=$(python3 - <<'PY'
@@ -69,7 +74,7 @@ nix store info --store "$target"
 # Limit build load; FRIC-21 also recurred at two cores. A stalled build can use
 # the configured remote builder while runtime qualification stays in Apple containers.
 nix build --cores 2 --option timeout 3600 --option max-silent-time 600 --print-build-logs \
-  --store "$target" ".#$attribute" --no-link --no-write-lock-file --json > "$taskdir/result.json"
+  --store "$target" "$source_ref#$attribute" --no-link --no-write-lock-file --json > "$taskdir/result.json"
 runtime=$(python3 - "$taskdir/result.json" <<'PY'
 import json,sys
 result=json.load(open(sys.argv[1]))
@@ -77,7 +82,15 @@ assert len(result)==1
 print(result[0]['outputs']['out'])
 PY
 )
-if [[ -n "$probe" ]]; then
+if [[ $probe == operations ]]; then
+  if [[ $source_ref == . ]]; then source_ref="path:$PWD"; fi
+  # Use this checkout's locked PostgreSQL, and run the test as an unprivileged user.
+  postgres=$(nix build --store "$target" --no-link --print-out-paths --impure --expr \
+    "(builtins.getFlake \"$source_ref\").inputs.nixpkgs.legacyPackages.aarch64-linux.postgresql_18")
+  container exec --interactive "$name" /usr/sbin/runuser -u nobody -- /usr/bin/env -i \
+    PATH="$runtime/bin:$postgres/bin:/usr/bin:/bin" HOME=/tmp TMPDIR=/tmp LANG=C.UTF-8 \
+    /usr/bin/timeout 120 /bin/bash -s <tests/operations/probe-linux.sh | tee "$taskdir/probe.log"
+elif [[ -n "$probe" ]]; then
   # Execute the exact output in this native arm64 guest with no host credentials,
   # ambient API keys, login state or mounts. A build alone is not runtime proof.
   container exec "$name" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp TMPDIR=/tmp \

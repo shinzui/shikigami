@@ -375,3 +375,7 @@ operations-contract:
 # Disposable qualification from installed roles. No host service credentials.
 operations-qualify mode="smoke":
     bash tests/operations/qualify.sh {{quote(mode)}}
+
+# Package the independent native driver and browser assets without secrets.
+operations-kit out:
+    bash tests/operations/bundle.sh {{quote(out)}} "${OPERATIONS_CANDIDATE:-HEAD}"

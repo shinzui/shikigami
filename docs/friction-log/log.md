@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+* **Update**: FRIC-168 accepted: The immediately repeated guest installed dependencies successfully without a trust change.
+
+
+* **Addition**: FRIC-168 records detour environment friction with mori://apple/container: A fresh Apple guest lost an apt signature file during bootstrap
+
+
 * **Update**: FRIC-167 resolved: All 115 watchdog tests pass without exposing private approval or cancellation writers to packs.
 
 

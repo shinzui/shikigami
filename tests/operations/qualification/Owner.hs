@@ -6,10 +6,10 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 -- Fixture writer only. No application types cross the consumer boundary.
-module Owner (withOwners, verifyParent) where
+module Owner (withOwners, verifyParent, seedLoad, legacyCharge, lateChild) where
 
 import Baikai.Options (emptyOptions)
-import Control.Monad (forM_)
+import Control.Monad (forM_, unless, void)
 import Data.Aeson
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
@@ -52,8 +52,8 @@ withOwners action = do
   connection <- T.pack <$> getEnv "PG_CONNECTION_STRING"
   withStore (defaultConnectionSettings connection) \store -> do
     controlled store
-    delegates store
-    settle <- accounting store
+    delegates False store
+    settle <- accounting False store
     action settle
 
 controlled :: KirokuStore -> IO ()
@@ -83,8 +83,13 @@ controlled store = do
   Right () <- (postgresRecord store.pool).append (RecordEvent stamp (Just wid) principal unspecifiedTier (Just agent) entry)
   pure ()
 
-delegates :: KirokuStore -> IO ()
-delegates store = do
+lateChild :: IO ()
+lateChild = do
+  connection <- T.pack <$> getEnv "PG_CONNECTION_STRING"
+  withStore (defaultConnectionSettings connection) (delegates True)
+
+delegates :: Bool -> KirokuStore -> IO ()
+delegates late store = do
   stamp <- getCurrentTime
   let input name = do
         Right agent <- pure (mkAgentName name)
@@ -105,12 +110,12 @@ delegates store = do
           job <- input name
           pure job {parentRunWorkflowId = Just pid, triggerKind = TriggeredByDelegation}
       )
-      ["one", "two", "three", "four", "hidden"]
+      (if late then ["late"] else ["one", "two", "three", "four", "hidden"])
   Right () <-
     runStoreIO
       store
       ( runTransaction do
-          seed parent
+          unless late (seed parent)
           forM_ children \child -> do
             let wid = runJobWorkflowId child
             registerChildTx (unWorkflowId wid) workflow (unWorkflowId pid) workflow (childResultStepName wid)
@@ -118,7 +123,7 @@ delegates store = do
             step pid (childSpawnStepName wid) (toJSON ())
       )
   now <- getCurrentTime
-  forM_ (parent : children) \job -> do
+  forM_ (if late then children else parent : children) \job -> do
     Right () <- runStoreIO store (markInstanceSuspendedAwaitingTraced True agentRunWorkflowName (runJobWorkflowId job) 0 "wait-fixture")
     Right kind <- pure (mkRecordKind "run.admitted")
     Right principal <- pure (identityText job.identity)
@@ -126,8 +131,8 @@ delegates store = do
     Right () <- (postgresRecord store.pool).append (RecordEvent now (Just (runJobWorkflowId job)) principal unspecifiedTier (Just job.agentName) entry)
     pure ()
 
-accounting :: KirokuStore -> IO (IO ())
-accounting store = do
+accounting :: Bool -> KirokuStore -> IO (IO ())
+accounting legacy store = do
   now <- getCurrentTime
   rid <- newExecutionRootId
   let jobFor name = do
@@ -147,7 +152,7 @@ accounting store = do
             assignment = assignmentIdFor raw
         Right principal <- pure (identityText job.identity)
         Right () <- transact do
-          upsertInstanceTx raw workflow 0 WfCompleted Nothing
+          unless legacy (upsertInstanceTx raw workflow 0 WfCompleted Nothing)
           step "ingest-job" (toJSON job)
           step "complete" (toJSON (StepProduced ()))
           Facts.recordMember (Facts.Member assignment raw (agentNameText job.agentName) principal (Just key) (unWorkflowId <$> job.parentRunWorkflowId) Nothing Nothing 0 Nothing Nothing True)
@@ -165,7 +170,7 @@ accounting store = do
         Right (Right (Calls.NewCall receipt)) <- transact (Calls.reserveSelectionCallTx selection policy request (executionDigest key) now)
         pure receipt
       terminal count = Calls.RecordedOutcome Calls.CallTerminal (Map.fromList [(Tokens, amount count), (CostMicroUsd, amount 0)]) [] Nothing Nothing Nothing (Just (Facts.Observation 1 (Just (fromInteger count)) (Just 0) (Just 0) (Just 0) Nothing (Just (fromInteger count)) Nothing Nothing))
-  parent <- jobFor "accounting"
+  parent <- jobFor (if legacy then "predecessor" else "accounting")
   let pid = runJobWorkflowId parent
   Right (Right enrolled) <- transact (allocateRootForWorkflowTx rid (CompatibilityAgent parent.agentName) parent.agentName pid Nothing (Envelope limits (addUTCTime 3600 now)))
   True <- pure (enrolled == rid)
@@ -188,3 +193,37 @@ verifyParent raw expected = do
       Nothing | expected == "succeeded" -> pure ()
       Just (Status.RunFailure Status.BehaviorFailed "output kind local.report is not registered") | expected == "failed" -> pure ()
       _ -> fail "unexpected owner failure"
+
+seedLoad :: IO ()
+seedLoad = do
+  connection <- T.pack <$> getEnv "PG_CONNECTION_STRING"
+  withStore (defaultConnectionSettings connection) \store -> do
+    Right agent <- pure (mkAgentName "archive")
+    Right kind <- pure (mkRecordKind "run.admitted")
+    forM_ [1 .. 128 :: Int] \ix -> do
+      now <- getCurrentTime
+      Right key <- pure (parseRunKey ("archived-" <> T.pack (show ix)))
+      let job = addressedRunJob now (compatibilityIdentity agent) agent AgentWorkflowRoute (object []) key
+          wid = runJobWorkflowId job
+          raw = unWorkflowId wid
+          workflow = unWorkflowName agentRunWorkflowName
+          step name value = recordStepTx (WorkflowStepRow raw workflow 0 name value now)
+      Right principal <- pure (identityText job.identity)
+      Right () <-
+        runStoreIO
+          store
+          ( runTransaction do
+              upsertInstanceTx raw workflow 0 WfCompleted Nothing
+              step "ingest-job" (toJSON job)
+              step "complete" (toJSON (StepProduced ()))
+          )
+      Right entry <- pure (mkRecordEntry kind (object ["idempotencyKey" .= runKeyText key]))
+      Right () <- (postgresRecord store.pool).append (RecordEvent now (Just wid) principal unspecifiedTier (Just agent) entry)
+      pure ()
+
+-- The old schema lacks the new incarnation and suspension fields. The
+-- rollout fixture installs its historical summary after the owner writes.
+legacyCharge :: IO ()
+legacyCharge = do
+  connection <- T.pack <$> getEnv "PG_CONNECTION_STRING"
+  withStore (defaultConnectionSettings connection) (void . accounting True)

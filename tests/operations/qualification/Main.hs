@@ -7,179 +7,30 @@
 
 module Main where
 
-import Control.Concurrent (threadDelay)
 import Control.Exception
 import Control.Monad
 import Data.Aeson
-import Data.Aeson.Types (parseMaybe)
 import Data.ByteString.Char8 qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef
-import Data.List (find, isInfixOf)
-import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Time
-import Data.UUID qualified as UUID
-import Data.UUID.V4 qualified as UUID
 import Gateway hiding (role)
 import Network.HTTP.Client qualified as H
 import Network.HTTP.Types
-import Network.Socket qualified as N
 import Network.Wai.Handler.Warp qualified as Warp
 import Network.WebSockets qualified as WS
 import OperationsClient qualified as Client
-import Owner (verifyParent, withOwners)
-import System.Directory
+import Owner (lateChild, verifyParent, withOwners)
 import System.Environment
-import System.Exit
 import System.IO
 import System.Process
 import System.Timeout
 
-check :: String -> Bool -> IO ()
-check label ok = unless ok (fail label)
-
-secret :: IO B.ByteString
-secret = UUID.toASCIIBytes <$> UUID.nextRandom
-
-run :: String -> [String] -> IO String
-run name args = do
-  outcome <- timeout 60000000 (readProcessWithExitCode name args "")
-  case outcome of
-    Just (ExitSuccess, out, _) -> pure out
-    _ -> fail ("failed executable " ++ name)
-
-role :: String -> [String] -> IO a -> IO a
-role binary args action = withFile (binary ++ ".log") AppendMode \logfile ->
-  withCreateProcess (proc binary args) {std_in = NoStream, std_out = UseHandle logfile, std_err = UseHandle logfile} \_ _ _ ph -> do
-    result <- action
-    exited <- getProcessExitCode ph
-    check (binary ++ " stopped") (exited == Nothing)
-    pure result
-
-await :: String -> IO Bool -> IO ()
-await label condition = do
-  let loop = condition >>= \ready -> unless ready (threadDelay 100000 >> loop)
-  timeout 20000000 loop >>= check ("timeout " ++ label) . (== Just ())
-
-free :: IO Int
-free = bracket Warp.openFreePort (N.close . snd) (pure . fst)
-
-sql :: String -> IO [String]
-sql statement = lines <$> run "psql" ["-XAt", "-v", "ON_ERROR_STOP=1", "-c", statement]
-
-database :: IO a -> IO a
-database action = do
-  dir <- getCurrentDirectory
-  let sock = dir ++ "/socket"
-  version <- run "initdb" ["--version"]
-  check "PostgreSQL 18 required" (" 18." `isInfixOf` version)
-  setEnv "PGHOST" sock
-  setEnv "PGDATABASE" "postgres"
-  setEnv "DATABASE_URL" ("host=" ++ sock ++ " dbname=postgres")
-  setEnv "PG_CONNECTION_STRING" ("host=" ++ sock ++ " dbname=postgres")
-  void (run "initdb" ["-D", "db", "--auth-local=trust", "--auth-host=reject", "--encoding=UTF8", "--no-locale"])
-  let pg args = void (run "pg_ctl" (["-D", "db", "-w"] ++ args))
-  bracket_ (pg ["start", "-l", "pg.log", "-o", "-k " ++ sock ++ " -h ''"]) (pg ["stop", "-m", "fast"]) action
-
-type Keys = [Login]
-
-who :: Keys -> String -> Login
-who keys label = case find ((== label) . roleName) keys of
-  Just entry -> entry
-  Nothing -> error "missing session"
-  where
-    roleName (Login name _ _) = name
-
-install :: Int -> [String] -> IO Keys
-install rev runs = do
-  now <- getCurrentTime
-  let expires = addUTCTime 900 now
-      reader = ["agents.list", "agents.read", "overview.read", "runs.read", "runs.list", "graph.read", "relations.read", "usage.read", "evidence.read", "attention.read"] :: [Text]
-      writer = reader ++ ["commands.submit", "receipts.read"]
-      users = [("viewer", reader), ("reviewer", ["runs.read", "reviews.read"]), ("controller", writer ++ ["reviews.read"]), ("approver", writer ++ ["reviews.read", "reviews.decide"]), ("auditor", ["audit.read"])]
-      doc entry = object ["deployment" .= String "qualification", "revision" .= rev, entry]
-  keys <- forM users \(name, _) -> Login name <$> secret <*> secret
-  let operator (name, rights) =
-        object
-          [ "subject" .= name,
-            "token" .= B.unpack (who keys name).bearer,
-            "operations" .= rights,
-            "expires" .= expires,
-            "restrictions" .= object ["agent" .= (if name == "viewer" then String "portable-note" else Null), "repository" .= Null, "objective" .= Null, "run" .= Null]
-          ]
-  roots <- sql "SELECT root_id FROM shikigami.execution_root_origins ORDER BY root_id"
-  let grant entry = ["subject" .= String "controller", "expires" .= expires, entry]
-  encodeFile "policy.next" (doc ("operators" .= map operator users))
-  encodeFile
-    "assignments"
-    ( object
-        [ "deployment" .= String "qualification",
-          "revision" .= rev,
-          "roots" .= [object (grant ("root" .= rid)) | rid <- roots, rev /= 2],
-          "runs" .= [object (("command" .= String "cancel-run") : grant ("run" .= rid)) | rid <- runs]
-        ]
-    )
-  void $ run "shikigami" ["admin", "publish-root-grants", "--policy", "policy.next", "--grants", "assignments"]
-  renameFile "policy.next" "policy"
-  pure keys
-
-agent :: [String] -> IO String
-agent args = run "shikigami" (["agent", "run", "--set", "trust.tier=local-operator", "--set", "approval.require_outputs=local.report", "--agent", "agents/proof/portable-note.dhall"] ++ args)
-
-park :: String -> IO String
-park label = do
-  out <- agent ["--payload", "{\"topic\":\"PRIVATE_PROBE_" ++ label ++ "\"}"]
-  [rid] <- pure [key | ("Run" : key : "waits" : _) <- map words (lines out)]
-  pure rid
-
-type Call = String -> String -> Maybe Value -> Int -> IO Value
-
-request :: H.Manager -> Int -> Keys -> Call
-request manager port keys label path body code = do
-  target <- H.parseRequest (address port ++ base ++ path)
-  let headers = [(hAuthorization, "Bearer " <> (who keys label).session), (hOrigin, B.pack (address port)), (hContentType, "application/json")]
-  key <- secret
-  response <- H.httpLbs target {H.method = maybe methodGet (const methodPost) body, H.requestHeaders = headers ++ [("Idempotency-Key", key) | path == "commands"], H.redirectCount = 0, H.requestBody = H.RequestBodyLBS (maybe "" encode body)} manager
-  let bytes = L.toStrict (H.responseBody response)
-      actual = statusCode (H.responseStatus response)
-  check (label ++ " " ++ takeWhile (\c -> c /= '/' && c /= '?') path ++ " expected " ++ show code ++ " received " ++ show actual) (actual == code)
-  check "sensitive wire data" (all (\needle -> not (needle `B.isInfixOf` bytes)) (["PRIVATE_PROBE", "private-reason", "awakeableId"] ++ map (.bearer) keys))
-  maybe (fail "malformed reply") pure (decode (H.responseBody response))
-
-field :: (FromJSON a) => Value -> Key -> a
-field value key = maybe (error ("missing " ++ show key)) id (parseMaybe (withObject "response" (.: key)) value)
-
-nodes :: Value -> [Value]
-nodes page = map (\edge -> field edge "node") (field page "edges")
-
-ident :: Value -> String
-ident row = field row "id"
-
-withHost :: H.Manager -> Int -> Int -> B.ByteString -> Bool -> IO a -> IO a
-withHost manager port upstream native writes action = do
-  dir <- getCurrentDirectory
-  public <- free
-  let origins = [address port]
-      settings =
-        object
-          [ "host" .= String "127.0.0.1",
-            "port" .= upstream,
-            "readToken" .= B.unpack native,
-            "allowedOrigins" .= origins,
-            "operations" .= object ["deployment" .= String "qualification", "reads" .= True, "mutations" .= writes, "origins" .= origins, "grantsFile" .= (dir ++ "/policy")]
-          ]
-  setEnv "SHIKIGAMI_INSPECTION" (B.unpack (L.toStrict (encode settings)))
-  role "shikigami-server" ["--host", "127.0.0.1", "--port", show public, "--set", "agents.directory=agents/proof", "--set", "http.auth.mode=bearer"] do
-    let ready p path headers =
-          ( do
-              response <- Client.fetch manager p methodGet path headers
-              pure (H.responseStatus response == status200)
-          )
-            `catch` (\(_ :: H.HttpException) -> pure False)
-    await "public readiness" (ready public "/health/ready" [])
-    forM_ ["/keiro/health", "/keiro/ready"] \path -> await path (ready upstream path [(hAuthorization, "Bearer " <> native)])
-    action
+import Data.List (isInfixOf)
+import Load (loadTrials)
+import Recovery (recovery)
+import Support
+import System.Directory
 
 exercise :: H.Manager -> Int -> Keys -> IO ()
 exercise manager port keys = do
@@ -305,17 +156,7 @@ scenario = do
   nonce <- secret
   html <- L.readFile "web/browser.html"
   active <- newIORef []
-  dir <- getCurrentDirectory
-  let setting =
-        object
-          [ "host" .= String "127.0.0.1",
-            "port" .= upstream,
-            "readToken" .= B.unpack native,
-            "allowedOrigins" .= [address port],
-            "operations" .= object ["deployment" .= String "qualification", "reads" .= True, "mutations" .= True, "origins" .= [address port], "grantsFile" .= (dir ++ "/policy")]
-          ]
-  setEnv "SHIKIGAMI_INSPECTION" (B.unpack (L.toStrict (encode setting)))
-
+  configure port upstream native True True []
   done <- newIORef False
   withOwners \settle -> serve manager endpoint upstream active nonce html done do
     initial <- install 1 [second]
@@ -323,6 +164,13 @@ scenario = do
     putStrLn "read only"
     withHost manager port upstream native False do
       perimeter manager port upstream initial
+      let readOnly = request manager port initial
+      void (readOnly "expired" "capabilities" Nothing 401)
+      bracket_ (renameFile "policy" "offline") (renameFile "offline" "policy") $
+        void (readOnly "viewer" "capabilities" Nothing 503)
+      [_, _, item, _] <- nodes <$> readOnly "controller" "approvals" Nothing 200
+      void (readOnly "controller" "commands/preview" (Just (object ["kind" .= String "cancel-run", "target" .= (field item "run" :: String)])) 404)
+      ["0"] <- sql "SELECT count(*) FROM shikigami.operator_receipts"
       exercise manager port initial
       revocation manager port active initial
       putStrLn "browser"
@@ -331,17 +179,26 @@ scenario = do
     withdrawn <- install 2 []
     writeIORef active withdrawn
     withHost manager port upstream native True do
+      retired <- Client.fetch manager upstream methodGet (base ++ "capabilities") [(hAuthorization, "Bearer " <> (who initial "viewer").bearer)]
+      check "superseded bearer" (H.responseStatus retired == status401)
       let call = request manager port withdrawn
       [_, _, item, _] <- nodes <$> call "controller" "approvals" Nothing 200
       void (call "controller" "commands/preview" (Just (object ["kind" .= String "cancel-run", "target" .= (field item "run" :: String)])) 404)
       ["0"] <- sql "SELECT count(*) FROM shikigami.operator_receipts"
       pure ()
-    keys <- install 3 [second]
+    keys <- install 3 (second : map ("private-trace-" ++) ["coordinator", "one", "two", "three", "four", "hidden", "late"])
     writeIORef active keys
     putStrLn "supervision"
     withHost manager port upstream native True do
       let call = request manager port keys
       [pending, _, _, _] <- nodes <$> call "approver" "approvals" Nothing 200
+      [coordinator] <- nodes <$> call "controller" "runs?agent=coordinator" Nothing 200
+      preview <- call "controller" "commands/preview" (Just (object ["kind" .= String "cancel-run", "target" .= ident coordinator])) 200
+      lateChild
+      void (call "controller" "commands" (Just (object ["preview" .= (field preview "preview" :: String), "confirm" .= True, "reason" .= String "private-reason"])) 409)
+      ["7"] <- sql "SELECT count(*) FROM keiro.keiro_workflows WHERE workflow_id LIKE 'private-trace-%' AND status='suspended'"
+      ["0"] <- sql "SELECT count(*) FROM shikigami.operator_receipts"
+      putStrLn "stale tree refused"
       void (command call "approver" "approve-review" (ident pending))
       unsetEnv "SHIKIGAMI_INSPECTION"
       void (agent ["--resume", local])
@@ -406,6 +263,9 @@ scenario = do
         hurl port keys
         putStrLn "Hurl passed"
 
+servedFor :: String -> (IO () -> IO ())
+servedFor name action = H.newManager H.defaultManagerSettings >>= \manager -> served manager name action
+
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
@@ -418,9 +278,24 @@ main = do
     putStrLn label
     check "mixed package revisions" (profile == "development" || take 7 rev `isInfixOf` label)
     pure label
-  check "mode" (mode == "smoke")
+  check "mode" (mode `elem` ["smoke", "load", "recovery"])
   let report ok = do
         L.putStr (encode (object ["candidate" .= rev, "profile" .= profile, "mode" .= mode, "versions" .= versions, "passed" .= ok, "productionQualified" .= False]))
         putStrLn ""
-  database scenario `onException` report False
+  let trial = case mode of
+        "load" -> loadTrials (servedFor "shikigami-worker")
+        "recovery" -> recovery scenario
+        _ -> scenario
+  (database trial >> scanLogs) `onException` report False
   report True
+
+scanLogs :: IO ()
+scanLogs = do
+  keys <- B.lines <$> B.readFile "canaries"
+  let probes = ["PRIVATE_PROBE", "private-reason"] ++ keys
+  forM_ ["shikigami-server.log", "shikigami-worker.log", "shikigami-scheduler.log"] \path -> do
+    exists <- doesFileExist path
+    when exists do
+      content <- B.readFile path
+      check ("credential in " ++ path) (not (any (\probe -> B.isInfixOf probe content) probes))
+  putStrLn "role log canaries absent"
