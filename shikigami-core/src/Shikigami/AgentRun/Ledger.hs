@@ -51,7 +51,7 @@ import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions qualified as Tx
 import Keiro.PGMQ qualified as Job
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Pgmq (Message (..), MessageBody (..), MessageId (..), ReadMessage (..))
 import Pgmq.Hasql.Statements.Message qualified as PgmqStatements
 import Relay.Pagination (Connection, CursorError, PageRequest)
@@ -67,6 +67,7 @@ import Shikigami.Objective.Types (AccessPrincipal (VerifiedCaller), ObjectiveSet
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue (enqueueRunJobTx)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 
 httpRunKey :: AgentName -> RequestKey -> RunKey
 httpRunKey agent key = runKeyWithPrefix ('h' :| "ttp-run-v2:") (versionedDigest "shikigami.http-run/2" (object ["agent" .= agent, "key" .= key]))
@@ -222,7 +223,7 @@ lookupRunRequestById pool runId = do
     Right [row] -> Right (Just row)
     Right _ -> Left "The run identifier is ambiguous."
   where
-    statement = preparable ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE run_id=$1 LIMIT 2") ((.unWorkflowId) >$< E.param (E.nonNullable E.text)) (D.rowList rowDecoder)
+    statement = preparable ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE run_id=$1 LIMIT 2") (unWorkflowId >$< E.param (E.nonNullable E.text)) (D.rowList rowDecoder)
 
 safeUse :: Pool -> Session.Session a -> IO (Either Text a)
 safeUse pool action = first (const "The run acceptance store is unavailable.") <$> Pool.use pool action
@@ -247,7 +248,7 @@ rowDecoder =
   where
     text = D.column (D.nonNullable D.text)
     assemble agent key run runKey fingerprint caller message accepted disposition detail observed =
-      RunRequestRow <$> mkAgentName agent <*> parseRequestKey key <*> pure (WorkflowId run) <*> parseRunKey runKey <*> parsePayloadFingerprint fingerprint <*> pure (callerAttribution caller) <*> pure (MessageId message) <*> pure accepted <*> parseRunDisposition disposition <*> pure detail <*> pure observed
+      RunRequestRow <$> mkAgentName agent <*> parseRequestKey key <*> checkWorkflowId run <*> parseRunKey runKey <*> parsePayloadFingerprint fingerprint <*> pure (callerAttribution caller) <*> pure (MessageId message) <*> pure accepted <*> parseRunDisposition disposition <*> pure detail <*> pure observed
 
 checkedRead :: Either Text a -> Tx.Transaction (Either Text a)
 checkedRead = \case
@@ -263,7 +264,7 @@ lookupKeyStatement :: Statement (AgentName, RequestKey) (Maybe (Either Text RunR
 lookupKeyStatement = preparable ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE agent_name=$1 AND idempotency_key=$2") (((agentNameText . fst) >$< E.param (E.nonNullable E.text)) <> ((requestKeyText . snd) >$< E.param (E.nonNullable E.text))) (D.rowMaybe rowDecoder)
 
 lookupIdStatement :: Statement (AgentName, WorkflowId) (Maybe (Either Text RunRequestRow))
-lookupIdStatement = preparable ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE agent_name=$1 AND run_id=$2") (((agentNameText . fst) >$< E.param (E.nonNullable E.text)) <> (((.unWorkflowId) . snd) >$< E.param (E.nonNullable E.text))) (D.rowMaybe rowDecoder)
+lookupIdStatement = preparable ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE agent_name=$1 AND run_id=$2") (((agentNameText . fst) >$< E.param (E.nonNullable E.text)) <> ((unWorkflowId . snd) >$< E.param (E.nonNullable E.text))) (D.rowMaybe rowDecoder)
 
 insertStatement :: Statement RunRequestRow (Maybe UTCTime)
 insertStatement =
@@ -271,7 +272,7 @@ insertStatement =
     "INSERT INTO shikigami.agent_run_requests (agent_name,idempotency_key,run_id,run_key,payload_fingerprint,requested_by,queue_message_id) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (agent_name,idempotency_key) DO NOTHING RETURNING accepted_at"
     ( ((agentNameText . (.agentName)) >$< E.param (E.nonNullable E.text))
         <> ((requestKeyText . (.idempotencyKey)) >$< E.param (E.nonNullable E.text))
-        <> (((.unWorkflowId) . (.runId)) >$< E.param (E.nonNullable E.text))
+        <> ((unWorkflowId . (.runId)) >$< E.param (E.nonNullable E.text))
         <> ((runKeyText . (.runKey)) >$< E.param (E.nonNullable E.text))
         <> ((payloadFingerprintText . (.payloadFingerprint)) >$< E.param (E.nonNullable E.text))
         <> ((callerAttributionText . (.requestedBy)) >$< E.param (E.nonNullable E.text))
@@ -361,7 +362,7 @@ listRunRequestsTx agent request = case Relay.paginateSnippet runSort request bas
     runSort =
       Relay.SortSpec
         ( Relay.KeyColumn "accepted_at" Relay.Desc (.acceptedAt) Relay.timestamptzKey
-            :| [Relay.KeyColumn "run_id" Relay.Asc ((.unWorkflowId) . (.runId)) Relay.textKey]
+            :| [Relay.KeyColumn "run_id" Relay.Asc (unWorkflowId . (.runId)) Relay.textKey]
         )
 
 -- | Read retained acceptance only. A receipt belongs to the requesting
@@ -386,7 +387,7 @@ pendingRequests pool caller agent request =
     receiptSort =
       Relay.SortSpec
         ( Relay.KeyColumn "agent_name" Relay.Asc (agentNameText . (.agentName)) Relay.textKey
-            :| [Relay.KeyColumn "accepted_at" Relay.Desc (.acceptedAt) Relay.timestamptzKey, Relay.KeyColumn "run_id" Relay.Asc ((.unWorkflowId) . (.runId)) Relay.textKey]
+            :| [Relay.KeyColumn "accepted_at" Relay.Desc (.acceptedAt) Relay.timestamptzKey, Relay.KeyColumn "run_id" Relay.Asc (unWorkflowId . (.runId)) Relay.textKey]
         )
 
 pendingRequestsById :: Pool -> CallerAttribution -> [WorkflowId] -> IO (Either Text [RunRequestRow])
@@ -395,7 +396,7 @@ pendingRequestsById pool caller ids =
     pool
     ( pendingBase caller Nothing
         <> Snippet.sql " AND run_id = ANY("
-        <> Snippet.encoderAndParam (E.nonNullable (E.foldableArray (E.nonNullable E.text))) (map (.unWorkflowId) ids)
+        <> Snippet.encoderAndParam (E.nonNullable (E.foldableArray (E.nonNullable E.text))) (map unWorkflowId ids)
         <> Snippet.sql "::text[])"
     )
 
@@ -410,7 +411,7 @@ admittedRequests pool keys =
         ( Snippet.sql ("SELECT " <> columns <> " FROM shikigami.agent_run_requests WHERE (agent_name,run_id) IN (SELECT * FROM unnest(")
             <> array (map (agentNameText . fst) keys)
             <> Snippet.sql "::text[],"
-            <> array (map ((.unWorkflowId) . snd) keys)
+            <> array (map (unWorkflowId . snd) keys)
             <> Snippet.sql "::text[]))"
         )
 

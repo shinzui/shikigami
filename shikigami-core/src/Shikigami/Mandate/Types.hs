@@ -6,13 +6,15 @@ module Shikigami.Mandate.Types where
 import Data.Aeson qualified as Aeson
 import Data.Char (isAsciiLower, isDigit)
 import Data.List (nub)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
 import Data.Time (addUTCTime)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Shikigami.Coordination.Wake (Listener)
 import Shikigami.Execution.Identity (ExecutionRootId, OperationId)
 import Shikigami.Objective.Types hiding (CreateRequest)
 import Shikigami.Prelude
+import Shikigami.Workflow.Identity (scopedWorkflowId)
 
 newtype MandateId = MandateId {value :: Text}
   deriving stock (Eq, Ord, Show, Generic)
@@ -153,4 +155,4 @@ backoff :: Cadence -> Int -> Int
 backoff cadence idle = min cadence.maximumSeconds (cadence.seconds * (2 ^ min 20 (max 0 idle)))
 
 mandateWorkflowId :: MandateId -> WorkflowId
-mandateWorkflowId identifier = WorkflowId ("mandate:" <> identifier.value)
+mandateWorkflowId identifier = scopedWorkflowId ("mandate" :| []) identifier.value

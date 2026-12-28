@@ -10,6 +10,7 @@ import Keiro.Workflow qualified as W
 import Shikigami.ExecutionTranscriptSpec qualified as Fixture
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Prelude
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -48,8 +49,8 @@ tests fixture =
           Map.lookup W.patchSetStepName journal @?= Nothing
     ]
   where
-    name = W.WorkflowName "native-input-spec"
-    fresh = W.WorkflowId "fresh-native-input"
-    old = W.WorkflowId "old-native-input"
+    name = knownWorkflowName "native-input-spec"
+    fresh = knownWorkflowId "fresh-native-input"
+    old = knownWorkflowId "old-native-input"
     label = W.StepName "ingest"
     added = W.PatchId "shikigami-worker-objective-children-v1"

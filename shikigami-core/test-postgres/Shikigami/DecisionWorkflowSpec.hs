@@ -27,7 +27,7 @@ import Data.Vector qualified as V
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.Outbox qualified as Outbox
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowOutcome (..), loadStepIndex)
+import Keiro.Workflow (StepName (..), WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Keiro.Workflow.Child.Schema (lookupChildrenOfParent)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), ProfileRequirement (..), RouterConfidence (RoutingHigh))
@@ -76,6 +76,7 @@ import Shikigami.Router.Catalog (CandidateCatalog (..))
 import Shikigami.Router.Decision (RouteDecision (..), RouteOutcome (..), RouteSelection (..))
 import Shikigami.RouterWorkflowSpec qualified as Fixture
 import Shikigami.Sink (GrantSource (StaticGrants))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.Program (Program (FMap))
 import System.Directory (doesFileExist)
 import Test.Tasty (TestTree, testGroup)
@@ -196,7 +197,7 @@ tests fixture =
               request = job "decision-return-now"
           _ <- assertCompleted =<< Agent.runAgentRunWorkflow runtime request
           observed >>= (@?= ["stub-triage"])
-          children <- runAppIO app (lookupChildrenOfParent (runJobWorkflowId request).unWorkflowId "shikigami.agent-run")
+          children <- runAppIO app (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId request)) "shikigami.agent-run")
           fmap length children @?= Right 0,
       testCase "completed decisions replay with removed executables, bindings and changed responses" $
         withRuntime fixture \app store behavior -> do
@@ -345,7 +346,7 @@ tests fixture =
           outcome <- Agent.runAgentRunWorkflow runtime request
           assertBool "bounded invalid output failure" (case outcome of Right (Completed (Left _)) -> True; _ -> False)
           observed >>= (@?= ["stub-triage"])
-          children <- runAppIO app (lookupChildrenOfParent (runJobWorkflowId request).unWorkflowId "shikigami.agent-run")
+          children <- runAppIO app (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId request)) "shikigami.agent-run")
           fmap length children @?= Right 0,
       testCase "every compiled slot maps to its exact declared prepare and result labels" do
         atRoot <- doesFileExist "domain/shikigami/agent-run.keiro"
@@ -377,7 +378,7 @@ tests fixture =
                 comparison.complete model context options
               captured = (comparison & #complete .~ (capture) & #stream .~ (liftCompleteToStream capture))
               input = InvestigationInput "Investigate the architecture practice" "original triage facts" (TE.decodeUtf8 (LBS.toStrict (encode Fixture.catalog)))
-              prepare registered = PreparedDecision (decisionPreparationId (Aeson.String "compare")) (runCorrelationId "compare") (WorkflowId "compare") initialDecisionGeneration investigationDecisionSlot (descriptor (programRef registered)) (toJSON input) (modelDescriptor b) Nothing
+              prepare registered = PreparedDecision (decisionPreparationId (Aeson.String "compare")) (runCorrelationId "compare") (knownWorkflowId "compare") initialDecisionGeneration investigationDecisionSlot (descriptor (programRef registered)) (toJSON input) (modelDescriptor b) Nothing
           (callHooks, _) <- newMemoryCallHooks
           let runner = DecisionRuntime behavior.runtime programs catalog Nothing callHooks [captured] (either (error . show) id (parseDecisionTimeout 2_000_000)) (either (error . show) id (PV.mkCeiling 64))
           old <- runDecisionProgram runner (prepare investigationProgram) (programRef investigationProgram) input
@@ -425,7 +426,7 @@ tests fixture =
                 then do _ <- assertCompleted outcome; pure ()
                 else assertBool "invalid route fails" (case outcome of Right (Completed (Left _)) -> True; _ -> False)
               observed >>= (\calls -> length calls @?= 3)
-              children <- expectRight =<< runAppIO app (lookupChildrenOfParent (runJobWorkflowId request).unWorkflowId "shikigami.agent-run")
+              children <- expectRight =<< runAppIO app (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId request)) "shikigami.agent-run")
               length children @?= 0
           )
           [ ("decision-no-match", RouteDecision V1 Fixture.catalog.version (NoMatch "none"), True),
@@ -445,7 +446,7 @@ tests fixture =
           _ <- Fixture.runSuccessfulChild app runtime childId
           _ <- assertCompleted =<< Agent.runAgentRunWorkflow runtime request
           observed >>= (\calls -> length calls @?= 3)
-          children <- runAppIO app (lookupChildrenOfParent (runJobWorkflowId request).unWorkflowId "shikigami.agent-run")
+          children <- runAppIO app (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId request)) "shikigami.agent-run")
           fmap length children @?= Right 1
     ]
 

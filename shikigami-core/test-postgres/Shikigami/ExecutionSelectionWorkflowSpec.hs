@@ -41,7 +41,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Outbox (listOutbox)
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowOutcome (..), loadStepIndex)
+import Keiro.Workflow (StepName (..), WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Keiro.Workflow.Awakeable (AwakeableId (..))
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), lookupAwakeable, registerAwakeableTx)
 import Keiro.Workflow.Awakeable.Schema qualified as Awakeable
@@ -118,6 +118,7 @@ import Shikigami.RunEvidence.Catalog qualified as Catalog
 import Shikigami.Sink.GrantStore (GrantSource (StaticGrants))
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikumi.Tool (mkDynTool, mkRegistry)
 import Shikumi.Tool.Output qualified as ToolOutput
@@ -220,7 +221,7 @@ tests fixture =
               selection = select now root catalog "coordinator"
               selectedRuntime = runtime app store base catalog
               execution = Replay.executionIdFor selection.assignmentId
-              snapshot = Replay.ExecutionSnapshot V1 execution (WorkflowId "prepared-http") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (Replay.SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "body") (Replay.ReplayContext Replay.LegacyContext (Just "system") [Replay.UserTurn [Replay.TextBlock "marker"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing
+              snapshot = Replay.ExecutionSnapshot V1 execution (knownWorkflowId "prepared-http") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (Replay.SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "body") (Replay.ReplayContext Replay.LegacyContext (Just "system") [Replay.UserTurn [Replay.TextBlock "marker"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing
               operationId = Replay.operationIdFor execution (fixtureRevision 0)
               specification = Replay.OperationSpec operationId Replay.ModelTurn RepeatableObservation (ExecutionValue.executionCoordinate "model") (ExecutionValue.executionDigestFor "shikigami.harness-policy/1" (toJSON snapshot.policy)) (ExecutionValue.executionDigest "scope") Nothing
               context = systemUser "system" "marker"
@@ -266,7 +267,7 @@ tests fixture =
               selection = select now root catalog "coordinator"
               selectedRuntime = runtime app store base catalog
               execution = Replay.executionIdFor selection.assignmentId
-              snapshot = Replay.ExecutionSnapshot V1 execution (WorkflowId "executor-http") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (Replay.SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "body") (Replay.ReplayContext Replay.LegacyContext (Just "system") [Replay.UserTurn [Replay.TextBlock "marker"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing
+              snapshot = Replay.ExecutionSnapshot V1 execution (knownWorkflowId "executor-http") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (Replay.SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "body") (Replay.ReplayContext Replay.LegacyContext (Just "system") [Replay.UserTurn [Replay.TextBlock "marker"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing
               operationId = Replay.operationIdFor execution (fixtureRevision 0)
               specification = Replay.OperationSpec operationId Replay.ModelTurn RepeatableObservation (ExecutionValue.executionCoordinate "model") (ExecutionValue.executionDigestFor "shikigami.harness-policy/1" (toJSON snapshot.policy)) (ExecutionValue.executionDigest "scope") Nothing
               executor authority = Executor.ExecutionRuntime app (const authority) (const authority) (const selectedRuntime) (\_ _ _ use -> Right <$> use []) ((either (error . show) id . parseDuration) (5))
@@ -284,7 +285,7 @@ tests fixture =
           (_, committed) <- expectRight =<< run app (Durable.loadExecution access)
           committed.cursor @?= (fixtureRevision 1)
           observed >>= (\bodies -> length bodies @?= 1)
-          run app (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (Replay.executionWorkflowId execution).unWorkflowId))
+          run app (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (unWorkflowId (Replay.executionWorkflowId execution))))
           -- A committed outcome needs no current provider/credential or new
           -- replay authorization to repair its already accepted wake.
           Executor.executeAcceptedAttempt (executor (pure (Left "revoked after commit"))) snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
@@ -431,7 +432,7 @@ tests fixture =
                   & #harness
                   . #humanTools
                   .~ [ExecutionValue.executionCoordinate "observe"]
-              execution = Replay.executionIdFor (assignmentIdFor wid.unWorkflowId)
+              execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId wid))
               script n response
                 | n == 0 = response & #message . #stopReason .~ ToolUse & #message . #content .~ Vector.singleton (Content.AssistantToolCall (Content.ToolCall "first" "observe" (object [])))
                 | otherwise = response
@@ -487,7 +488,7 @@ tests fixture =
           ensureRunQueue store.pool >>= expectRight
           let request = Fixture.routerJob "durable-skill-parent"
               dependencies = workflowDeps app store base (mustRight (modelCatalog bindings)) workerDecl
-              execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId request).unWorkflowId)
+              execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId request)))
           Agent.runAgentRunWorkflow dependencies request >>= (@?= Right Suspended)
           let readUsage = expectRight =<< Usage.readRunUsage store (runJobWorkflowId request) 0
           before <- readUsage
@@ -517,7 +518,7 @@ tests fixture =
           ensureRunQueue store.pool >>= expectRight
           let request = Fixture.routerJob "durable-skill-retired-before-dispatch"
               dependencies = workflowDeps app store base (mustRight (modelCatalog bindings)) workerDecl
-              execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId request).unWorkflowId)
+              execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId request)))
               retired = workflowDeps app store base (mustRight (modelCatalog [])) workerDecl
           Agent.runAgentRunWorkflow dependencies request >>= (@?= Right Suspended)
           completed <- driveExecutionChild app (Agent.executionRuntime retired) execution 20
@@ -564,7 +565,7 @@ tests fixture =
           let firstMessage = message (1 :: Int)
               secondMessage = message (2 :: Int)
               workflowId = Conversation.conversationWorkflowId 0 firstMessage
-              execution msg = Replay.executionIdFor (conversationAssignmentIdFor workflowId.unWorkflowId (declarationCoordinateText msg.messageId))
+              execution msg = Replay.executionIdFor (conversationAssignmentIdFor (unWorkflowId workflowId) (declarationCoordinateText msg.messageId))
           Conversation.submitConversationTurnWithExecution env declaration (compatibilityIdentity (fixtureAgentName "router")) (Just context) firstMessage >>= (@?= Right Conversation.ConversationAccepted)
           -- Repeated delivery observes its accepted turn and leaves the
           -- successor's input promise pending, without another model attempt.

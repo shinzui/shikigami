@@ -11,7 +11,7 @@ import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Unique (hashUnique, newUnique)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..), Trigger (..), agentEnablement, codingAgentStepOf, defaultMemoryPolicy)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
@@ -34,6 +34,7 @@ import Shikigami.Trust.LocalOperator.Approvals (RepositorySelector (..), loadLoc
 import Shikigami.Trust.LocalOperator.Grant (Interaction (..), LocalGrant, confirmGrant, openGrantStore)
 import Shikigami.Trust.Runtime (RunSubject (..), TierComposition (..), TierRefusal, TierRuntime (..), renderTierRefusal)
 import Shikigami.Trust.Tier (TrustTier (..))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Site
@@ -59,7 +60,7 @@ tests =
           Just host -> host.load undefined >>= \loaded -> either renderLoad (const "loaded") loaded @?= "site sentinel"
         readIORef seen >>= \case
           Just (runId, requested) -> do
-            runId @?= WorkflowId "run-at-site"
+            runId @?= knownWorkflowId "run-at-site"
             requested @?= grant.capabilities
           Nothing -> assertFailure "the provider was not asked",
       testCase "an unregistered provider is refused" $ withSite \fixture -> do
@@ -135,7 +136,7 @@ resolveIn site fixture registrations declaration interaction = do
   tracer <- noopTracer
   let config = defaultAppConfig {trustTier = LocalOperator, localOperatorApprovalsFile = Just fixture.approvals, localOperatorStateDirectory = Just fixture.state}
       env = AppEnv {connectionSettings = defaultConnectionSettings "postgresql://unused", tracer, metrics = Nothing, store = Nothing}
-      subject = RunSubject {agent = declaration, principal = declarationCoordinate "principal_local_maintainer", run = Just (WorkflowId "run-at-site"), repository = Just (SelectByPath fixture.checkout), site}
+      subject = RunSubject {agent = declaration, principal = declarationCoordinate "principal_local_maintainer", run = Just (knownWorkflowId "run-at-site"), repository = Just (SelectByPath fixture.checkout), site}
   (lightComposition config LightSites {registrations, appEnv = Just env} emptyOutputRegistry denyAll interaction record).resolve subject
 
 confirmAtSite :: Fixture -> AgentDecl -> IO LocalGrant

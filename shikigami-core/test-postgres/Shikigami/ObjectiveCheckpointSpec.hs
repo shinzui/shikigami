@@ -19,7 +19,6 @@ import Hasql.Transaction qualified as Tx
 import Keiro.Workflow (StepName (..), runWorkflowWith, step)
 import Keiro.Workflow qualified as Native
 import Keiro.Workflow.Gc (WorkflowGcPolicy (..), gcWorkflowsOnce)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (CoordinatingSkill), defaultDelegationBudget)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
@@ -62,6 +61,7 @@ import Shikigami.WorkerSession.Transfer qualified as Transfer
 import Shikigami.WorkerSession.Types qualified as WS
 import Shikigami.WorkerSession.Workflow (SessionRuntime (..))
 import Shikigami.WorkerSessionStoreSpec qualified as Fixture
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Value (workspaceCoordinate)
 import Test.Tasty (TestTree, testGroup)
@@ -352,7 +352,7 @@ tests fixture =
           budget <- maybe (fail "shared budget was not retained") pure scope.context.delegationBudgetId
           budget @?= Objectives.coordinatorBudgetId objective actor
           let rootId = fromMaybe (error "missing root") coordinator.rootId
-              child = WorkflowId "scope-budget-child"
+              child = knownWorkflowId "scope-budget-child"
           reservedAt <- getCurrentTime
           _ <- right =<< run env (Budgets.reserveEnrolledDelegationSlots rootId budget Nothing (child :| []) reservedAt)
           beforeReacquire <- right =<< run env (Roots.inspectRoot rootId)
@@ -389,7 +389,7 @@ tests fixture =
           get env objective >>= (@?= before)
           now <- getCurrentTime
           let budget = Objectives.coordinatorBudgetId objective actor
-          run env (Budgets.reserveDelegationSlot budget Nothing (WorkflowId "rollback-budget-probe") now) >>= (@?= Left (Budgets.DelegationBudgetLedgerMissing budget))
+          run env (Budgets.reserveDelegationSlot budget Nothing (knownWorkflowId "rollback-budget-probe") now) >>= (@?= Left (Budgets.DelegationBudgetLedgerMissing budget))
           sql env "DROP TRIGGER reject_scope_fixture ON shikigami.objective_scopes"
           scope <- right =<< authority.admit coordinator
           assertBool "same admission recovers after rollback" (isJust scope),

@@ -11,7 +11,6 @@ import Data.IORef
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TE
-import Keiro.Workflow.Types (WorkflowId (..))
 import Network.HTTP.Types (mkStatus)
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp (testWithApplication)
@@ -29,6 +28,7 @@ import Shikigami.Log.Correlation (runCorrelationId)
 import Shikigami.Program.Decision
 import Shikigami.Program.DecisionRunner
 import Shikigami.Program.Runtime (ProgramRuntime (..))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.LLM (defaultLLMConfig)
 
 -- Only public synthetic data is retained by this local server.
@@ -76,7 +76,7 @@ fixtureCatalog endpoint =
 
 fixturePrepared :: ModelCatalog -> PreparedDecision
 fixturePrepared catalog = case catalogDescriptors catalog of
-  [descriptor] -> PreparedDecision (decisionPreparationId (toJSON fixtureTicket)) (runCorrelationId "typesafe-fixture") (WorkflowId "typesafe-fixture") initialDecisionGeneration judgmentDecisionSlot (Shikigami.Program.Decision.descriptor (programRef judgmentProgram)) (toJSON fixtureTicket) descriptor Nothing
+  [descriptor] -> PreparedDecision (decisionPreparationId (toJSON fixtureTicket)) (runCorrelationId "typesafe-fixture") (knownWorkflowId "typesafe-fixture") initialDecisionGeneration judgmentDecisionSlot (Shikigami.Program.Decision.descriptor (programRef judgmentProgram)) (toJSON fixtureTicket) descriptor Nothing
   _ -> error "one fixture model required"
 
 fixtureRuntime :: ModelCatalog -> DecisionCallHooks -> IO DecisionRuntime

@@ -16,7 +16,7 @@ import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import FixtureIdentity (fixtureOperationId, fixtureRootId)
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kikan.Shikigami.Binding.Authority (kikanAuthorityAdapter)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Transaction (runTransaction)
@@ -54,6 +54,7 @@ import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Transfer
 import Shikigami.WorkerSession.Types
 import Shikigami.WorkerSession.Workflow (SessionRuntime (..))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Cleanup
 import Shikigami.Workspace.Instructions
@@ -174,7 +175,7 @@ continuingCase config prefix stage = withQualification config prefix \q -> case 
     expected <- right =<< (checkpointProvider q.env item.actor (q.objectives item.actor)).current binding.objective
     (_, message) <- right =<< run q.env (Sessions.acceptMessage access state.revision state.epoch (fixtureOperationId "native-successor-message") (Instruction V1 FollowUp (fixtureInstruction "continue fenced workspace") expected.revision expected.assignmentRevision expected.criteriaRevision Nothing))
     (_, started) <- right =<< run q.env (Sessions.startAssignment access (advanceRevision state.revision) state.epoch (fixtureOperationId "native-successor-start") message.assignmentId)
-    child <- maybe (fail "successor child absent") (pure . (.unWorkflowId)) started.childWorkflowId
+    child <- maybe (fail "successor child absent") (pure . unWorkflowId) started.childWorkflowId
     next <- loadAssignment q item.admission.rootId child intent.newOwner
     unless (next.workspace == item.admission.workspace && next.bindingDigest == item.admission.bindingDigest && next.instructions == item.admission.instructions && next.epoch == intent.newEpoch) (fail "successor changed allocation or frozen instructions")
     profile <- right =<< run q.env (runTransaction (inspectProcessProfileTx next.workspace))
@@ -208,7 +209,7 @@ followup q = do
   Just (idle, _) <- right =<< run q.env (Sessions.inspectSession session)
   (_, message) <- right =<< run q.env (Sessions.acceptMessage access idle.revision (fixtureRevision 0) (fixtureOperationId "followup-next-message") (Instruction V1 FollowUp (fixtureInstruction "continue accepted repository") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
   (_, started) <- right =<< run q.env (Sessions.startAssignment access (advanceRevision idle.revision) (fixtureRevision 0) (fixtureOperationId "followup-next-start") message.assignmentId)
-  nextRun <- maybe (fail "followup child absent") (pure . (.unWorkflowId)) started.childWorkflowId
+  nextRun <- maybe (fail "followup child absent") (pure . unWorkflowId) started.childWorkflowId
   next <- loadAssignment q root nextRun original.owner
   unless (next.workspace == original.workspace && next.bindingDigest == original.bindingDigest && next.instructions == original.instructions && next.epoch == original.epoch) (fail "followup allocation or accepted instructions changed")
   Just (binding, _) <- right =<< run q.env (runTransaction (Store.inspectWorkspaceTx next.workspace))
@@ -249,7 +250,7 @@ openNativeSession q name = do
   reference <- if name == "handoff" then seedObjective q actor q.initial.binding.request.owner (fixtureRootId ("continuing-" <> name <> "-root")) else pure (ObjectiveRef (workerCoordinate "uninstalled-objective-provider") (workerCoordinate name))
   let root = fixtureRootId ("continuing-" <> name <> "-root")
       owner = q.initial.binding.request.owner
-      admission = SessionAdmission V1 (SessionScope (workerCoordinate ("native-" <> name)) (workerCoordinate "fixture")) reference (original & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["fixture", "successor"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentMemory) Nothing (Just (WorkflowId ("continuing-parent-" <> name))) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "fixture") owner (fixtureLimit 10) (fixtureLimit 4)
+      admission = SessionAdmission V1 (SessionScope (workerCoordinate ("native-" <> name)) (workerCoordinate "fixture")) reference (original & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["fixture", "successor"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentMemory) Nothing (Just (knownWorkflowId ("continuing-parent-" <> name))) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "fixture") owner (fixtureLimit 10) (fixtureLimit 4)
   void (right =<< run q.env (Roots.enrollRoot root (Resources.Envelope (Map.fromList [(dimension, Resources.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]) (addUTCTime 3600 now))))
   void (right =<< run q.env (Sessions.openSession admission))
   when (name == "handoff") do
@@ -259,7 +260,7 @@ openNativeSession q name = do
   access <- right =<< run q.env (Sessions.authorizeSession (sessionIdFor admission) actor (q.lifecycle actor))
   (_, message) <- right =<< run q.env (Sessions.acceptMessage access (fixtureRevision 0) (fixtureRevision 0) (fixtureOperationId (name <> "-message")) (Instruction V1 FollowUp (fixtureInstruction "native workspace fixture") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
   (_, started) <- right =<< run q.env (Sessions.startAssignment access (fixtureRevision 1) (fixtureRevision 0) (fixtureOperationId (name <> "-start")) message.assignmentId)
-  child <- maybe (fail "native child absent") (pure . (.unWorkflowId)) started.childWorkflowId
+  child <- maybe (fail "native child absent") (pure . unWorkflowId) started.childWorkflowId
   pure (sessionIdFor admission, actor, child, root)
 
 seedObjective :: Qualification -> AgentIdentity -> AgentIdentity -> ExecutionRootId -> IO ObjectiveRef

@@ -7,7 +7,7 @@ import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.List (nub)
 import Data.Text qualified as Text
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Authority (Action, invokeToolAction)
 import Shikigami.Decision.Contract (versionedDigest)
@@ -83,7 +83,7 @@ workspaceSiteProcessAction :: WorkspaceBinding -> WorkspaceAdmission -> Dispatch
 workspaceSiteProcessAction binding admission dispatch record = do
   unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
   unless (validSiteProcess record && record.phase == SiteProcessReserved && record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest admission.instructions && record.operation == dispatch.operation && record.attemptId == dispatch.attemptId && record.claimOwner == dispatch.owner && record.generation == dispatch.generation && record.routing.identity == admission.owner) (Left FileEffectRefused)
-  let coordinates = Aeson.object ["binding" .= workspaceBindingDigest binding, "site" .= binding.site, "instructions" .= bundleDigest admission.instructions, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "record" .= siteProcessFingerprint record, "run" .= admission.runId.unWorkflowId]
+  let coordinates = Aeson.object ["binding" .= workspaceBindingDigest binding, "site" .= binding.site, "instructions" .= bundleDigest admission.instructions, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "record" .= siteProcessFingerprint record, "run" .= unWorkflowId admission.runId]
       digest = Text.replace ":" "-" (versionedDigest "shikigami.workspace-site-process-action/1" coordinates)
       revision = "process-site1-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("run-" <> digest))
@@ -239,7 +239,7 @@ workspaceSiteFileAction binding admission dispatch path inputDigest = do
             "kind" .= ("replace" :: Text),
             "path" .= path,
             "input" .= inputDigest,
-            "run" .= admission.runId.unWorkflowId
+            "run" .= unWorkflowId admission.runId
           ]
       digest = Text.replace ":" "-" (versionedDigest "shikigami.workspace-file-action/4" coordinates)
       revision = "4-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
@@ -270,7 +270,7 @@ workspaceFileActionFor transferable profile binding admission dispatch kind path
             "input" .= inputDigest
           ]
             <> maybe [] (\retained -> ["profile" .= retained]) profile
-            <> ["run" .= admission.runId.unWorkflowId | transferable]
+            <> ["run" .= unWorkflowId admission.runId | transferable]
       digest = Text.replace ":" "-" (versionedDigest (if transferable then "shikigami.workspace-file-action/3" else if isJust profile then "shikigami.workspace-file-action/2" else "shikigami.workspace-file-action/1") coordinates)
       revision = (if transferable then "3-" else if isJust profile then "2-" else "1-") <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision (kind <> "-" <> digest))
@@ -312,7 +312,7 @@ workspaceProcessActionFor transferable binding admission dispatch record boot ta
             "boot" .= boot,
             "cwdTarget" .= target
           ]
-            <> ["run" .= admission.runId.unWorkflowId | transferable]
+            <> ["run" .= unWorkflowId admission.runId | transferable]
       digest = Text.replace ":" "-" (versionedDigest (if transferable then "shikigami.workspace-process-action/2" else "shikigami.workspace-process-action/1") coordinates)
       revision = (if transferable then "2-" else "1-") <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("exec-" <> digest))
@@ -332,7 +332,7 @@ workspaceGitActionFor transferable binding admission dispatch profile record = d
   unless (validProcessProfile profile && profile.bindingDigest == workspaceBindingDigest binding && profile.instructionDigest == bundleDigest admission.instructions && processPolicyIdentity profile.policy == binding.policyRevision && workspaceCoordinate "" `elem` profile.policy.readPaths) (Left FileEffectRefused)
   unless (Git.validGitRecord record && record.phase `elem` [Git.GitReserved, Git.GitPrepared, Git.GitPublishRequested] && record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest admission.instructions && record.profileDigest == Git.gitProfileDigest profile && record.fingerprint == Git.gitFingerprint binding record && record.operation == dispatch.operation && record.attemptId == dispatch.attemptId && record.claimOwner == dispatch.owner && record.generation == dispatch.generation && record.routing.identity == admission.owner) (Left FileEffectRefused)
   forM_ record.candidate \candidate -> unless (all (processFileAllowed profile.policy "replace") candidate.paths) (Left FileEffectRefused)
-  let coordinates = Aeson.object (["binding" .= workspaceBindingDigest binding, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "profile" .= profile, "record" .= Git.gitActionIdentity record] <> ["run" .= admission.runId.unWorkflowId | transferable])
+  let coordinates = Aeson.object (["binding" .= workspaceBindingDigest binding, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "profile" .= profile, "record" .= Git.gitActionIdentity record] <> ["run" .= unWorkflowId admission.runId | transferable])
       digest = Text.replace ":" "-" (versionedDigest (if transferable then "shikigami.workspace-git-action/2" else "shikigami.workspace-git-action/1") coordinates)
       revision = (if transferable then "git2-" else "git1-") <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("commit-" <> digest))
@@ -344,7 +344,7 @@ workspaceSiteGitAction :: WorkspaceBinding -> WorkspaceAdmission -> DispatchCont
 workspaceSiteGitAction binding admission dispatch record = do
   unless (binding.site /= CentralSite && admission.site == binding.site && matchesWorkspaceAdmission binding admission && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
   unless (Git.validGitRecord record && record.phase == Git.GitReserved && record.bindingDigest == workspaceBindingDigest binding && record.instructionDigest == bundleDigest admission.instructions && record.profileDigest == Git.siteGitProfileDigest binding.site && record.fingerprint == Git.gitFingerprint binding record && record.operation == dispatch.operation && record.attemptId == dispatch.attemptId && record.claimOwner == dispatch.owner && record.generation == dispatch.generation && record.routing.identity == admission.owner) (Left FileEffectRefused)
-  let coordinates = Aeson.object ["binding" .= workspaceBindingDigest binding, "site" .= binding.site, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "record" .= Git.gitActionIdentity record, "run" .= admission.runId.unWorkflowId]
+  let coordinates = Aeson.object ["binding" .= workspaceBindingDigest binding, "site" .= binding.site, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "record" .= Git.gitActionIdentity record, "run" .= unWorkflowId admission.runId]
       digest = Text.replace ":" "-" (versionedDigest "shikigami.workspace-git-action/3" coordinates)
       revision = "git3-" <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision ("commit-" <> digest))
@@ -359,7 +359,7 @@ workspaceGitObservationActionFor :: Bool -> WorkspaceBinding -> WorkspaceAdmissi
 workspaceGitObservationActionFor transferable binding admission dispatch profile kind inputDigest target = do
   unless (admission.filePolicy == Just (if transferable then transferableFilePolicy else supervisedFilePolicy) && matchesWorkspaceAdmission binding admission && bundleRepository admission.instructions == binding.repository && bundleBase admission.instructions == binding.base) (Left FileEffectRefused)
   unless (validProcessProfile profile && profile.bindingDigest == workspaceBindingDigest binding && profile.instructionDigest == bundleDigest admission.instructions && processPolicyIdentity profile.policy == binding.policyRevision && workspaceCoordinate "" `elem` profile.policy.readPaths && kind `elem` ["status", "diff", "validation"] && bounded (workspaceCoordinateText target) && Text.length (workspaceCoordinateText target) <= 128 && dispatch.generation > initialRevision) (Left FileEffectRefused)
-  let coordinates = Aeson.object (["binding" .= workspaceBindingDigest binding, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "profile" .= profile, "operation" .= dispatch.operation, "attempt" .= dispatch.attemptId, "claimOwner" .= dispatch.owner, "generation" .= dispatch.generation, "kind" .= kind, "input" .= inputDigest, "target" .= target] <> ["run" .= admission.runId.unWorkflowId | transferable])
+  let coordinates = Aeson.object (["binding" .= workspaceBindingDigest binding, "instructions" .= bundleDigest admission.instructions, "filePolicy" .= admission.filePolicy, "assignment" .= admission.assignmentId, "owner" .= admission.owner, "epoch" .= admission.epoch, "profile" .= profile, "operation" .= dispatch.operation, "attempt" .= dispatch.attemptId, "claimOwner" .= dispatch.owner, "generation" .= dispatch.generation, "kind" .= kind, "input" .= inputDigest, "target" .= target] <> ["run" .= unWorkflowId admission.runId | transferable])
       digest = Text.replace ":" "-" (versionedDigest (if transferable then "shikigami.workspace-git-observation/2" else "shikigami.workspace-git-observation/1") coordinates)
       revision = (if transferable then "git2-" else "git1-") <> Text.replace ":" "-" (workspaceCoordinateText (workspaceBindingDigest binding))
   either (const (Left FileEffectRefused)) Right (invokeToolAction "shikigami.workspace" revision (kind <> "-" <> digest))

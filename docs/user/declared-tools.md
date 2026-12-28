@@ -250,6 +250,7 @@ ceiling must allow:
 // ~/.config/baikai/agents.kdl
 policy {
   allow-provider-args #true
+  allow-claude-settings #true  // Claude Code only: the gate hook is a settings file
 }
 ```
 

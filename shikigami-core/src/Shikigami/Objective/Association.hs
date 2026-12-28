@@ -18,7 +18,7 @@ import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Objective.Authority (Access (..))
 import Shikigami.Objective.Conversation (ConversationBinding (..), TurnAdmission (..))
@@ -50,7 +50,7 @@ admitRunTx admission settings actor identity run reference = do
         admission == RetainedRun || assignment.definition.owner == identity,
         admission == RetainedRun || assignment.definition.state /= Withdrawn,
         admission == RetainedRun || any (\member -> member.principal == RecordedAgent identity && any (`elem` member.roles) [Owner, Coordinator, Worker]) current.members -> do
-          when (admission == NewRun) (Tx.statement (run.unWorkflowId, objectiveIdText reference.objectiveId, toJSON reference) insert)
+          when (admission == NewRun) (Tx.statement (unWorkflowId run, objectiveIdText reference.objectiveId, toJSON reference) insert)
           pure (Right ())
     _ -> Tx.condemn >> pure (Left "The objective association is unavailable or unauthorized.")
   where
@@ -61,7 +61,7 @@ admitRunTx admission settings actor identity run reference = do
 -- | Internal owning-store lookup; public reads still require current membership.
 lookupRunTx :: WorkflowId -> Tx.Transaction (Either Text (Maybe ObjectiveAssociation))
 lookupRunTx run = do
-  rows <- Tx.statement run (preparable "SELECT objective_id,binding FROM shikigami.objective_associations WHERE kind='run' AND source_id=$1 LIMIT 2" ((.unWorkflowId) >$< E.param (E.nonNullable E.text)) (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.jsonb))))
+  rows <- Tx.statement run (preparable "SELECT objective_id,binding FROM shikigami.objective_associations WHERE kind='run' AND source_id=$1 LIMIT 2" (unWorkflowId >$< E.param (E.nonNullable E.text)) (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.jsonb))))
   case rows of
     [] -> pure (Right Nothing)
     [(objective, value)] | Aeson.Success reference <- Aeson.fromJSON value, objective == objectiveIdText reference.objectiveId -> pure (Right (Just reference))

@@ -16,7 +16,7 @@ import Effectful (Eff)
 import Effectful.Exception (throwIO)
 import Hasql.Transaction qualified as Tx
 import Keiro.Timer (scheduleTimerOnceTx)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), continueAsNew, currentRunGeneration, currentWorkflow, restoreSeed, step)
+import Keiro.Workflow (StepName (..), Workflow, continueAsNew, currentRunGeneration, currentWorkflow, restoreSeed, step, unWorkflowId)
 import Keiro.Workflow.Awakeable (cancelAwakeable)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Shikigami.AdaptiveDelivery.Generated.WorkflowRuntime qualified as Generated
@@ -370,7 +370,7 @@ waitForCheckpoint runtime admission checkpoint state = do
     nativeGeneration <- either (throwIO . userError . Text.unpack) pure (Input.parseWorkflowGeneration generation)
     forM_ state.sessions \reference -> do
       let native = Session.CheckpointSessionListener token nativeGeneration name owner reference.after
-          operation = Runtime.operationKey "subscribe" (toJSON (owner.unWorkflowId, generation, reference.sessionId, reference.after))
+          operation = Runtime.operationKey "subscribe" (toJSON (unWorkflowId owner, generation, reference.sessionId, reference.after))
       subscription <- liftIO (Commands.subscribe runtime admission reference operation native)
       case subscription of
         Right () -> pure ()

@@ -25,7 +25,7 @@ import Data.Text.IO qualified as TIO
 import Data.Time (UTCTime, addUTCTime, getCurrentTime)
 import Data.UUID qualified as UUID
 import Hasql.Pool qualified
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowOutcome (..), loadStepIndex)
+import Keiro.Workflow (StepName (..), WorkflowId, WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Kioku.Id (idText)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
@@ -92,6 +92,8 @@ import Shikigami.Trust.LocalOperator.Grant (Interaction (..), defaultStateDirect
 import Shikigami.Trust.LocalOperator.Host (recordGrantIn)
 import Shikigami.Trust.Runtime (RunSubject (..), TierComposition (..), TierRuntime (..), renderTierRefusal)
 import Shikigami.Trust.Tier (TrustTier (LocalOperator), trustTierText)
+import Shikigami.Workflow.Identity (checkWorkflowId)
+import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), stepChildOf)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Site (WorkspaceSite (..), WorkspaceSiteRegistration, isCentralSite, workspaceSiteText)
@@ -359,10 +361,10 @@ runDurableAgent declarationPath flows outputRegistrations authorities sites dire
           }
   ensureRunQueue pool >>= either (dieAgentRun . Text.pack . show) pure
   let runParent = AgentWorkflow.runAgentRunWorkflow deps job
-      workflowId = (runJobWorkflowId job).unWorkflowId
-      machine = renderMachineResult (WorkflowId workflowId)
+      workflowId = unWorkflowId (runJobWorkflowId job)
+      machine = renderMachineResult (runJobWorkflowId job)
       eligible = case decl of AgentDecl {behavior = Skill {}, delegates = [], routing = Nothing} -> True; AgentDecl {behavior = CoordinatingSkill {}, routing = Nothing} -> True; _ -> False
-      execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+      execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
       finish = \case
         Left err -> dieAgentRun ("workflow store failure: " <> Text.pack (show err))
         Right (Completed (Left failure)) -> dieAgentRun (AgentWorkflow.agentRunFailureDetail failure)
@@ -374,7 +376,7 @@ runDurableAgent declarationPath flows outputRegistrations authorities sites dire
               runProvider.summary >>= mapM_ TIO.putStrLn
               reportOutputs appEnv job
         Right Suspended -> do
-          Log.logInfo logger "execution.durable.accepted" ["workflowId" .= (runJobWorkflowId job).unWorkflowId]
+          Log.logInfo logger "execution.durable.accepted" ["workflowId" .= unWorkflowId (runJobWorkflowId job)]
           if json then machine "pending" Aeson.Null else putStrLn "Agent run accepted; a durable wake is pending."
         Right Cancelled -> dieAgentRun "workflow was cancelled"
         Right Failed -> dieAgentRun "workflow journal carries a terminal failure"
@@ -414,7 +416,7 @@ runDurableAgent declarationPath flows outputRegistrations authorities sites dire
           | json -> machine "pending" Aeson.Null
           | otherwise -> do
               announce
-              TIO.putStrLn ("then: shikigami agent run --agent <the same declaration> --resume " <> runId.unWorkflowId)
+              TIO.putStrLn ("then: shikigami agent run --agent <the same declaration> --resume " <> unWorkflowId runId)
         WaitWhenParked -> do
           unless json do
             announce
@@ -436,9 +438,9 @@ runDurableAgent declarationPath flows outputRegistrations authorities sites dire
                 exitWith (ExitFailure 3)
               WaitFailed problem -> do
                 when json (machine "pending" (Aeson.object ["reason" .= problem]))
-                dieAgentRun ("stopped waiting: " <> problem <> "; the run stays parked. Continue it with: " <> resumeCommand runId.unWorkflowId)
+                dieAgentRun ("stopped waiting: " <> problem <> "; the run stays parked. Continue it with: " <> resumeCommand (unWorkflowId runId))
       announce = do
-        TIO.putStrLn ("Run " <> runId.unWorkflowId <> " waits for approval:")
+        TIO.putStrLn ("Run " <> unWorkflowId runId <> " waits for approval:")
         openAsks >>= \case
           Left problem -> TIO.hPutStrLn stderr ("agent-run: " <> problem)
           Right asks -> mapM_ (\ask -> TIO.putStrLn ("  shikigami local approvals resolve " <> ask.reviewId <> "    # " <> askSummary ask)) asks
@@ -488,28 +490,27 @@ foregroundChildren appEnv deps job =
   pendingChildren appEnv job >>= traverse (traverse driveChild)
   where
     options = shikigamiWorkflowRunOptions appEnv
-    driveChild child =
-      if ":declared-tool:" `Text.isInfixOf` child
-        then
-          runAppIO appEnv (runChildWorkflow options declaredToolStepWorkflowName (WorkflowId child) (declaredToolStepWorkflow deps.declaredTools Nothing)) <&> \case
-            Right (Completed outcome) -> (child, Right (Just ("declared-tool: " <> renderToolStepOutcome outcome)))
-            Right Suspended -> (child, Right Nothing)
-            Right other -> (child, Left ("the declared-tool step did not finish: " <> Text.pack (show (void other))))
-            Left problem -> (child, Left (Text.pack (show problem)))
-        else
-          if ":coding-agent:" `Text.isInfixOf` child
-            then
-              runAppIO appEnv (runChildWorkflow options codingAgentStepWorkflowName (WorkflowId child) (codingAgentStepWorkflow deps.codingAgents Nothing)) <&> \case
-                Right (Completed outcome) -> (child, Right (Just ("coding-agent: " <> renderOutcome outcome)))
-                Right Suspended -> (child, Right Nothing)
-                Right other -> (child, Left ("the coding-agent step did not finish: " <> Text.pack (show (void other))))
-                Left problem -> (child, Left (Text.pack (show problem)))
-            else
-              runAppIO appEnv (runChildWorkflow options approvalWorkflowName (WorkflowId child) (approvalWorkflow deps.approvalWorkflow Nothing)) <&> \case
-                Right (Completed _) -> (child, Right (Just ("approval " <> child <> " resolved")))
-                Right Suspended -> (child, Right Nothing)
-                Right other -> (child, Left ("the approval did not finish: " <> Text.pack (show (void other))))
-                Left problem -> (child, Left (Text.pack (show problem)))
+    -- Keiro parks a child whose stored id it refuses, so nothing can drive it.
+    driveChild child = either (\problem -> pure (child, Left ("the step cannot be resumed: " <> problem))) (driveStep child) (checkWorkflowId child)
+    driveStep child workflowId = case (.kind) <$> stepChildOf child of
+      Just DeclaredToolChild ->
+        runAppIO appEnv (runChildWorkflow options declaredToolStepWorkflowName workflowId (declaredToolStepWorkflow deps.declaredTools Nothing)) <&> \case
+          Right (Completed outcome) -> (child, Right (Just ("declared-tool: " <> renderToolStepOutcome outcome)))
+          Right Suspended -> (child, Right Nothing)
+          Right other -> (child, Left ("the declared-tool step did not finish: " <> Text.pack (show (void other))))
+          Left problem -> (child, Left (Text.pack (show problem)))
+      Just CodingAgentChild ->
+        runAppIO appEnv (runChildWorkflow options codingAgentStepWorkflowName workflowId (codingAgentStepWorkflow deps.codingAgents Nothing)) <&> \case
+          Right (Completed outcome) -> (child, Right (Just ("coding-agent: " <> renderOutcome outcome)))
+          Right Suspended -> (child, Right Nothing)
+          Right other -> (child, Left ("the coding-agent step did not finish: " <> Text.pack (show (void other))))
+          Left problem -> (child, Left (Text.pack (show problem)))
+      Nothing ->
+        runAppIO appEnv (runChildWorkflow options approvalWorkflowName workflowId (approvalWorkflow deps.approvalWorkflow Nothing)) <&> \case
+          Right (Completed _) -> (child, Right (Just ("approval " <> child <> " resolved")))
+          Right Suspended -> (child, Right Nothing)
+          Right other -> (child, Left ("the approval did not finish: " <> Text.pack (show (void other))))
+          Left problem -> (child, Left (Text.pack (show problem)))
 
 absoluteWorkspace :: WorkspaceArgument -> IO WorkspaceArgument
 absoluteWorkspace = \case
@@ -520,7 +521,8 @@ absoluteWorkspace = \case
 -- runs never continue as new, so the job is in generation 0.
 journaledJob :: KirokuStore -> AgentDecl -> Text -> IO (Maybe RunJob)
 journaledJob store decl workflowId = do
-  steps <- runStoreIO store (loadStepIndex agentRunWorkflowName (WorkflowId workflowId) 0)
+  run <- either (\problem -> dieAgentRun (workflowId <> " is not a run id: " <> problem)) pure (checkWorkflowId workflowId)
+  steps <- runStoreIO store (loadStepIndex agentRunWorkflowName run 0)
   case steps of
     Left problem -> dieAgentRun ("cannot read run " <> workflowId <> ": " <> Text.pack (show problem))
     Right journal -> case Map.lookup ingestJob journal of
@@ -529,7 +531,7 @@ journaledJob store decl workflowId = do
         Aeson.Error problem -> dieAgentRun ("run " <> workflowId <> " has an unreadable job: " <> Text.pack problem)
         Aeson.Success job
           | job.agentName /= decl.name -> dieAgentRun ("run " <> workflowId <> " belongs to agent " <> agentNameText job.agentName <> ", not " <> agentNameText decl.name)
-          | (runJobWorkflowId job).unWorkflowId /= workflowId -> dieAgentRun ("run " <> workflowId <> " journals another run's job")
+          | unWorkflowId (runJobWorkflowId job) /= workflowId -> dieAgentRun ("run " <> workflowId <> " journals another run's job")
           | otherwise -> pure (Just job)
   where
     StepName ingestJob = ingestJobStepName
@@ -601,7 +603,7 @@ reportLocalRun pool tierRuntime job = case tierRuntime.grant of
               <> " approved, "
               <> Text.pack (show refused)
               <> " refused — shikigami local ledger --run "
-              <> runId.unWorkflowId
+              <> unWorkflowId runId
           )
   where
     maxLimit = either (error . Text.unpack) id (mkRecordLimit 1000)
@@ -632,7 +634,7 @@ renderRunResult decl result = do
 
 renderMachineResult :: WorkflowId -> Text -> Aeson.Value -> IO ()
 renderMachineResult workflowId status output =
-  LazyByteString.putStr (Aeson.encode (Aeson.object ["workflowId" .= workflowId.unWorkflowId, "status" .= status, "output" .= output]) <> "\n")
+  LazyByteString.putStr (Aeson.encode (Aeson.object ["workflowId" .= unWorkflowId workflowId, "status" .= status, "output" .= output]) <> "\n")
 
 dieAgentRun :: Text -> IO a
 dieAgentRun detail = do

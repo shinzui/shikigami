@@ -2,13 +2,13 @@
 module Shikigami.ApprovalObservationSpec (tests) where
 
 import Hasql.Transaction (Transaction)
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Approval (reviewRequestIdFor)
 import Shikigami.Approval.Observation (approvalParent, recordApprovalAssociationTx)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 
@@ -19,8 +19,8 @@ tests databaseFixture =
     [ testCase "a review id names the workflow that asked, and an unrecorded one names nothing" $
         withShikigamiFreshDatabase databaseFixture \connStr ->
           withStore (defaultConnectionSettings connStr) \store -> do
-            let name = WorkflowName "shikigami.agent-run"
-                run = WorkflowId "run-1"
+            let name = knownWorkflowName "shikigami.agent-run"
+                run = knownWorkflowId "run-1"
                 review = reviewRequestIdFor name run 0
                 transact :: Transaction a -> IO a
                 transact action = runStoreIO store (runTransaction action) >>= either (fail . show) pure

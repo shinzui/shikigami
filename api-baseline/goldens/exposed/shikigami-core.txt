@@ -269,7 +269,9 @@ Shikigami.WorkerSession.Tools
 Shikigami.WorkerSession.Transfer
 Shikigami.WorkerSession.Types
 Shikigami.WorkerSession.Workflow
+Shikigami.Workflow.Identity
 Shikigami.Workflow.Registry
+Shikigami.Workflow.StepChild
 Shikigami.Workflow.Versioning
 Shikigami.Workspace.Admission
 Shikigami.Workspace.Catalog

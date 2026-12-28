@@ -9,7 +9,6 @@ import Hasql.Connection.Settings qualified as ConnectionSettings
 import Hasql.Pool (Pool)
 import Hasql.Pool qualified as Pool
 import Hasql.Pool.Config qualified as PoolConfig
-import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Agent.Name (mkAgentName)
@@ -17,6 +16,7 @@ import Shikigami.Authority (AuthorityFailure (..), allowAllForTests, denyAll, in
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Record
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -40,15 +40,15 @@ tests databaseFixture =
         authority <- readRecord pool (query Nothing (KindPrefix "authority.") 50)
         fmap length authority @?= Right 3
         refusals <- readRecord pool (query Nothing RefusalsOnly 50)
-        fmap (fmap (.run)) refusals @?= Right [Just (WorkflowId "run-1"), Just (WorkflowId "run-2")]
+        fmap (fmap (.run)) refusals @?= Right [Just (knownWorkflowId "run-1"), Just (knownWorkflowId "run-2")]
         latestTwo <- readRecord pool (query Nothing AllKinds 2)
         fmap (fmap (.at)) latestTwo @?= Right [at' 2, at' 3],
       testCase "a recorded authority leaves one row per decision scoped to its run" $ withPool databaseFixture \pool -> do
         agent <- either (fail . Text.unpack) pure (mkAgentName "triage-note")
         action <- either (fail . Text.unpack) pure (invokeToolAction "shikigami.workspace" "1" "admit-digest")
         let principal = declarationCoordinate "agent_01h000000000000000triage"
-            refusing = scopeToRun (Just (WorkflowId "run-denied")) agent (recordedIn Log.silentLogger Nothing pool denyAll)
-            allowing = scopeToRun (Just (WorkflowId "run-allowed")) agent (recordedIn Log.silentLogger Nothing pool allowAllForTests)
+            refusing = scopeToRun (Just (knownWorkflowId "run-denied")) agent (recordedIn Log.silentLogger Nothing pool denyAll)
+            allowing = scopeToRun (Just (knownWorkflowId "run-allowed")) agent (recordedIn Log.silentLogger Nothing pool allowAllForTests)
         _ <- refusing.decide principal action
         _ <- allowing.decide principal action
         denied <- readRecord pool (query (Just "run-denied") AllKinds 50)
@@ -75,7 +75,7 @@ withPool databaseFixture use =
     withStore (defaultConnectionSettings connStr) (use . (.pool))
 
 query :: Maybe Text -> KindFilter -> Int -> RecordQuery
-query runId kinds n = RecordQuery {run = WorkflowId <$> runId, kinds, limit = either (error . Text.unpack) id (mkRecordLimit n)}
+query runId kinds n = RecordQuery {run = knownWorkflowId <$> runId, kinds, limit = either (error . Text.unpack) id (mkRecordLimit n)}
 
 at' :: Integer -> UTCTime
 at' offset = addUTCTime (fromInteger offset) (UTCTime (fromGregorian 2026 11 15) 0)
@@ -84,7 +84,7 @@ event :: Integer -> Text -> Text -> Text -> RecordEvent
 event offset runId kindText decision =
   RecordEvent
     { at = at' offset,
-      run = Just (WorkflowId runId),
+      run = Just (knownWorkflowId runId),
       principal = "agent_test",
       tier = unspecifiedTier,
       agent = Nothing,

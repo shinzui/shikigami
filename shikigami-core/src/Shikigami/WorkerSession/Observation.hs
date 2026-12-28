@@ -26,13 +26,14 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Execution.Coordinate (ExecutionId)
 import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Generated.Nominals (ObjectiveId)
 import Shikigami.StateRevision (StateRevision)
 import Shikigami.WorkerSession.Types
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 data SessionObservationScope = AllSessions | SessionsWithReferences !(NonEmpty ObjectiveRef) | SessionsForObjectives !(NonEmpty ObjectiveId)
   deriving stock (Eq, Show)
@@ -75,7 +76,7 @@ instance FromJSON SessionObservation where
       <*> fields .: "parentIdentity"
       <*> fields .: "activeAssignment"
       <*> fields .: "assignmentPhase"
-      <*> (fmap WorkflowId <$> fields .: "childWorkflowId")
+      <*> (fields .: "childWorkflowId" >>= traverse parseWorkflowId)
       <*> fields .: "executionId"
       <*> fields .: "queuedAssignments"
       <*> fields .: "assignmentObserved"
@@ -97,7 +98,7 @@ instance ToJSON SessionObservation where
         "parentIdentity" .= value.parentIdentity,
         "activeAssignment" .= value.activeAssignment,
         "assignmentPhase" .= value.assignmentPhase,
-        "childWorkflowId" .= fmap (.unWorkflowId) value.childWorkflowId,
+        "childWorkflowId" .= fmap unWorkflowId value.childWorkflowId,
         "executionId" .= value.executionId,
         "queuedAssignments" .= value.queuedAssignments,
         "assignmentObserved" .= value.assignmentObserved,

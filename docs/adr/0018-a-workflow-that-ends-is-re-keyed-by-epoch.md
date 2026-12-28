@@ -2,7 +2,8 @@
 
 Date: 2026-08-20
 
-Status: accepted
+Status: accepted. [ADR 155](0155-one-module-builds-every-workflow-id.md) replaces the
+id format `conversation:<id>[:e<n>]` with `conversation~<id>[~e<n>]`; the epoch rule stands.
 
 
 ## Context

@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 -- | The local-operator coding-agent runner (EP-2 of MasterPlan 22).
 --
 -- A step runs a vendor coding tool through the mounted Baikai CLI
@@ -36,7 +38,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (addUTCTime, diffUTCTime, getCurrentTime)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Authority (Action (LaunchCodingAgent), mkCodingAgentTarget)
@@ -52,9 +54,11 @@ import Shikigami.Process.Attempt
 import Shikigami.Process.Local
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind)
 import Shikigami.Repository (repositoryIdText)
+import Shikigami.Workflow.Identity (checkWorkflowId)
+import Shikigami.Workflow.StepChild (StepChild (..), stepChildOf, stepChildRun)
 import Shikigami.Workspace.Launch (worktreeRootPath)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
-import Shikigami.Workspace.Local.Worktree (RunWorktree (..), gitBytes, gitIn, openRunWorktree, renderWorktreeError)
+import Shikigami.Workspace.Local.Worktree (RunWorktree (..), WorktreeError (BranchNameInvalid), gitBytes, gitIn, openRunWorktree, renderWorktreeError)
 import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute, renameFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -88,7 +92,7 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
       local.authority.decide local.principal (LaunchCodingAgent target) >>= \case
         Left _ -> pure (Left (TierRefused ("the operator did not grant a " <> providerText requested.provider <> " coding agent on " <> repositoryIdText local.repository.identity)))
         Right _ ->
-          openRunWorktree local.stateDirectory local.agent (WorkflowId parent) local.repository >>= \case
+          either (pure . Left . BranchNameInvalid) (\run -> openRunWorktree local.stateDirectory local.agent run local.repository) (checkWorkflowId parent) >>= \case
             Left problem -> pure (Left (WorkspaceUnavailable (renderWorktreeError problem)))
             Right worktree -> do
               now <- getCurrentTime
@@ -96,7 +100,7 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
               -- may have committed on this worktree since it opened, and the
               -- step's change and "unchanged" are measured from here (FRIC-126).
               started <- headCommit (worktreeRootPath worktree.root)
-              let child = (codingAgentStepWorkflowId input).unWorkflowId
+              let child = unWorkflowId (codingAgentStepWorkflowId input)
                   directory = local.stateDirectory </> "attempts" </> Text.unpack (safeName child)
               createDirectoryIfMissing True directory
               copied <- copySkills directory requested.skills
@@ -105,7 +109,7 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
                 (_, _, Left problem) -> Left (WorkspaceUnavailable ("its starting commit cannot be read: " <> problem))
                 (Left problem, _, _) -> Left (WorkspaceUnavailable problem)
                 (_, Left problem, _) -> Left (Misconfigured problem)
-                (Right skills, Right (providerArgs, toolLines), Right base) ->
+                (Right skills, Right RenderedTools {claudeSettings, providerArgs, toolLines}, Right base) ->
                   Right
                     CodingAgentAdmission
                       { step = requested,
@@ -117,9 +121,17 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
                         deadline = addUTCTime (fromIntegral (deadlineMinutesValue requested.deadlineMinutes * 60)) now,
                         attemptDirectory = directory,
                         skills,
+                        claudeSettings,
                         providerArgs,
                         toolLines
                       }
+
+-- | The declared tools as the vendor takes them.
+data RenderedTools = RenderedTools
+  { claudeSettings :: !(Maybe FilePath),
+    providerArgs :: ![Text],
+    toolLines :: ![Text]
+  }
 
 -- | Render the declared tools into the attempt directory and the vendor's
 -- arguments. Claude Code: a PreToolUse hook running the gate over
@@ -127,9 +139,9 @@ admitStep config local input@CodingAgentStepInput {parent, step = requested, too
 -- the requested servers. Codex: the requested MCP servers with only their
 -- requested tools enabled; Codex cannot confine shell commands, so declared
 -- CLI tools are refused for it.
-renderTools :: LocalCodingAgentConfig -> CodingAgentProvider -> FilePath -> FilePath -> [ToolDecl] -> IO (Either Text ([Text], [Text]))
+renderTools :: LocalCodingAgentConfig -> CodingAgentProvider -> FilePath -> FilePath -> [ToolDecl] -> IO (Either Text RenderedTools)
 renderTools config provider root directory tools
-  | null tools = pure (Right ([], []))
+  | null tools = pure (Right (RenderedTools Nothing [] []))
   | provider == Codex && not (null (cliTools tools)) = pure (Left "declared CLI tools cannot be confined for Codex; declare only MCP tools for a Codex step")
   | otherwise = do
       catalog <- loadToolCatalog =<< defaultToolCatalogPath
@@ -139,7 +151,7 @@ renderTools config provider root directory tools
           environment <- fmap (\(name, value) -> (Text.pack name, Text.pack value)) <$> getEnvironment
           let lines' = (renderCliToolDecl <$> cliTools tools) <> [mcpServerIdText request.server <> " (MCP): " <> Text.intercalate ", " (mcpToolNameText <$> foldr (:) [] request.tools) | request <- mcpRequests tools]
           case provider of
-            Codex -> pure (Right (codexMcpArguments root servers, lines'))
+            Codex -> pure (Right (RenderedTools Nothing (codexMcpArguments root servers) lines'))
             ClaudeCode -> do
               let toolsFile = directory </> "tools.json"
                   settingsFile = directory </> "settings.json"
@@ -148,7 +160,7 @@ renderTools config provider root directory tools
               LazyByteString.writeFile toolsFile (Aeson.encode GatedTools {cli = cliTools tools, mcp = mcpRequests tools})
               LazyByteString.writeFile settingsFile (Aeson.encode (claudeHookSettings gateCommand))
               LazyByteString.writeFile mcpFile (Aeson.encode (claudeMcpConfig root environment (fst <$> servers)))
-              pure (Right (["--settings", Text.pack settingsFile, "--strict-mcp-config", "--mcp-config", Text.pack mcpFile], lines'))
+              pure (Right (RenderedTools (Just settingsFile) ["--strict-mcp-config", "--mcp-config", Text.pack mcpFile] lines'))
 
 -- | Copy each attached skill directory (it must hold a @SKILL.md@; at most
 -- eight, 2 MiB in all) into the attempt directory, so the agent reads a copy
@@ -202,7 +214,7 @@ attemptStep config local admission@CodingAgentAdmission {attemptDirectory, root,
       pure
         AttemptCommand
           { program = config.launcher,
-            arguments = ["unattended", "agent", "run", "shikigami-step", "--config", Text.pack jobFile, "--prompt-file", Text.pack promptFile, "--run-id", child, "--evidence-file", Text.pack evidenceFile, "--json"],
+            arguments = ["unattended", "agent", "run", "shikigami-step", "--config", Text.pack jobFile, "--prompt-file", Text.pack promptFile, "--run-id", child, "--evidence-file", Text.pack evidenceFile, "--json"] <> maybe [] (\file -> ["--claude-settings", Text.pack file]) admission.claudeSettings,
             workingDirectory = root
           }
 
@@ -340,9 +352,8 @@ commitChanges local admission finalMessage = do
       either Just (const Nothing) (committing >> void ended)
     )
   where
-    parentOf = fst . Text.breakOn ":coding-agent:"
-    -- The child is PARENT:coding-agent:GENERATION:KEY.
-    stepOf child = Text.drop 1 (Text.dropWhile (/= ':') (Text.drop (Text.length ":coding-agent:") (snd (Text.breakOn ":coding-agent:" child))))
+    parentOf child = maybe child (.parent) (stepChildOf child)
+    stepOf child = maybe "" (.key) (stepChildOf child)
 
 -- | The commit subject for a coding agent's change. An agent may end its
 -- answer with a line @Commit: <Conventional Commit subject>@ (the agent has
@@ -535,7 +546,7 @@ appendEntry local admission kindText payload = do
   case mkRecordKind kindText of
     Right kind
       | Right entry <- mkRecordEntry kind payload ->
-          void (local.record.append RecordEvent {at, run = Just (WorkflowId (fst (Text.breakOn ":coding-agent:" admission.child))), principal = declarationCoordinateText local.principal, tier = local.tier, agent = Just local.agent, entry})
+          void (local.record.append RecordEvent {at, run = stepChildRun admission.child, principal = declarationCoordinateText local.principal, tier = local.tier, agent = Just local.agent, entry})
     _ -> pure ()
 
 readJson :: (Aeson.FromJSON a) => FilePath -> IO (Maybe a)

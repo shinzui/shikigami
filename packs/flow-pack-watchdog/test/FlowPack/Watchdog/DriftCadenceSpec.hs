@@ -18,7 +18,6 @@ import FlowPack.Watchdog.Observation
 import FlowPack.Watchdog.Observation.Read
 import FlowPack.Watchdog.Program.Drift
 import FlowPack.Watchdog.Types
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
 import Shikigami.Duration (durationTime, remainingDuration)
 import Shikigami.Execution.Observation qualified as Execution
@@ -27,6 +26,7 @@ import Shikigami.Execution.Transcript qualified as Owner
 import Shikigami.Objective.Observation qualified as Objective
 import Shikigami.Objective.Types qualified as Objective
 import Shikigami.StateRevision (initialRevision)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -118,7 +118,7 @@ fixture label second = do
   goal <- right (Objective.parseGoal "Produce the architecture summary")
   let executionId = Owner.executionIdentity (Text.pack label)
       objective = Objective.ObjectiveObservation identifier Objective.Open initialRevision initialRevision initialRevision goal [] [] [] 0 Nothing 0 True instant
-      execution = Execution.ExecutionObservation executionId (WorkflowId "cadence-child") initialRevision initialRevision Owner.Active Nothing noPendingReceipts Nothing (Just identifier) [] True True 0 Nothing instant
+      execution = Execution.ExecutionObservation executionId (knownWorkflowId "cadence-child") initialRevision initialRevision Owner.Active Nothing noPendingReceipts Nothing (Just identifier) [] True True 0 Nothing instant
       subject = SubjectObservation (Execution executionId) (Just identifier) (ExecutionMark (ExecutionActivity initialRevision initialRevision Owner.Active Nothing 0 noPendingReceipts)) [] (ExecutionEvidence executionId initialRevision :| []) Complete (ExecutionMetadata execution) [] [] [] []
   pure (objective, subject)
 

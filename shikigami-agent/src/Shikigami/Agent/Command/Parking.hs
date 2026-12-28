@@ -24,7 +24,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime, diffUTCTime)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)

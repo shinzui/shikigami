@@ -1,4 +1,5 @@
 {-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Shikigami.Flow.Decision
   ( Decision,
@@ -42,7 +43,7 @@ import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, liftIO, (:>)
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Effectful.Exception (throwIO)
 import GHC.Generics (Generic)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), currentRunGeneration, currentWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, currentRunGeneration, currentWorkflow, step, unWorkflowId)
 import Keiro.Workflow qualified as Workflow
 import Kiroku.Store.Effect (Store)
 import Shikigami.Agent.Decl (AgentDecl)
@@ -225,7 +226,7 @@ runDecisionUsing env accepted policy action = do
           when repeated (throwIO (DecisionAbort (decisionFailure InvalidSlot "decision slot repeated within one generation")))
           let (prepareName, resultName) = decisionStepNames label
           preparedResult <- journal env prepareName do
-            (_, nativeWorkflowId@(WorkflowId workflowId)) <- currentWorkflow
+            (_, nativeWorkflowId@(unWorkflowId -> workflowId)) <- currentWorkflow
             generation <- currentRunGeneration
             pure do
               checkedGeneration <- either (Left . decisionFailure ContractMismatch) Right (parseDecisionGeneration (toInteger generation))

@@ -35,7 +35,7 @@ import Keiro.Projection.Catalog qualified as ProjectionCatalog
 import Keiro.ReadModel (runQuery)
 import Keiro.ReadModel.Rebuild (RebuildRunId)
 import Keiro.Stream qualified as Stream
-import Keiro.Workflow.Types (StepName (..), WorkflowId (..))
+import Keiro.Workflow.Types (StepName (..), unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Kiroku.Store.Effect (Store, runStorePool)
 import Kiroku.Store.Effect.Resource (KirokuStoreResource)
@@ -273,7 +273,7 @@ childValue :: RelevantChild -> Value
 childValue RelevantChild {childRunId, parentRunWorkflowId, parentSessionId, phase, calls} =
   Aeson.object
     [ "childRunId" .= renderRunCorrelationId childRunId,
-      "parentRunWorkflowId" .= parentRunWorkflowId.unWorkflowId,
+      "parentRunWorkflowId" .= unWorkflowId parentRunWorkflowId,
       "parentSessionId" .= parentSessionId,
       "phase" .= phase,
       "callIds" .= (renderCallCorrelationId . recordedCallId <$> calls)

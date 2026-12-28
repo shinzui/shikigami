@@ -7,7 +7,7 @@ module Shikigami.Objective.Coordination (coordinationAuthority, objectiveHost) w
 import Data.Generics.Labels ()
 import Data.Maybe (catMaybes)
 import Effectful (Eff)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.CoordinationSource (AcceptedCoordinator (..), acceptsCoordination, loadAcceptedCoordinator)
 import Shikigami.Agent.Decl (AgentDecl (..), DelegationBudget, IdentityDecl (..), delegationBudgetNatural)
@@ -84,7 +84,7 @@ coordinationAuthority env settings directory actions declarations budget = Worke
               case either (const (Left "native catalog unavailable")) (const (sequence slots >>= buildScope catalog accepted . catMaybes)) pinned of
                 Left _ -> pure (Left ObjectiveDenied)
                 Right scope -> do
-                  let operation = operationIdWithPrefix ('c' :| "oordination-admit:") (versionedDigest "shikigami.objective-coordination-admission/1" (toJSON (run.runId.unWorkflowId, run.identity)))
+                  let operation = operationIdWithPrefix ('c' :| "oordination-admit:") (versionedDigest "shikigami.objective-coordination-admission/1" (toJSON (unWorkflowId run.runId, run.identity)))
                       verified =
                         admittedHost
                           & #verifyInternal

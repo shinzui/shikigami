@@ -14,7 +14,6 @@ import Data.Text (Text)
 import Effectful (runEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Activity.Coordinate
 import Shikigami.Activity.Coordinate (activityCoordinate)
 import Shikigami.Agent.DeclarationValue
@@ -26,6 +25,7 @@ import Shikigami.Capability.Tools
 import Shikigami.Execution.Coordinate (executionCoordinate, executionCoordinateText)
 import Shikigami.Log qualified as Log
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.Error (ShikumiError)
 import Shikumi.LLM (runLLMWith)
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
@@ -277,7 +277,7 @@ runOverlays registry resolved base =
   withCapabilityOverlays Log.silentLogger allowAllForTests registry testScope resolved base
 
 testScope :: CapabilityScope
-testScope = CapabilityScope {runId = WorkflowRun (WorkflowId "run-test"), principal = declarationCoordinate "principal-test", mode = Durable}
+testScope = CapabilityScope {runId = WorkflowRun (knownWorkflowId "run-test"), principal = declarationCoordinate "principal-test", mode = Durable}
 
 successfulProvider ::
   IORef [Text] ->

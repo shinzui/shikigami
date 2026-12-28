@@ -102,13 +102,14 @@ import Data.Text.Encoding qualified as TextEncoding
 import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUIDv5
 import FlowPack.PracticeReview.Identity
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kioku.Id (SessionId, idText)
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
 import Shikigami.Flow.Sdk (parseSinkSession)
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Repository (RelativePath, RepoRef (..), RepositoryId, Revision, relativePathText, repositoryId, repositoryIdText, revisionText)
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 -- | The only schema version accepted by the first contract release.
 practiceReviewSchemaVersion :: FormatVersion scope
@@ -368,11 +369,11 @@ data ReviewLineage = ReviewLineage
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON ReviewLineage where
-  toJSON value = Aeson.object (["parentSessionId" .= value.parentSessionId, "childSessionId" .= value.childSessionId, "parentWorkflowId" .= value.parentWorkflowId.unWorkflowId, "childWorkflowId" .= value.childWorkflowId.unWorkflowId] <> maybe [] (\prior -> ["priorReviewId" .= prior]) value.priorReviewId)
+  toJSON value = Aeson.object (["parentSessionId" .= value.parentSessionId, "childSessionId" .= value.childSessionId, "parentWorkflowId" .= unWorkflowId value.parentWorkflowId, "childWorkflowId" .= unWorkflowId value.childWorkflowId] <> maybe [] (\prior -> ["priorReviewId" .= prior]) value.priorReviewId)
 
 instance FromJSON ReviewLineage where
   parseJSON = withObject "review lineage" \fields ->
-    ReviewLineage <$> (fields .: "parentSessionId" >>= session) <*> (fields .: "childSessionId" >>= session) <*> (WorkflowId <$> fields .: "parentWorkflowId") <*> (WorkflowId <$> fields .: "childWorkflowId") <*> fields .:? "priorReviewId"
+    ReviewLineage <$> (fields .: "parentSessionId" >>= session) <*> (fields .: "childSessionId" >>= session) <*> (fields .: "parentWorkflowId" >>= parseWorkflowId) <*> (fields .: "childWorkflowId" >>= parseWorkflowId) <*> fields .:? "priorReviewId"
     where
       session = either (fail . Text.unpack) pure . parseSinkSession . Text.strip
 
@@ -774,8 +775,8 @@ lineageErrors :: ReviewLineage -> [ReviewContractError]
 lineageErrors ReviewLineage {parentSessionId, childSessionId, parentWorkflowId, childWorkflowId} =
   blankErrors "verdict.lineage.parentSessionId" (idText parentSessionId)
     <> blankErrors "verdict.lineage.childSessionId" (idText childSessionId)
-    <> blankErrors "verdict.lineage.parentWorkflowId" parentWorkflowId.unWorkflowId
-    <> blankErrors "verdict.lineage.childWorkflowId" childWorkflowId.unWorkflowId
+    <> blankErrors "verdict.lineage.parentWorkflowId" (unWorkflowId parentWorkflowId)
+    <> blankErrors "verdict.lineage.childWorkflowId" (unWorkflowId childWorkflowId)
 
 evidenceCollectionErrors :: EvidenceRole -> Text -> [EvidenceItem] -> [ReviewContractError]
 evidenceCollectionErrors expected prefix =
@@ -1052,8 +1053,8 @@ normalizeLineage ReviewLineage {parentSessionId, childSessionId, parentWorkflowI
   ReviewLineage
     { parentSessionId,
       childSessionId,
-      parentWorkflowId = WorkflowId (Text.strip parentWorkflowId.unWorkflowId),
-      childWorkflowId = WorkflowId (Text.strip childWorkflowId.unWorkflowId),
+      parentWorkflowId,
+      childWorkflowId,
       priorReviewId = fmap normalizeReviewId priorReviewId
     }
 

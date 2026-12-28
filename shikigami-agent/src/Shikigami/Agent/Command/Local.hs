@@ -38,7 +38,7 @@ import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as TextIO
 import Data.Time (getCurrentTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Numeric.Natural (Natural)
 import Shikigami.Agent.Approval (ApprovalDecision (Rejected), parseReviewRequestId, resolveApproval)
@@ -75,6 +75,7 @@ import Shikigami.Schema.Load (Loaded (..), dhallFetch, renderSchemaPinWarning, s
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant
 import Shikigami.Trust.LocalOperator.Host (compatibilityPrincipal, recordGrantIn, repositorySelectorText)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import Shikigami.Workspace.Launch (CapturedOutput (..), LaunchOutcome (..), LaunchRequest (..), LaunchResult (..), ProcessLauncher (..), renderLaunchRefusal, worktreeRoot)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
@@ -233,10 +234,11 @@ runLocal command config = case command of
       digests -> mapM_ (\digest -> TextIO.putStrLn ("revoked " <> grantDigestText digest)) digests
   Ledger LedgerOptions {run, refusals, limit, json} -> do
     recordLimit <- either die pure (maybe (Right defaultRecordLimit) mkRecordLimit limit)
+    selected <- traverse (either die pure . checkWorkflowId) run
     connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local ledger" config
     verifyShikigamiMigrations connection
     withStore (defaultConnectionSettings connection) \KirokuStore {pool} ->
-      readRecord pool RecordQuery {run = WorkflowId <$> run, kinds = if refusals then RefusalsOnly else AllKinds, limit = recordLimit} >>= \case
+      readRecord pool RecordQuery {run = selected, kinds = if refusals then RefusalsOnly else AllKinds, limit = recordLimit} >>= \case
         Left problem -> die (recordErrorText problem)
         Right [] | not json -> putStrLn "no record events"
         Right events
@@ -355,7 +357,7 @@ runLocal command config = case command of
           TextIO.putStrLn ((if isJust rejection then "rejected " else "approved ") <> reviewId)
           (run, _) <- askingRun config reviewId
           TextIO.putStrLn "A run started with --wait continues by itself. Otherwise:"
-          TextIO.putStrLn ("  " <> resumeCommand (case run of AskedBy _ identifier -> identifier.unWorkflowId; _ -> "<RUN-ID>"))
+          TextIO.putStrLn ("  " <> resumeCommand (case run of AskedBy _ identifier -> unWorkflowId identifier; _ -> "<RUN-ID>"))
         else die ("approval " <> reviewId <> " was already resolved or has expired")
   DiscoverMcp serverName workspace -> do
     catalogPath <- defaultToolCatalogPath

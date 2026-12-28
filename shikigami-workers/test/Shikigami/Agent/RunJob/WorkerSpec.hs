@@ -44,7 +44,7 @@ import Keiro.PGMQ
     runJobWorkers,
     withJobRuntime,
   )
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..), runWorkflow)
+import Keiro.Workflow (WorkflowOutcome (..), runWorkflow)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Connection qualified as StoreConnection
@@ -88,6 +88,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue qualified as Enqueue
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.WorkspaceWorkflowSpec qualified as Fixture
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -165,7 +166,7 @@ tests databaseFixture =
           session <- genSessionId
           catalog <- Fixture.right (modelCatalog [])
           selection <- Fixture.right (resolveExecutionSelection assignment catalog (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing job.executionRootId now)
-          let initial = Transcript.ExecutionSnapshot V1 execution (WorkflowId "summary-worker") job.agentName job.identity session selection Nothing (Transcript.SkillInstructions (executionCoordinate "worker") "system" "request") context emptyResolvedCapabilitySet (Aeson.toJSON ([] :: [Text])) policy [] Nothing Nothing Nothing Nothing
+          let initial = Transcript.ExecutionSnapshot V1 execution (knownWorkflowId "summary-worker") job.agentName job.identity session selection Nothing (Transcript.SkillInstructions (executionCoordinate "worker") "system" "request") context emptyResolvedCapabilitySet (Aeson.toJSON ([] :: [Text])) policy [] Nothing Nothing Nothing Nothing
           bounds <- Fixture.right (pinnedInputBounds (driver.selectionRuntime initial) selection)
           let snapshot = initial & #inputBounds .~ Just bounds
           slots <- Fixture.right (Capacity.parseCapacityLimit 2)

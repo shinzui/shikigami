@@ -1,5 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Shikigami.Flow.Capability
   ( Activity,
@@ -42,7 +43,7 @@ import Data.UUID.V5 qualified as UUID.V5
 import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, liftIO, (:>))
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Hasql.Pool (Pool)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), currentRunGeneration, currentWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowId, WorkflowName, currentRunGeneration, currentWorkflow, step, unWorkflowId, unWorkflowName)
 import Kioku.Api.Types (Confidence (MediumConfidence), MemoryRecord, MemoryType (MemoryPattern))
 import Kioku.Id (MemoryId, SessionId)
 import Kioku.Memory (MemoryWriteError)
@@ -297,7 +298,7 @@ writeMemory env mid opts value =
 -- input tuple remain distinct, so flow-memory ids cannot collide with sink
 -- outbox ids.
 deterministicFlowMemoryId :: WorkflowName -> WorkflowId -> Int -> DeclarationCoordinate "memory-label" -> MemoryId
-deterministicFlowMemoryId (WorkflowName wfName) (WorkflowId wfId) generation label =
+deterministicFlowMemoryId (unWorkflowName -> wfName) (unWorkflowId -> wfId) generation label =
   KindID.decorateKindID $
     UUID.V5.generateNamed UUID.V5.namespaceURL $
       ByteString.unpack $

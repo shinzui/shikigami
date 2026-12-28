@@ -10,17 +10,16 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Shikigami.CodingAgent.Types
+import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), stepChildOf)
 
 -- | The coding-agent outcome a parent's step index records, if any.
 codingAgentInspection :: Map Text Value -> Maybe Value
 codingAgentInspection steps =
-  case [(key, value) | (key, value) <- Map.toList steps, "child:" `Text.isPrefixOf` key, ":coding-agent:" `Text.isInfixOf` key, ":result" `Text.isSuffixOf` key] of
+  case [(child, value) | (key, value) <- Map.toList steps, Just child <- [Text.stripSuffix ":result" =<< Text.stripPrefix "child:" key], Just CodingAgentChild <- [(.kind) <$> stepChildOf child]] of
     [] -> Nothing
-    (key, value) : _ ->
-      let child = Text.dropEnd (Text.length ":result") (Text.drop (Text.length "child:") key)
-       in Just case resultOf value of
-            Nothing -> object ["child" .= child, "outcome" .= ("unreadable" :: Text)]
-            Just outcome -> describe child outcome
+    (child, value) : _ -> Just case resultOf value of
+      Nothing -> object ["child" .= child, "outcome" .= ("unreadable" :: Text)]
+      Just outcome -> describe child outcome
   where
     resultOf = \case
       Object fields | Just ok <- KeyMap.lookup "ok" fields -> decoded ok

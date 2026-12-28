@@ -7,9 +7,9 @@ module Shikigami.Server.Command.Workers (runWorkersInspect, runWorkersControl, r
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as Lazy
 import Data.ByteString.Lazy.Char8 qualified as LazyChar
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Shikigami.Agent.Delegate.Context (DelegateCtx (..))
 import Shikigami.Agent.Loader (loadAgentsReport, loadedAgents)
@@ -34,6 +34,7 @@ import Shikigami.WorkerSession.Position (MessagePosition)
 import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Types
 import Shikigami.WorkerSession.Workflow (SessionRuntime (..))
+import Shikigami.Workflow.Identity (scopedWorkflowId)
 import Shikigami.Workspace.TransferClient (configuredWorkspaceTransfers)
 import System.Exit (die)
 
@@ -76,7 +77,7 @@ runWorkersControl authorities registrations key command config = do
   admission <- case admitted of Right (Right value) -> pure value; _ -> die "accepted worker admission is unavailable"
   memory <- maybe (die "worker admission has no parent memory session") pure admission.context.sessionId
   agents <- loadedAgents <$> loadAgentsReport config.agentsDirectory
-  let run = CoordinatorRun (WorkflowId ("operator-workers:" <> session.value)) admission.context.identity memory admission.context.executionRootId admission.context.executionPermissions
+  let run = CoordinatorRun (scopedWorkflowId ("operator-workers" :| []) session.value) admission.context.identity memory admission.context.executionRootId admission.context.executionPermissions
       scope = CoordinationScope V1 run admission.scope.parent admission.delegator admission.context [WorkerSlot admission.scope.workerKey admission.worker admission.identity admission.objective (Just session)] maximumSessionCapacity admission.maximumAssignments admission.mailboxLimit
       authority = CoordinationAuthority (\requested -> pure (if requested == run then Right (Just scope) else Left "foreign control scope")) (\requested pinned -> pure (if requested == run && pinned == scopeFingerprint scope then Right scope else Left "control scope unavailable"))
       configured = Objectives.coordinationHost env config.objectiveSettings directory.handle authorizer agents config.delegationBudget (config.workspaceSettings >>= configuredWorkspaceTransfers)

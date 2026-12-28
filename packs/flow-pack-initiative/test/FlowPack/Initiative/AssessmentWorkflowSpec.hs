@@ -26,8 +26,7 @@ import FlowPack.Initiative.Intake (Disposition (..), disposition)
 import FlowPack.Initiative.Program.Assessment
 import FlowPack.Initiative.Settings (InitiativeSettings)
 import FlowPack.Initiative.Types hiding (NotActionable)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowName (..), WorkflowOutcome (..), runWorkflow, step)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow (StepName (..), Workflow, WorkflowOutcome (..), runWorkflow, step)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Error (StoreError)
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), Subject (..))
@@ -54,6 +53,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.Program.Decision (programRef)
 import Shikigami.Program.DecisionRunner (DecisionAbort (..))
 import Shikigami.Repository (RepositoryId, repositoryId)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -79,10 +79,10 @@ tests fixture =
         let crash = do
               stop <- atomicModifyIORef' once (False,)
               when stop (ioError (userError "harness crash after the committed result"))
-        first' <- try @SomeException (runAppIO h.env (runWorkflow (WorkflowName "initiative-assessment-harness") (WorkflowId "assess-crash") (Decision.runDecision (decisionEnv h (Just root)) (assessThenStep crash))))
+        first' <- try @SomeException (runAppIO h.env (runWorkflow (knownWorkflowName "initiative-assessment-harness") (knownWorkflowId "assess-crash") (Decision.runDecision (decisionEnv h (Just root)) (assessThenStep crash))))
         assertBool "the first run stopped" (either (const True) (const False) first')
         h.calls >>= (@?= 1)
-        resumed <- runAppIO h.env (runWorkflow (WorkflowName "initiative-assessment-harness") (WorkflowId "assess-crash") (Decision.runDecision (decisionEnv h (Just root)) (assessThenStep crash)))
+        resumed <- runAppIO h.env (runWorkflow (knownWorkflowName "initiative-assessment-harness") (knownWorkflowId "assess-crash") (Decision.runDecision (decisionEnv h (Just root)) (assessThenStep crash)))
         case resumed of
           Right (Completed output) -> output.actionable @?= True
           other -> assertFailure (show (fmap (const ()) <$> other))
@@ -103,7 +103,7 @@ tests fixture =
         h.steps >>= (@?= [StepName "decision-policy"]),
       testCase "an unaccounted site under the same root makes its call without touching the root" $ withHarness fixture \h -> do
         root <- enroll h (limits [(R.ModelAttempts, 1)])
-        outcome <- runAppIO h.env (runWorkflow (WorkflowName "initiative-assessment-harness") (WorkflowId "assess-unaccounted") (Decision.runDecision (unaccountedEnv h (Just root)) (Decision.decide unaccountedStep Capability.proposeAlias inputValue)))
+        outcome <- runAppIO h.env (runWorkflow (knownWorkflowName "initiative-assessment-harness") (knownWorkflowId "assess-unaccounted") (Decision.runDecision (unaccountedEnv h (Just root)) (Decision.decide unaccountedStep Capability.proposeAlias inputValue)))
         case outcome of
           Right (Completed _) -> pure ()
           other -> assertFailure (show (fmap (const ()) <$> other))
@@ -189,7 +189,7 @@ assessThenStep crash = do
 
 runHarness :: Harness -> Maybe ExecutionRootId -> Text -> IO (Either StoreError (WorkflowOutcome AssessmentOutput))
 runHarness h root key =
-  runAppIO h.env (runWorkflow (WorkflowName "initiative-assessment-harness") (WorkflowId key) (Decision.runDecision (decisionEnv h root) (Decision.decide Capability.proposeStep Capability.proposeAlias inputValue)))
+  runAppIO h.env (runWorkflow (knownWorkflowName "initiative-assessment-harness") (knownWorkflowId key) (Decision.runDecision (decisionEnv h root) (Decision.decide Capability.proposeStep Capability.proposeAlias inputValue)))
 
 verdictOf :: (Show failure) => Either failure (WorkflowOutcome AssessmentOutput) -> IO Verdict
 verdictOf = \case

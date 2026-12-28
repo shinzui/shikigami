@@ -31,7 +31,7 @@ import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
 import Keiro.Timer (TimerId (..), TimerRequest (..), TimerRow (..), cancelTimer)
-import Keiro.Workflow (JournalAppendOutcome (..), WorkflowError (..), WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), awakeableStepPrefix, currentGeneration, deterministicJournalId, prepareJournalAppend)
+import Keiro.Workflow (JournalAppendOutcome (..), WorkflowError (..), WorkflowId, WorkflowJournalEvent (..), WorkflowName, awakeableStepPrefix, currentGeneration, deterministicJournalId, prepareJournalAppend, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (AwakeableId, awakeableIdText, awakeableIdToUuid)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), AwakeableStatus (..), completeAwakeableTx, lookupAwakeable, lookupAwakeableStatusTx)
 import Kiroku.Store.Effect (Store)
@@ -40,6 +40,7 @@ import Kiroku.Store.Types (EventId)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Objective.Types hiding (Completed)
 import Shikigami.Prelude hiding ((.=))
+import Shikigami.Workflow.Identity (parseWorkflowId, parseWorkflowName)
 
 data Listener = Listener
   { objectiveId :: !ObjectiveId,
@@ -52,11 +53,11 @@ data Listener = Listener
   deriving stock (Eq, Generic)
 
 instance ToJSON Listener where
-  toJSON value = Aeson.object ["objectiveId" .= value.objectiveId, "ownerName" .= value.ownerName.unWorkflowName, "ownerId" .= value.ownerId.unWorkflowId, "generation" .= value.generation, "token" .= value.token, "after" .= value.after]
+  toJSON value = Aeson.object ["objectiveId" .= value.objectiveId, "ownerName" .= unWorkflowName value.ownerName, "ownerId" .= unWorkflowId value.ownerId, "generation" .= value.generation, "token" .= value.token, "after" .= value.after]
 
 instance FromJSON Listener where
   parseJSON = Aeson.withObject "adaptive checkpoint listener" $ \o -> do
-    value <- Listener <$> o .: "objectiveId" <*> (WorkflowName <$> o .: "ownerName") <*> (WorkflowId <$> o .: "ownerId") <*> o .: "generation" <*> o .: "token" <*> o .: "after"
+    value <- Listener <$> o .: "objectiveId" <*> (o .: "ownerName" >>= parseWorkflowName) <*> (o .: "ownerId" >>= parseWorkflowId) <*> o .: "generation" <*> o .: "token" <*> o .: "after"
     unless (value.generation >= 0 && value.generation <= 1000000) (fail "invalid adaptive generation")
     pure value
 
@@ -65,7 +66,7 @@ validateListener listener = do
   current <- currentGeneration listener.ownerName listener.ownerId
   row <- lookupAwakeable (awakeableIdToUuid listener.token)
   pure $ case row of
-    Just actual | current == listener.generation && actual.ownerWorkflowName == listener.ownerName.unWorkflowName && actual.ownerWorkflowId == listener.ownerId.unWorkflowId -> Right ()
+    Just actual | current == listener.generation && actual.ownerWorkflowName == unWorkflowName listener.ownerName && actual.ownerWorkflowId == unWorkflowId listener.ownerId -> Right ()
     _ -> Left ObjectiveDenied
 
 -- The caller holds the authenticated objective lock and has checked the native
@@ -121,15 +122,15 @@ cutoffRequest :: Listener -> UTCTime -> TimerRequest
 cutoffRequest listener cutoff =
   TimerRequest
     (TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (versionedDigest "shikigami.adaptive-cutoff/1" (toJSON listener)))))
-    listener.ownerName.unWorkflowName
-    listener.ownerId.unWorkflowId
+    (unWorkflowName listener.ownerName)
+    (unWorkflowId listener.ownerId)
     cutoff
     (Aeson.object ["kind" .= cutoffTimerKind, "listener" .= listener])
     Nothing
 
 -- Administrative reconciliation retries do not invoke a model or launch work.
 recheckRequest :: Listener -> UTCTime -> TimerRequest
-recheckRequest listener now = TimerRequest (TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (versionedDigest "shikigami.adaptive-recheck/1" (toJSON listener))))) listener.ownerName.unWorkflowName listener.ownerId.unWorkflowId (addUTCTime 1 now) (Aeson.object ["kind" .= ("shikigami.adaptive-recheck" :: Text), "listener" .= listener]) Nothing
+recheckRequest listener now = TimerRequest (TimerId (UUID.generateNamed UUID.namespaceURL (nameBytes (versionedDigest "shikigami.adaptive-recheck/1" (toJSON listener))))) (unWorkflowName listener.ownerName) (unWorkflowId listener.ownerId) (addUTCTime 1 now) (Aeson.object ["kind" .= ("shikigami.adaptive-recheck" :: Text), "listener" .= listener]) Nothing
 
 cutoffFireAction :: (Store :> es, IOE :> es) => TimerRow -> Eff es (Maybe EventId)
 cutoffFireAction row = case parseMaybe (Aeson.withObject "adaptive cutoff" (\o -> (,) <$> o .: "kind" <*> o .: "listener")) row.payload of

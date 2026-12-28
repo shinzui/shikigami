@@ -10,7 +10,6 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hasql.Transaction (Transaction)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (CompatibilityIdentity))
@@ -21,6 +20,7 @@ import Shikigami.Fixture.ExecutionIdentity (fixtureRootId)
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Prelude (Lens', lens, (&), (.~))
 import Shikigami.StateRevision (StateRevision, parseRevision)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.InstructionLoader (loadWorkspaceAdmission)
@@ -112,7 +112,7 @@ withProfiles fixture use = Fixture.withFixture fixture \env source root reposito
   selected <- right (resolveRepository catalog (repositoryIdentity repository) Nothing)
   let create name = do
         let owner = CompatibilityIdentity (fixtureAgentName "profile-worker")
-            request = WorkspaceRequest (WorkflowId name) Nothing (fixtureRootId ("profile-root-" <> name)) owner owner (fixtureRevision 0)
+            request = WorkspaceRequest (knownWorkflowId name) Nothing (fixtureRootId ("profile-root-" <> name)) owner owner (fixtureRevision 0)
         (binding, state) <- right =<< run env (Workspaces.reserveWorkspaceTx root request selected)
         allocateWorkspace root binding state >>= (@?= Right ())
         run env (Workspaces.markWorkspaceReadyTx binding) >>= (@?= Right ())

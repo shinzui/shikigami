@@ -82,7 +82,7 @@ import Keiro.Command (CommandError (..))
 import Keiro.Projection (ProjectionCommandOutcome (..), runCommandWithCatalogProjections)
 import Keiro.ReadModel (runQuery)
 import Keiro.Stream qualified as Stream
-import Keiro.Workflow (JournalAppendOutcome (..), StepName (..), WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), awakeableStepPrefix, currentGeneration, prepareJournalAppend)
+import Keiro.Workflow (JournalAppendOutcome (..), StepName (..), WorkflowId, WorkflowJournalEvent (..), awakeableStepPrefix, currentGeneration, prepareJournalAppend, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (awakeableIdText, awakeableIdToUuid)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), AwakeableStatus (Completed, Pending), completeAwakeableTx, lookupAwakeable, lookupAwakeableStatusTx)
 import Kiroku.Store.Effect (Store)
@@ -116,6 +116,7 @@ import Shikigami.WorkerSession.Types
 import Shikigami.WorkerSessionLifecycle.Generated.Domain qualified as Generated
 import Shikigami.WorkerSessionLifecycle.Generated.EventStream (workerSessionLifecycleCategory, workerSessionLifecycleEventStream)
 import Shikigami.WorkerSessionLookup.Generated.ReadModel (workerSessionLookupReadModel)
+import Shikigami.Workflow.Identity (awakeableOwner)
 import Shikigami.Workflow.Versioning (prepareAdmittedInput)
 import Shikigami.Workspace.Value (workspaceCoordinateText)
 
@@ -549,7 +550,7 @@ readChildSourceTx session assignment child = do
 -- Only native relational source coordinates may locate a child association.
 childSourceTx :: WorkflowId -> Transaction (Either SessionError (Maybe (SessionState, SessionBinding, MessageReceipt)))
 childSourceTx child = do
-  sources <- Tx.statement child.unWorkflowId (preparable "SELECT session_id,assignment_id FROM shikigami.worker_session_messages WHERE state->>'childWorkflowId'=$1 LIMIT 2" textParam (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text))))
+  sources <- Tx.statement (unWorkflowId child) (preparable "SELECT session_id,assignment_id FROM shikigami.worker_session_messages WHERE state->>'childWorkflowId'=$1 LIMIT 2" textParam (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text))))
   case sources of
     [] -> pure (Right Nothing)
     [(session, assignment)] -> case (Aeson.fromJSON (toJSON session), parseAssignmentId assignment) of
@@ -744,7 +745,7 @@ validateListener :: (SessionReadEffects es) => SessionListener -> Eff es Awakeab
 validateListener listener = do
   row <- lookupAwakeable (awakeableIdToUuid listener.token) >>= maybe (throwIO (SessionAbort SessionBindingConflict)) pure
   generation <- currentGeneration listener.ownerName listener.ownerId
-  unless (WorkflowName row.ownerWorkflowName == listener.ownerName && WorkflowId row.ownerWorkflowId == listener.ownerId && workflowGenerationInt listener.generation == generation) (throwIO (SessionAbort SessionBindingConflict))
+  unless (awakeableOwner row == Right (listener.ownerName, listener.ownerId) && workflowGenerationInt listener.generation == generation) (throwIO (SessionAbort SessionBindingConflict))
   pure row
 
 prepareListenerNotification :: (SessionReadEffects es) => WorkerSessionId -> SessionListener -> Eff es (Transaction ())
@@ -985,7 +986,7 @@ validateWake :: (SessionReadEffects es) => WorkerSessionId -> SessionWake -> Eff
 validateWake session wake = do
   row <- lookupAwakeable (awakeableIdToUuid wake.token) >>= maybe (throwIO (SessionAbort SessionBindingConflict)) pure
   generation <- currentGeneration sessionWorkflowName (sessionWorkflowId session)
-  let WorkflowName name = sessionWorkflowName
+  let name = unWorkflowName sessionWorkflowName
   unless (row.ownerWorkflowName == name && row.ownerWorkflowId == session.value && workflowGenerationInt wake.generation >= 0 && generation == workflowGenerationInt wake.generation) (throwIO (SessionAbort SessionBindingConflict))
   pure row
 

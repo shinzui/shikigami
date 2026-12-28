@@ -21,7 +21,7 @@ import GHC.Generics (Generic)
 import GHC.Stack (HasCallStack, callStack, prettyCallStack)
 import Keiro.Workflow.Awakeable (AwakeableId (..))
 import Keiro.Workflow.Awakeable.Schema (registerAwakeableTx)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Activity.Coordinate
@@ -148,7 +148,7 @@ submit env snapshot access input = do
   void (right =<< run env (Execution.acceptOperation access state.revision specification (Aeson.toJSON input)))
   (_, accepted) <- right =<< run env (Execution.loadExecution access)
   awakeable <- UUID.nextRandom
-  run env (runTransaction (registerAwakeableTx awakeable "shikigami.execution" (executionWorkflowId snapshot.executionId).unWorkflowId))
+  run env (runTransaction (registerAwakeableTx awakeable "shikigami.execution" (unWorkflowId (executionWorkflowId snapshot.executionId))))
   let submission = Attempt.AttemptSubmission (Execution.toolAttemptRequest reference.attemptId reference.operationId input.binding) Nothing (Attempt.ExecutionWake (AwakeableId awakeable) ExecutionValue.initialExecutionGeneration)
   void (right =<< run env (Execution.submitExecutionAttemptWith access accepted.revision submission (\_ -> pure ())))
   pure (Prepared snapshot reference)

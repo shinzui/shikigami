@@ -12,10 +12,12 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Shikigami.Agent.Command.Artifacts
 import Shikigami.Agent.Scratch (withScratch)
 import Shikigami.CodingAgent.Local (safeName)
+import Shikigami.Workflow.Identity (knownWorkflowId)
+import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), stepChildId)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.FilePath ((</>))
 import System.Posix.Files (createNamedPipe, createSymbolicLink, fileMode, getFileStatus, intersectFileModes)
@@ -30,7 +32,7 @@ tests =
         mapM_ (envelope root) codingChildren
         attemptFile root (toolChild "each.0.check") "stdout.log" "out"
         attemptFile root (toolChild "each.0.check") "stderr-tool.log" "err"
-        envelope root "other-run:coding-agent:0:each.0.fix"
+        envelope root (child CodingAgentChild "other-run" "each.0.fix")
         let list scope selection = runArtifacts root journal run scope selection >>= either (assertFailure . Text.unpack) pure
         everything <- list WholeRun MessagesOnly
         length everything @?= 20
@@ -118,18 +120,20 @@ tests =
         doesDirectoryExist (root </> "clash") >>= (@?= False)
     ]
   where
-    run = WorkflowId "run-1"
+    run = knownWorkflowId "run-1"
     items = ["each." <> Text.pack (show index) | index <- [0 .. 4 :: Int]]
     steps = ["bootstrap", "fix", "learn", "pin"]
-    codingChild key = "run-1:coding-agent:0:" <> key
+    child kind parent key = unWorkflowId (stepChildId StepChild {kind, parent, generation = 0, key})
+    codingChild = child CodingAgentChild "run-1"
+    -- A tool step of a run that finished before Keiro 0.29.
     toolChild key = "run-1:declared-tool:0:" <> key
     codingChildren = [codingChild (item <> "." <> step) | item <- items, step <- steps]
     -- Spawn and result entries of this run, another run's child, and steps.
     journal :: Map Text Value
     journal =
       Map.fromList
-        ( [("child:" <> child <> suffix, Null) | child <- toolChild "each.0.check" : codingChildren, suffix <- ["", ":result"]]
-            <> [("child:other-run:coding-agent:0:each.0.fix", Null), ("playbook-admission", Null)]
+        ( [("child:" <> spawned <> suffix, Null) | spawned <- toolChild "each.0.check" : codingChildren, suffix <- ["", ":result"]]
+            <> [("child:" <> child CodingAgentChild "other-run" "each.0.fix", Null), ("playbook-admission", Null)]
         )
 
 answerOf :: Text -> Text

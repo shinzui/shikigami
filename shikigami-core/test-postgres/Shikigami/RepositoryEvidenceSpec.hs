@@ -11,7 +11,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..), WorkflowLeaseLost, WorkflowName (..))
+import Keiro.Workflow (WorkflowLeaseLost)
 import Keiro.Workflow qualified as Keiro
 import Keiro.Workflow.Instance (ClaimOutcome (..), claimInstance, releaseInstance)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
@@ -28,6 +28,7 @@ import Shikigami.Repository
 import Shikigami.Repository.Evidence
 import Shikigami.Repository.Evidence.Runtime (EvidenceHost (..), EvidenceRun (..), admitEvidence, evidenceReader)
 import Shikigami.Repository.Evidence.Store
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -159,8 +160,8 @@ withRun fixture use =
     withStore (defaultConnectionSettings connection) \store -> do
       revision <- right (mkRevision "0123456789abcdef0123456789abcdef01234567")
       path <- right (evidencePath "reviews/first.md")
-      let workflow = WorkflowName "repository-evidence-test"
-          runId = WorkflowId "pinned-run"
+      let workflow = knownWorkflowName "repository-evidence-test"
+          runId = knownWorkflowId "pinned-run"
           pin = EvidencePin (RepoRef (repositoryId "mori://test/evidence") revision) "policy-digest"
       claimed <- right =<< runStoreIO store (claimInstance "initial-worker" 60 workflow runId)
       claimed @?= ClaimAcquired

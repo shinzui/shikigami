@@ -20,12 +20,11 @@ import Data.Time (addUTCTime)
 import Data.UUID qualified as UUID
 import Effectful (Eff, runEff)
 import Effectful.Error.Static (runErrorNoCallStack)
-import Keiro.Workflow (PatchId (..), Workflow, WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), WorkflowOutcome (Completed, ContinuedAsNew, Suspended), WorkflowRunOptions (..), appendJournalEntry, continueAsNew, loadStepIndex, runWorkflowWith)
+import Keiro.Workflow (PatchId (..), Workflow, WorkflowJournalEvent (..), WorkflowName, WorkflowOutcome (Completed, ContinuedAsNew, Suspended), WorkflowRunOptions (..), appendJournalEntry, continueAsNew, loadStepIndex, runWorkflowWith, unWorkflowId)
 import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdText, awakeableIdToUuid)
 import Keiro.Workflow.Awakeable.Schema qualified as Awakeable
 import Keiro.Workflow.Gc (WorkflowGcPolicy (..), gcWorkflowsOnce)
 import Keiro.Workflow.Instance (lookupInstance)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
@@ -92,6 +91,7 @@ import Shikigami.WorkerSession.Workflow (SessionRuntime (..))
 import Shikigami.WorkerSession.Workflow qualified as Sessions
 import Shikigami.WorkerSessionSpec qualified as SessionFixture
 import Shikigami.WorkerSessionStoreSpec (checkpointVersion, fixtureCheckpoints, withConfiguredFixture, withFixture)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikumi.Error (ShikumiError)
 import Shikumi.LLM (runLLM)
@@ -106,8 +106,8 @@ tests fixture =
   testGroup
     "WorkerSessionCapability"
     [ testCase "native listener owner identities retain historical wire bytes" do
-        let listener = Session.SessionListener (AwakeableId UUID.nil) (either (error . show) id (WorkerInput.parseWorkflowGeneration 3)) (WorkflowName "listener-name") (WorkflowId "listener:historical") initialRevision
-            historical = "{\"after\":0,\"generation\":3,\"ownerId\":\"listener:historical\",\"ownerName\":\"listener-name\",\"token\":\"00000000-0000-0000-0000-000000000000\"}"
+        let listener = Session.SessionListener (AwakeableId UUID.nil) (either (error . show) id (WorkerInput.parseWorkflowGeneration 3)) (knownWorkflowName "listener-name") (knownWorkflowId "listener-historical") initialRevision
+            historical = "{\"after\":0,\"generation\":3,\"ownerId\":\"listener-historical\",\"ownerName\":\"listener-name\",\"token\":\"00000000-0000-0000-0000-000000000000\"}"
         Aeson.encode listener @?= historical
         Aeson.eitherDecode historical @?= Right listener,
       testCase "admitted commands retain acknowledgements across objective changes and reject fresh revoked writes" $
@@ -148,7 +148,7 @@ tests fixture =
       testCase "find reuses the admitted session after parent rotation without replacing frozen context" $
         withCapabilityFixture fixture \env admission host scope authorizer _ _ -> do
           nextMemory <- genSessionId
-          let rotated = scope & #run . #runId .~ WorkflowId "rotated-parent" & #run . #sessionId .~ nextMemory & #context . #sessionId .~ Just nextMemory
+          let rotated = scope & #run . #runId .~ knownWorkflowId "rotated-parent" & #run . #sessionId .~ nextMemory & #context . #sessionId .~ Just nextMemory
               authority = CoordinationAuthority (\_ -> pure (Right (Just rotated))) (\_ ref -> pure (if ref == scopeFingerprint rotated then Right rotated else Left "missing"))
               nextHost = CoordinationHost host.services authority
           grant <- permit env nextHost rotated authorizer
@@ -260,7 +260,7 @@ tests fixture =
                   .~ admission.context.lineage
                   & #executionRootId
                   .~ admission.context.executionRootId
-              execution input = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId input).unWorkflowId)
+              execution input = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId input)))
               drive deps input = run env (runWorkflowWith (shikigamiWorkflowRunOptions env) Agent.agentRunWorkflowName (runJobWorkflowId input) (Agent.agentRunWorkflow deps (Just input)))
           let allowed = job "coordinator-admitted"
           drive dependencies allowed >>= (@?= Suspended)
@@ -375,7 +375,7 @@ continuingRecoveryCase fixture =
     acceptedReply queued @?= Accepted
     before <- inspectSession
     now <- getCurrentTime
-    selection <- expectRight (resolveExecutionSelection (assignmentIdFor secondChild.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing job.executionRequest job.executionPermissions Nothing job.executionRootId now)
+    selection <- expectRight (resolveExecutionSelection (assignmentIdFor (unWorkflowId secondChild)) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing job.executionRequest job.executionPermissions Nothing job.executionRootId now)
     memory <- genSessionId
     let replayContext =
           Replay.ReplayContext
@@ -445,7 +445,7 @@ continuingRecoveryCase fixture =
     Map.lookup Resources.ModelAttempts finalLedger.usage.settled @?= Just (either (error . show) id (parseResourceAmount 2))
 
 flowName :: WorkflowName
-flowName = WorkflowName "fixture.worker-events"
+flowName = knownWorkflowName "fixture.worker-events"
 
 draft :: Text -> WorkerInstruction
 draft text = WorkerInstruction (fixtureInstruction text) (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing
@@ -463,7 +463,7 @@ withConfiguredCapabilityFixture fixture configure callback = withConfiguredFixtu
   memory <- maybe (assertFailure "missing parent session" >> fail "missing parent session") pure admission.context.sessionId
   version <- checkpointVersion admission
   (checkpoints, _) <- fixtureCheckpoints version False
-  let run = CoordinatorRun (WorkflowId "capability-parent") admission.context.identity memory admission.context.executionRootId admission.context.executionPermissions
+  let run = CoordinatorRun (knownWorkflowId "capability-parent") admission.context.identity memory admission.context.executionRootId admission.context.executionPermissions
       scope = CoordinationScope V1 run admission.scope.parent (admission.delegator & #behavior .~ CoordinatingSkill (declarationCoordinate ("fixture-coordinator"))) admission.context [WorkerSlot admission.scope.workerKey admission.worker admission.identity admission.objective (Just (Session.sessionIdFor admission))] (fixtureLimit 8) admission.maximumAssignments admission.mailboxLimit
       sessions = SessionRuntime env [admission.delegator & #name .~ fixtureAgentName "worker" & #delegates .~ map fixtureAgentName []] disabledDirectoryHandle (const (pure (Right ()))) (Just (const checkpoints)) Nothing
   current <- newIORef (Just scope)

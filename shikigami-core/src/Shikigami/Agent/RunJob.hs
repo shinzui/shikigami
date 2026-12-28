@@ -14,7 +14,7 @@ import Data.Aeson qualified as Aeson
 import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUID
 import Keiki.Shape (CanonicalTypeName (..))
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId, mkWorkflowId, unWorkflowId)
 import Kioku.Id (SessionId)
 import Shikigami.Agent.Delegate.Context (DelegationBudgetId)
 import Shikigami.Agent.Delegate.Depth (DelegationDepth)
@@ -26,6 +26,7 @@ import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Execution.Request (ExecutionRequest)
 import Shikigami.Objective.Reference (ObjectiveAssociation)
 import Shikigami.Prelude hiding ((.=))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 
 -- | Which trigger class produced the job.
 -- 'TriggeredByOperator' is a run the operator asked for by hand
@@ -89,7 +90,7 @@ instance ToJSON RunJob where
                "triggerPayload" .= job.triggerPayload,
                "idempotencyKey" .= job.idempotencyKey,
                "parentSessionId" .= job.parentSessionId,
-               "parentRunWorkflowId" .= fmap (.unWorkflowId) job.parentRunWorkflowId,
+               "parentRunWorkflowId" .= fmap unWorkflowId job.parentRunWorkflowId,
                "delegationDepth" .= job.delegationDepth,
                "lineage" .= job.lineage,
                "executionRequest" .= job.executionRequest,
@@ -131,7 +132,7 @@ runJobWorkflowId :: RunJob -> WorkflowId
 runJobWorkflowId job =
   case mkWorkflowId (runKeyText job.idempotencyKey) of
     Right workflowId -> workflowId
-    Left _ -> WorkflowId (UUID.toText (UUID.generateNamed UUID.namespaceURL (nameBytes ("shikigami.agent-run:" <> runKeyText job.idempotencyKey))))
+    Left _ -> knownWorkflowId (UUID.toText (UUID.generateNamed UUID.namespaceURL (nameBytes ("shikigami.agent-run:" <> runKeyText job.idempotencyKey))))
 
 instance CanonicalTypeName TriggerKind where
   canonicalTypeName _ = "shikigami.TriggerKind.v1"

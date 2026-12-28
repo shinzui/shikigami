@@ -21,7 +21,6 @@ import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (..))
@@ -37,6 +36,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Prelude ((&), (.~))
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.StateRevision qualified as Generation
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Collector
 import Shikigami.Workspace.ContainedFile (ensurePrivateDirectory)
@@ -273,7 +273,7 @@ writeCollector directory record changed = do
 withProcess :: DatabaseFixture -> (AppEnv -> WorkspaceBinding -> ProcessRecord -> IO a) -> IO a
 withProcess fixture use = Fixture.withFixture fixture \env _ root repository -> do
   let owner = CompatibilityIdentity (fixtureAgentName "process-worker")
-      request = WorkspaceRequest (WorkflowId "process-run") Nothing (fixtureRootId "process-root") owner owner (fixtureRevision 0)
+      request = WorkspaceRequest (knownWorkflowId "process-run") Nothing (fixtureRootId "process-root") owner owner (fixtureRevision 0)
   (binding, _) <- right =<< run env (Store.reserveWorkspaceTx root request repository)
   allocateWorkspace root binding Reserved >>= (@?= Right ())
   run env (Store.markWorkspaceReadyTx binding) >>= (@?= Right ())

@@ -14,7 +14,7 @@ import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions qualified as Transactions
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Pgmq qualified
 import Relay.Pagination qualified as Page
@@ -28,6 +28,7 @@ import Shikigami.Migrations.TestSupport
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.RunJobs (encodeRunJob)
 import Shikigami.Trigger.Enqueue
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -130,13 +131,13 @@ corruptAcceptance fixture = withShikigamiFreshDatabase fixture \connection -> wi
       siblingKey = fixtureRequestKey "sibling"
       siblingJob = addressedRunJob now (compatibilityIdentity agent) agent AgentWorkflowRoute (Aeson.object []) (httpRunKey agent siblingKey)
       sql query = right =<< Pool.use store.pool (Session.statement () (preparable query E.noParams D.noResult))
-      corrupt query = right =<< Pool.use store.pool (Session.statement (runJobWorkflowId job).unWorkflowId (preparable query (E.param (E.nonNullable E.text)) D.noResult))
+      corrupt query = right =<< Pool.use store.pool (Session.statement (unWorkflowId (runJobWorkflowId job)) (preparable query (E.param (E.nonNullable E.text)) D.noResult))
       transaction :: Tx.Transaction a -> IO a
       transaction action = right =<< Pool.use store.pool (Transactions.transaction Transactions.ReadCommitted Transactions.Write action)
       page = Page.PageRequest 20 Page.Forward Nothing
       refusal = "The retained run acceptance is corrupt."
-  lookupRunRequest store.pool agent (WorkflowId "missing") >>= (@?= Right Nothing)
-  lookupRunRequestById store.pool (WorkflowId "missing") >>= (@?= Right Nothing)
+  lookupRunRequest store.pool agent (knownWorkflowId "missing") >>= (@?= Right Nothing)
+  lookupRunRequestById store.pool (knownWorkflowId "missing") >>= (@?= Right Nothing)
   Accepted original <- right =<< acceptRunRequest store.pool job key (callerAttribution "caller")
   Accepted sibling <- right =<< acceptRunRequest store.pool siblingJob siblingKey (callerAttribution "caller")
   lookupRunRequestById store.pool original.runId >>= (@?= Right (Just original))
@@ -181,7 +182,7 @@ corruptAcceptance fixture = withShikigamiFreshDatabase fixture \connection -> wi
         if "run_key=''" `Text.isInfixOf` damage
           then do
             acceptRunRequest store.pool job key (callerAttribution "retry") >>= (@?= Left refusal)
-            _ <- right =<< Pool.use store.pool (Session.statement (original.runId.unWorkflowId, runKeyText original.runKey) (preparable repair ((fst >$< E.param (E.nonNullable E.text)) <> (snd >$< E.param (E.nonNullable E.text))) D.noResult))
+            _ <- right =<< Pool.use store.pool (Session.statement (unWorkflowId original.runId, runKeyText original.runKey) (preparable repair ((fst >$< E.param (E.nonNullable E.text)) <> (snd >$< E.param (E.nonNullable E.text))) D.noResult))
             pure ()
           else corrupt repair
         metrics <- right =<< Pool.use store.pool (Pgmq.queueMetrics runQueueName)

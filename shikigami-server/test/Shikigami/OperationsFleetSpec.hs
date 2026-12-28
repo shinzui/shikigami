@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
 import Data.Time
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow (unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Kiroku.Store.Connection (KirokuStore (..))
@@ -31,6 +31,7 @@ import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.AgentRun.RequestKey (parseRequestKey)
 import Shikigami.Record
 import Shikigami.Trigger.Enqueue (addressedRunJob, ensureRunQueue)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty.HUnit
 
 data Summary = Summary !Text !Text !(Maybe Text) deriving stock (Eq, Show)
@@ -80,7 +81,7 @@ discoverRun store manager port auth other raw = do
         Right name <- pure (mkAgentName agent)
         Right kind <- pure (mkRecordKind "run.admitted")
         Right entry <- pure (mkRecordEntry kind (object ["trigger" .= String "schedule"]))
-        Right () <- (postgresRecord store.pool).append (RecordEvent tied (Just (WorkflowId ("private-admission-" <> T.pack (show i)))) "private-principal" unspecifiedTier (Just name) entry)
+        Right () <- (postgresRecord store.pool).append (RecordEvent tied (Just (knownWorkflowId ("private-admission-" <> T.pack (show i)))) "private-principal" unspecifiedTier (Just name) entry)
         pure ()
   forM_ [1 .. 7 :: Int] (seed "portable-note")
   seed "hidden-agent" (8 :: Int)
@@ -161,8 +162,8 @@ admitBetweenPages store manager port auth = do
   Keys.lookup "graphAvailable" fields @?= Just (Bool False)
   fetch ("/" <> T.unpack ref <> "/graph") >>= \response -> Http.responseStatus response @?= status404
   let install status (row :: Ledger.RunRequestRow, input :: RunJob) = do
-        let WorkflowName workflow = agentRunWorkflowName
-            WorkflowId wid = row.runId
+        let workflow = unWorkflowName agentRunWorkflowName
+            wid = unWorkflowId row.runId
         stamp <- getCurrentTime
         Right () <-
           runStoreIO

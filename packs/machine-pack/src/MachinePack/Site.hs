@@ -72,7 +72,7 @@ import Effectful.Dispatch.Static (unsafeEff_)
 import Hasql.Connection qualified as Connection
 import Hasql.Connection.Settings qualified as Connection.Settings
 import Hasql.Notifications (listen, toPgIdentifier, waitForNotifications)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Kiroku.Store.Connection (ConnectionSettingsM (..))
 import MachinePack.Protocol
 import MachinePack.Setting (RelaySettings (..), relaySettingsFrom)
@@ -173,7 +173,8 @@ data MachineRun = MachineRun
     authority :: !Authority,
     principal :: !Principal,
     record :: !ActionRecord,
-    runId :: !WorkflowId,
+    -- | Absent until a worker's load or tool call names its run.
+    runId :: !(Maybe WorkflowId),
     agent :: !AgentName,
     repository :: !RepositoryId,
     -- | The approvals entry's base text, which the machine resolves.
@@ -222,8 +223,7 @@ machineSiteHost context target = case context.root of
                   authority = context.authority,
                   principal = run.grant.principal,
                   record = context.record,
-                  -- Each load and each tool call names its own run.
-                  runId = WorkflowId "",
+                  runId = Nothing,
                   agent = run.grant.agent,
                   repository = repositoryIdentity run.repository,
                   base = workspaceCoordinateText (repositoryBase run.repository),
@@ -252,7 +252,7 @@ machineSiteHost context target = case context.root of
                   authority = context.authority,
                   principal = run.principal,
                   record = context.record,
-                  runId = run.runId,
+                  runId = Just run.runId,
                   agent = run.agent,
                   repository = run.repository.identity,
                   base = run.repository.base,
@@ -294,9 +294,9 @@ provision :: MachineRun -> SkillAssignment -> IO (Either ExecutionError Workspac
 provision machineRun assignment = case assignment.selection.rootId of
   Nothing -> refused "a machine workspace needs a resource root"
   Just rootId
-    | assignment.runId /= machineRun.runId -> refused "the assignment is not this run's"
+    | Just assignment.runId /= machineRun.runId -> refused "the assignment is not this run's"
     | otherwise ->
-        provisionWorkspace machineRun assignment.selection.assignmentId assignment.identity >>= \case
+        provisionWorkspace machineRun assignment.runId assignment.selection.assignmentId assignment.identity >>= \case
           Left problem -> refused problem
           Right provisioned ->
             pure
@@ -363,7 +363,7 @@ provisionForWorker template run assignment =
           Right (CommandPending _) -> refused ("machine " <> name <> " did not provision in time")
   where
     machineRun :: MachineRun
-    machineRun = template {runId = assignment.runId}
+    machineRun = template {runId = Just assignment.runId}
     name = machineNameText machineRun.machine.name
     refused = pure . Left . ExecutionPolicyRefused
     admit event planned command commit instructions
@@ -437,7 +437,7 @@ machineTransfers machineRun run = WorkspaceProvider {reconcile, admitWrite = run
                     bindingDigest = workspaceBindingDigest binding,
                     repository = machineRun.repository,
                     base = Just binding.base,
-                    assignment = assignmentIdFor binding.request.runId.unWorkflowId,
+                    assignment = assignmentIdFor (unWorkflowId binding.request.runId),
                     principal = machineRun.agent,
                     owner = intent.oldOwner,
                     epoch = intent.oldEpoch
@@ -457,13 +457,13 @@ machineTransfers machineRun run = WorkspaceProvider {reconcile, admitWrite = run
 -- | Enqueue the workspace's 'Provision' and wait for the machine to resolve
 -- the base. A refusal names its kind; a machine that does not answer in time
 -- leaves the command queued, to converge when the run is admitted again.
-provisionWorkspace :: MachineRun -> AssignmentKey -> AgentIdentity -> IO (Either Text ProvisionedWorkspace)
-provisionWorkspace machineRun assignment owner = case parseBaseSelector machineRun.base of
+provisionWorkspace :: MachineRun -> WorkflowId -> AssignmentKey -> AgentIdentity -> IO (Either Text ProvisionedWorkspace)
+provisionWorkspace machineRun runId assignment owner = case parseBaseSelector machineRun.base of
   Left _ -> pure (Left "the approvals entry's base is not a base selector")
   Right selector -> do
     let repository = machineRun.repository
         name = machineNameText machineRun.machine.name
-        workspace = WorkspaceRef (workspaceCoordinate machineWorkspaceProvider) (workspaceCoordinate (runSuffix machineRun.runId machineRun.machine.name repository))
+        workspace = WorkspaceRef (workspaceCoordinate machineWorkspaceProvider) (workspaceCoordinate (runSuffix runId machineRun.machine.name repository))
         site =
           SiteBinding
             { machine = machineRun.machine.machine,
@@ -482,7 +482,7 @@ provisionWorkspace machineRun assignment owner = case parseBaseSelector machineR
         | bundleRepository instructions /= repository || bundleBase instructions /= commit -> pure (Left "the machine's instruction bundle does not match its provisioned commit")
         | otherwise -> do
             note machineRun "machine.provisioned" (object ["machine" .= machineRun.machine.name, "command" .= command, "workspace" .= workspaceResource workspace, "commit" .= commit])
-            let bindingDigest = workspaceCoordinate (versionedDigest "shikigami.machine-binding/1" (object ["site" .= workspaceSiteText machineRun.site, "repository" .= repositoryIdText repository, "commit" .= commit, "workspace" .= workspaceResource workspace, "run" .= machineRun.runId.unWorkflowId]))
+            let bindingDigest = workspaceCoordinate (versionedDigest "shikigami.machine-binding/1" (object ["site" .= workspaceSiteText machineRun.site, "repository" .= repositoryIdText repository, "commit" .= commit, "workspace" .= workspaceResource workspace, "run" .= unWorkflowId runId]))
             pure (Right ProvisionedWorkspace {workspace, commit, instructions, bindingDigest})
       Right (CommandSettledWith _ outcome) -> pure (Left ("machine " <> name <> " answered provisioning with " <> outcomeKind outcome))
       Right (CommandRefusedWith _ refusal) -> pure (Left ("machine " <> name <> " refused to provision: " <> refusalKind refusal))
@@ -491,7 +491,7 @@ provisionWorkspace machineRun assignment owner = case parseBaseSelector machineR
 -- | One workspace per run, machine and repository, found again when the
 -- run resumes.
 runSuffix :: WorkflowId -> MachineName -> RepositoryId -> Text
-runSuffix runId name repository = "run-" <> Text.take 32 (Text.drop 7 (versionedDigest "shikigami.machine-workspace/1" (object ["run" .= runId.unWorkflowId, "machine" .= name, "repository" .= repositoryIdText repository])))
+runSuffix runId name repository = "run-" <> Text.take 32 (Text.drop 7 (versionedDigest "shikigami.machine-workspace/1" (object ["run" .= unWorkflowId runId, "machine" .= name, "repository" .= repositoryIdText repository])))
 
 -- | Enqueue the operation, converging on its origin, and wait for it.
 relayed :: MachineRun -> SiteBinding -> CommandOrigin -> MachineOperation -> IO (Either Text CommandWait)
@@ -647,7 +647,7 @@ prepare template capability contracts snapshot dispatch requested = case snapsho
   _ -> pure (Left (ExecutionPolicyRefused "the snapshot was not admitted by this machine site"))
   where
     machineRun :: MachineRun
-    machineRun = template {runId = snapshot.runId}
+    machineRun = template {runId = Just snapshot.runId}
     -- A worker's replacement is reserved with the receipt the machine
     -- will return, its commit on the expected parent, and its process,
     -- before the command row exists.
@@ -874,7 +874,7 @@ note machineRun kind payload = do
   at <- getCurrentTime
   case (mkRecordKind kind, mkTierLabel machineRun.tier) of
     (Right kind', Right tier) -> case mkRecordEntry kind' payload of
-      Right entry -> void (machineRun.record.append RecordEvent {at, run = Just machineRun.runId, principal = declarationCoordinateText machineRun.principal, tier, agent = Just machineRun.agent, entry})
+      Right entry -> void (machineRun.record.append RecordEvent {at, run = machineRun.runId, principal = declarationCoordinateText machineRun.principal, tier, agent = Just machineRun.agent, entry})
       Left _ -> pure ()
     _ -> pure ()
 

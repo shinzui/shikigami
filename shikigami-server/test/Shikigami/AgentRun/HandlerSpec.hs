@@ -11,7 +11,7 @@ import Data.Text.Encoding qualified as Text
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.PGMQ qualified as Job
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowRunOptions (..), defaultWorkflowRunOptions, patch, runWorkflow, runWorkflowWith, step)
+import Keiro.Workflow (StepName (..), WorkflowId, WorkflowRunOptions (..), defaultWorkflowRunOptions, patch, runWorkflow, runWorkflowWith, step)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
@@ -64,6 +64,7 @@ import Shikigami.Server.App (shikigamiApplication)
 import Shikigami.Server.Boot (newServerEnvWith)
 import Shikigami.Trigger.Enqueue (ensureRunQueue, runQueueName)
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Value (workspaceCoordinate)
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -149,7 +150,7 @@ tests fixture =
           RunReplayed (other, _) <- serve "other" grants submit
           other.runId @?= rid
           right =<< Pool.use store.pool (Session.script "UPDATE shikigami.execution_selections SET state = '{}'::jsonb")
-          Usage.readAuthorizedUsage store grants "owner" agent (WorkflowId rid) >>= (@?= Left Usage.Invalid)
+          Usage.readAuthorizedUsage store grants "owner" agent (knownWorkflowId rid) >>= (@?= Left Usage.Invalid)
           -- A denied request must not even need the usage tables.
           right =<< Pool.use store.pool (Session.script "DROP TABLE shikigami.usage_members")
           serve "other" grants (readUsage rid) >>= (@?= Nothing)
@@ -171,14 +172,14 @@ tests fixture =
           _ <- right =<< Job.runJobEff runtime (Job.purgeDlq RunJobs.runJob)
           repeated <- request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
           Http.responseBody repeated @?= Http.responseBody result
-          Ledger.lookupRunRequest store.pool (fixtureAgentName "heartbeat") (WorkflowId accepted.runId) >>= \case
+          Ledger.lookupRunRequest store.pool (fixtureAgentName "heartbeat") (knownWorkflowId accepted.runId) >>= \case
             Right (Just row) -> row.disposition @?= Ledger.RunDeadLettered
             _ -> assertFailure "terminal receipt was not persisted",
       testCase "corrupt stored run history is a non-retryable typed internal failure" $
         withRunServerStore fixture Directory.disabledDirectoryHandle \store request -> do
           response <- request "POST" "/agents/heartbeat/runs" (Aeson.object ["idempotencyKey" .= ("corrupt-history" :: Text), "payload" .= Aeson.object []])
           accepted <- decodeBody response
-          _ <- right =<< runStoreIO store (runWorkflow agentRunWorkflowName (WorkflowId accepted.runId) (step (StepName "open-session") (pure (Aeson.object ["private" .= ("MUST_NOT_LEAK" :: Text)]))))
+          _ <- right =<< runStoreIO store (runWorkflow agentRunWorkflowName (knownWorkflowId accepted.runId) (step (StepName "open-session") (pure (Aeson.object ["private" .= ("MUST_NOT_LEAK" :: Text)]))))
           result <- request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
           assertProblem 500 "internal_error" result
           details <- right (Aeson.eitherDecode (Http.responseBody result) :: Either String ProblemDetails)
@@ -198,7 +199,7 @@ tests fixture =
                   right
                     =<< runStoreIO
                       store
-                      ( runWorkflowWith options agentRunWorkflowName (WorkflowId accepted.runId) do
+                      ( runWorkflowWith options agentRunWorkflowName (knownWorkflowId accepted.runId) do
                           _ <- step (StepName "lookup-agent") (pure (Just agent))
                           when (key /= "lost-marker") do
                             _ <- patch Outcome.outcomePatch
@@ -248,7 +249,7 @@ tests fixture =
         withRunServerStore fixture Directory.disabledDirectoryHandle \store request -> do
           response <- request "POST" "/agents/heartbeat/runs" (Aeson.object ["idempotencyKey" .= ("terminal" :: Text), "payload" .= Aeson.object []])
           accepted <- decodeBody response
-          _ <- right =<< runStoreIO store (runWorkflow agentRunWorkflowName (WorkflowId accepted.runId) (pure ()))
+          _ <- right =<< runStoreIO store (runWorkflow agentRunWorkflowName (knownWorkflowId accepted.runId) (pure ()))
           result <- request "GET" ("/agents/heartbeat/runs/" <> Text.unpack accepted.runId) Aeson.Null
           statusCode (Http.responseStatus result) @?= 200
           view <- right (Aeson.eitherDecode (Http.responseBody result) :: Either String AgentRunStatus)
@@ -260,7 +261,7 @@ tests fixture =
           accepted <- decodeBody =<< request "POST" "/agents/heartbeat/runs" body
           repeated <- decodeBody =<< request "POST" "/agents/heartbeat/runs" body
           repeated.runId @?= accepted.runId
-          let runId = WorkflowId accepted.runId
+          let runId = knownWorkflowId accepted.runId
               fence = RunFence agentRunWorkflowName runId 0 Nothing
           _ <-
             right

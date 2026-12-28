@@ -33,7 +33,7 @@ import Hasql.Pool qualified as Pool
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kioku.Id (parseId)
 import Kioku.Session qualified as Session
 import Kiroku.Store.Connection (KirokuStore (..))
@@ -46,6 +46,7 @@ import Shikigami.Execution.AssignmentKey
 import Shikigami.Execution.SelectionStore qualified as Calls
 import Shikigami.Execution.Usage (Charge (..), Member (..), Observation (..))
 import Shikigami.Memory.Access (shikigamiMemorySpace)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 
 data Failure = Missing | Invalid | Unavailable deriving stock (Eq, Show)
 
@@ -259,8 +260,8 @@ inventory scope = do
     _ -> pure ()
   let (key, conversation) = case scope of
         Conversation identifier -> (identifier, True)
-        LocalRun wid _ _ -> (wid.unWorkflowId, False)
-        Granted wid _ _ _ -> (wid.unWorkflowId, False)
+        LocalRun wid _ _ -> (unWorkflowId wid, False)
+        Granted wid _ _ _ -> (unWorkflowId wid, False)
   roots <- membersFor (if conversation then "conversation" else "run") key
   visit Set.empty roots
   where
@@ -270,7 +271,7 @@ inventory scope = do
       | otherwise = do
           agent <- either (const (throwE Invalid)) pure (mkAgentName m.agent)
           visible <- case scope of
-            Granted _ _ caller grants | Set.member (caller, m.agent) grants -> original caller agent (WorkflowId m.workflow)
+            Granted _ _ caller grants | Set.member (caller, m.agent) grants -> either (const (pure False)) (original caller agent) (checkWorkflowId m.workflow)
             Granted {} -> pure False
             _ -> pure True
           if not visible
@@ -279,8 +280,8 @@ inventory scope = do
               let expected = maybe (assignmentIdFor m.workflow) (conversationAssignmentIdFor m.workflow) m.message
               unless (expected == m.assignment && not (Text.null m.principal)) (throwE Invalid)
               case scope of
-                LocalRun wid owner principal | wid.unWorkflowId == m.workflow -> unless (owner == agent && m.principal == principal) (throwE Invalid)
-                Granted wid owner _ _ | wid.unWorkflowId == m.workflow -> unless (owner == agent) (throwE Invalid)
+                LocalRun wid owner principal | unWorkflowId wid == m.workflow -> unless (owner == agent && m.principal == principal) (throwE Invalid)
+                Granted wid owner _ _ | unWorkflowId wid == m.workflow -> unless (owner == agent) (throwE Invalid)
                 _ -> pure ()
               children <- membersFor "children" m.workflow
               (m :) <$> visit (Set.insert m.assignment seen) (children <> rest)

@@ -1,9 +1,13 @@
 -- The repo-inventory tools, given to Claude Code as a coding agent (EP-3 M3 of
 -- MasterPlan 22). The agent runs its declared commands itself; a PreToolUse
 -- hook (shikigami-local gate) allows exactly the declared tools and records
--- every decision. Its Baikai ceiling must allow provider arguments:
+-- every decision. Its Baikai ceiling (~/.config/baikai/agents.kdl) must allow
+-- provider arguments and the settings file that installs the hook:
 --
---   policy { allow-provider-args #true }   // ~/.config/baikai/agents.kdl
+--   policy {
+--     allow-provider-args #true
+--     allow-claude-settings #true
+--   }
 --
 --   shikigami agent run --set trust.tier=local-operator \
 --     --agent agents/repo-inventory-coder.dhall --workspace mori://shinzui/keiro

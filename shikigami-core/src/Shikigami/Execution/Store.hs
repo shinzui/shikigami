@@ -102,7 +102,7 @@ import Keiro.Command (CommandError (CommandRejected, RetryExhausted, StoreFailed
 import Keiro.Projection (DomainProjectionCommandOutcome (..), GuardedCatalogOutcome (..), runDomainCommandWithCatalogProjectionsGuarded)
 import Keiro.ReadModel (runQuery)
 import Keiro.Stream qualified as Stream
-import Keiro.Workflow (JournalAppendOutcome (..), WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), awakeableStepPrefix, currentGeneration, prepareJournalAppend)
+import Keiro.Workflow (JournalAppendOutcome (..), WorkflowJournalEvent (..), awakeableStepPrefix, currentGeneration, prepareJournalAppend)
 import Keiro.Workflow.Awakeable (awakeableIdText, awakeableIdToUuid)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), AwakeableStatus (Completed), completeAwakeableTx, lookupAwakeable, lookupAwakeableStatusTx)
 import Kiroku.Store.Effect (Store)
@@ -145,6 +145,7 @@ import Shikigami.ExecutionLookup.Generated.ReadModel (executionLookupReadModel)
 import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
+import Shikigami.Workflow.Identity (awakeableOwner, knownWorkflowName)
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..))
 import Shikigami.Workspace.Validation qualified as Validation
 import Shikigami.Workspace.Value (workspaceCoordinateText)
@@ -480,7 +481,7 @@ parkOperationPermission access@(ReplayAccess execution _ _) expected operationId
               snapshot <- checkedPayload access actualBinding "snapshot" state.snapshot
               unless (operation.specification.kind == ToolOperation && operation.specification.name `elem` (snapshot :: ExecutionSnapshot).policy.humanTools && operation.specification.name `notElem` snapshot.policy.deniedTools) (throwE (ExecutionPolicyRefused "tool permission is outside the pinned policy"))
               now <- checkedStatement () currentTime
-              let review = reviewRequestIdFor (WorkflowName "shikigami.execution") (executionWorkflowId execution) 0 (operationKey operationId <> ":" <> executionDigestText operation.fingerprint)
+              let review = reviewRequestIdFor (knownWorkflowName "shikigami.execution") (executionWorkflowId execution) 0 (operationKey operationId <> ":" <> executionDigestText operation.fingerprint)
                   permission = PermissionBinding review operation.fingerprint operation.specification.scopeDigest operation.specification.policyDigest (addUTCTime (fromIntegral (policyNumber snapshot.policy.permissionSeconds)) now) Nothing
               pure (state, current, permission)
           )
@@ -974,14 +975,13 @@ publishWake :: (ExecutionReadEffects es) => Either Attempt.JobReference Attempt.
 publishWake delivery wake = catchExecutionWith id do
   let reference = either id Attempt.notification delivery
   lookupAwakeable (awakeableIdToUuid wake.token) >>= \case
-    Nothing -> pure (Left (ExecutionPolicyRefused "execution wake is unavailable"))
-    Just row -> do
-      generation <- currentGeneration (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId)
+    Just row | Right (owner, workflow) <- awakeableOwner row -> do
+      generation <- currentGeneration owner workflow
       if generation /= executionGenerationInt wake.generation
         then pure (Right ())
         else do
           now <- liftIO getCurrentTime
-          append <- prepareJournalAppend (WorkflowName row.ownerWorkflowName) (WorkflowId row.ownerWorkflowId) (executionGenerationInt wake.generation) (StepRecorded (awakeableStepPrefix <> awakeableIdText wake.token) (toJSON reference) now)
+          append <- prepareJournalAppend owner workflow (executionGenerationInt wake.generation) (StepRecorded (awakeableStepPrefix <> awakeableIdText wake.token) (toJSON reference) now)
           runTransaction do
             (state, _) <- getExecution reference.executionId
             joined <-
@@ -1009,6 +1009,7 @@ publishWake delivery wake = catchExecutionWith id do
                       JournalAppendConflict {} -> Tx.condemn >> pure (Left ExecutionStorageUnavailable)
                       _ -> pure (Right ())
                   else pure (Right ())
+    _ -> pure (Left (ExecutionPolicyRefused "execution wake is unavailable"))
 
 -- The queue's admitted identity can record a conditional pre-dispatch refusal
 -- even after revocation. No protected replay body is read or returned here.

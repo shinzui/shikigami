@@ -9,7 +9,6 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Either (isLeft)
 import Data.Generics.Labels ()
 import Data.Text qualified as Text
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kioku.Id (genSessionId)
 import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity)
@@ -24,6 +23,7 @@ import Shikigami.Objective.Scope qualified as Scope
 import Shikigami.Objective.Tools qualified as Tools
 import Shikigami.Objective.Types
 import Shikigami.Prelude hiding ((.=))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -37,7 +37,7 @@ tests =
         assertBool "original execution matches" (Scope.matchesExecution scope scope.runId scope.identity scope.sessionId scope.rootId [] (assignmentIdFor "scope-codec"))
         assertBool "another assignment is outside the scope" (not (Scope.matchesExecution scope scope.runId scope.identity scope.sessionId scope.rootId [] (assignmentIdFor "other")))
         assertBool "different model permissions do not replace the original admission" (not (Scope.matchesExecution scope scope.runId scope.identity scope.sessionId scope.rootId [checked parseModelAlias "other"] (assignmentIdFor "scope-codec")))
-        let changed = scope & #runId .~ WorkflowId "other"
+        let changed = scope & #runId .~ knownWorkflowId "other"
         assertBool "source fingerprint changes" (Scope.scopeFingerprint changed /= Scope.scopeFingerprint scope),
       testCase "malformed scope, codec versions and invented cutoff fail closed" do
         scope <- fixtureScope
@@ -76,7 +76,7 @@ tests =
 fixtureScope :: IO Scope.ObjectiveScope
 fixtureScope = do
   session <- genSessionId
-  pure (Scope.ObjectiveScope V1 (WorkflowId "scope-codec") (compatibilityIdentity (checked mkAgentName "creator")) session Nothing Nothing (Just []) Nothing (Scope.AgentScope (assignmentIdFor "scope-codec")) Nothing [Scope.InspectObjectives, Scope.ApplyObjectiveCommands, Scope.CreateObjectives] (Just (executionDigestFor "scope-fixture" Aeson.Null)))
+  pure (Scope.ObjectiveScope V1 (knownWorkflowId "scope-codec") (compatibilityIdentity (checked mkAgentName "creator")) session Nothing Nothing (Just []) Nothing (Scope.AgentScope (assignmentIdFor "scope-codec")) Nothing [Scope.InspectObjectives, Scope.ApplyObjectiveCommands, Scope.CreateObjectives] (Just (executionDigestFor "scope-fixture" Aeson.Null)))
 
 identifier :: ObjectiveId
 identifier = checked parseObjectiveId "shikigami_objective_01h455vb4pex5vsknk084sn02q"

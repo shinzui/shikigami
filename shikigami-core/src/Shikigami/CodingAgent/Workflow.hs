@@ -38,7 +38,7 @@ import Keiro.Workflow
   ( JournalAppendOutcome (..),
     StepName (..),
     Workflow,
-    WorkflowId (..),
+    WorkflowId,
     WorkflowJournalEvent (..),
     WorkflowName,
     currentRunGeneration,
@@ -48,6 +48,7 @@ import Keiro.Workflow
   )
 import Keiro.Workflow.Child (awaitChild, spawnChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.DeclarationValue (DeclarationCoordinate, declarationCoordinateText)
@@ -59,6 +60,7 @@ import Shikigami.CodingAgent.Types
 import Shikigami.CodingAgentStep.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Execution.Usage (markOpaque)
 import Shikigami.Process.Attempt (AttemptResult)
+import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), replayEarlierStepChild, stepChildId)
 
 -- | What a parent asks one child to do. Journaled as the child's first step.
 data CodingAgentStepInput = CodingAgentStepInput
@@ -96,8 +98,11 @@ data CodingAgentAdmission = CodingAgentAdmission
     attemptDirectory :: !FilePath,
     -- | Copies of the attached skills, by name, inside the attempt directory.
     skills :: ![(Text, FilePath)],
-    -- | Vendor arguments that render the declared tools (EP-3 M3): the gate
-    -- hook and MCP configuration for Claude Code, MCP servers for Codex.
+    -- | The Claude Code settings file that installs the gate hook. Baikai
+    -- refuses it as a raw argument.
+    claudeSettings :: !(Maybe FilePath),
+    -- | Vendor arguments that render the declared tools (EP-3 M3): the MCP
+    -- configuration for Claude Code, MCP servers for Codex.
     providerArgs :: ![Text],
     -- | One line per declared tool, for the prompt.
     toolLines :: ![Text]
@@ -142,7 +147,7 @@ codingAgentStepWorkflowId CodingAgentStepInput {parent, generation, key} = codin
 -- | The same id from its parts, for a driver that knows the parent.
 codingAgentChildId :: Text -> Int -> DeclarationCoordinate "coding-agent-key" -> WorkflowId
 codingAgentChildId parent generation key =
-  WorkflowId (parent <> ":coding-agent:" <> Text.pack (show generation) <> ":" <> declarationCoordinateText key)
+  stepChildId StepChild {kind = CodingAgentChild, parent, generation, key = declarationCoordinateText key}
 
 codingAgentStepWorkflow :: CodingAgentRunners -> Maybe CodingAgentStepInput -> Eff (Workflow : AppEffects) CodingAgentOutcome
 codingAgentStepWorkflow runners supplied = do
@@ -183,17 +188,18 @@ runCodingAgentChild ::
 runCodingAgentChild agent identity key requested payload repository tools = do
   (_, parentId) <- currentWorkflow
   generation <- currentRunGeneration
-  let input = CodingAgentStepInput {parent = parentId.unWorkflowId, generation, key, agent, identity, step = requested, payload, repository, tools}
+  let input = CodingAgentStepInput {parent = unWorkflowId parentId, generation, key, agent, identity, step = requested, payload, repository, tools}
       childId = codingAgentStepWorkflowId input
-  child <- spawnChild codingAgentStepWorkflowName childId (pure (Failed (TierRefused "the coding-agent child is driven from the workflow registry")))
-  now <- liftIO getCurrentTime
-  appendTx <- prepareJournalAppend codingAgentStepWorkflowName childId 0 StepRecorded {stepName = "ingest-coding-agent-step", result = Aeson.toJSON input, recordedAt = now}
-  admitted <-
-    runTransaction
-      ( appendTx >>= \case
-          JournalAppended {} -> markOpaque parentId.unWorkflowId >> pure (Right ())
-          JournalAlreadyPresent _ -> pure (Right ())
-          other -> Tx.condemn >> pure (Left (show other))
-      )
-  either (liftIO . ioError . userError) pure admitted
-  awaitChild child
+  replayEarlierStepChild StepChild {kind = CodingAgentChild, parent = unWorkflowId parentId, generation, key = declarationCoordinateText key} do
+    child <- spawnChild codingAgentStepWorkflowName childId (pure (Failed (TierRefused "the coding-agent child is driven from the workflow registry")))
+    now <- liftIO getCurrentTime
+    appendTx <- prepareJournalAppend codingAgentStepWorkflowName childId 0 StepRecorded {stepName = "ingest-coding-agent-step", result = Aeson.toJSON input, recordedAt = now}
+    admitted <-
+      runTransaction
+        ( appendTx >>= \case
+            JournalAppended {} -> markOpaque (unWorkflowId parentId) >> pure (Right ())
+            JournalAlreadyPresent _ -> pure (Right ())
+            other -> Tx.condemn >> pure (Left (show other))
+        )
+    either (liftIO . ioError . userError) pure admitted
+    awaitChild child

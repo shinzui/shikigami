@@ -29,7 +29,7 @@ import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Workflow.Awakeable (AwakeableId (..))
 import Keiro.Workflow.Awakeable.Schema (registerAwakeableTx)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Activity.Coordinate
@@ -77,6 +77,7 @@ import Shikigami.RunEvidence.Catalog qualified as Catalog
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.StateRevision qualified as Generation
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.ConfiguredHost (workerSiteRun)
@@ -493,7 +494,7 @@ withSiteTool fixture capability recovery toolName inputFor inside after = Fixtur
   catalog <- right (validateWorkspaceSettings (settingsFor (workspaceCoordinate ("sha256:" <> Text.replicate 64 "0"))))
   repository <- right (resolveRepository catalog (repositoryIdentity original) Nothing)
   let rootId = fixtureRootId "site-root"
-      request = WorkspaceRequest (WorkflowId "site-run") Nothing rootId identity identity (fixtureRevision 0)
+      request = WorkspaceRequest (knownWorkflowId "site-run") Nothing rootId identity identity (fixtureRevision 0)
   (binding, _) <- right =<< run env (runTransaction (Store.reserveSiteWorkspaceTx root site request repository))
   allocateWorkspace root binding Reserved >>= (@?= Right ())
   run env (runTransaction (Store.markWorkspaceReadyTx binding)) >>= (@?= Right ())
@@ -559,7 +560,7 @@ withEffectAdapterPolicyInput processPolicy toolCount qualify install wire logica
       right (resolveRepository catalog (repositoryIdentity originalRepository) Nothing)
   let identity = CompatibilityIdentity (fixtureAgentName "worker")
       rootId = fixtureRootId "file-root"
-      request = WorkspaceRequest (WorkflowId "file-run") Nothing rootId identity identity (fixtureRevision 0)
+      request = WorkspaceRequest (knownWorkflowId "file-run") Nothing rootId identity identity (fixtureRevision 0)
       runtime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ _ _ -> pure (Right ()))
       assignment = fixtureAssignment "file-execution"
   (binding, _) <- right =<< run env (runTransaction (Store.reserveWorkspaceTx root request repository))
@@ -610,7 +611,7 @@ withAcceptedWorkspaceTool toolCount install agent wire token env admission runti
       reference = Attempt.JobReference V1 snapshot.executionId specification.operationId (fixtureAttemptId ("file-tool:" <> operationIdText (specification.operationId)))
       submission = Attempt.AttemptSubmission (Execution.toolAttemptRequest reference.attemptId reference.operationId tool) Nothing (Attempt.ExecutionWake (AwakeableId token) ExecutionValue.initialExecutionGeneration)
   _ <- right =<< run env (Execution.acceptOperation access (fixtureRevision 2) specification (Aeson.toJSON toolInput))
-  run env (runTransaction (registerAwakeableTx token "shikigami.execution" (executionWorkflowId snapshot.executionId).unWorkflowId))
+  run env (runTransaction (registerAwakeableTx token "shikigami.execution" (unWorkflowId (executionWorkflowId snapshot.executionId))))
   _ <- right =<< run env (Execution.submitExecutionAttemptWith access (fixtureRevision 3) submission (\_ -> pure ()))
   use snapshot access reference
   where

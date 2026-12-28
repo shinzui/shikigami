@@ -9,7 +9,7 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.List (nub)
 import Data.Text qualified as Text
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Agent.Principal (AgentIdentity, AgentPrincipal, identityText, mkAgentPrincipal, principalText)
 import Shikigami.Execution.Identity (ExecutionRootId, OperationId)
 import Shikigami.Execution.Transcript (ExecutionId)
@@ -19,6 +19,7 @@ import Shikigami.Objective.Keys
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Types (AssignmentId, ResultReceipt, WorkerSessionId)
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 data AccessPrincipal = VerifiedCaller !CallerId | RecordedAgent !AgentIdentity | LocalOperator !OperatorId
   deriving stock (Eq, Ord, Show, Generic)
@@ -305,7 +306,7 @@ instance ToJSON CreationOrigin where
   toJSON = \case
     ExecutionOrigin run execution operation -> Aeson.object ["tag" .= ("ExecutionOrigin" :: Text), "runId" .= run, "executionId" .= execution, "operationId" .= operation]
     ConversationOrigin conversation turn run operation -> Aeson.object ["tag" .= ("ConversationOrigin" :: Text), "conversationId" .= conversation, "turnId" .= turn, "runId" .= run, "operationId" .= operation]
-    FlowOrigin workflow generation label operation -> Aeson.object ["tag" .= ("FlowOrigin" :: Text), "workflowId" .= workflow.unWorkflowId, "generation" .= generation, "label" .= label, "operationId" .= operation]
+    FlowOrigin workflow generation label operation -> Aeson.object ["tag" .= ("FlowOrigin" :: Text), "workflowId" .= unWorkflowId workflow, "generation" .= generation, "label" .= label, "operationId" .= operation]
 
 instance FromJSON CreationOrigin where
   parseJSON = Aeson.withObject "objective creation origin" \o -> do
@@ -313,5 +314,5 @@ instance FromJSON CreationOrigin where
     case tag :: Text of
       "ExecutionOrigin" -> ExecutionOrigin <$> o .: "runId" <*> o .: "executionId" <*> o .: "operationId"
       "ConversationOrigin" -> ConversationOrigin <$> o .: "conversationId" <*> o .: "turnId" <*> o .: "runId" <*> o .: "operationId"
-      "FlowOrigin" -> FlowOrigin <$> (WorkflowId <$> o .: "workflowId") <*> o .: "generation" <*> o .: "label" <*> o .: "operationId"
+      "FlowOrigin" -> FlowOrigin <$> (o .: "workflowId" >>= parseWorkflowId) <*> o .: "generation" <*> o .: "label" <*> o .: "operationId"
       _ -> fail "unknown objective origin"

@@ -94,7 +94,7 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import GHC.TypeLits (Symbol)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Activity (ActivityId, Actor)
 import Shikigami.Activity.Coordinate (activityCoordinateText)
 import Shikigami.Agent.Principal (AgentPrincipal, principalText)
@@ -715,5 +715,5 @@ proposalView proposal =
       resolvedAt = proposal.resolvedAt,
       suppressedUntil = proposal.suppressedUntil,
       revision = revisionNumber proposal.revision,
-      runWorkflowId = case proposal.runId of WorkflowId workflow -> workflow
+      runWorkflowId = unWorkflowId proposal.runId
     }

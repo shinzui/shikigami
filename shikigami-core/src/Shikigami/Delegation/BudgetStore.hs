@@ -2,6 +2,7 @@
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE MultilineStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | Durable, root-run-wide delegation accounting.
 --
@@ -39,7 +40,7 @@ import Hasql.Decoders qualified as Decoders
 import Hasql.Encoders qualified as Encoders
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Numeric.Natural (Natural)
@@ -196,7 +197,7 @@ reserveEnrolledDelegationSlots root budgetId seed childIds now = runTransaction 
                 then pure result
                 else Tx.condemn >> pure (Left (DelegationResourceRefused Resources.IdentityConflict))
   where
-    request (WorkflowId child) = Resources.OperationRequest (operationIdWithPrefix ('d' :| "elegate:") child) Nothing Resources.ChildOperation (Map.singleton Resources.LifetimeDescendants oneAmount) (executionCoordinate "delegation-v1")
+    request (unWorkflowId -> child) = Resources.OperationRequest (operationIdWithPrefix ('d' :| "elegate:") child) Nothing Resources.ChildOperation (Map.singleton Resources.LifetimeDescendants oneAmount) (executionCoordinate "delegation-v1")
 
 bindRootStatement :: Statement (DelegationBudgetId, Text, Bool) Bool
 bindRootStatement =
@@ -221,7 +222,7 @@ insertBudgetStatement =
     """
     ( contrazip4
         (delegationBudgetIdText >$< Encoders.param (Encoders.nonNullable Encoders.text))
-        ((\(WorkflowId value) -> value) >$< Encoders.param (Encoders.nonNullable Encoders.text))
+        ((\(unWorkflowId -> value) -> value) >$< Encoders.param (Encoders.nonNullable Encoders.text))
         (fromIntegral . delegationBudgetInt >$< Encoders.param (Encoders.nonNullable Encoders.int4))
         (Encoders.param (Encoders.nonNullable Encoders.timestamptz))
     )
@@ -257,7 +258,7 @@ reservationExistsStatement =
     """
     ( contrazip2
         (delegationBudgetIdText >$< Encoders.param (Encoders.nonNullable Encoders.text))
-        ((\(WorkflowId value) -> value) >$< Encoders.param (Encoders.nonNullable Encoders.text))
+        ((\(unWorkflowId -> value) -> value) >$< Encoders.param (Encoders.nonNullable Encoders.text))
     )
     (Decoders.singleRow (Decoders.column (Decoders.nonNullable Decoders.bool)))
 
@@ -271,7 +272,7 @@ insertReservationStatement =
     """
     ( contrazip3
         (delegationBudgetIdText >$< Encoders.param (Encoders.nonNullable Encoders.text))
-        ((\(WorkflowId value) -> value) >$< Encoders.param (Encoders.nonNullable Encoders.text))
+        ((\(unWorkflowId -> value) -> value) >$< Encoders.param (Encoders.nonNullable Encoders.text))
         (Encoders.param (Encoders.nonNullable Encoders.timestamptz))
     )
     Decoders.noResult

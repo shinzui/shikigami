@@ -52,7 +52,7 @@ import Keiro.Projection (DomainProjectionCommandOutcome (DomainProjectionCommand
 import Keiro.ReadModel.Rebuild qualified as Rebuild
 import Keiro.Stream qualified as Stream
 import Keiro.Timer qualified as Timer
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), continueAsNew, currentRunGeneration, defaultWorkflowRunOptions, loadStepIndex, runWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowOutcome (..), continueAsNew, currentRunGeneration, defaultWorkflowRunOptions, loadStepIndex, runWorkflow, step, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdText, awakeableNamed)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), countPendingAwakeables, lookupAwakeable, registerAwakeableTx)
 import Keiro.Workflow.Awakeable.Schema qualified as Awakeable
@@ -150,6 +150,7 @@ import Shikigami.RunEvidence.Catalog qualified as Catalog
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.StateRevision qualified as Generation
 import Shikigami.Trigger.Enqueue (addressedRunJob, enqueueRunJobTx, ensureRunQueue, runQueueName)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workspace.Catalog qualified as CatalogWorkspace
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Launch (ProcessLauncher (..))
@@ -157,8 +158,7 @@ import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
 import Shikigami.Workspace.ProcessPolicy (processPolicyIdentity)
 import Shikigami.Workspace.ProcessProfileStore qualified as ProfileStore
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
-import Shikigami.Workspace.Site (parseWorkspaceSite)
-import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
+import Shikigami.Workspace.Site (WorkspaceSite (..), parseWorkspaceSite)
 import Shikigami.Workspace.Store qualified as Workspaces
 import Shikigami.Workspace.Types qualified as Workspace
 import Shikigami.Workspace.Value
@@ -226,7 +226,7 @@ tests fixture =
           let retired = assignment & #skillDir .~ SkillDir "/missing-retired-skill" & #policy .~ Left "retired process policy is invalid" & #input .~ (assertFailure "existing execution reconstructed its input" >> pure (Left UnsupportedReplay))
           Start.admitSkillExecution executor (\_ -> assertFailure "existing assignment reacquired its menu" >> pure (Left UnsupportedReplay)) retired >>= (@?= Right accepted)
           readIORef described >>= (@?= 1)
-          Start.admitSkillExecution executor describe (retired & #runId .~ WorkflowId "different-run") >>= (@?= Left ExecutionIdentityConflict),
+          Start.admitSkillExecution executor describe (retired & #runId .~ knownWorkflowId "different-run") >>= (@?= Left ExecutionIdentityConflict),
       testCase "workspace admission freezes scoped policy across restart and the actual model request" $
         withConfiguredResourceFixture fixture id (Map.insert R.Tokens R.ExplicitlyUnbounded) \env original _ -> do
           (executor, observed, _) <- driverRuntime env False
@@ -872,7 +872,7 @@ tests fixture =
         withPreparedModel fixture \env snapshot access _operation reference -> do
           tokens <- newIORef []
           let workflow = executionWorkflowId snapshot.executionId
-              name = WorkflowName "shikigami.execution"
+              name = knownWorkflowName "shikigami.execution"
               body :: Eff (Workflow : AppEffects) ()
               body = do
                 generation <- currentRunGeneration
@@ -932,7 +932,7 @@ tests fixture =
           tokenRef <- newIORef Nothing
           let childEnv = Approval.ApprovalWorkflowEnv (Approval.ApprovalNotifier (\_ _ token _ -> writeIORef tokenRef (Just token)) (\_ _ _ _ -> pure (Right ())))
               parentBody = Approval.requestBoundApproval permission.reviewRequestId snapshot.sessionId (ApprovalRequest "Allow observe?" (object []) configuredApprovalChannel) ((either (error . show) id . parseDuration) (900))
-              parent = runWorkflow (WorkflowName "permission-fixture") (WorkflowId snapshot.executionId.value) parentBody
+              parent = runWorkflow (knownWorkflowName "permission-fixture") (executionWorkflowId snapshot.executionId) parentBody
               child = runChildWorkflow defaultWorkflowRunOptions Approval.approvalWorkflowName (approvalWorkflowId permission.reviewRequestId) (Approval.approvalWorkflow childEnv Nothing)
           run env parent >>= (@?= Suspended)
           run env child >>= (@?= Suspended)
@@ -1484,10 +1484,10 @@ backgroundCase fixture mode = testCase ("background summary " <> show mode) $
                 Just (generation, deadline) <- run env (runTransaction (Store.summaryWait snapshot.executionId))
                 generation @?= fromIntegral (ExecutionValue.executionGenerationInt waiting.generation)
                 when (mode == Join) do
-                  let parent = snapshot.runId.unWorkflowId
-                      name = agentRunWorkflowName.unWorkflowName
+                  let parent = unWorkflowId snapshot.runId
+                      name = unWorkflowName agentRunWorkflowName
                       child = executionWorkflowId snapshot.executionId
-                      driver = DriverGenerated.workflowName.unWorkflowName
+                      driver = unWorkflowName DriverGenerated.workflowName
                   now <- getCurrentTime
                   let job = addressedRunJob now snapshot.identity (fixtureAgentName "worker") AgentWorkflowRoute (object []) (fixtureRunKey "usage-owner")
                   run
@@ -1496,7 +1496,7 @@ backgroundCase fixture mode = testCase ("background summary " <> show mode) $
                         upsertInstanceTx parent name 0 WfSuspended Nothing
                         recordStepTx (WorkflowStepRow parent name 0 "ingest-job" (toJSON job) now)
                         recordStepTx (WorkflowStepRow parent name 0 (childSpawnStepName child) (object []) now)
-                        registerChildTx child.unWorkflowId driver parent name (childResultStepName child)
+                        registerChildTx (unWorkflowId child) driver parent name (childResultStepName child)
                     )
                   withStore env.connectionSettings \store -> do
                     explanation <- expectRight =<< Explain.explainRun store snapshot.runId (pure now) Nothing
@@ -1888,7 +1888,7 @@ nativeExecutorCase fixture billing = testCase (show billing <> " preserves rich 
             ((either (error . show) id . parseDuration) (5))
         request = Store.toolAttemptRequest (fixtureAttemptId "native-tool-attempt") specification.operationId binding
         reference = Attempt.JobReference V1 snapshot.executionId specification.operationId request.attemptId
-    run env (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (executionWorkflowId snapshot.executionId).unWorkflowId))
+    run env (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (unWorkflowId (executionWorkflowId snapshot.executionId))))
     _ <- expectRight =<< run env (Store.submitExecutionAttemptWith access (fixtureRevision 3) (Attempt.AttemptSubmission request Nothing (Attempt.ExecutionWake (AwakeableId UUID.nil) ExecutionValue.initialExecutionGeneration)) (\_ -> pure ()))
     Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
     Executor.executeAcceptedAttempt executor snapshot.identity reference >>= (@?= Right Executor.ExecutorDone)
@@ -1911,7 +1911,7 @@ nativeExecutorCase fixture billing = testCase (show billing <> " preserves rich 
 
 usageOwner :: ExecutionSnapshot -> ExecutionSnapshot
 usageOwner snapshot =
-  let owner = assignmentIdFor snapshot.runId.unWorkflowId
+  let owner = assignmentIdFor (unWorkflowId snapshot.runId)
    in snapshot & #executionId .~ executionIdFor owner & #selection . #assignmentId .~ owner
 
 recordUsageOwner :: AppEnv -> ExecutionSnapshot -> IO (IO Usage.Report)
@@ -1921,7 +1921,7 @@ recordUsageOwner env snapshot = withStore env.connectionSettings \store -> do
       principal = mustRight (identityText snapshot.identity)
       entry = mustRight (mkRecordEntry (mustRight (mkRecordKind "run.admitted")) (object []))
   _ <- expectRight =<< (postgresRecord store.pool).append (RecordEvent now (Just wid) principal unspecifiedTier (Just (fixtureAgentName "worker")) entry)
-  run env (runTransaction (Facts.recordMember (Facts.Member (assignmentIdFor wid.unWorkflowId) wid.unWorkflowId "worker" principal (Just wid.unWorkflowId) Nothing Nothing Nothing 0 Nothing Nothing True)))
+  run env (runTransaction (Facts.recordMember (Facts.Member (assignmentIdFor (unWorkflowId wid)) (unWorkflowId wid) "worker" principal (Just (unWorkflowId wid)) Nothing Nothing Nothing 0 Nothing Nothing True)))
   pure (withStore env.connectionSettings \reopened -> expectRight =<< Usage.readRunUsage reopened wid 0)
 
 modelRecoveryCase :: DatabaseFixture -> Bool -> TestTree
@@ -1944,19 +1944,19 @@ modelRecoveryCase fixture afterCompletion = testCase (if afterCompletion then "a
     -- Install the waiting foreground link around the real uncertain execution.
     withStore env.connectionSettings \store -> do
       now <- getCurrentTime
-      let parent = snapshot.runId.unWorkflowId
-          name = agentRunWorkflowName.unWorkflowName
+      let parent = unWorkflowId snapshot.runId
+          name = unWorkflowName agentRunWorkflowName
           child = executionWorkflowId snapshot.executionId
-          driver = DriverGenerated.workflowName.unWorkflowName
+          driver = unWorkflowName DriverGenerated.workflowName
           job = addressedRunJob now snapshot.identity (fixtureAgentName "worker") AgentWorkflowRoute (object []) (fixtureRunKey "usage-owner")
       run
         env
         ( runTransaction do
             upsertInstanceTx parent name 0 WfSuspended Nothing
-            upsertInstanceTx child.unWorkflowId driver 0 WfSuspended Nothing
+            upsertInstanceTx (unWorkflowId child) driver 0 WfSuspended Nothing
             recordStepTx (WorkflowStepRow parent name 0 "ingest-job" (toJSON job) now)
             recordStepTx (WorkflowStepRow parent name 0 (childSpawnStepName child) (object []) now)
-            registerChildTx child.unWorkflowId driver parent name (childResultStepName child)
+            registerChildTx (unWorkflowId child) driver parent name (childResultStepName child)
         )
       explanation <- expectRight =<< Explain.explainRun store snapshot.runId (pure now) Nothing
       assertBool "unresolved effect, no timer retry" (any ((== "unresolved effect") . (.reason)) explanation.nodes)
@@ -2071,7 +2071,7 @@ recoverTool fixture recovery refuseReplacement =
                   else Right <$> use [Executor.BoundTool binding tool]
             )
             ((either (error . show) id . parseDuration) (5))
-    run env (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (executionWorkflowId snapshot.executionId).unWorkflowId))
+    run env (runTransaction (registerAwakeableTx UUID.nil "shikigami.execution" (unWorkflowId (executionWorkflowId snapshot.executionId))))
     _ <- expectRight =<< run env (Store.submitExecutionAttemptWith access (fixtureRevision 3) (submission firstRequest) (\_ -> pure ()))
     Executor.executeAcceptedAttempt executor snapshot.identity first >>= (@?= Right Executor.ExecutorDone)
     (_, unknown) <- expectRight =<< run env (Store.loadExecution access)
@@ -2178,7 +2178,7 @@ capacityOverlapCase fixture = withConfiguredResourceFixture fixture id (Map.inse
       current.active @?= 2
       -- Both accepted providers are held outside transactions and workflow
       -- leases. An unrelated workflow can commit while neither has completed.
-      run env (runWorkflow (WorkflowName "capacity-unrelated") (WorkflowId "ready-root") (step (StepName "progress") (pure True))) >>= (@?= Completed True)
+      run env (runWorkflow (knownWorkflowName "capacity-unrelated") (knownWorkflowId "ready-root") (step (StepName "progress") (pure True))) >>= (@?= Completed True)
       putMVar release ()
       wait left >>= (@?= Right Executor.ExecutorDone)
       wait right >>= (@?= Right Executor.ExecutorDone)
@@ -2316,7 +2316,7 @@ withRootFixtureIn env selectedRoot configure editLimits use = do
   session <- genSessionId
   let limits = editLimits (Map.insert R.Tokens (R.Limited (fixtureAmount 1000)) (Map.fromList [(dimension, R.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]))
       selection = mustRight (resolveExecutionSelection (fixtureAssignment "transcript-assignment") (mustRight (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just selectedRoot) now)
-      snapshot = configure (ExecutionSnapshot V1 (executionIdFor selection.assignmentId) (WorkflowId "transcript-run") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "PRIVATE_REPLAY_MARKER") (ReplayContext LegacyContext (Just "system") [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing)
+      snapshot = configure (ExecutionSnapshot V1 (executionIdFor selection.assignmentId) (knownWorkflowId "transcript-run") (fixtureAgentName "worker") (compatibilityIdentity (fixtureAgentName "worker")) session selection Nothing (SkillInstructions (ExecutionValue.executionCoordinate "fixture") "system" "PRIVATE_REPLAY_MARKER") (ReplayContext LegacyContext (Just "system") [UserTurn [TextBlock "PRIVATE_REPLAY_MARKER"] Nothing]) emptyResolvedCapabilitySet (toJSON ([] :: [Value])) defaultHarnessPolicy [] Nothing Nothing Nothing Nothing)
   _ <- expectRight =<< run env Catalog.registerProjectionCatalog
   existing <- run env (Roots.inspectRoot selectedRoot)
   case existing of
@@ -2501,7 +2501,7 @@ objectiveOriginCase fixture = withConfiguredFixture fixture objectiveSourceConfi
         let source = Origin.authorityOrigin flow
             sourceHost = baseHost & #verifyOrigin .~ (\actor candidate -> run env (Origin.verifyCreationOrigin flow actor candidate))
         step (StepName "create-other-goal") (Objective.createObjective sourceHost source.operationId (Just source) objectiveSourceRequest)
-  Completed other <- run env (runWorkflow (WorkflowName "ForeignObjectiveOriginFixture") (WorkflowId "foreign-goal-scope") foreignBody)
+  Completed other <- run env (runWorkflow (knownWorkflowName "ForeignObjectiveOriginFixture") (knownWorkflowId "foreign-goal-scope") foreignBody)
   otherReceipt <- expectRight other
   run env (Origin.lookupCreatedInScope nextAuthority baseHost otherReceipt.objectiveId) >>= (@?= Left Objective.ObjectiveDenied)
 
@@ -2532,7 +2532,7 @@ objectiveConversationOriginCase fixture = withConfiguredFixture fixture configur
   let input = ToolOperationInput response (fixtureToolPosition 0) invocation (observationBinding & #recovery .~ IdempotentEffect)
       specification = toolSpec snapshot 1 input
       key = specification.operationId
-      runId = Objective.runReference snapshot.runId.unWorkflowId
+      runId = Objective.runReference (unWorkflowId snapshot.runId)
   _ <- expectRight =<< run env (Store.acceptOperation access (fixtureRevision 2) specification (toJSON input))
   missing <- run env (Origin.conversationAuthority baseHost access conversation turn key)
   assertBool "origin lookup never admits a missing turn" (case missing of Left Objective.ObjectiveDenied -> True; _ -> False)
@@ -2552,7 +2552,7 @@ objectiveConversationOriginCase fixture = withConfiguredFixture fixture configur
   run env (Objective.readConversationTurn baseHost runId turn conversation) >>= (@?= Right (Just admitted))
   where
     configure snapshot =
-      let assignment = conversationAssignmentIdFor snapshot.runId.unWorkflowId "origin-message"
+      let assignment = conversationAssignmentIdFor (unWorkflowId snapshot.runId) "origin-message"
        in objectiveSourceConfiguration snapshot & #executionId .~ executionIdFor assignment & #selection . #assignmentId .~ assignment
 
 objectiveFlowOriginCase :: DatabaseFixture -> IO ()
@@ -2560,7 +2560,7 @@ objectiveFlowOriginCase fixture = withFixture fixture \env _ _ -> do
   let identity = VerifiedIdentity (mustRight (mkAgentPrincipal "agent_objective_origin"))
       baseHost = objectiveSourceHost identity
       label = Objective.originLabel "create-goal"
-      workflow = WorkflowId "objective-flow-origin"
+      workflow = knownWorkflowId "objective-flow-origin"
       body = do
         badLabel <- Origin.flowAuthority identity (Objective.originLabel "model:label")
         liftIO (assertBool "Flow labels must be static workflow words" (case badLabel of Left Objective.ObjectiveInvalid {} -> True; _ -> False))
@@ -2578,7 +2578,7 @@ objectiveFlowOriginCase fixture = withFixture fixture \env _ _ -> do
         found <- step (StepName "lookup-created-goal") (liftIO (run env (Origin.lookupCreatedInScope followup baseHost receipt.objectiveId)))
         liftIO (found @?= Right (Just receipt))
         pure (origin, receipt)
-  Completed (origin, receipt) <- run env (runWorkflow (WorkflowName "ObjectiveFlowOriginFixture") workflow body)
+  Completed (origin, receipt) <- run env (runWorkflow (knownWorkflowName "ObjectiveFlowOriginFixture") workflow body)
   case origin of
     Objective.FlowOrigin owner generation staticLabel _ -> do
       owner @?= workflow
@@ -2592,7 +2592,7 @@ objectiveFlowOriginCase fixture = withFixture fixture \env _ _ -> do
         step (StepName "check-foreign-scope") (liftIO (run env (Origin.lookupCreatedInScope authority baseHost receipt.objectiveId)))
   -- Workflow ids are scoped by native workflow name. Matching only id and
   -- generation would incorrectly admit this other workflow's commands.
-  Completed refused <- run env (runWorkflow (WorkflowName "OtherObjectiveFlowOriginFixture") workflow otherBody)
+  Completed refused <- run env (runWorkflow (knownWorkflowName "OtherObjectiveFlowOriginFixture") workflow otherBody)
   refused @?= Left Objective.ObjectiveDenied
 
 menuCase :: DatabaseFixture -> IO ()

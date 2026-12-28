@@ -1,5 +1,10 @@
 # Bundle Update Log
 
+## 2026-12-28
+
+* **Update**: FRIC-134 resolved: Kioku 0.16 admits Baikai 0.12, so the scoped allow-newer is removed.
+
+
 ## 2026-12-27
 
 * **Update**: FRIC-166 promoted: Requested an owner generation guard composable with application receipt publication.

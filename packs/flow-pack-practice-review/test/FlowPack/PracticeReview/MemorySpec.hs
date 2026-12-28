@@ -73,8 +73,8 @@ import FlowPack.PracticeReview.Types qualified as ReviewValue
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.Workflow
-  ( WorkflowId (..),
-    WorkflowName (..),
+  ( WorkflowId,
+    WorkflowName,
     WorkflowOutcome (..),
     WorkflowRunOptions (..),
     defaultWorkflowRunOptions,
@@ -103,6 +103,7 @@ import Shikigami.Memory.Access (agentActor, shikigamiMemorySpace, shikigamiWrite
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Repository (RelativePath, RepositoryId, mkRelativePath, repositoryId, repositoryIdText)
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -250,11 +251,11 @@ postgresTests databaseFixture =
           IdentityStore.verifyReviewIdentity app (CompatibilityAgent (fixtureAgentName "another-reviewer")) other forged >>= (@?= Right ())
           refusal <- IdentityStore.verifyReviewIdentity app creator other forged
           assertBool "parsed reference established ownership" (isLeft refusal)
-          refusedWrite <- runReviewOperation app session (WorkflowId "forged-reference") (ReviewMemory.rememberProvisional other Nothing forged) >>= expectCompleted
+          refusedWrite <- runReviewOperation app session (knownWorkflowId "forged-reference") (ReviewMemory.rememberProvisional other Nothing forged) >>= expectCompleted
           case refusedWrite of Left (ReviewMemoryRefused _) -> pure (); unexpected -> assertFailure (show unexpected)
           activePracticeRows app (fixturePracticeKey "opentelemetry") >>= (\rows -> length rows @?= 0)
           -- Allocation is durable without a successful workflow/journal response.
-          runReviewOperation app session (WorkflowId "allocation-recovery") (reserveReviewIdentity trigger (fixturePracticeKey "opentelemetry") (fixtureAgentName "opentelemetry-practice-reviewer")) >>= expectCompleted >>= (\value -> value @?= Right first),
+          runReviewOperation app session (knownWorkflowId "allocation-recovery") (reserveReviewIdentity trigger (fixturePracticeKey "opentelemetry") (fixtureAgentName "opentelemetry-practice-reviewer")) >>= expectCompleted >>= (\value -> value @?= Right first),
       testCase "resolution receipts recover the same entity and bind the complete command" do
         withReviewEnv databaseFixture \app _ -> do
           (_, resolutions) <- readAllocatedContracts app
@@ -276,15 +277,15 @@ postgresTests databaseFixture =
         withReviewEnv databaseFixture \app session -> do
           trigger <- readFixture "trigger-valid.json" >>= decodeOrFail >>= expectRight . validateTrigger
           withStore app.connectionSettings \store -> Pool.use store.pool (Session.script "DROP TABLE shikigami.practice_review_identities") >>= expectRight
-          result <- try @SomeException (runReviewOperation app session (WorkflowId "identity-store-unavailable") (reserveReviewIdentity trigger (fixturePracticeKey "opentelemetry") (fixtureAgentName "opentelemetry-practice-reviewer")))
+          result <- try @SomeException (runReviewOperation app session (knownWorkflowId "identity-store-unavailable") (reserveReviewIdentity trigger (fixturePracticeKey "opentelemetry") (fixtureAgentName "opentelemetry-practice-reviewer")))
           case result of Left _ -> pure (); Right (Left _) -> pure (); unexpected -> assertFailure (show unexpected)
-          journal <- loadReviewStepIndex app (WorkflowId "identity-store-unavailable")
+          journal <- loadReviewStepIndex app (knownWorkflowId "identity-store-unavailable")
           assertBool "transport failure became a journaled result" (Map.notMember "practice-review-reserve-identity" journal),
       testCase "journals provisional replay with one row and refuses semantic drift" do
         (withReviewEnv databaseFixture) \appEnv session -> do
           (verdicts, _) <- readAllocatedContracts appEnv
           verdict <- itemAt "target-suspect verdict" 1 verdicts
-          let workflowId = WorkflowId "practice-review-provisional-replay"
+          let workflowId = knownWorkflowId "practice-review-provisional-replay"
               expectedId = verdictProvisionalId verdict
           first <- runReviewOperation appEnv session workflowId (rememberProvisional Nothing verdict)
           firstId <- expectCompletedRight first
@@ -296,7 +297,7 @@ postgresTests databaseFixture =
             runReviewOperation
               appEnv
               session
-              (WorkflowId "practice-review-provisional-logical-replay")
+              (knownWorkflowId "practice-review-provisional-logical-replay")
               (rememberProvisional Nothing verdict)
           crossWorkflowId <- expectCompletedRight crossWorkflow
           crossWorkflowId @?= expectedId
@@ -326,7 +327,7 @@ postgresTests databaseFixture =
             runReviewOperation
               appEnv
               session
-              (WorkflowId "practice-review-provisional-conflict")
+              (knownWorkflowId "practice-review-provisional-conflict")
               (rememberProvisional Nothing changed)
           expectCompleted changedResult >>= \case
             Left (ReviewContentConflict conflictedId _) -> conflictedId @?= expectedId
@@ -345,13 +346,13 @@ postgresTests databaseFixture =
             runReviewOperation
               appEnv
               session
-              (WorkflowId "practice-review-resolve-accepted-replay")
+              (knownWorkflowId "practice-review-resolve-accepted-replay")
               (resolveReview (verdictProvisionalId acceptedVerdict) acceptedResolution)
           acceptedReplayId <- expectCompletedRight acceptedReplay
           acceptedReplayId @?= resolutionMemoryId acceptedResolution
 
           acceptedPath <- expectRight (mkRelativePath "docs/adr/0009-disable-propagation.md")
-          acceptedView <- runRecall appEnv session (WorkflowId "practice-review-recall-accepted") (recallContext (Just acceptedPath) Set.empty)
+          acceptedView <- runRecall appEnv session (knownWorkflowId "practice-review-recall-accepted") (recallContext (Just acceptedPath) Set.empty)
           let RecalledPracticeReviews
                 { guiding,
                   doNotRepeat,
@@ -366,12 +367,12 @@ postgresTests databaseFixture =
           diagnostics @?= []
 
           narrowedPath <- expectRight (mkRelativePath "src/Regulated/Adapter.hs")
-          narrowedView <- runRecall appEnv session (WorkflowId "practice-review-recall-narrowed") (recallContext (Just narrowedPath) Set.empty)
+          narrowedView <- runRecall appEnv session (knownWorkflowId "practice-review-recall-narrowed") (recallContext (Just narrowedPath) Set.empty)
           let RecalledPracticeReviews {guiding = narrowedGuidance} = narrowedView
           length narrowedGuidance @?= 1
 
           outsidePath <- expectRight (mkRelativePath "src/Public/Adapter.hs")
-          outsideView <- runRecall appEnv session (WorkflowId "practice-review-recall-outside") (recallContext (Just outsidePath) Set.empty)
+          outsideView <- runRecall appEnv session (knownWorkflowId "practice-review-recall-outside") (recallContext (Just outsidePath) Set.empty)
           let RecalledPracticeReviews {guiding = outsideGuidance} = outsideView
           length outsideGuidance @?= 0
 
@@ -389,7 +390,7 @@ postgresTests databaseFixture =
             runReviewOperation
               appEnv
               session
-              (WorkflowId "practice-review-newer-provisional")
+              (knownWorkflowId "practice-review-newer-provisional")
               (rememberProvisional (Just priorResolution) newer)
           recordedId <- expectCompletedRight recorded
           recordedId @?= newerId
@@ -404,7 +405,7 @@ postgresTests databaseFixture =
           newerSupersedes @?= Just (idText priorResolution)
 
           let PracticeReviewVerdict {reviewId = originalReviewId} = validatedVerdictValue original
-          chain <- runChain appEnv session (WorkflowId "practice-review-chain-newer") originalReviewId
+          chain <- runChain appEnv session (knownWorkflowId "practice-review-chain-newer") originalReviewId
           let PracticeReviewChain {entries} = chain
           length entries @?= 3
           [status | PracticeReviewChainEntry {status} <- entries]
@@ -413,7 +414,7 @@ postgresTests databaseFixture =
         (withReviewEnv databaseFixture) \appEnv session -> do
           malformedId <- seedMalformedMemory appEnv session
           path <- expectRight (mkRelativePath "docs/adr/0001.md")
-          recalled <- runRecall appEnv session (WorkflowId "practice-review-recall-malformed") (recallContext (Just path) Set.empty)
+          recalled <- runRecall appEnv session (knownWorkflowId "practice-review-recall-malformed") (recallContext (Just path) Set.empty)
           let RecalledPracticeReviews {guiding, doNotRepeat, pending, retired, diagnostics} = recalled
           guiding @?= []
           doNotRepeat @?= []
@@ -438,7 +439,7 @@ postgresTests databaseFixture =
             runRecall
               appEnv
               session
-              (WorkflowId "practice-review-recall-wrong-scope")
+              (knownWorkflowId "practice-review-recall-wrong-scope")
               (recallContextFor (fixturePracticeKey "logging") Nothing Set.empty)
           let RecalledPracticeReviews {guiding, doNotRepeat, pending, retired, diagnostics} = recalled
           guiding @?= []
@@ -459,7 +460,7 @@ postgresTests databaseFixture =
             runReviewOperation
               appEnv
               session
-              (WorkflowId "practice-review-race-provisional")
+              (knownWorkflowId "practice-review-race-provisional")
               (rememberProvisional Nothing verdict)
               >>= expectCompletedRight
           rejected <- competingRejected accepted
@@ -470,11 +471,11 @@ postgresTests databaseFixture =
           let provisionalId = verdictProvisionalId verdict
           _ <-
             forkFinally
-              (readMVar gate >> runReviewOperation appEnv session (WorkflowId "practice-review-race-accepted") (resolveReview provisionalId accepted))
+              (readMVar gate >> runReviewOperation appEnv session (knownWorkflowId "practice-review-race-accepted") (resolveReview provisionalId accepted))
               (putMVar acceptedResult)
           _ <-
             forkFinally
-              (readMVar gate >> runReviewOperation appEnv session (WorkflowId "practice-review-race-rejected") (resolveReview provisionalId rejected))
+              (readMVar gate >> runReviewOperation appEnv session (knownWorkflowId "practice-review-race-rejected") (resolveReview provisionalId rejected))
               (putMVar rejectedResult)
           putMVar gate ()
           acceptedOutcome <- takeMVar acceptedResult >>= expectThread
@@ -489,7 +490,7 @@ postgresTests databaseFixture =
           activeRows <- activePracticeRows appEnv (fixturePracticeKey "opentelemetry")
           length activeRows @?= 1
           let PracticeReviewVerdict {reviewId} = validatedVerdictValue verdict
-          chain <- runChain appEnv session (WorkflowId "practice-review-race-chain") reviewId
+          chain <- runChain appEnv session (knownWorkflowId "practice-review-race-chain") reviewId
           let PracticeReviewChain {entries} = chain
           length entries @?= 3
           length [() | PracticeReviewChainEntry {status = "active"} <- entries] @?= 1
@@ -497,7 +498,7 @@ postgresTests databaseFixture =
     ]
 
 reviewWorkflowName :: WorkflowName
-reviewWorkflowName = WorkflowName "shikigami.practice-review-memory.test"
+reviewWorkflowName = knownWorkflowName "shikigami.practice-review-memory.test"
 
 withReviewEnv :: DatabaseFixture -> (AppEnv -> SessionId -> IO value) -> IO value
 withReviewEnv databaseFixture action =
@@ -605,13 +606,13 @@ recordAndResolve appEnv session ordinal verdict resolution = do
     runReviewOperation
       appEnv
       session
-      (WorkflowId ("practice-review-record-" <> suffix))
+      (knownWorkflowId ("practice-review-record-" <> suffix))
       (rememberProvisional Nothing verdict)
       >>= expectCompletedRight
   runReviewOperation
     appEnv
     session
-    (WorkflowId ("practice-review-resolve-" <> suffix))
+    (knownWorkflowId ("practice-review-resolve-" <> suffix))
     (resolveReview provisional resolution)
     >>= expectCompletedRight
 

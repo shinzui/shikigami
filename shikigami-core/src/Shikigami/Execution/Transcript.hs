@@ -28,7 +28,7 @@ import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUID
 import Data.Vector qualified as Vector
 import Keiki.Shape (CanonicalTypeName (..))
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kioku.Id (SessionId)
 import Numeric.Natural (Natural)
 import Shikigami.Agent.Approval (ReviewRequestId)
@@ -53,6 +53,7 @@ import Shikigami.FormatVersion (FormatVersion (V1))
 import Shikigami.Objective.Scope qualified as ObjectiveScope
 import Shikigami.Prelude hiding (Options, (.=))
 import Shikigami.StateRevision
+import Shikigami.Workflow.Identity (knownWorkflowId, parseWorkflowId)
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), instructionPrompt)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
@@ -65,7 +66,7 @@ executionIdFor assignment = executionIdentity ("execution:" <> versionedDigest "
 -- Technical journal identity is independent of resource keys, whose digest
 -- prefixes contain separators reserved by Keiro's stream naming protocol.
 executionWorkflowId :: ExecutionId -> WorkflowId
-executionWorkflowId execution = WorkflowId (UUID.toText (UUID.generateNamed UUID.namespaceURL (nameBytes ("shikigami.execution:" <> execution.value))))
+executionWorkflowId execution = knownWorkflowId (UUID.toText (UUID.generateNamed UUID.namespaceURL (nameBytes ("shikigami.execution:" <> execution.value))))
 
 operationIdFor :: ExecutionId -> StateRevision "execution-operation" -> OperationId
 operationIdFor execution cursor = operationIdWithPrefix ('o' :| "peration:") (versionedDigest "shikigami.execution-operation/1" (toJSON (execution, cursor)))
@@ -334,7 +335,7 @@ instance ToJSON ExecutionSnapshot where
     Aeson.object
       ( [ "format" .= snapshot.format,
           "executionId" .= snapshot.executionId,
-          "runId" .= snapshot.runId.unWorkflowId,
+          "runId" .= unWorkflowId snapshot.runId,
           "agent" .= snapshot.agent,
           "identity" .= snapshot.identity,
           "sessionId" .= snapshot.sessionId,
@@ -357,7 +358,7 @@ instance Show ExecutionSnapshot where show snapshot = "ExecutionSnapshot " <> sh
 
 instance FromJSON ExecutionSnapshot where
   parseJSON = Aeson.withObject "ExecutionSnapshot" \fields -> do
-    snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (WorkflowId <$> fields .: "runId") <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope" <*> fields .:? "inputBounds" <*> fields .:? "completion"
+    snapshot <- ExecutionSnapshot <$> fields .: "format" <*> fields .: "executionId" <*> (fields .: "runId" >>= parseWorkflowId) <*> fields .: "agent" <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .: "selection" <*> fields .:? "sanctionedProfile" <*> fields .: "instructions" <*> fields .: "initialContext" <*> fields .: "capabilities" <*> fields .: "offeredTools" <*> fields .: "policy" <*> (fields .:? "toolBindings" .!= []) <*> fields .:? "workspace" <*> fields .:? "objectiveScope" <*> fields .:? "inputBounds" <*> fields .:? "completion"
     when (any (\case ContinuationTurn {} -> True; _ -> False) snapshot.initialContext.messages) (fail "continuations require settled execution evidence")
     unless (snapshot.format == V1 && snapshot.executionId == executionIdFor snapshot.selection.assignmentId && snapshot.selection.profile == (((.ref) . resolvedProfileView) <$> snapshot.sanctionedProfile)) (fail "unsupported execution snapshot version or identity")
     case snapshot.selection.effectiveOptions of
@@ -684,7 +685,7 @@ restoreContext context = do
         pure (Message.UserMessage (Message.UserPayload (Vector.fromList content) timestamp))
       ToolTurn callId name blocks failed timestamp -> do
         content <- traverse tool blocks
-        pure (Message.ToolResultMessage (Message.ToolResultPayload (providerCoordinateText callId) (executionCoordinateText name) (Vector.fromList content) (toolFailed failed) timestamp))
+        pure (Message.ToolResultMessage (Message.ToolResultPayload (providerCoordinateText callId) (executionCoordinateText name) (Vector.fromList content) (toolFailed failed) Message.ToolFinished timestamp))
     user (TextBlock text) = Right (Content.UserText (Content.TextContent text))
     user (ImageBlock image) = Right (Content.UserImage image)
     user (UserDataBlock dat) | context.format == StructuredContext = Right (Content.UserData dat)

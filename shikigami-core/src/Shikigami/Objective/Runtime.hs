@@ -22,7 +22,7 @@ import Data.Aeson (Value)
 import Data.List (find)
 import Data.Text qualified as Text
 import Effectful (Eff)
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName)
+import Keiro.Workflow.Types (WorkflowId, WorkflowName, unWorkflowId)
 import Kioku.Id (SessionId)
 import Kioku.Id qualified as KiokuId
 import Kiroku.Store.Transaction (runTransaction)
@@ -74,7 +74,7 @@ coordinationHost env settings directory actions agents budget workspaces = Worke
           Left _ -> pure (Left ObjectiveDenied)
           Right (_, binding, _) -> do
             resolved <- Capability.resolveAssignment (host parent) binding.objective
-            access <- liftIO (Capability.admitObjectiveAction (host parent) "associate-worker-child" (toJSON (session, assignment, childRun.unWorkflowId)))
+            access <- liftIO (Capability.admitObjectiveAction (host parent) "associate-worker-child" (toJSON (session, assignment, unWorkflowId childRun)))
             case (resolved, access) of
               (Right reference, Right permit) -> do
                 checked <- Goals.coordinationQuery permit reference.objectiveId \goal -> do
@@ -164,7 +164,7 @@ resolveConversationScope runtime run identity session root aliases assignment co
     Right Nothing | not (Goals.creationAllowed runtime.settings (RecordedAgent identity)) -> pure (Right Nothing)
     Right _ | runtime.settings.enabled == ObjectivesDisabled -> pure (Left ObjectiveDenied)
     Right _ -> do
-      admitted <- owned runtime (Capability.admitConversationTurn (hostFor runtime identity) (runReference run.unWorkflowId) turn conversation)
+      admitted <- owned runtime (Capability.admitConversationTurn (hostFor runtime identity) (runReference (unWorkflowId run)) turn conversation)
       case admitted of
         Left err -> pure (Left err)
         Right admission | admission.participant == identity && admission.sessionId == KiokuId.idText session -> admitScope runtime run identity session root (Just aliases) (fmap (.receipt.objectiveId) admission.binding) (Scope.ConversationScope assignment conversation turn) Nothing

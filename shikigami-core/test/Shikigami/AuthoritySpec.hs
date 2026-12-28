@@ -8,11 +8,11 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
-import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Authority
 import Shikigami.Record
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -114,10 +114,10 @@ recordedTests =
       testCase "scoping to a run attaches the run and agent to recorded events" do
         (record, events) <- memoryRecord
         agent <- either (fail . Text.unpack) pure (mkAgentName "triage-note")
-        let scoped = scopeToRun (Just (WorkflowId "run-1")) agent (recorded record unspecifiedTier denyAll)
+        let scoped = scopeToRun (Just (knownWorkflowId "run-1")) agent (recorded record unspecifiedTier denyAll)
         _ <- scoped.decide principal connect
         observed <- events
-        fmap (.run) observed @?= [Just (WorkflowId "run-1")]
+        fmap (.run) observed @?= [Just (knownWorkflowId "run-1")]
         fmap (.agent) observed @?= [Just agent],
       testCase "an observer sees the decision without changing it" do
         (record, events) <- memoryRecord

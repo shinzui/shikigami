@@ -23,7 +23,7 @@ import En.Schema (ObjectType (..), RelationName (..))
 import En.Tuple (ObjectRef (..), Subject (SubjectId))
 import FlowPack.Examples (examplesPack)
 import Hasql.Pool qualified as Pool
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowOutcome (..))
 import Kikan.En.Action qualified as En
 import Kikan.OutputDeliverySpec (withEvidenceRunBase)
 import Kikan.Shikigami.Binding.Authority (kikanAuthorityAdapter)
@@ -57,6 +57,7 @@ import Shikigami.Server.App (shikigamiApplication)
 import Shikigami.Server.Boot (newServerEnvWith)
 import Shikigami.Trigger.Enqueue (ensureRunQueue, runQueueName)
 import Shikigami.Workers.Config (configuredEvidenceHost)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (LeasedRun (..))
 import System.Directory (canonicalizePath, createDirectory)
 import System.FilePath ((</>))
@@ -114,7 +115,7 @@ tests fixture =
               job <- case Vector.toList messages of
                 [Pgmq.Message {Pgmq.body = Pgmq.MessageBody value}] -> right (decodeRunJob value)
                 _ -> assertFailure "duplicate acceptance enqueued multiple jobs"
-              runJobWorkflowId job @?= WorkflowId accepted.runId
+              runJobWorkflowId job @?= knownWorkflowId accepted.runId
               result <- right =<< Agent.runAgentRunWorkflowLeased deps (job {repository = Just "mori://other/unapproved"})
               case result of
                 Advanced (Completed (Right _)) -> pure ()

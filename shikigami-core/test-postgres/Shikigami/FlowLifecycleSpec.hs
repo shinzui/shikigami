@@ -16,7 +16,7 @@ import Data.Time (UTCTime (..), addUTCTime, fromGregorian, getCurrentTime, secon
 import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (runErrorNoCallStack)
 import Keiro.Outbox (listOutbox)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), loadStepIndex, runWorkflowWith, step)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowId, WorkflowOutcome (..), loadStepIndex, runWorkflowWith, step)
 import Keiro.Workflow.Awakeable (AwakeableId)
 import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker, sleepNamed)
@@ -87,6 +87,7 @@ import Shikigami.Sink.GrantStore (GrantSource (StaticGrants))
 import Shikigami.Sink.Permission (defaultGrantTable)
 import Shikigami.Sink.Types (SinkOutcome (DeniedOutcome, Enqueued), SinkResult (..))
 import Shikigami.WorkerSession.Capability (CoordinatorRun (..))
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -133,26 +134,26 @@ tests databaseFixture =
           []
           (flowDeclarationErrors builtinFlowRegistry (flowBehaviorAgent (Skill {path = declarationCoordinate "unused"}))),
       testCase "trivial flow completes through keiro runWorkflowWith" do
-        outcome <- (runFlowWorkflow databaseFixture) completedFlow (WorkflowId "flow-completed-spike")
+        outcome <- (runFlowWorkflow databaseFixture) completedFlow (knownWorkflowId "flow-completed-spike")
         assertEqual "two-step flow completes" (Right (Completed (toJSON (2 :: Int)))) outcome,
       testCase "sleeping flow suspends through keiro runWorkflowWith" do
-        outcome <- (runSleepSpike databaseFixture) (WorkflowId "flow-sleeping-spike")
+        outcome <- (runSleepSpike databaseFixture) (knownWorkflowId "flow-sleeping-spike")
         assertEqual "sleeping flow suspends" (Right Suspended) outcome,
       testCase "currentActivity exposes the triggering activity envelope" do
-        outcome <- (runFlowWorkflow databaseFixture) activityFlow (WorkflowId "flow-activity-spike")
+        outcome <- (runFlowWorkflow databaseFixture) activityFlow (knownWorkflowId "flow-activity-spike")
         assertEqual "activity id is available to the flow" (Right (Completed (String "act_flow_test"))) outcome,
       testCase "remember and recall use the flow memory capability" do
-        outcome <- (runFlowWorkflow databaseFixture) memoryFlow (WorkflowId "flow-memory-spike")
+        outcome <- (runFlowWorkflow databaseFixture) memoryFlow (knownWorkflowId "flow-memory-spike")
         assertEqual "recalled memories include the remembered flow note" (Right (Completed (Bool True))) outcome,
       testCase "emitSignal enqueues an allowed sink outbox intent" do
-        (outcome, count) <- (runFlowWorkflowWithAgent databaseFixture) "at-risk-customer" sinkFlow (WorkflowId "flow-sink-spike")
+        (outcome, count) <- (runFlowWorkflowWithAgent databaseFixture) "at-risk-customer" sinkFlow (knownWorkflowId "flow-sink-spike")
         assertEqual
           "allowed sink returns a delivered outbox result"
           (Right (Completed (toJSON (SinkResult kizashiSignalKind (Enqueued (declarationCoordinate "outbox:flow-sink-spike:emit-signal:alert"))))))
           outcome
         assertEqual "allowed sink enqueues one outbox message" (Right 1) count,
       testCase "emitSignal records denied sinks without enqueueing" do
-        (outcome, count) <- (runFlowWorkflowWithAgent databaseFixture) "intruder" sinkFlow (WorkflowId "flow-denied-sink-spike")
+        (outcome, count) <- (runFlowWorkflowWithAgent databaseFixture) "intruder" sinkFlow (knownWorkflowId "flow-denied-sink-spike")
         case outcome of
           Right (Completed encodedResult) -> case encodedResult of
             _ | encodedResult == toJSON (SinkResult kizashiSignalKind (DeniedOutcome "agent 'intruder' has no sink grants")) -> pure ()
@@ -161,7 +162,7 @@ tests databaseFixture =
         assertEqual "denied sink does not enqueue an outbox message" (Right 0) count,
       testCase "registered at-risk-customer flow parks then completes when acknowledged" do
         (withAtRiskFlow databaseFixture) \appEnv runtime aidRef flow -> do
-          let workflowId = WorkflowId "flow-at-risk-ack"
+          let workflowId = knownWorkflowId "flow-at-risk-ack"
           parked <- runFlowInAppEnv appEnv runtime "at-risk-customer" flow workflowId highRiskPayload
           assertEqual "high-risk flow parks for acknowledgement" (Right Suspended) parked
 
@@ -180,7 +181,7 @@ tests databaseFixture =
           assertEqual "acknowledged branch does not enqueue escalation" (Right 1) afterOutbox,
       testCase "registered at-risk-customer flow escalates after acknowledgement timeout" do
         (withAtRiskFlow databaseFixture) \appEnv runtime _aidRef flow -> do
-          let workflowId = WorkflowId "flow-at-risk-timeout"
+          let workflowId = knownWorkflowId "flow-at-risk-timeout"
           parked <- runFlowInAppEnv appEnv runtime "at-risk-customer" flow workflowId highRiskPayload
           assertEqual "high-risk flow parks for acknowledgement deadline" (Right Suspended) parked
 
@@ -191,7 +192,7 @@ tests databaseFixture =
           assertEqual "timeout branch enqueues alert plus escalation" (Right 2) afterOutbox,
       testCase "registered at-risk-customer flow replays parked alert without duplicating outbox" do
         (withAtRiskFlow databaseFixture) \appEnv runtime aidRef flow -> do
-          let workflowId = WorkflowId "flow-at-risk-crash-replay"
+          let workflowId = knownWorkflowId "flow-at-risk-crash-replay"
           first <- runFlowInAppEnv appEnv runtime "at-risk-customer" flow workflowId highRiskPayload
           assertEqual "first run parks" (Right Suspended) first
           firstOutbox <- outboxCount appEnv
@@ -215,7 +216,7 @@ tests databaseFixture =
       -- that into one extra memory row per replay.
       testCase "replaying a completed flow does not duplicate its memory" do
         (withAtRiskFlow databaseFixture) \appEnv runtime aidRef flow -> do
-          let workflowId = WorkflowId "flow-at-risk-memory-replay"
+          let workflowId = knownWorkflowId "flow-at-risk-memory-replay"
           parked <- runFlowInAppEnv appEnv runtime "at-risk-customer" flow workflowId highRiskPayload
           assertEqual "high-risk flow parks for acknowledgement" (Right Suspended) parked
 
@@ -256,7 +257,7 @@ tests databaseFixture =
             tracer <- noopTracer
             let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                 memoryEnv = MemoryEnv {appEnv, agent = flowAgentDecl "at-risk-customer", identity = CompatibilityAgent (fixtureAgentName "at-risk-customer"), aliasPool = Nothing, sessionId = Nothing}
-                mid = deterministicFlowMemoryId (WorkflowName "shikigami.flow.spike") (WorkflowId "flow-crash-window") 0 (declarationCoordinate "acknowledged")
+                mid = deterministicFlowMemoryId (knownWorkflowName "shikigami.flow.spike") (knownWorkflowId "flow-crash-window") 0 (declarationCoordinate "acknowledged")
                 note = object ["summary" .= ("at-risk customer alert acknowledged" :: Text)]
 
             firstWrite <- recordFlowMemory memoryEnv mid defaultRememberOptions note
@@ -287,14 +288,14 @@ tests databaseFixture =
             session <- genSessionId
             let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                 memoryEnv = MemoryEnv {appEnv, agent = flowAgentDecl "at-risk-customer", identity = CompatibilityAgent (fixtureAgentName "at-risk-customer"), aliasPool = Nothing, sessionId = Nothing}
-                replayedId = WorkflowId "flow-recall-replay"
-                freshId = WorkflowId "flow-recall-fresh"
+                replayedId = knownWorkflowId "flow-recall-replay"
+                freshId = knownWorkflowId "flow-recall-fresh"
                 runCount workflowId = runFlowBody appEnv (spikeRuntime session) "at-risk-customer" recallCountFlow workflowId (object [])
 
             before <- runCount replayedId
             assertEqual "the first run recalls nothing" (Right (Completed (toJSON (0 :: Int)))) before
 
-            let decoyId = deterministicFlowMemoryId (WorkflowName "decoy") (WorkflowId "decoy") 0 (declarationCoordinate "decoy")
+            let decoyId = deterministicFlowMemoryId (knownWorkflowName "decoy") (knownWorkflowId "decoy") 0 (declarationCoordinate "decoy")
             written <- recordFlowMemory memoryEnv decoyId defaultRememberOptions (object ["summary" .= ("ticket_1 was escalated before" :: Text)])
             assertRecordedId "the decoy memory is written" decoyId written
 
@@ -315,7 +316,7 @@ tests databaseFixture =
             tracer <- noopTracer
             session <- genSessionId
             let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
-            outcome <- runFlowBody appEnv (spikeRuntime session) "at-risk-customer" supersessionFlow (WorkflowId "flow-supersession-spike") (object [])
+            outcome <- runFlowBody appEnv (spikeRuntime session) "at-risk-customer" supersessionFlow (knownWorkflowId "flow-supersession-spike") (object [])
             (firstId, secondId) <- case outcome of
               Right (Completed (Object o)) -> case (KeyMap.lookup "first" o, KeyMap.lookup "second" o) of
                 (Just (String a), Just (String b)) -> pure (a, b)
@@ -524,7 +525,7 @@ runSleepSpike databaseFixture workflowId =
         . runStoreResource
         $ runWorkflowWith
           (shikigamiWorkflowRunOptions appEnv)
-          (WorkflowName "shikigami.flow.spike")
+          (knownWorkflowName "shikigami.flow.spike")
           workflowId
           (sleepFlow (object []))
 
@@ -563,7 +564,7 @@ runFlowBodyUsing decision onAppend appEnv runtime flowAgent SpikeFlow {run} work
       . runStoreResource
       $ runWorkflowWith
         (shikigamiWorkflowRunOptions appEnv & #onJournalAppend .~ onAppend)
-        (WorkflowName "shikigami.flow.spike")
+        (knownWorkflowName "shikigami.flow.spike")
         workflowId
         ( runActivity sampleActivity
             . runMemory memoryEnv
@@ -574,7 +575,7 @@ runFlowBodyUsing decision onAppend appEnv runtime flowAgent SpikeFlow {run} work
             . FlowCodingAgent.unavailableCodingAgent
             . FlowDeclaredTool.unavailableDeclaredTool
             . FlowObjectives.runObjectives Nothing (Right Nothing)
-            . FlowWorkers.runWorkers Nothing denyAll (CoordinatorRun (WorkflowId "disabled-flow-fixture") (compatibilityIdentity (fixtureAgentName flowAgent)) runtime.approval.currentSession Nothing Nothing) (Right Nothing)
+            . FlowWorkers.runWorkers Nothing denyAll (CoordinatorRun (knownWorkflowId "disabled-flow-fixture") (compatibilityIdentity (fixtureAgentName flowAgent)) runtime.approval.currentSession Nothing Nothing) (Right Nothing)
             . Routing.runRouting
               Routing.RoutingEnv
                 { Routing.agent = flowDecl,
@@ -683,7 +684,7 @@ acknowledgedMemoryCount appEnv =
 -- prefixed). Mirrors @loadLifecycleStepKeys@ in "Shikigami.AgentWorkflowSpec".
 flowStepKeys :: AppEnv -> WorkflowId -> IO (Set Text)
 flowStepKeys appEnv workflowId =
-  runAppIO appEnv (loadStepIndex (WorkflowName "shikigami.flow.spike") workflowId 0) >>= \case
+  runAppIO appEnv (loadStepIndex (knownWorkflowName "shikigami.flow.spike") workflowId 0) >>= \case
     Right journal -> pure (Set.filter (not . Text.isPrefixOf "__") (Map.keysSet journal))
     Left err -> assertFailure ("the step index should be readable, got " <> show err)
 

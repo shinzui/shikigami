@@ -1,4 +1,5 @@
 {-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | Replay-safe semantic routing for Flow bodies.
 --
@@ -40,7 +41,8 @@ import Data.Text.Lazy qualified as LazyText
 import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, (:>))
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Effectful.Exception (catchSync, throwIO)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), currentWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, currentWorkflow, step)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Id (SessionId, idText)
 import Shibuya.Telemetry.Effect (Span, Tracing, addAttribute, defaultSpanArguments, withSpan')
 import Shikigami.Agent.Decl (AgentDecl (..), RouterConfidence (..))
@@ -118,7 +120,7 @@ runRouting RoutingEnv {agent = routerDecl@AgentDecl {name = routerAgent}, sessio
   interpret \_ -> \case
     Route label payload ->
       withSpan' "routing.route" defaultSpanArguments \traceSpan -> do
-        (WorkflowName parentWorkflowName, WorkflowId parentWorkflowId) <- currentWorkflow
+        (unWorkflowName -> parentWorkflowName, unWorkflowId -> parentWorkflowId) <- currentWorkflow
         addAttribute traceSpan "routing.parent.session_id" (idText sessionId)
         addAttribute traceSpan "routing.parent.workflow" parentWorkflowName
         addAttribute traceSpan "routing.parent.workflow_id" parentWorkflowId

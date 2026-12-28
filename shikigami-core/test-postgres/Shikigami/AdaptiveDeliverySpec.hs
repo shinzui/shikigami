@@ -47,6 +47,7 @@ import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Types (SessionAdmission (..))
 import Shikigami.WorkerSession.Types qualified as Session
 import Shikigami.WorkerSessionStoreSpec qualified as Fixture
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -75,24 +76,24 @@ tests fixture =
       testCase "checkpoint publications converge on one generation-owned hint without losing either objective write" $
         withCheckpoint fixture $ \env host provider _ objective proposal _ -> do
           let watcher = checkpointWatcher env host objective proposal.checkpointRevision (pure ())
-          run env (Workflow.runWorkflow (Workflow.WorkflowName "adaptive-wake") (Workflow.WorkflowId "coordinator-wake") watcher) >>= (@?= Workflow.Suspended)
+          run env (Workflow.runWorkflow (knownWorkflowName "adaptive-wake") (knownWorkflowId "coordinator-wake") watcher) >>= (@?= Workflow.Suspended)
           _ <- right =<< provider.accept proposal
           current <- right =<< readObjective env host objective
           _ <- right =<< run env (O.executeCommand host objective current.revision (fixtureOperationId "second-checkpoint-wake") (SetNextAction []))
-          run env (Workflow.runWorkflow (Workflow.WorkflowName "adaptive-wake") (Workflow.WorkflowId "coordinator-wake") watcher) >>= (@?= Workflow.Completed True),
+          run env (Workflow.runWorkflow (knownWorkflowName "adaptive-wake") (knownWorkflowId "coordinator-wake") watcher) >>= (@?= Workflow.Completed True),
       testCase "checkpoint subscription catches an update committed between observation and registration" $
         withCheckpoint fixture $ \env host provider _ objective proposal _ -> do
           let watcher = checkpointWatcher env host objective proposal.checkpointRevision (void (provider.accept proposal >>= right))
-          run env (Workflow.runWorkflow (Workflow.WorkflowName "adaptive-wake") (Workflow.WorkflowId "coordinator-catchup") watcher) >>= (@?= Workflow.Completed True),
+          run env (Workflow.runWorkflow (knownWorkflowName "adaptive-wake") (knownWorkflowId "coordinator-catchup") watcher) >>= (@?= Workflow.Completed True),
       testCase "the finite cutoff timer wakes the same listener without a model or objective mutation" $
         withCheckpoint fixture $ \env host _ _ objective proposal _ -> do
           let watcher = checkpointWatcher env host objective proposal.checkpointRevision (pure ())
-          run env (Workflow.runWorkflow (Workflow.WorkflowName "adaptive-wake") (Workflow.WorkflowId "coordinator-cutoff") watcher) >>= (@?= Workflow.Suspended)
+          run env (Workflow.runWorkflow (knownWorkflowName "adaptive-wake") (knownWorkflowId "coordinator-cutoff") watcher) >>= (@?= Workflow.Suspended)
           now <- getCurrentTime
           timer <- run env (Timer.claimDueTimer (addUTCTime 120 now)) >>= maybe (assertFailure "missing finite cutoff") pure
           fired <- run env (Wake.cutoffFireAction timer)
           assertBool "cutoff published the wake" (isJust fired)
-          run env (Workflow.runWorkflow (Workflow.WorkflowName "adaptive-wake") (Workflow.WorkflowId "coordinator-cutoff") watcher) >>= (@?= Workflow.Completed True)
+          run env (Workflow.runWorkflow (knownWorkflowName "adaptive-wake") (knownWorkflowId "coordinator-cutoff") watcher) >>= (@?= Workflow.Completed True)
           current <- right =<< readObjective env host objective
           current.revision @?= proposal.checkpointRevision,
       testCase "production checkpoint commits graph and executable manifest together; restart reads the committed decision before fresh policy" $

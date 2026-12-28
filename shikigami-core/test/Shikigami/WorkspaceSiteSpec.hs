@@ -18,7 +18,6 @@ import Data.Either (isLeft)
 import Data.Generics.Labels ()
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (..))
 import Shikigami.Execution.AssignmentKey (parseAssignmentKey)
@@ -29,6 +28,7 @@ import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (parseRevision)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, workerCommitmentFor)
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..), FenceProof (..), HandoffProof (..), PartitionProof (..))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue
@@ -135,7 +135,7 @@ centralFixtures = do
   epoch <- right (parseRevision 3)
   assignment <- right (parseAssignmentKey "assignment")
   let owner = CompatibilityIdentity agent
-      request = WorkspaceRequest (WorkflowId "run") Nothing (fixtureRootId "root") owner owner epoch
+      request = WorkspaceRequest (knownWorkflowId "run") Nothing (fixtureRootId "root") owner owner epoch
       binding = WorkspaceBinding identifier request (WorkspaceRef (workspaceCoordinate "shikigami.workspace/1") (workspaceCoordinate "resource")) (repositoryId "mori://fixture/repo") (workspaceCoordinate (Text.replicate 40 "a")) (workspaceCoordinate "policy-1") (workspaceLocator "/private/workspaces") (workspaceLocator "/operator/source") CentralSite
   bundle <- right (mkInstructionBundle 65536 binding.repository binding.base [(workspaceCoordinate "AGENTS.md", "fixture policy")])
   let admission = WorkspaceAdmission binding.workspace (workspaceBindingDigest binding) request.runId assignment request.rootId owner epoch bundle (Just nativeFilePolicy) CentralSite

@@ -26,7 +26,6 @@ import Keiro.Ops.Http (MountedSurface (..), shibuyaPrefix)
 import Keiro.PGMQ qualified
 import Keiro.Stream qualified as Stream
 import Keiro.Telemetry (newKeiroMetrics)
-import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Metrics qualified as Metrics
 import Kiroku.Otel.Subscription (spanCatchup)
 import Kiroku.Otel.TraceContext (extractTraceContext)
@@ -60,6 +59,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Directory (doesFileExist, findExecutable)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -102,7 +102,7 @@ tests fixture =
             check status400 methodGet "/shikigami/runs/bad%23key/graph" auth ""
             check status403 methodGet (path <> "/extra") auth ""
             assertEqual "no reads on denial" (GraphStats 0 0 0 0 0 0) =<< runtime.graphStats
-            Right explanation <- E.explainRun store (WorkflowId parked.runId) (pure now) Nothing
+            Right explanation <- E.explainRun store (knownWorkflowId parked.runId) (pure now) Nothing
             Right (projected, _) <- pure (G.project G.Inspection G.emptyAliases explanation)
             result <- request manager runtime.port methodGet path auth ""
             assertEqual "poll" status200 result.status
@@ -134,7 +134,7 @@ tests fixture =
               identifier = "http-inspection"
           appended <- runAppIO env (runCommand defaultRunCommandOptions executionLifecycleEventStream (Stream.entityStream executionLifecycleCategory identifier) (Execution.AdmitExecution (Execution.AdmitExecutionData (executionIdentity identifier) "HTTP_PRIVATE_DIGEST")))
           assertBool "native aggregate fixture" (case appended of Right (Right _) -> True; _ -> False)
-          forM_ ["/", "/keiro/topology/show", "/keiro/topology/summary", "/keiro/aggregate/types", "/kiroku/capabilities", "/pgmq/queues"] \path -> do
+          forM_ ["/", "/keiro/health", "/keiro/ready", "/keiro/topology/show", "/keiro/topology/summary", "/keiro/aggregate/types", "/kiroku/capabilities", "/pgmq/queues"] \path -> do
             denied <- request manager runtime.port methodGet path [] ""
             assertEqual "unauthenticated request" status401 denied.status
             duplicate <- request manager runtime.port methodGet path [(hAuthorization, readCredential), (hAuthorization, readCredential)] ""

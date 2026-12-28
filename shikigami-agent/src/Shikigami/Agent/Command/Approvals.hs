@@ -32,7 +32,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time.Format.ISO8601 (iso8601Show)
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..), loadStepIndex)
+import Keiro.Workflow (WorkflowId, WorkflowName, loadStepIndex, unWorkflowId, unWorkflowName)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
@@ -109,8 +109,8 @@ askingRun config reviewId = case (parseReviewRequestId reviewId, revealSecretTex
 renderAskingRun :: AskingRun -> Text
 renderAskingRun = \case
   AskedBy name identifier
-    | name == agentRunWorkflowName -> "run " <> identifier.unWorkflowId
-    | otherwise -> "run unknown: asked by workflow " <> name.unWorkflowName <> " " <> identifier.unWorkflowId
+    | name == agentRunWorkflowName -> "run " <> unWorkflowId identifier
+    | otherwise -> "run unknown: asked by workflow " <> unWorkflowName name <> " " <> unWorkflowId identifier
   NoAssociation -> "run unknown: no workflow is recorded for this ask"
   DatabaseUnreachable -> "run unknown: database unreachable"
 
@@ -139,7 +139,7 @@ askValue ask run artifacts =
       "prompt" .= ask.prompt,
       "context" .= ask.context,
       "run" .= case run of
-        AskedBy name identifier | name == agentRunWorkflowName -> Just identifier.unWorkflowId
+        AskedBy name identifier | name == agentRunWorkflowName -> Just (unWorkflowId identifier)
         _ -> Nothing,
       "runNote" .= renderAskingRun run,
       "artifacts" .= either (const []) (fmap artifactValue) artifacts,

@@ -21,7 +21,7 @@ import Hasql.Session qualified as Session
 import Keiro.Ops.Http.Feed qualified as Feed
 import Keiro.Ops.Http.Protocol qualified as Protocol
 import Keiro.Ops.Http.Views (Item (..), View (..))
-import Keiro.Workflow (WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), appendJournalEntry)
+import Keiro.Workflow (WorkflowJournalEvent (..), appendJournalEntry)
 import Kiroku.Store.Connection (KirokuStore (..))
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Observability (KirokuEvent (..), SubscriptionGroupContext (..))
@@ -37,6 +37,7 @@ import Shikigami.Inspection.Settings (InspectionSettings (..))
 import Shikigami.InspectionHttpSpec (Parked (..), Result (..), field, graphPath, inspectionLimit, profile, readCredential, request, withFixture, withGraphsFixture, withParked)
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import System.Directory (doesFileExist)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -56,7 +57,7 @@ tests fixture =
                 watch client = send client (watchRun "a" parked)
                 sample = putMVar gate ()
                 inspect refs = do
-                  Right explanation <- E.explainRun store (WorkflowId parked.runId) (pure now) Nothing
+                  Right explanation <- E.explainRun store (knownWorkflowId parked.runId) (pure now) Nothing
                   Right result <- pure (G.project G.Inspection refs explanation)
                   pure result
                 readFrame client = do
@@ -311,7 +312,7 @@ tests fixture =
         withFixture fixture ((profile False) {maxViews = inspectionLimit 1, maxQueuedFrames = inspectionLimit 2}) \runtime _ store _ manager -> do
           assertEqual "idle mount has no driver or wake cursor" (Feed.FeedStats 0 0 False) =<< Feed.feedStats runtime.feeds
           now <- getCurrentTime
-          void (runStoreIO store (appendJournalEntry (WorkflowName "inspection") (WorkflowId "one") (StepRecorded "start" Null now)) >>= either (fail . show) pure)
+          void (runStoreIO store (appendJournalEntry (knownWorkflowName "inspection") (knownWorkflowId "one") (StepRecorded "start" Null now)) >>= either (fail . show) pure)
           socket runtime "/keiro/ws?client=one" \one -> do
             assertEqual "open idle socket does not poll" (Feed.FeedStats 0 1 False) =<< Feed.feedStats runtime.feeds
             socket runtime "/keiro/ws" \two -> do
@@ -321,7 +322,7 @@ tests fixture =
               send one (object ["type" .= ("subscribe" :: Text), "feed" .= ("workflows" :: Text), "workflow_name" .= ("other" :: Text)])
               refused <- receive one
               assertEqual "old subscription survives capacity refusal" (Just (String "too_many_views")) (field "code" refused)
-              void (runStoreIO store (appendJournalEntry (WorkflowName "inspection") (WorkflowId "one") (WorkflowCompleted now)) >>= either (fail . show) pure)
+              void (runStoreIO store (appendJournalEntry (knownWorkflowName "inspection") (knownWorkflowId "one") (WorkflowCompleted now)) >>= either (fail . show) pure)
               update <- receive one
               assertType "update" update
               assertEqual "both clients see the same observation" update =<< receive two
@@ -402,7 +403,7 @@ tests fixture =
             busy <- request manager runtime.port methodGet "/keiro/aggregate/types" [(hAuthorization, readCredential)] ""
             assertEqual "HTTP does not bypass feed admission" status503 busy.status
             now <- getCurrentTime
-            written <- runStoreIO store (appendJournalEntry (WorkflowName "inspection-progress") (WorkflowId "one") (StepRecorded "write" Null now))
+            written <- runStoreIO store (appendJournalEntry (knownWorkflowName "inspection-progress") (knownWorkflowId "one") (StepRecorded "write" Null now))
             assertBool "serving write progresses while inspection is occupied" (case written of Right _ -> True; _ -> False)
             Async.cancel initializing
             await "cancelled initialization joined its reader" (takeMVar cleaned)

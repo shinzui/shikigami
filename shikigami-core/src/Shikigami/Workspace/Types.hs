@@ -23,7 +23,7 @@ import Data.Bifunctor (first)
 import Data.KindID.V7 qualified as KindID
 import Data.Text qualified as Text
 import Data.UUID (UUID)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId)
@@ -32,6 +32,7 @@ import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Transfer (WorkspaceRef)
 import Shikigami.WorkerSession.Types (AssignmentId, WorkerSessionId)
+import Shikigami.Workflow.Identity (parseWorkflowId)
 import Shikigami.Workspace.Instructions (WorkspaceAdmission (..), bundleBase, bundleRepository, transferableFilePolicy)
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..), isCentralSite)
 import Shikigami.Workspace.Value
@@ -82,10 +83,10 @@ data WorkspaceRequest = WorkspaceRequest
   deriving stock (Eq, Generic)
 
 instance ToJSON WorkspaceRequest where
-  toJSON value = object ["runId" .= value.runId.unWorkflowId, "assignment" .= value.assignment, "rootId" .= value.rootId, "principal" .= value.principal, "owner" .= value.owner, "epoch" .= value.epoch]
+  toJSON value = object ["runId" .= unWorkflowId value.runId, "assignment" .= value.assignment, "rootId" .= value.rootId, "principal" .= value.principal, "owner" .= value.owner, "epoch" .= value.epoch]
 
 instance FromJSON WorkspaceRequest where
-  parseJSON = withObject "WorkspaceRequest" \fields -> WorkspaceRequest <$> (WorkflowId <$> fields .: "runId") <*> fields .:? "assignment" <*> fields .: "rootId" <*> fields .: "principal" <*> fields .: "owner" <*> fields .: "epoch"
+  parseJSON = withObject "WorkspaceRequest" \fields -> WorkspaceRequest <$> (fields .: "runId" >>= parseWorkflowId) <*> fields .:? "assignment" <*> fields .: "rootId" <*> fields .: "principal" <*> fields .: "owner" <*> fields .: "epoch"
 
 instance Show WorkspaceRequest where show _ = "WorkspaceRequest <protected>"
 
@@ -165,5 +166,5 @@ matchesWorkspaceAdmission binding admission =
     && bundleRepository admission.instructions == binding.repository
     && bundleBase admission.instructions == binding.base
     && ( (admission.runId == binding.request.runId && admission.owner == binding.request.owner && admission.epoch == binding.request.epoch)
-           || (laterAdmissionPolicy binding admission && admission.epoch >= binding.request.epoch && (admission.epoch /= binding.request.epoch || admission.owner == binding.request.owner) && revisionNumber admission.epoch < 9223372036854775808 && admission.runId /= binding.request.runId && admission.runId.unWorkflowId /= "")
+           || (laterAdmissionPolicy binding admission && admission.epoch >= binding.request.epoch && (admission.epoch /= binding.request.epoch || admission.owner == binding.request.owner) && revisionNumber admission.epoch < 9223372036854775808 && admission.runId /= binding.request.runId && unWorkflowId admission.runId /= "")
        )

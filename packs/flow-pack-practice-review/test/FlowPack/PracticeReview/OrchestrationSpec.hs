@@ -119,7 +119,7 @@ import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement, preparable)
 import Keiro.Outbox (listOutbox)
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), loadStepIndex, runWorkflowWith)
+import Keiro.Workflow (StepName (..), WorkflowId, WorkflowOutcome (..), loadStepIndex, runWorkflowWith)
 import Kikan.Shikigami.Binding.Fixture.OutboxDispatch (unreachableServices)
 import Kikan.Shikigami.Binding.Output (kikanOutputs)
 import Kikan.Shikigami.Binding.Outputs (kawaDigestKind, kizashiSignalKind)
@@ -166,6 +166,7 @@ import Shikigami.Sink.Delivery (sinkMessageId)
 import Shikigami.Sink.GrantStore (GrantSource (StaticGrants))
 import Shikigami.Trigger.Enqueue (ensureRunQueue, runQueueName)
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
@@ -276,7 +277,7 @@ completeClassificationTests databaseFixture =
           evaluatorCalls <- newIORef 0
           attentionCalls <- newIORef 0
           let runtime = completeRuntime evidenceCalls evaluatorCalls attentionCalls proposal
-              workflowId = WorkflowId ("practice-review-complete-" <> label)
+              workflowId = knownWorkflowId ("practice-review-complete-" <> label)
               trigger = Aeson.toJSON (completeOpenTelemetryTrigger ("complete-" <> label))
               runOnce = runPracticeReviewInput appEnv behaviorEnv session runtime workflowId trigger
           first <- runOnce
@@ -301,7 +302,7 @@ completeClassificationTests databaseFixture =
         priorReviewId <- allocatedIdFor appEnv (completeOpenTelemetryTrigger "complete-consistent")
         let reReviewTrigger = completeOpenTelemetryReferenceChangeTrigger "complete-reference-change" priorReviewId
             reReviewRuntime = completeRuntime reReviewEvidenceCalls reReviewEvaluatorCalls reReviewAttentionCalls referenceSuspect
-            reReviewWorkflowId = WorkflowId "practice-review-complete-reference-change"
+            reReviewWorkflowId = knownWorkflowId "practice-review-complete-reference-change"
             runReReview = runPracticeReviewInput appEnv behaviorEnv reReviewSession reReviewRuntime reReviewWorkflowId (Aeson.toJSON reReviewTrigger)
         reReviewed <- runReReview
         assertReviewOutcome ReferenceSuspect True reReviewed
@@ -363,7 +364,7 @@ completeClassificationTests databaseFixture =
               )
           let envelope = AuthorizedPracticeReviewResolution {schemaVersion = ReviewAuth.authorizationEnvelopeSchemaVersion, resolution, authorization = receipt}
               runtime = completeRuntime evidenceCalls evaluatorCalls attentionCalls consistent
-              workflowId = WorkflowId ("practice-review-complete-resolution-" <> resolutionLabel)
+              workflowId = knownWorkflowId ("practice-review-complete-resolution-" <> resolutionLabel)
               runOnce = runPracticeReviewInput appEnv behaviorEnv session runtime workflowId (Aeson.toJSON envelope)
           resolved <- runOnce
           assertResolutionOutcome resolved
@@ -385,7 +386,7 @@ completeClassificationTests databaseFixture =
                 <> ["practice-review-complete-reference-change"]
                 <> ["practice-review-complete-resolution-" <> label | (label, _, _, _) <- resolutionCases]
             (StepName routeCatalog, StepName routeDecision) = Routing.routeStepNames architecturePracticeRouteSite
-        indexes <- mapM (\run -> runAppIO appEnv (loadStepIndex (WorkflowName "shikigami.practice-review.test") (WorkflowId run) 0)) inventoryRuns
+        indexes <- mapM (\run -> runAppIO appEnv (loadStepIndex (knownWorkflowName "shikigami.practice-review.test") (knownWorkflowId run) 0)) inventoryRuns
         journaled <- either (assertFailure . show) (pure . Set.unions . map Map.keysSet) (traverse (either (Left . show) Right) indexes)
         -- Names beginning with two underscores are keiro's own runtime markers.
         let labels = Set.toAscList (Set.filter (not . Text.isPrefixOf "__") (Set.insert routeCatalog (Set.insert routeDecision journaled)))
@@ -425,7 +426,7 @@ agentRunSpecialistTests databaseFixture =
                   triggerPayload = Aeson.toJSON trigger,
                   idempotencyKey = fixtureRunKey "agent-run-practice-review-incomplete",
                   parentSessionId = Just parentSession,
-                  parentRunWorkflowId = Just (WorkflowId "architecture-practice-router-parent"),
+                  parentRunWorkflowId = Just (knownWorkflowId "architecture-practice-router-parent"),
                   delegationDepth = Just (fixtureDelegationDepth 1),
                   lineage = map fixtureAgentName ["architecture-practice-router", reviewerAgent],
                   executionRequest = Nothing,
@@ -454,7 +455,7 @@ agentRunSpecialistTests databaseFixture =
           Pool.use pool (Session.statement () attentionCountsStatement)
             >>= either (assertFailure . show) pure
         counts @?= (1, 1, 1)
-        steps <- runAppIO appEnv (loadStepIndex AgentWorkflow.agentRunWorkflowName (WorkflowId "agent-run-practice-review-incomplete") 0)
+        steps <- runAppIO appEnv (loadStepIndex AgentWorkflow.agentRunWorkflowName (knownWorkflowId "agent-run-practice-review-incomplete") 0)
         case steps of
           Left problem -> assertFailure (show problem)
           Right index -> do
@@ -480,7 +481,7 @@ replayTests databaseFixture =
             attentionCalls <- newIORef 0
             let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connectionString, tracer, metrics = Nothing, store = Nothing}
                 runtime = incompleteRuntime evidenceCalls evaluatorCalls attentionCalls
-                workflowId = WorkflowId "practice-review-incomplete-replay"
+                workflowId = knownWorkflowId "practice-review-incomplete-replay"
                 runInput :: WorkflowId -> Value -> IO (Either StoreError (WorkflowOutcome Value))
                 runInput selectedWorkflowId input =
                   runEff
@@ -489,7 +490,7 @@ replayTests databaseFixture =
                     . runStoreResource
                     $ runWorkflowWith
                       (shikigamiWorkflowRunOptions appEnv)
-                      (WorkflowName "shikigami.practice-review.test")
+                      (knownWorkflowName "shikigami.practice-review.test")
                       selectedWorkflowId
                       ( runExecutionContext executionContextFixture
                           . runPracticeReviewEvidence True runtime
@@ -509,7 +510,7 @@ replayTests databaseFixture =
             malformedTrigger <-
               try @SomeException
                 ( runInput
-                    (WorkflowId "practice-review-unknown-trigger-field")
+                    (knownWorkflowId "practice-review-unknown-trigger-field")
                     (insertObjectField "unexpected" Aeson.Null trigger)
                 )
             assertRunRefused malformedTrigger
@@ -529,7 +530,7 @@ replayTests databaseFixture =
             readIORef attentionCalls >>= (@?= 1)
             outboxAfterReplay <- runAppIO appEnv (listOutbox "shinzui/shikigami")
             fmap length outboxAfterReplay @?= Right 1
-            steps <- runAppIO appEnv (loadStepIndex (WorkflowName "shikigami.practice-review.test") workflowId 0)
+            steps <- runAppIO appEnv (loadStepIndex (knownWorkflowName "shikigami.practice-review.test") workflowId 0)
             case steps of
               Left problem -> assertFailure (show problem)
               Right index -> do
@@ -552,7 +553,7 @@ replayTests databaseFixture =
                     }
             bareResolution <-
               try @SomeException
-                (runInput (WorkflowId "practice-review-bare-resolution") (Aeson.toJSON resolution))
+                (runInput (knownWorkflowId "practice-review-bare-resolution") (Aeson.toJSON resolution))
             assertRunRefused bareResolution
             validatedResolution <- expectRight (validateResolutionRequest resolution)
             receipt <-
@@ -565,9 +566,9 @@ replayTests databaseFixture =
                     validatedResolution
                 )
             let envelope = AuthorizedPracticeReviewResolution {schemaVersion = ReviewAuth.authorizationEnvelopeSchemaVersion, resolution, authorization = receipt}
-            resolved <- runInput (WorkflowId "practice-review-resolution-replay") (Aeson.toJSON envelope)
+            resolved <- runInput (knownWorkflowId "practice-review-resolution-replay") (Aeson.toJSON envelope)
             assertResolutionOutcome resolved
-            resolvedReplay <- runInput (WorkflowId "practice-review-resolution-replay") (Aeson.toJSON envelope)
+            resolvedReplay <- runInput (knownWorkflowId "practice-review-resolution-replay") (Aeson.toJSON envelope)
             assertResolutionOutcome resolvedReplay
             outboxAfterResolution <- runAppIO appEnv (listOutbox "shinzui/shikigami")
             fmap length outboxAfterResolution @?= Right 2
@@ -602,8 +603,8 @@ atomicAttentionTests databaseFixture =
                     . runStoreResource
                     $ runWorkflowWith
                       (shikigamiWorkflowRunOptions appEnv)
-                      (WorkflowName "shikigami.practice-review.attention-test")
-                      (WorkflowId ("practice-review-attention-" <> suffix))
+                      (knownWorkflowName "shikigami.practice-review.attention-test")
+                      (knownWorkflowId ("practice-review-attention-" <> suffix))
                       ( runPracticeReviewAttentionAtomic
                           (attentionEnv recipients runIdentifier)
                           (Aeson.toJSON <$> requestPracticeReviewAttention validated)
@@ -642,7 +643,7 @@ atomicAttentionTests databaseFixture =
                 counts = Pool.use pool (Session.statement () attentionCountsStatement) >>= either (assertFailure . show) pure
                 replace value = Pool.use pool (Session.statement (identifier, value) replaceAttentionStepStatement) >>= either (assertFailure . show) pure
             outcome <- runEff . runErrorNoCallStack . withKirokuStore appEnv.connectionSettings . runStoreResource $
-              runWorkflowWith (shikigamiWorkflowRunOptions appEnv) (WorkflowName "shikigami.practice-review.attention-test") (WorkflowId identifier) $
+              runWorkflowWith (shikigamiWorkflowRunOptions appEnv) (knownWorkflowName "shikigami.practice-review.attention-test") (knownWorkflowId identifier) $
                 runPracticeReviewAttentionAtomic (attentionEnv recipients "kioku_session_01kvxa7d2cezhs874g3n8dfgme") do
                   original <- requestPracticeReviewAttention firstVerdict
                   liftIO (assertBool "positive reservation was not retained" (isReserved original))
@@ -783,7 +784,7 @@ runPracticeReviewInput appEnv behaviorEnv session runtime workflowId input =
     . runStoreResource
     $ runWorkflowWith
       (shikigamiWorkflowRunOptions appEnv)
-      (WorkflowName "shikigami.practice-review.test")
+      (knownWorkflowName "shikigami.practice-review.test")
       workflowId
       ( runExecutionContext executionContextFixture
           . runPracticeReviewEvidence True runtime
@@ -953,9 +954,9 @@ executionContextFixture :: PracticeReviewExecutionContext
 executionContextFixture =
   PracticeReviewExecutionContext
     { identity = compatibilityIdentity (fixtureAgentName reviewerAgent),
-      parentWorkflowId = Just (WorkflowId "architecture-practice-parent"),
+      parentWorkflowId = Just (knownWorkflowId "architecture-practice-parent"),
       parentSessionId = Just nominalSessionFixture,
-      childWorkflowId = WorkflowId "practice-review-child",
+      childWorkflowId = knownWorkflowId "practice-review-child",
       childSessionId = nominalSessionFixture
     }
 

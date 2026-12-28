@@ -21,7 +21,6 @@ import Effectful (Eff)
 import FixtureIdentity (fixtureRootId)
 import GHC.Generics (Generic)
 import GHC.Stack (HasCallStack, callStack, prettyCallStack)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kikan.Shikigami.Binding.Authority (KikanEnSettings (..), authoritySettings, kikanAuthorityAdapter, loadKikanEnSettings)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
@@ -58,6 +57,7 @@ import Shikigami.Objective.Coordination (objectiveHost)
 import Shikigami.Objective.Types qualified as Goal
 import Shikigami.Prelude ((&), (.~))
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.ConfiguredHost
@@ -124,7 +124,7 @@ loadAssignment q root runId owner = do
   session <- genSessionId
   selection <- right (resolveExecutionSelection (assignmentIdFor runId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
   let agent = fixtureAgentName (if owner == q.initial.binding.request.owner then "fixture" else "successor")
-      assignment = SkillAssignment Nothing (WorkflowId runId) agent owner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch a model")
+      assignment = SkillAssignment Nothing (knownWorkflowId runId) agent owner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch a model")
   let awaitAdmission remaining = do
         result <- q.host.load assignment
         case result of

@@ -29,7 +29,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Error (StoreError)
 import Kiroku.Store.Transaction (runTransactionNoRetry)
@@ -47,6 +47,7 @@ import Shikigami.Objective.Observation qualified as Objective
 import Shikigami.Objective.Types qualified as ObjectiveOwner
 import Shikigami.WorkerSession.Observation qualified as Session
 import Shikigami.WorkerSession.Types qualified as SessionOwner
+import Shikigami.Workflow.Identity (checkWorkflowId, checkWorkflowName)
 import Shikigami.Workspace.Process qualified as ProcessOwner
 import Shikigami.Workspace.ProcessObservation qualified as Process
 import Shikigami.Workspace.Types (WorkspaceError)
@@ -125,7 +126,7 @@ observePageTx grant bounds supplied = do
       parents = nub (concatMap subjectParents bareSubjects)
   rootRows <- whenNonEmpty rootIds Root.observeRoots
   processRows <- whenNonEmpty operationIds Process.observeUnsettledProcesses
-  associations <- whenNonEmpty (map (\coordinate -> (WorkflowName coordinate.name, WorkflowId coordinate.identifier)) parents) Approval.observeApprovalAssociations
+  associations <- whenNonEmpty (rights [(,) <$> checkWorkflowName coordinate.name <*> checkWorkflowId coordinate.identifier | coordinate <- parents]) Approval.observeApprovalAssociations
   let -- Fold separate owner error domains without replacing them with a shared
       -- technical error type. Any relation refusal remains unknown.
       coordinatorComplete = either (const False) (all (isRight . snd)) coordinators
@@ -224,11 +225,11 @@ operationsOf :: SubjectMetadata -> [OperationId]
 operationsOf = nub . concatMap (\execution -> map (.operationId) execution.operations <> maybe [] pure execution.activeOperation) . executionsOf
 
 subjectParents :: SubjectObservation -> [Waiting.WorkflowCoordinate]
-subjectParents subject = nub (parents subject.metadata <> concatMap (\execution -> [executionParent execution, agentParent execution.runId.unWorkflowId]) (executionsOf subject.metadata))
+subjectParents subject = nub (parents subject.metadata <> concatMap (\execution -> [executionParent execution, agentParent (unWorkflowId execution.runId)]) (executionsOf subject.metadata))
   where
-    agentParent identifier = Waiting.WorkflowCoordinate agentRunWorkflowName.unWorkflowName identifier
-    executionParent execution = Waiting.WorkflowCoordinate ExecutionWorkflow.workflowName.unWorkflowName (ExecutionOwner.executionWorkflowId execution.executionId).unWorkflowId
-    sessionParent session = maybe [] (pure . agentParent . (.unWorkflowId)) session.childWorkflowId
+    agentParent identifier = Waiting.WorkflowCoordinate (unWorkflowName agentRunWorkflowName) identifier
+    executionParent execution = Waiting.WorkflowCoordinate (unWorkflowName ExecutionWorkflow.workflowName) (unWorkflowId (ExecutionOwner.executionWorkflowId execution.executionId))
+    sessionParent session = maybe [] (pure . agentParent . unWorkflowId) session.childWorkflowId
     parents (ObjectiveMetadata _ coordinator sessions _) = maybe [] (\value -> map (agentParent . (.runId)) value.runs <> map (\listener -> Waiting.WorkflowCoordinate listener.ownerName listener.ownerId) value.listeners) coordinator <> concatMap sessionParent sessions
     parents (SessionMetadata session _) = sessionParent session
     parents (ExecutionMetadata _) = []

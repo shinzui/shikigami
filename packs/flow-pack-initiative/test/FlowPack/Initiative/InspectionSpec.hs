@@ -14,7 +14,6 @@ import FlowPack.Initiative.Ledger
 import FlowPack.Initiative.Settings (InitiativeSettings (..))
 import FlowPack.Initiative.Types hiding (AgentActor)
 import Hasql.Transaction (Transaction)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), Subject (..))
@@ -22,6 +21,7 @@ import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Principal (AgentIdentity (..), AgentPrincipal, mkAgentPrincipal)
 import Shikigami.App (AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
@@ -39,7 +39,7 @@ tests fixture =
         absent.observers @?= [],
       testCase "an exhausted evaluation window is named and is a stopped state" $ withEnv fixture \env -> do
         candidate <- candidateFor "act-1"
-        run env (recordCandidateTx candidate (WorkflowId "run-1") t0)
+        run env (recordCandidateTx candidate (knownWorkflowId "run-1") t0)
         run env (markEvaluationStartedTx observer (activityCoordinate "act-1") t0)
         view <- inspected env (Just settings)
         map (.evaluations) view.observers @?= [1]
@@ -48,7 +48,7 @@ tests fixture =
       testCase "candidates page in recording order with a stable cursor" $ withEnv fixture \env -> do
         forM_ (zip ["act-a", "act-b", "act-c"] [0 :: Int ..]) \(activity, offset) -> do
           candidate <- candidateFor activity
-          run env (recordCandidateTx candidate (WorkflowId "run-1") (addUTCTime (fromIntegral offset) t0))
+          run env (recordCandidateTx candidate (knownWorkflowId "run-1") (addUTCTime (fromIntegral offset) t0))
         page <- run env (listCandidates observer Nothing Nothing 2)
         map (.activity) page @?= ["act-a", "act-b"]
         rest <- run env (listCandidates observer (Just (addUTCTime 1 t0)) (Just (activityCoordinate "act-b")) 2)
@@ -57,7 +57,7 @@ tests fixture =
         forM_ ["skip-1", "skip-2"] \activity -> run env (recordSkipTx observer t0 Nothing (Left (ExcerptTooShort, activityCoordinate activity)))
         run env (recordSkipTx observer (addUTCTime 100 t0) Nothing (Left (ExcerptTooShort, activityCoordinate "skip-late")))
         candidate <- candidateFor "evaluating"
-        run env (recordCandidateTx candidate (WorkflowId "run-1") t0)
+        run env (recordCandidateTx candidate (knownWorkflowId "run-1") t0)
         run env (pruneCandidatesBefore (addUTCTime 50 t0) 1) >>= (@?= 1)
         run env (pruneCandidatesBefore (addUTCTime 50 t0) 10) >>= (@?= 1)
         remaining <- run env (listCandidates observer Nothing Nothing 10)

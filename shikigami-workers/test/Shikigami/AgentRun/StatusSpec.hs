@@ -11,7 +11,7 @@ import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.PGMQ (JobOutcome (..))
 import Keiro.PGMQ qualified as Job
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), runWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, runWorkflow, step)
 import Keiro.Workflow.Instance (WorkflowStatus (..), cancelWorkflow, lookupInstance)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)

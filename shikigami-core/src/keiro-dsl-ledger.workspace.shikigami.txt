@@ -35,7 +35,7 @@ source-language {"declaredLanguageVersion":6,"effectiveLanguageVersion":6,"path"
 source-language {"declaredLanguageVersion":6,"effectiveLanguageVersion":6,"path":"shikigami/run-evidence.keiro","sourceForm":"declared"}
 source-language {"declaredLanguageVersion":6,"effectiveLanguageVersion":6,"path":"shikigami/run-jobs.keiro","sourceForm":"declared"}
 source-language {"declaredLanguageVersion":6,"effectiveLanguageVersion":6,"path":"shikigami/worker-session.keiro","sourceForm":"declared"}
-semantic-contract {"languageSupport":"candidate","languageVersion":6,"runtimeSemantics":"keiro-dsl/runtime-semantics/5"}
+semantic-contract {"languageSupport":"stable","languageVersion":6,"runtimeSemantics":"keiro-dsl/runtime-semantics/5"}
 module {"kind":"generated","path":"Shikigami/Generated/StructuralConformance.hs","roleFamily":"StructuralConformance","roleOwnerKind":"context","roleOwnerName":"context shikigami structural conformance"}
 module {"kind":"generated","path":"Shikigami/Generated/BehaviorSourceMap.hs","roleFamily":"BehaviorSourceMap","roleOwnerKind":"context","roleOwnerName":"context shikigami behavior source map"}
 module {"kind":"generated","owner":"shikigami/run-jobs.keiro","path":"Shikigami/Generated/Structural/Shape/RunRouteKind.hs","roleFamily":"RunRouteKind","roleOwnerKind":"shikigami/run-jobs.keiro:","roleOwnerName":"shikigami/run-jobs.keiro: mapped structural RunRouteKind (line 944)"}

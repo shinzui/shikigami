@@ -16,7 +16,6 @@ import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
@@ -32,6 +31,7 @@ import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.WorkerSession.Transfer (WorkspaceRef (..))
 import Shikigami.WorkerSession.Types (AssignmentId, WorkerSessionId, assignmentIdForDigest, workerSessionId)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.InstructionLoader
@@ -92,7 +92,7 @@ tests fixture =
         (original, _) <- right =<< run env (reserveWorkspaceTx root request repo)
         mapM_
           (\changed -> run env (reserveWorkspaceTx root changed repo) >>= (@?= Left WorkspaceBindingConflict))
-          [request & #runId .~ WorkflowId "different", request & #owner .~ CompatibilityIdentity (fixtureAgentName "other"), request & #epoch .~ (fixtureRevision 1), request & #rootId .~ fixtureRootId "other"]
+          [request & #runId .~ knownWorkflowId "different", request & #owner .~ CompatibilityIdentity (fixtureAgentName "other"), request & #epoch .~ (fixtureRevision 1), request & #rootId .~ fixtureRootId "other"]
         changed <- resolved (workspaceLocatorPath (repositorySource repo)) (workspaceCoordinateText (repositoryBase repo)) "policy-2"
         run env (reserveWorkspaceTx root request changed) >>= (@?= Left WorkspaceBindingConflict)
         changedSource <- resolved (workspaceLocatorPath (repositorySource repo) <> "-other") (workspaceCoordinateText (repositoryBase repo)) "policy-1"
@@ -219,7 +219,7 @@ tests fixture =
     takeDirectoryOfFiles root binding = takeDirectory (workspaceFiles root binding)
 
 request :: WorkspaceRequest
-request = WorkspaceRequest (WorkflowId "run") (Just (workerSessionId "session", fixtureAssignmentId "one")) (fixtureRootId "root") (CompatibilityIdentity (fixtureAgentName "parent")) (CompatibilityIdentity (fixtureAgentName "worker")) (fixtureRevision 0)
+request = WorkspaceRequest (knownWorkflowId "run") (Just (workerSessionId "session", fixtureAssignmentId "one")) (fixtureRootId "root") (CompatibilityIdentity (fixtureAgentName "parent")) (CompatibilityIdentity (fixtureAgentName "worker")) (fixtureRevision 0)
 
 resolved :: FilePath -> Text.Text -> Text.Text -> IO ResolvedRepository
 resolved source base policy = do

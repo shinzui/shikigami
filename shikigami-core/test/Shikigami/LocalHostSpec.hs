@@ -18,7 +18,6 @@ import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as TextIO
 import Data.Time (getCurrentTime)
 import Data.Unique (hashUnique, newUnique)
-import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), Trigger (..), defaultMemoryPolicy)
 import Shikigami.Agent.DeclarationValue (agentEnablement, declarationCoordinate)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
@@ -37,6 +36,7 @@ import Shikigami.Repository (repositoryId, repositoryIdText)
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant (BatchGrantFailure (..), GrantRefusal (..), GrantStore (list), Interaction (..), confirmGrant, confirmGrants, openGrantStore, renderGrantRequests, requestedGrant, resolveGrant)
 import Shikigami.Trust.LocalOperator.Host (openLocalRun)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Launch
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..), editTool, gitTool)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
@@ -189,9 +189,9 @@ tests =
         Text.strip stdout.text @?= "absent",
       testCase "a separate worktree is derived from the run and reopened, and a conflict is refused" $ withRepository \repo state -> do
         let repository = localRepo repo SeparateWorktree
-        first' <- openRunWorktree state agent (WorkflowId "run-a") repository
-        again <- openRunWorktree state agent (WorkflowId "run-a") repository
-        other <- openRunWorktree state agent (WorkflowId "run-b") repository
+        first' <- openRunWorktree state agent (knownWorkflowId "run-a") repository
+        again <- openRunWorktree state agent (knownWorkflowId "run-a") repository
+        other <- openRunWorktree state agent (knownWorkflowId "run-b") repository
         case (first', again, other) of
           (Right one, Right two, Right three) -> do
             two @?= one
@@ -201,18 +201,18 @@ tests =
         -- A root that moved to another branch is refused, never reset.
         Right opened <- pure first'
         _ <- gitIn (worktreeRootPath opened.root) ["checkout", "-q", "-b", "elsewhere"]
-        openRunWorktree state agent (WorkflowId "run-a") repository >>= \case
+        openRunWorktree state agent (knownWorkflowId "run-a") repository >>= \case
           Left WorktreeConflict {} -> pure ()
           other' -> assertFailure ("expected a conflict, got " <> show other'),
       testCase "one run holds a separate worktree in each of two repositories" $ withRepository \repoA state -> withRepository \repoB _ -> do
-        Right inA <- openRunWorktree state agent (WorkflowId "run-a") (testLocalRepository (repositoryId "mori://test/a") "HEAD" repoA SeparateWorktree)
-        Right inB <- openRunWorktree state agent (WorkflowId "run-a") (testLocalRepository (repositoryId "mori://test/b") "HEAD" repoB SeparateWorktree)
+        Right inA <- openRunWorktree state agent (knownWorkflowId "run-a") (testLocalRepository (repositoryId "mori://test/a") "HEAD" repoA SeparateWorktree)
+        Right inB <- openRunWorktree state agent (knownWorkflowId "run-a") (testLocalRepository (repositoryId "mori://test/b") "HEAD" repoB SeparateWorktree)
         assertBool "two roots" (inA.root /= inB.root)
         assertBool "suffixes differ by repository" (inA.suffix /= inB.suffix),
       testCase "replace applies, replays idempotently and refuses unsafe paths and stale reads" $ withRepository \repo state -> do
         local <- fixtureWorkspace repo state
-        Right worktree <- openRunWorktree state agent (WorkflowId "run-a") (localRepo repo SeparateWorktree)
-        let call tool input = editTool local (WorkflowId "run-a") worktree tool input
+        Right worktree <- openRunWorktree state agent (knownWorkflowId "run-a") (localRepo repo SeparateWorktree)
+        let call tool input = editTool local (knownWorkflowId "run-a") worktree tool input
             replace path expected content = call "replace" (object ["path" .= (path :: Text), "expected" .= (expected :: Text), "content" .= (content :: Text)])
         Right created <- replace "docs/NOTES.md" "" "first\n"
         field "changed" created @?= Just (Bool True)
@@ -230,9 +230,9 @@ tests =
         replace "linked/escape.txt" "" "x" >>= assertBool "a symbolic link is refused" . isLeft',
       testCase "a diff shows a new file; commit refuses a stale parent and records the run in its trailers" $ withRepository \repo state -> do
         local <- fixtureWorkspace repo state
-        Right worktree <- openRunWorktree state agent (WorkflowId "run-a") (localRepo repo SeparateWorktree)
-        let git' tool input = gitTool local (WorkflowId "run-a") worktree tool input
-        Right _ <- editTool local (WorkflowId "run-a") worktree "replace" (object ["path" .= ("README.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)])
+        Right worktree <- openRunWorktree state agent (knownWorkflowId "run-a") (localRepo repo SeparateWorktree)
+        let git' tool input = gitTool local (knownWorkflowId "run-a") worktree tool input
+        Right _ <- editTool local (knownWorkflowId "run-a") worktree "replace" (object ["path" .= ("README.md" :: Text), "expected" .= ("" :: Text), "content" .= ("hello\n" :: Text)])
         Right status <- git' "status" (object [])
         Just (String parent) <- pure (field "head" status)
         -- A new file is in the diff.
@@ -251,38 +251,38 @@ tests =
         (record, _) <- memoryRecord
         store <- either (fail . show) pure =<< openGrantStore state
         grant <- either (fail . show) pure =<< confirmGrant (\_ -> pure True) store (\_ -> pure (Right ())) CentralSite fixtureDecl (localRepo repo InPlace)
-        openLocalRun state record fixtureDecl allowAllForTests grant (localRepo repo SeparateWorktree) (WorkflowId "run-a") >>= \case
+        openLocalRun state record fixtureDecl allowAllForTests grant (localRepo repo SeparateWorktree) (knownWorkflowId "run-a") >>= \case
           Right (local, worktree) -> do
             worktree.placement @?= InPlace
             worktree.root @?= worktreeRoot repo
             local.repository.placement @?= InPlace
-            releaseRunWorktree state (WorkflowId "run-a") worktree
+            releaseRunWorktree state (knownWorkflowId "run-a") worktree
           Left problem -> assertFailure (Text.unpack problem),
       testCase "in place needs a clean tree and admits one run at a time" $ withRepository \repo state -> do
         let repository = localRepo repo InPlace
-        Right held <- openRunWorktree state agent (WorkflowId "run-a") repository
+        Right held <- openRunWorktree state agent (knownWorkflowId "run-a") repository
         held.root @?= worktreeRoot repo
         writeFile (repo </> "edited-by-the-run.txt") "x"
-        openRunWorktree state agent (WorkflowId "run-a") repository >>= \case
+        openRunWorktree state agent (knownWorkflowId "run-a") repository >>= \case
           Right reopened -> reopened.base @?= held.base
           other -> assertFailure ("the holder may reopen the tree it dirtied: " <> show other)
-        openRunWorktree state agent (WorkflowId "run-b") repository >>= \case
+        openRunWorktree state agent (knownWorkflowId "run-b") repository >>= \case
           Left CheckoutLocked {} -> pure ()
           other -> assertFailure ("expected a lock refusal, got " <> show other)
-        releaseRunWorktree state (WorkflowId "run-a") held
-        openRunWorktree state agent (WorkflowId "run-b") repository >>= (@?= Left CheckoutDirty),
+        releaseRunWorktree state (knownWorkflowId "run-a") held
+        openRunWorktree state agent (knownWorkflowId "run-b") repository >>= (@?= Left CheckoutDirty),
       testCase "inspecting an in-place checkout finds what a run would, and changes nothing" $ withRepository \repo state -> do
         let repository = localRepo repo InPlace
             inspect = inspectInPlace state
         Right head' <- gitIn repo ["rev-parse", "HEAD"]
         inspect Nothing repository >>= (@?= Right (ReadyToOpen "main" head'))
         doesDirectoryExist (state </> "locks") >>= (@?= False)
-        Right held <- openRunWorktree state agent (WorkflowId "run-a") repository
+        Right held <- openRunWorktree state agent (knownWorkflowId "run-a") repository
         writeFile (repo </> "edited.txt") "x"
-        inspect (Just (WorkflowId "run-a")) repository >>= (@?= Right (HeldByRun "main" head'))
-        inspect (Just (WorkflowId "run-b")) repository >>= (@?= Left (CheckoutLocked "run-a"))
+        inspect (Just (knownWorkflowId "run-a")) repository >>= (@?= Right (HeldByRun "main" head'))
+        inspect (Just (knownWorkflowId "run-b")) repository >>= (@?= Left (CheckoutLocked "run-a"))
         inspect Nothing repository >>= (@?= Left (CheckoutLocked "run-a"))
-        releaseRunWorktree state (WorkflowId "run-a") held
+        releaseRunWorktree state (knownWorkflowId "run-a") held
         inspect Nothing repository >>= (@?= Left CheckoutDirty)
         removePathForcibly (repo </> "edited.txt")
         _ <- gitIn repo ["checkout", "-q", "--detach"]

@@ -29,9 +29,9 @@ import Keiro.Workflow
   ( JournalAppendOutcome (..),
     StepName (..),
     Workflow,
-    WorkflowId (..),
+    WorkflowId,
     WorkflowJournalEvent (..),
-    WorkflowName (..),
+    WorkflowName,
     currentRunGeneration,
     currentWorkflow,
     prepareJournalAppend,
@@ -41,6 +41,7 @@ import Keiro.Workflow.Awakeable (AwakeableId (..), awakeableIdToUuid, cancelAwak
 import Keiro.Workflow.Awakeable.Schema qualified as Promises
 import Keiro.Workflow.Child (awaitChild, spawnChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Id (SessionId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
@@ -156,7 +157,7 @@ retireUnusedAllocations :: (Workflow :> es, Store :> es) => AwakeableId -> Eff e
 retireUnusedAllocations retained = do
   (owner, wid) <- currentWorkflow
   let scan cursor = do
-        rows <- Promises.lookupAwakeablesOfOwnerPage owner.unWorkflowName wid.unWorkflowId cursor 64
+        rows <- Promises.lookupAwakeablesOfOwnerPage (unWorkflowName owner) (unWorkflowId wid) cursor 64
         forM_ rows \row ->
           when (row.status == Promises.Pending && row.awakeableId /= awakeableIdToUuid retained) $
             void (cancelAwakeable (AwakeableId row.awakeableId))

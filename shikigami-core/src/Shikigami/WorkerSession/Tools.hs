@@ -11,7 +11,6 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Effectful (Eff)
 import Effectful.Dispatch.Static (unsafeEff_)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.App (AppEffects, runAppIO)
 import Shikigami.Authority (Authority)
 import Shikigami.Decision.Contract (versionedDigest)

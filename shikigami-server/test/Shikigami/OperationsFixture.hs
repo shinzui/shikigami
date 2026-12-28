@@ -17,7 +17,6 @@ import Data.Time
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
 import Keiro.Ops.Http qualified as Ops
-import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types
@@ -40,6 +39,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.OperationsFleetSpec qualified as Fleet
 import Shikigami.OperationsHistorySpec qualified as History
 import Shikigami.Runtime (registerRuntimeCatalog)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Directory (doesFileExist, renameFile)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (callProcess)
@@ -227,7 +227,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         Right aliceScope <- verify (snd auth)
         Right bobScope <- verify ("Bearer " <> second)
         withParked connection \parked -> do
-          let wid = WorkflowId parked.runId
+          let wid = knownWorkflowId parked.runId
           callProcess "bash" [(if root then "" else "../") <> "tests/operations/run.sh", "http://127.0.0.1:" <> show port, dir <> "/secrets"]
           (discovered, afterCompletion) <- Fleet.discoverRun store manager port auth (hAuthorization, "Bearer " <> second) parked.runId
           Right ref <- Ref.issueRun refs store aliceScope Operations.ReadGraph wid

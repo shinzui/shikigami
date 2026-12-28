@@ -134,7 +134,9 @@
     "Shikigami.Workers.Config",
     "Shikigami.Workers.Registry",
     "Shikigami.Workers.Shutdown",
+    "Shikigami.Workflow.Identity",
     "Shikigami.Workflow.Registry",
+    "Shikigami.Workflow.StepChild",
     "Shikigami.Workflow.Versioning",
     "Shikigami.Server.Command.Mandates"
   ],
@@ -263,6 +265,7 @@
         "Shikigami.StateRevision",
         "Shikigami.WorkerSession.Observation",
         "Shikigami.WorkerSession.Types",
+        "Shikigami.Workflow.Identity",
         "Shikigami.Workspace.Process",
         "Shikigami.Workspace.ProcessObservation"
       ],

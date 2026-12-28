@@ -23,7 +23,7 @@ import Data.Text qualified as Text
 import Keiro.Codec (Codec (..))
 import Keiro.PGMQ (Job (..), JobCodec (..), JobDecodeError (..), queueRef)
 import Keiro.PGMQ.Codec (keiroJobCodec)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kioku.Id (idText)
 import Shikigami.Agent.Delegate.Context (DelegationBudgetId, delegationBudgetIdText)
 import Shikigami.Agent.Delegate.Depth (depthInt)
@@ -86,7 +86,7 @@ toMessage job =
       triggerPayload = Aeson.object (maybe [] (\value -> ["objective" .= value]) job.objective <> maybe [] (\value -> ["repository" .= value]) job.repository <> ["executionRootId" .= job.executionRootId, "executionRequest" .= job.executionRequest, "executionPermissions" .= job.executionPermissions, "input" .= job.triggerPayload]),
       idempotencyKey = runKeyText job.idempotencyKey,
       parentSessionId = idText <$> job.parentSessionId,
-      parentRunWorkflowId = (.unWorkflowId) <$> job.parentRunWorkflowId,
+      parentRunWorkflowId = unWorkflowId <$> job.parentRunWorkflowId,
       delegationDepth = depthInt <$> job.delegationDepth,
       lineage = agentNameText <$> job.lineage,
       delegationBudgetId = budgetText <$> job.delegationBudgetId,

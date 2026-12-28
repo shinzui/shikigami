@@ -51,7 +51,7 @@ import Data.Text qualified as Text
 import Effectful.Dispatch.Static (unsafeEff_)
 import Effectful.Error.Static (throwError)
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Agent.DeclarationValue (DeclarationCoordinate, declarationCoordinateText)
 import Shikigami.Authority
   ( Authority,
@@ -115,7 +115,7 @@ data CapabilityRun = WorkflowRun !WorkflowId | OneOffRun !Text
   deriving stock (Eq, Show, Generic)
 
 capabilityRunText :: CapabilityRun -> Text
-capabilityRunText (WorkflowRun workflow) = workflow.unWorkflowId
+capabilityRunText (WorkflowRun workflow) = unWorkflowId workflow
 capabilityRunText (OneOffRun identifier) = identifier
 
 data CapabilityScope = CapabilityScope

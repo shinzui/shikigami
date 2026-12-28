@@ -29,7 +29,7 @@ import Data.Text qualified as T
 import Data.Time
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.AgentRun.Fleet qualified as Fleet
@@ -60,7 +60,7 @@ ownerGeneration (VerifiedRun _ _ proof _) = proof.generation
 
 verified :: Fleet.Row -> Maybe VerifiedRun
 verified row = case row.owner of
-  Fleet.Admission _ (Just proof) -> Just (VerifiedRun row.runId row.owner proof (Target (Just (agentNameText row.agent)) proof.repository proof.objective (Just row.runId.unWorkflowId)))
+  Fleet.Admission _ (Just proof) -> Just (VerifiedRun row.runId row.owner proof (Target (Just (agentNameText row.agent)) proof.repository proof.objective (Just (unWorkflowId row.runId))))
   _ -> Nothing
 
 accessFor :: Scope -> Operation -> Fleet.Access
@@ -68,7 +68,7 @@ accessFor scope op =
   Fleet.Access
     (Ledger.callerAttribution scope.subject)
     (scope.restrictions.agent >>= either (const Nothing) Just . mkAgentName)
-    (\agent wid repository objective -> permits scope op (Target (Just (agentNameText agent)) repository objective (Just wid.unWorkflowId)))
+    (\agent wid repository objective -> permits scope op (Target (Just (agentNameText agent)) repository objective (Just (unWorkflowId wid))))
 
 data Binding = Binding !UTCTime !Text !WorkflowId !Fleet.Owner
 

@@ -47,7 +47,7 @@ import FlowPack.PracticeReview.Types
     ValidatedPracticeReviewVerdict,
     ownerPrincipalText,
   )
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId, mkWorkflowId, unWorkflowId)
 import Kioku.Id (SessionId)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Flow.Sdk (Dispatch (Dynamic), DispatchOf, Eff, Effect, SinkMessageId, send, (:>))
@@ -68,9 +68,9 @@ instance ToJSON PracticeReviewExecutionContext where
   toJSON context =
     Aeson.object
       [ "identity" .= context.identity,
-        "parentWorkflowId" .= fmap (.unWorkflowId) context.parentWorkflowId,
+        "parentWorkflowId" .= fmap unWorkflowId context.parentWorkflowId,
         "parentSessionId" .= context.parentSessionId,
-        "childWorkflowId" .= context.childWorkflowId.unWorkflowId,
+        "childWorkflowId" .= unWorkflowId context.childWorkflowId,
         "childSessionId" .= context.childSessionId
       ]
 

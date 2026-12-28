@@ -15,7 +15,6 @@ import FlowPack.Watchdog.Setting (watchdogKey)
 import FlowPack.Watchdog.Store qualified as Store
 import FlowPack.Watchdog.Types
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
@@ -26,6 +25,7 @@ import Shikigami.Duration (remainingDuration)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Pack.Setting (packSettingsFromList)
 import Shikigami.Server.Command (adminContext)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Exit (ExitCode (..))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -45,7 +45,7 @@ tests fixture =
         grant <- right (resolveObservationGrant (Just settings) settings.principal)
         identifier <- newSweepId
         at <- getCurrentTime
-        _ <- right =<< (right =<< runAppIO env (runTransaction (Store.openSweep identifier (Store.SweepOrigin agentRunWorkflowName (WorkflowId "watchdog-new-attempt") at settings.principal) (snapshotGrant grant))))
+        _ <- right =<< (right =<< runAppIO env (runTransaction (Store.openSweep identifier (Store.SweepOrigin agentRunWorkflowName (knownWorkflowId "watchdog-new-attempt") at settings.principal) (snapshotGrant grant))))
         try @ExitCode (runWatchdogInspect "../packs/flow-pack-watchdog/agents" (remainingDuration 0) True (adminContext "watchdog" config)) >>= (@?= Left (ExitFailure 2))
     ]
 
@@ -62,7 +62,7 @@ seed env settings = do
   grant <- right (resolveObservationGrant (Just settings) settings.principal)
   at <- getCurrentTime
   identifier <- newSweepId
-  _ <- right =<< (right =<< runAppIO env (runTransaction (Store.openSweep identifier (Store.SweepOrigin agentRunWorkflowName (WorkflowId "watchdog-command-seed") at settings.principal) (snapshotGrant grant))))
+  _ <- right =<< (right =<< runAppIO env (runTransaction (Store.openSweep identifier (Store.SweepOrigin agentRunWorkflowName (knownWorkflowId "watchdog-command-seed") at settings.principal) (snapshotGrant grant))))
   _ <- right =<< (right =<< runAppIO env (runTransaction (Store.closeSweep identifier (Store.SweepSummary at 0 0 0 PassIncomplete))))
   pure ()
 

@@ -3,16 +3,21 @@
 -- attempt (EP-3 M4 of MasterPlan 22).
 module Shikigami.DeclaredToolFlowSpec (tests) where
 
-import Data.Aeson (Value (..), toJSON)
+import Control.Exception (SomeException, try)
+import Control.Monad (forM_)
+import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.List (isInfixOf)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import Effectful (Eff)
-import Keiro.Workflow (Workflow, WorkflowId (..), WorkflowName (..), runWorkflowWith)
+import Keiro.Workflow (Workflow, WorkflowId, runWorkflowWith, unWorkflowId)
 import Keiro.Workflow qualified as Keiro
 import Keiro.Workflow.Child (runChildWorkflow)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
+import Kiroku.Store.Error (StoreError)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
@@ -21,9 +26,10 @@ import Shikigami.DeclaredTool.Workflow
 import Shikigami.Flow.DeclaredTool
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Process.Attempt (AttemptResult (..))
+import Shikigami.Workflow.Identity (checkWorkflowId, knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 tests :: DatabaseFixture -> TestTree
 tests databaseFixture =
@@ -36,8 +42,8 @@ tests databaseFixture =
             attempts <- newIORef []
             let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                 runners _ = pure (Right (countingRunner attempts))
-                parent = runAppIO appEnv (runWorkflowWith (shikigamiWorkflowRunOptions appEnv) (WorkflowName "shikigami.flow.spike") parentId twoSteps)
-                drive key = runAppIO appEnv (runChildWorkflow (shikigamiWorkflowRunOptions appEnv) declaredToolStepWorkflowName (declaredToolChildId parentId.unWorkflowId 0 (toolStepKey key)) (declaredToolStepWorkflow runners Nothing))
+                parent = runAppIO appEnv (runWorkflowWith (shikigamiWorkflowRunOptions appEnv) (knownWorkflowName "shikigami.flow.spike") parentId twoSteps)
+                drive key = runAppIO appEnv (runChildWorkflow (shikigamiWorkflowRunOptions appEnv) declaredToolStepWorkflowName (declaredToolChildId (unWorkflowId parentId) 0 (toolStepKey key)) (declaredToolStepWorkflow runners Nothing))
                 completed = \case
                   Right (Keiro.Completed outcome) -> pure (toolStepOutcomeLabel outcome)
                   other -> assertFailure ("the child did not complete: " <> show (fmap (const ()) <$> other))
@@ -54,13 +60,47 @@ tests databaseFixture =
               other -> assertFailure ("the flow did not complete: " <> show (fmap (const ()) <$> fst other))
             _ <- drive "build"
             _ <- drive "test"
-            readIORef attempts >>= (@?= ["build", "test"])
+            readIORef attempts >>= (@?= ["build", "test"]),
+      testCase "a flow that recorded a step before Keiro 0.29 reads its outcome and never runs it again" $
+        withEarlierChild databaseFixture [("child:" <> earlierBuild, Null), ("child:" <> earlierBuild <> ":result", object ["ok" .= ToolRefused "recorded"])] \parent spawned -> do
+          parent >>= suspended
+          spawned >>= (@?= [declaredToolChildId (unWorkflowId parentId) 0 (toolStepKey "test")]),
+      testCase "a flow whose earlier step has no outcome stops instead of running it again" $
+        withEarlierChild databaseFixture [("child:" <> earlierBuild, Null)] \parent spawned -> do
+          attempted <- try @SomeException parent
+          case attempted of
+            Left problem -> assertBool (show problem) ("before the Keiro 0.29 upgrade" `isInfixOf` show problem)
+            Right outcome -> assertFailure ("the flow went on: " <> show (fmap (const ()) <$> outcome))
+          spawned >>= (@?= [])
     ]
   where
-    parentId = WorkflowId "declared-tool-flow-fixture"
     suspended = \case
       Right Keiro.Suspended -> pure ()
       other -> assertFailure ("expected the flow to await its child, got " <> show (fmap (const ()) <$> other))
+
+-- | The first step's child as the earlier release named it.
+earlierBuild :: Text
+earlierBuild = "declared-tool-flow-fixture:declared-tool:0:build"
+
+-- | Run the two-step flow over a journal that already holds these entries. The
+-- second action lists the children the flow has spawned since.
+withEarlierChild :: DatabaseFixture -> [(Text, Value)] -> (IO (Either StoreError (Keiro.WorkflowOutcome Value)) -> IO [WorkflowId] -> IO ()) -> IO ()
+withEarlierChild databaseFixture entries action =
+  withShikigamiFreshDatabase databaseFixture \connStr -> do
+    tracer <- noopTracer
+    now <- getCurrentTime
+    let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
+        name = knownWorkflowName "shikigami.flow.spike"
+        run = runAppIO appEnv (runWorkflowWith (shikigamiWorkflowRunOptions appEnv) name parentId twoSteps)
+        journal = runAppIO appEnv (Keiro.loadStepIndex name parentId 0) >>= either (assertFailure . show) pure
+    forM_ entries \(stepName, result) ->
+      runAppIO appEnv (Keiro.appendJournalEntry name parentId Keiro.StepRecorded {stepName, result, recordedAt = now}) >>= either (assertFailure . show) pure
+    action run do
+      steps <- journal
+      pure [child | key <- Map.keys steps, key `notElem` map fst entries, Just raw <- [Text.stripPrefix "child:" key], Right child <- [checkWorkflowId raw]]
+
+parentId :: WorkflowId
+parentId = knownWorkflowId "declared-tool-flow-fixture"
 
 twoSteps :: Eff (Workflow : AppEffects) Value
 twoSteps =
@@ -75,7 +115,7 @@ countingRunner attempts =
   DeclaredToolRunner
     { admit = \input@DeclaredToolStepInput {step} -> do
         now <- getCurrentTime
-        pure (Right DeclaredToolAdmission {child = (declaredToolStepWorkflowId input).unWorkflowId, tool = "cli.cabal", program = "/bin/true", arguments = step.arguments, root = "/nonexistent", deadline = addUTCTime 60 now, outputLimit = 1024, attemptDirectory = "/nonexistent"}),
+        pure (Right DeclaredToolAdmission {child = unWorkflowId (declaredToolStepWorkflowId input), tool = "cli.cabal", program = "/bin/true", arguments = step.arguments, root = "/nonexistent", deadline = addUTCTime 60 now, outputLimit = 1024, attemptDirectory = "/nonexistent"}),
       attempt = \admission -> do
         atomicModifyIORef' attempts (\seen -> (seen <> take 1 admission.arguments, ()))
         pure (Collected Null),

@@ -51,12 +51,13 @@ import Keiro.Workflow
   ( JournalAppendOutcome (..),
     StepName (..),
     Workflow,
-    WorkflowId (..),
+    WorkflowId,
     WorkflowJournalEvent (StepRecorded),
     currentRunGeneration,
     currentWorkflow,
     prepareJournalAppend,
   )
+import Keiro.Workflow.Types (unWorkflowId)
 import Kioku.Id (SessionId, idText)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
@@ -81,6 +82,7 @@ import Shikigami.Sink.Delivery qualified as Delivery
 import Shikigami.Sink.GrantStore (authorityFor)
 import Shikigami.Sink.Permission (Denied (..))
 import Shikigami.Sink.Types (AddressInput (..), OutboxRoute (..))
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 -- | Everything the publisher needs to dispatch one output after the
 -- producing workflow has committed.
@@ -114,7 +116,7 @@ instance ToJSON SinkIntent where
         ]
           <> ["identity" .= identity | identity /= UnresolvedLegacyIdentity]
           <> maybe [] (\value -> ["occurredAt" .= value]) occurredAt
-          <> maybe [] (\WorkflowId {unWorkflowId} -> ["run" .= unWorkflowId]) run
+          <> maybe [] (\workflow -> ["run" .= unWorkflowId workflow]) run
       )
 
 instance FromJSON SinkIntent where
@@ -130,7 +132,7 @@ instance FromJSON SinkIntent where
       <$> object .: "agent"
       <*> pure identity
       <*> (object .: "runId" >>= either (fail . Text.unpack) pure . parseSinkSession)
-      <*> (fmap WorkflowId <$> object .:? "run")
+      <*> (object .:? "run" >>= traverse parseWorkflowId)
       <*> object .: "ordinal"
       <*> object .:? "occurredAt"
       <*> object .: "output"
@@ -246,7 +248,7 @@ enqueueSinkIntentBatch onCommitted registry directory grants identity label agen
   now <- liftIO getCurrentTime
   let producer = Producer {registry, directory, grants, identity, agent, runId = run, run = Just workflowId, occurredAt, activity = Nothing}
       prepare (ordinal, AddressedOutput {output, result}) =
-        let message = workflowId.unWorkflowId <> ":" <> unStepName label <> ":" <> Text.pack (show ordinal)
+        let message = unWorkflowId workflowId <> ":" <> unStepName label <> ":" <> Text.pack (show ordinal)
          in prepareIntent producer Placement {messageId = message, orderingKey = idText run, eventTime = now} ordinal output result now
   prepared <- liftIO (traverse prepare (zip [first ..] (NonEmpty.toList outputs)))
   generation <- currentRunGeneration

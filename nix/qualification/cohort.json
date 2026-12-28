@@ -306,12 +306,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-31/5UpbNqDVJfrEZeEsZr6TW+pil4r6w96raa/IquyQ=",
-        "metadata_hash": "sha256-7UTY79RC2NjFL67ZaLlaAqZffk8aR1g/bNsjvLfK8mo=",
+        "hash": "sha256-M6qF1ZGyhIAU488gUHq/gaxwzpIMPXuF/i9DI3fzpdE=",
+        "metadata_hash": "sha256-Wt/ZhJcFz4f/vazZi6RFuiCyuKYiXAz7FyaGTDQzeEQ=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-0.11.0.0/baikai-0.11.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-0.12.0.0/baikai-0.12.0.0.tar.gz"
       },
-      "version": "0.11.0.0"
+      "version": "0.12.0.0"
     },
     "baikai-agent": {
       "components": [
@@ -319,12 +319,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-hMumr+V2GsgZiDn9J2izYjAA8dueL/A5V9IoDl7AaRQ=",
-        "metadata_hash": "sha256-jMG+jsnfHA+yGmI2mtH3w1PlCdQdLJjUABzsNvq2p9c=",
+        "hash": "sha256-szn5h7iXAWMTLGvjUKN+8NuW3ZHowRktXo+YP/GZakg=",
+        "metadata_hash": "sha256-jHdVkdKu2GpLKUdX6LRVaiNqaLBtcYEoP79K/ppnlq0=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-agent-0.3.0.0/baikai-agent-0.3.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-agent-0.4.0.0/baikai-agent-0.4.0.0.tar.gz"
       },
-      "version": "0.3.0.0"
+      "version": "0.4.0.0"
     },
     "baikai-claude": {
       "components": [
@@ -332,12 +332,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-u8qlEPCJDbYRtJj8nfsOPt7yGDhdUKYUq53nfV2q9hQ=",
-        "metadata_hash": "sha256-O7mzS3ZI6Bm6jRwNNBoqEz3r3To++ia8XQYWi8y5zvI=",
+        "hash": "sha256-9LI+0aBPWfvWQUTcEJAcola7kLq7AoXOp/YGQgzr28M=",
+        "metadata_hash": "sha256-JPnRMcjjTKT8y6PyCrWlCVZ2Pc4vQoVqQLinNezgbUI=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-claude-0.7.3.1/baikai-claude-0.7.3.1.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-claude-0.8.0.0/baikai-claude-0.8.0.0.tar.gz"
       },
-      "version": "0.7.3.1"
+      "version": "0.8.0.0"
     },
     "baikai-effectful": {
       "components": [
@@ -345,12 +345,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-RTxJoTD6UeVByfdbngyoAJ8JE3hBVeWCNZfumKKNBag=",
-        "metadata_hash": "sha256-rpWiPgdh+pLo/zrqJ1gFD76KnFqYTUve0cisJyhj01s=",
+        "hash": "sha256-tuoG6VMCGcRnHlrFixIwWGeMZBQpkEiu4d+xGfLJxY0=",
+        "metadata_hash": "sha256-0BLC59RBm2neeJtmfsp+Hu01bL5TR/T0lMqGa5CIhTI=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-effectful-0.5.0.1/baikai-effectful-0.5.0.1.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-effectful-0.5.0.2/baikai-effectful-0.5.0.2.tar.gz"
       },
-      "version": "0.5.0.1"
+      "version": "0.5.0.2"
     },
     "baikai-mcp": {
       "components": [
@@ -360,12 +360,12 @@
         "crypton-ram": true
       },
       "source": {
-        "hash": "sha256-oy6vR/iHF5Tx4Ubem2OYFj81ybAaizE6X5pce7RKMBI=",
-        "metadata_hash": "sha256-Wt70dSGHdo3iAKU7tSqMq8HxymYjHWIKyQ3vqLLANVQ=",
+        "hash": "sha256-8RQaWn0wDQcx6M8NN68ZaclVuTQYNPSOwtyfjQy1nfY=",
+        "metadata_hash": "sha256-m4AyB6/gY8LaLEha03COGiaWFUr/AUZHEW/RmOxVMF0=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-mcp-0.1.0.1/baikai-mcp-0.1.0.1.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-mcp-0.1.0.2/baikai-mcp-0.1.0.2.tar.gz"
       },
-      "version": "0.1.0.1"
+      "version": "0.1.0.2"
     },
     "baikai-openai": {
       "components": [
@@ -373,12 +373,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-0aAuodizCx7Pjv1Gbmu1y+p7RzxePDZ/5l7ZibYcg3w=",
-        "metadata_hash": "sha256-Pdmff7B7mtTNl1uDEGihYf4rON4SYSmcwPXJPTx22t8=",
+        "hash": "sha256-dh+9oM7GZVR9rVldapB/n4+3VYh1dk0msh0X80MPb5c=",
+        "metadata_hash": "sha256-FV4VPRty+lCHcbD3APVTzY+9yHTlSwzN7yNBHlpKgDw=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-openai-0.7.4.0/baikai-openai-0.7.4.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-openai-0.8.0.0/baikai-openai-0.8.0.0.tar.gz"
       },
-      "version": "0.7.4.0"
+      "version": "0.8.0.0"
     },
     "baikai-trace-otel": {
       "components": [
@@ -386,12 +386,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-8TuvzfeOvGFhwPjWe/cMrKzFlJGZhmyMZBvvp+Clwpw=",
-        "metadata_hash": "sha256-CSQbA0ONZYf9XnXVhDnIgqV5zF/LfTJdhYVjgNMVSB0=",
+        "hash": "sha256-TqAT1LaBtJn1OhmKZGO9ltd0muSN2anxTOJWL/m/f2s=",
+        "metadata_hash": "sha256-Bjz39K9iGsXYyB77UTe5pAdfNyhZJ8RYwt27EkQd8yg=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-trace-otel-0.4.1.2/baikai-trace-otel-0.4.1.2.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-trace-otel-0.4.1.3/baikai-trace-otel-0.4.1.3.tar.gz"
       },
-      "version": "0.4.1.2"
+      "version": "0.4.1.3"
     },
     "baikai-typesafe": {
       "components": [
@@ -399,12 +399,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-2Q0ebLEFSmvTHMmk42I8hRpiY4mieRXg4vgAYacjmKA=",
-        "metadata_hash": "sha256-Dba1x4U9ClVnx6kZZjusZm7r6sMjR16RsvdRCcgEejo=",
+        "hash": "sha256-OnlDGohtC+vxbEKK55/K7j9L3j+66VDk/z+jPWqWZg4=",
+        "metadata_hash": "sha256-7aCC44BVRNzsr8e846LO8Me0rqev/pYv7BiBx00BaXQ=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/baikai-typesafe-0.1.0.2/baikai-typesafe-0.1.0.2.tar.gz"
+        "url": "https://hackage.haskell.org/package/baikai-typesafe-0.1.0.3/baikai-typesafe-0.1.0.3.tar.gz"
       },
-      "version": "0.1.0.2"
+      "version": "0.1.0.3"
     },
     "base-compat": {
       "components": [
@@ -753,7 +753,7 @@
       },
       "source": {
         "hash": "sha256-F/4HDDj8SYyrSby51iFbd0fVO+35ZQLpvM6crXO5x5c=",
-        "metadata_hash": "sha256-R8BEreGF5ZQz7DAf09hcehuXCcx1La+LY4jJGQqmGKo=",
+        "metadata_hash": "sha256-1s9YYgy4wiodgNwa9ZOBpCU0iLCCGepv6jRcAFLYOR0=",
         "type": "hackage",
         "url": "https://hackage.haskell.org/package/cborg-0.2.10.0/cborg-0.2.10.0.tar.gz"
       },
@@ -1116,7 +1116,7 @@
       "flags": {},
       "source": {
         "hash": "sha256-1oa3hVgX6oxLyN73m3i8JK73JZc+gqiv0QnVKMnFQDQ=",
-        "metadata_hash": "sha256-XkfJ/zGjZcpW48fuojCHrUV0ubXi+/1rpQDtcuX6g0E=",
+        "metadata_hash": "sha256-U4Cs61Rsd195e541bUmy9fiIW63Kcj9BVXz2AFlTBvw=",
         "type": "hackage",
         "url": "https://hackage.haskell.org/package/crypton-connection-0.4.6/crypton-connection-0.4.6.tar.gz"
       },
@@ -1342,7 +1342,7 @@
       },
       "source": {
         "hash": "sha256-y7VhLZxVubP6B6tzty5kRYdab1MoPymXnxZKmzsGegA=",
-        "metadata_hash": "sha256-LM6l87cK7nbngV3X3DqTzadoY1hs6T+3wR3XojbvnR8=",
+        "metadata_hash": "sha256-z/7oEoPAPZcijLAMNF1X7EefGDOkCNW/pBJpYAqCKWU=",
         "type": "hackage",
         "url": "https://hackage.haskell.org/package/dhall-1.42.3/dhall-1.42.3.tar.gz"
       },
@@ -1819,12 +1819,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-IZdBiMyeiP5xDUehDYvB+bhgyy3+TbzHw10lWJAsljw=",
-        "metadata_hash": "sha256-IXLB7BDZcAbY1helnfdu6gmOj9qIfA96UOu0UxJ7/oo=",
+        "hash": "sha256-oyTutUXBplN4wmy2Ih2OaAq3wK+RRNSHNDsLw2HiJ3E=",
+        "metadata_hash": "sha256-HNqvkZP+ll22FvJYBJY5QkZosOqU7+og4Sq9peSzqQc=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/hasql-dynamic-statements-0.5.1.3/hasql-dynamic-statements-0.5.1.3.tar.gz"
+        "url": "https://hackage.haskell.org/package/hasql-dynamic-statements-0.5.1.4/hasql-dynamic-statements-0.5.1.4.tar.gz"
       },
-      "version": "0.5.1.3"
+      "version": "0.5.1.4"
     },
     "hasql-implicits": {
       "components": [
@@ -1832,12 +1832,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-+CNESVnaDfNwNM3QDMGuf6Ndl//vEtbR53q4OWaeTgs=",
-        "metadata_hash": "sha256-UfpQuCO7MB3v0rbL5ZIAv6Q6eUZIWT8f28eWiIp5zw8=",
+        "hash": "sha256-pR1a47vD+SNk6Q4yn2vEOA6BUhh/MoKrb4fa1Bj8DrI=",
+        "metadata_hash": "sha256-VetqzgU1er3MeIvvtJdygDSaTzZc3HoR/UdbIqKgyUs=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/hasql-implicits-0.2.0.4/hasql-implicits-0.2.0.4.tar.gz"
+        "url": "https://hackage.haskell.org/package/hasql-implicits-0.2.0.5/hasql-implicits-0.2.0.5.tar.gz"
       },
-      "version": "0.2.0.4"
+      "version": "0.2.0.5"
     },
     "hasql-notifications": {
       "components": [
@@ -2411,12 +2411,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-yyuA1tqspxqxp6qM54Am523YqFVwE5vwKm1nbFsCRUs=",
-        "metadata_hash": "sha256-rwV06W1zjJ1h3DeAj7uKUGdM/EdqwqMJOZxngs35oeE=",
+        "hash": "sha256-ta8ffJU3Du10NiQH7T4kzlVjHVWyI8RHOhxNr60zb24=",
+        "metadata_hash": "sha256-jPAp+5mKOmDvp8nleHMJTX2KO4JY21XcRJfUkeL24LA=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiki-0.9.1.0/keiki-0.9.1.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiki-0.10.0.0/keiki-0.10.0.0.tar.gz"
       },
-      "version": "0.9.1.0"
+      "version": "0.10.0.0"
     },
     "keiki-codec-json": {
       "components": [
@@ -2424,12 +2424,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-948l68r165Hf5T4qF15FU6QLfsKrupIvQiVGoJYhUtg=",
-        "metadata_hash": "sha256-PnFDBIuwOsf1BguhCZeTNil/I12BPCyvzOw2KJzSNsM=",
+        "hash": "sha256-K7GUYU5UOn87ZD0Qena4FqMCmyP0Xo28XitfXm/z4ks=",
+        "metadata_hash": "sha256-A/ykUDZB9zVRol16SvQ64vAUwRIPX/los4uR35Bs6/U=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiki-codec-json-0.9.1.0/keiki-codec-json-0.9.1.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiki-codec-json-0.10.0.0/keiki-codec-json-0.10.0.0.tar.gz"
       },
-      "version": "0.9.1.0"
+      "version": "0.10.0.0"
     },
     "keiro": {
       "components": [
@@ -2439,12 +2439,12 @@
         "reaction-hydration-probe": false
       },
       "source": {
-        "hash": "sha256-5aSbjAox64o9MZocpeE4NJKWkeJ0CrOpR5rc11LYSQA=",
-        "metadata_hash": "sha256-oh0Fh9mbAPo79H9TyZufHP6J4IjMvRbmgkTxzs5so1Y=",
+        "hash": "sha256-JUXI4exWvj17csqQsCELnL3EzsN8PLjRZUahQdhcQE8=",
+        "metadata_hash": "sha256-rUXlsxGAW9E/AphuJBFY7SCSB43MG78x9diMWRWmE8U=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-0.26.0.0/keiro-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-0.29.0.0/keiro-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "keiro-core": {
       "components": [
@@ -2452,12 +2452,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-k6gIQgdNgJlFL67GgLKSzyWsVR+4P29GechH5ORVRUk=",
-        "metadata_hash": "sha256-4Yb+MsJ1/nOEG0Z6mERozHLOoqufXAIgDaAPlzhn4DM=",
+        "hash": "sha256-ZniMsC1ADNKXRL1uQqAFiPSxSEDi2H5E1xZpXjHntOE=",
+        "metadata_hash": "sha256-yaESkJ3lj0RHZOFMKQvUo7YJ91AYTyzXRAz1/jXl0cg=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-core-0.26.0.0/keiro-core-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-core-0.29.0.0/keiro-core-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "keiro-migrations": {
       "components": [
@@ -2467,12 +2467,12 @@
         "legacy-codd-tools": false
       },
       "source": {
-        "hash": "sha256-rT2fOlG4b/YbzIVsBE6LxhZTGc2PL4ql1CyPmGO8LpE=",
-        "metadata_hash": "sha256-k6uR2OHj0fp2T3nKYY0K+0xxOrIfDS1eKQT7bToNP48=",
+        "hash": "sha256-Fto6JSoBU79IQgM7gOgqNIvRJj+MX0ZAhx8YdytdcG4=",
+        "metadata_hash": "sha256-hBVKZswxaxCnvz/+qM4BAJ5MKniH7qQq6FmTXspDP8E=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-migrations-0.26.0.0/keiro-migrations-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-migrations-0.29.0.0/keiro-migrations-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "keiro-ops": {
       "components": [
@@ -2480,12 +2480,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-UuzYOVoDkHvnKPFc/NmBM9sTHadybCDjETK3dfV+HAs=",
-        "metadata_hash": "sha256-o2RW0zWR4maz6SVi2r3/DqXt2AuOEnAuD5FgqheVu7c=",
+        "hash": "sha256-TKoQOk499YNFQsa9Cy2gMGgoH8lPw6Z8RObn/UzA/8I=",
+        "metadata_hash": "sha256-Y2dBCENR57nNyqcQrhxmtHbWlIvMwXlLH4v7/gNlNQQ=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-ops-0.26.0.0/keiro-ops-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-ops-0.29.0.0/keiro-ops-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "keiro-ops-http": {
       "components": [
@@ -2495,12 +2495,12 @@
         "compose-example": false
       },
       "source": {
-        "hash": "sha256-sQvc3N9Cnu5hL7k14ZDmekWyYg89P63L9p3FXEAjVzM=",
-        "metadata_hash": "sha256-NJdaRJ0TZN0TJGJQGJcMmDrQzohTWMTadnU13EdrXmA=",
+        "hash": "sha256-zIGxZelaSC8xq1peUHUFzIaqJpfzSxTPi25w8HfQxAI=",
+        "metadata_hash": "sha256-XXihhqR8UYz9pfIYQp92R/Nz42eniXFmFzRVJRVGGLA=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-ops-http-0.26.0.0/keiro-ops-http-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-ops-http-0.29.0.0/keiro-ops-http-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "keiro-pgmq": {
       "components": [
@@ -2508,12 +2508,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-9HGvbcrttCtOOLrKEqlNfysXw9MQCyWl8fM2eYdvVhM=",
-        "metadata_hash": "sha256-ZSd2gcZYAUW1/NdsrejWvProWeD9wpeiBwDDMTKqzq8=",
+        "hash": "sha256-hLjtQuUW0oNGc43o37CXY1wpU2tQMnZ5RgT1bGKtG2I=",
+        "metadata_hash": "sha256-I0ehoAHpx0SA/uNq4+kpcnXROiPlCbbZAoVWUYPBY1M=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-pgmq-0.26.0.0/keiro-pgmq-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-pgmq-0.29.0.0/keiro-pgmq-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "keiro-test-support": {
       "components": [
@@ -2521,12 +2521,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-ebCrkDcHo9afojMfRH7bkm7B6P9bdV2ZEZOTHRKLJfo=",
-        "metadata_hash": "sha256-yhxpWX3wtkobR7Y3P2c9EIV40Ut1r6VnVQcyuUhIW8M=",
+        "hash": "sha256-245hl/hW4bpWZ8FH7Ku9lo+oWRjwD8h/182QFSVGOm4=",
+        "metadata_hash": "sha256-R2AlTMBWVVYM/dtaYwi849toPidZgj+KS4yhmZMzaEM=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/keiro-test-support-0.26.0.0/keiro-test-support-0.26.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/keiro-test-support-0.29.0.0/keiro-test-support-0.29.0.0.tar.gz"
       },
-      "version": "0.26.0.0"
+      "version": "0.29.0.0"
     },
     "kikan-en-client": {
       "components": [
@@ -2584,12 +2584,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-gesbgsfW/GcMG5xow3rrc0jNl26UVG12hX3E0OJAPHY=",
-        "metadata_hash": "sha256-1EutwBI18l2p810mSbY35SyDNz7BLBkoXdIAabSK608=",
+        "hash": "sha256-igzM+a3jZwb4AuZSt0UTj/Mu7bos0EzMjirWpLRaWYw=",
+        "metadata_hash": "sha256-QHjkMWmBJ+5GEdvhJFIcXxSj7PVMD2mHFZIF3B9aMaI=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/kioku-api-0.14.0.0/kioku-api-0.14.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/kioku-api-0.16.0.0/kioku-api-0.16.0.0.tar.gz"
       },
-      "version": "0.14.0.0"
+      "version": "0.16.0.0"
     },
     "kioku-core": {
       "components": [
@@ -2597,12 +2597,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-rzHqYfdBjI6zLCC5Ks8JMq7l2Go82oEJylYOsOeELoM=",
-        "metadata_hash": "sha256-qG1huqXAXh85j/IVWyi5leSzCvxCwf8gqsTQDI/p6jo=",
+        "hash": "sha256-hHwZTF8iYnn7azhagvNxxvOuN79HFeaH32JvHbDiM9k=",
+        "metadata_hash": "sha256-DJRVoeiWprKG8JP82iZbdUTi1dpERcTuw9yJncnQSaA=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/kioku-core-0.14.0.0/kioku-core-0.14.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/kioku-core-0.16.0.0/kioku-core-0.16.0.0.tar.gz"
       },
-      "version": "0.14.0.0"
+      "version": "0.16.0.0"
     },
     "kioku-migrations": {
       "components": [
@@ -2610,12 +2610,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-BG/zMHlSBkZI8tdDpSXBxPqvt0/Wjp/o1zuQIA1C8Xw=",
-        "metadata_hash": "sha256-XAEu4uxMWlUmGibDe8qoyprWFcnaMAe28uXUV0YOn8Y=",
+        "hash": "sha256-leOgOfZdo+U1FYE9e4J5wK58gWzY3XUR8HOCJJackpg=",
+        "metadata_hash": "sha256-z3aTNQdKWdpShg2hvJbK4UCUos3sIkF26NYBOrPh/sc=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/kioku-migrations-0.14.0.0/kioku-migrations-0.14.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/kioku-migrations-0.16.0.0/kioku-migrations-0.16.0.0.tar.gz"
       },
-      "version": "0.14.0.0"
+      "version": "0.16.0.0"
     },
     "kiroku-cli": {
       "components": [
@@ -3883,7 +3883,7 @@
       },
       "source": {
         "hash": "sha256-Y5SXmf/RBnXvcOpwHB62PmGGKbOy97JfB8WpZuJOd/Q=",
-        "metadata_hash": "sha256-pn+JtVM7EUitRl3H8kuu7S4unn2B0qFH/H+o/xCJyk0=",
+        "metadata_hash": "sha256-KnWkfwb5NSu426pFOWC44lCD+PbFx8rzdSpspEUxTyw=",
         "type": "hackage",
         "url": "https://hackage.haskell.org/package/serialise-0.2.6.1/serialise-0.2.6.1.tar.gz"
       },
@@ -4153,6 +4153,7 @@
     },
     "shikigami-core": {
       "components": [
+        "exe:shikigami-operations-openapi",
         "lib",
         "lib:flow-sdk",
         "lib:inspection",
@@ -4215,12 +4216,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-d264YQl5+Cv6iXj1YYJhME7KaBrhtHmcoseRL244+Co=",
-        "metadata_hash": "sha256-9dt5WSl2t9x2WoTasK0niCDPvs+R9liYaFLlVH4TQQs=",
+        "hash": "sha256-KnbZEant8ffOA80cX3x+/gea4N9IU0PT3JZUqfXOLl4=",
+        "metadata_hash": "sha256-BqrblgiNC2r2QmNcyvUtsxu3iMd5XrDBCXuDuJbTuBM=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/shikumi-0.5.1.1/shikumi-0.5.1.1.tar.gz"
+        "url": "https://hackage.haskell.org/package/shikumi-0.6.0.0/shikumi-0.6.0.0.tar.gz"
       },
-      "version": "0.5.1.1"
+      "version": "0.6.0.0"
     },
     "shikumi-cache": {
       "components": [
@@ -4228,12 +4229,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-lG67N5KVwhGLh+qkfsa8DrWW6Stk9+FBU2bgoUFkpOo=",
-        "metadata_hash": "sha256-VWNU6OStdnfBqhUC2ToItqCTDyfcaoLn43/jvzuNM+Y=",
+        "hash": "sha256-fVVV0hg3Lynq/KUuDANYGkTFh1Ps4WM899I+lbEEq4c=",
+        "metadata_hash": "sha256-IdcT620u3Jz9SBARj5WT3QHpY9wKBW7q9K8KFgUJSys=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/shikumi-cache-0.2.1.2/shikumi-cache-0.2.1.2.tar.gz"
+        "url": "https://hackage.haskell.org/package/shikumi-cache-0.2.2.0/shikumi-cache-0.2.2.0.tar.gz"
       },
-      "version": "0.2.1.2"
+      "version": "0.2.2.0"
     },
     "shikumi-tools": {
       "components": [
@@ -4241,12 +4242,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-dgfQqSGDVX5YEoFrqWuOXKUcmzLdHAmOSJLRURjD8tQ=",
-        "metadata_hash": "sha256-wcQ7uwRVkMDfrgOseCgeMXzK+4fDSdYtJ0WvgOdGQtk=",
+        "hash": "sha256-WlSb43RdmGobKPwwjzx2/nQNJmZSwXfTStxlnBf8W48=",
+        "metadata_hash": "sha256-cg7TpCrPcjL8diZeT3otgLSZKhBCq3/0VGEMDuPxodA=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/shikumi-tools-0.5.0.0/shikumi-tools-0.5.0.0.tar.gz"
+        "url": "https://hackage.haskell.org/package/shikumi-tools-0.6.0.0/shikumi-tools-0.6.0.0.tar.gz"
       },
-      "version": "0.5.0.0"
+      "version": "0.6.0.0"
     },
     "shikumi-trace": {
       "components": [
@@ -4254,12 +4255,12 @@
       ],
       "flags": {},
       "source": {
-        "hash": "sha256-miCkI+04i3ZAydjL5a9R8/Gzg9ybIWBeaDYRVqYKKiI=",
-        "metadata_hash": "sha256-4zx5CCXf7c7q4cQBPCrZZR8wN+F2h0CJqX7mkT9ey/M=",
+        "hash": "sha256-tNDOzH2Cof6GaTbpIypJzDYPxLhTN9rSsUkU7KqyiVg=",
+        "metadata_hash": "sha256-+QinGlPXlSf1lCaDXAFVDzgwFhJGRnaqKSmRRZENxAw=",
         "type": "hackage",
-        "url": "https://hackage.haskell.org/package/shikumi-trace-0.3.2.1/shikumi-trace-0.3.2.1.tar.gz"
+        "url": "https://hackage.haskell.org/package/shikumi-trace-0.3.3.0/shikumi-trace-0.3.3.0.tar.gz"
       },
-      "version": "0.3.2.1"
+      "version": "0.3.3.0"
     },
     "shomei-client": {
       "components": [

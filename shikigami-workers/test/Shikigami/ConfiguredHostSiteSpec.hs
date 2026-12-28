@@ -16,7 +16,6 @@ import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
 import Hasql.Pool qualified as Pool
 import Hasql.Pool.Config qualified as Pool.Config
-import Keiro.Workflow (WorkflowId (..))
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
@@ -44,6 +43,7 @@ import Shikigami.Record (ActionRecord (..))
 import Shikigami.Repository (repositoryId)
 import Shikigami.Repository.Evidence.Settings (EvidenceSettings)
 import Shikigami.Workers.Config (configuredEvidenceHost)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkerWorkspaceHost, configuredWorkspaceHostWithTransfers, noWorkerSites)
 import Shikigami.Workspace.Settings
@@ -144,7 +144,7 @@ assignmentOf agent = do
   root <- newExecutionRootId
   session <- genSessionId
   selection <- either (assertFailure . show) pure (resolveExecutionSelection (Selection.assignmentIdFor "worker-run") (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-  pure (SkillAssignment Nothing (WorkflowId "worker-run") agent (compatibilityIdentity agent) session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "composition cannot call a model"))
+  pure (SkillAssignment Nothing (knownWorkflowId "worker-run") agent (compatibilityIdentity agent) session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "composition cannot call a model"))
 
 reviewed :: Text
 reviewed = "mori://fixture/review"

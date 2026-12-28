@@ -32,7 +32,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId, mkWorkflowId, unWorkflowId)
 import Shikigami.Execution.Attempt (AttemptPhase)
 import Shikigami.Execution.Identity (ExecutionRootId, OperationId)
 import Shikigami.Execution.Progress (PendingReceiptCount)
@@ -90,7 +90,7 @@ instance FromJSON OperationObservation where
   parseJSON = withObject "OperationObservation" \fields -> OperationObservation <$> fields .: "operationId" <*> fields .: "position" <*> fields .: "specification" <*> fields .: "uncertain" <*> fields .: "permission" <*> fields .: "attempts" <*> fields .: "attemptsComplete"
 
 instance ToJSON ExecutionObservation where
-  toJSON value = object ["executionId" .= value.executionId, "runId" .= value.runId.unWorkflowId, "revision" .= value.revision, "cursor" .= value.cursor, "phase" .= value.phase, "activeOperation" .= value.activeOperation, "pendingReceipts" .= value.pendingReceipts, "rootId" .= value.rootId, "objective" .= value.objective, "operations" .= value.operations, "operationsComplete" .= value.operationsComplete, "activityComplete" .= value.activityComplete, "uncertainOperations" .= value.uncertainOperations, "activePermission" .= value.activePermission, "updatedAt" .= value.updatedAt]
+  toJSON value = object ["executionId" .= value.executionId, "runId" .= unWorkflowId value.runId, "revision" .= value.revision, "cursor" .= value.cursor, "phase" .= value.phase, "activeOperation" .= value.activeOperation, "pendingReceipts" .= value.pendingReceipts, "rootId" .= value.rootId, "objective" .= value.objective, "operations" .= value.operations, "operationsComplete" .= value.operationsComplete, "activityComplete" .= value.activityComplete, "uncertainOperations" .= value.uncertainOperations, "activePermission" .= value.activePermission, "updatedAt" .= value.updatedAt]
 
 instance FromJSON ExecutionObservation where
   parseJSON = withObject "ExecutionObservation" \fields -> ExecutionObservation <$> fields .: "executionId" <*> (fields .: "runId" >>= either (fail . show) pure . mkWorkflowId) <*> fields .: "revision" <*> fields .: "cursor" <*> fields .: "phase" <*> fields .: "activeOperation" <*> fields .: "pendingReceipts" <*> fields .: "rootId" <*> fields .: "objective" <*> fields .: "operations" <*> fields .: "operationsComplete" <*> fields .: "activityComplete" <*> fields .: "uncertainOperations" <*> fields .: "activePermission" <*> fields .: "updatedAt"

@@ -119,7 +119,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "^>=0.26.0.0"
+              , versionConstraint = Some "^>=0.29.0.0"
               }
           , Schema.Dependency.ByName "shinzui/kikan-en:kikan-en-client"
           , Schema.Dependency.ByName "shinzui/kikan-en:kikan-en-contract"
@@ -481,7 +481,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "==0.3.0.3"
+              , versionConstraint = Some "^>=0.6.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "shinzui/shikumi:shikumi-tools"
@@ -490,7 +490,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "==0.3.0.3"
+              , versionConstraint = Some "^>=0.6.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "UnkindPartition/tasty:tasty"
@@ -536,7 +536,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "^>=0.26.0.0"
+              , versionConstraint = Some "^>=0.29.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "shinzui/keiro:keiro-test-support"
@@ -545,7 +545,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Test
-              , versionConstraint = Some "^>=0.26.0.0"
+              , versionConstraint = Some "^>=0.29.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "shinzui/kioku:kioku-core"
@@ -554,7 +554,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "^>=0.14.0.0"
+              , versionConstraint = Some "^>=0.16.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "shinzui/kioku:kioku-migrations"
@@ -563,7 +563,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "^>=0.14.0.0"
+              , versionConstraint = Some "^>=0.16.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "shinzui/kiroku:kiroku-store"
@@ -692,7 +692,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "^>=0.26.0.0"
+              , versionConstraint = Some "^>=0.29.0.0"
               }
           , Schema.Dependency.WithAugmentation
               { name = "shinzui/keiro:keiro-ops"
@@ -701,7 +701,7 @@ in  Schema.Project::{
               , kind = Some Schema.DependencyKind.ThirdParty
               , source = Some Schema.DependencySource.Hackage
               , scope = Some Schema.DependencyScope.Regular
-              , versionConstraint = Some "^>=0.26.0.0"
+              , versionConstraint = Some "^>=0.29.0.0"
               }
           , Schema.Dependency.ByName "shinzui/kioku:kioku-api"
           , Schema.Dependency.ByName "shinzui/kioku:kioku-core"

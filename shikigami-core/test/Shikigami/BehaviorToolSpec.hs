@@ -35,7 +35,6 @@ import Data.Vector qualified as V
 import Effectful.Dispatch.Static (unsafeEff_)
 import Effectful.Error.Static (throwError)
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Activity.Coordinate
 import Shikigami.Activity.Coordinate (activityCoordinate)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), Trigger (Event), defaultMemoryPolicy)
@@ -61,6 +60,7 @@ import Shikigami.McpHttpFixture (FixtureRequest (..), McpFixture (..), withMcpFi
 import Shikigami.Record (memoryRecord, unspecifiedTier)
 import Shikigami.RemoteMcpSpec (echoBinding, echoServer)
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.Error (ShikumiError (BudgetExceeded))
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
 import Shikumi.Tool (SomeTool (..), ToolRegistry, mkDynTool, mkRegistry, mkTool, registryNames)
@@ -459,7 +459,7 @@ bracketedTraceTest =
         Log.silentLogger
         allowAllForTests
         providers
-        CapabilityScope {runId = WorkflowRun (WorkflowId "run-e2e"), principal = declarationCoordinate "principal-e2e", mode = Durable}
+        CapabilityScope {runId = WorkflowRun (knownWorkflowId "run-e2e"), principal = declarationCoordinate "principal-e2e", mode = Durable}
         resolvedRead
         (mkRegistry [])
         (\registry _active -> runBehavior (withCapabilityTools resolvedRead registry tracedBase) decl (triggerOnly Aeson.Null))
@@ -511,7 +511,7 @@ remoteMcpSkillTest =
           Log.silentLogger
           allowAllForTests
           providers
-          CapabilityScope {runId = WorkflowRun (WorkflowId "run-remote-mcp"), principal = declarationCoordinate "principal-remote-mcp", mode = Durable}
+          CapabilityScope {runId = WorkflowRun (knownWorkflowId "run-remote-mcp"), principal = declarationCoordinate "principal-remote-mcp", mode = Durable}
           resolved
           (mkRegistry [])
           (\registry _active -> runBehavior (withCapabilityTools resolved registry env) decl (triggerOnly Aeson.Null))
@@ -593,7 +593,7 @@ toolInvocationAuthorizationCase dynamic =
         Log.silentLogger
         authorizer
         providers
-        CapabilityScope {runId = WorkflowRun (WorkflowId "run-denied"), principal = declarationCoordinate "principal-denied", mode = Durable}
+        CapabilityScope {runId = WorkflowRun (knownWorkflowId "run-denied"), principal = declarationCoordinate "principal-denied", mode = Durable}
         resolvedRead
         (mkRegistry [])
         (\registry _active -> runBehavior (withCapabilityTools resolvedRead registry env) decl (triggerOnly Aeson.Null))

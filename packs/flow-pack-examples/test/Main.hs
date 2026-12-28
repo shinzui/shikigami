@@ -50,6 +50,7 @@ import Shikigami.Flow.Pack
 import Shikigami.Memory.Scope (agentScope)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase, withShikigamiMigratedSuite)
 import Shikigami.Sink.Types (SinkOutcome (Enqueued), SinkResult (..))
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
@@ -177,7 +178,7 @@ journaledLabels databaseFixture branches =
     journals <- withStore settings \_ ->
       mapM
         ( \(ordinal, (payload, answer)) -> do
-            let workflowId = Keiro.WorkflowId ("label-inventory-" <> Text.pack (show ordinal))
+            let workflowId = knownWorkflowId ("label-inventory-" <> Text.pack (show ordinal))
             result <-
               runEff
                 . runTracingNoop
@@ -200,7 +201,7 @@ journaledLabels databaseFixture branches =
     -- Names beginning with two underscores are keiro's own runtime markers.
     pure (Set.filter (not . Text.isPrefixOf "__") (Set.unions (captured : declaredDecisionLabels : journals)))
   where
-    inventoryWorkflow = Keiro.WorkflowName "flow-pack-examples.label-inventory"
+    inventoryWorkflow = knownWorkflowName "flow-pack-examples.label-inventory"
 
 -- | The two journal steps of every decision slot a flow of the pack declares.
 -- They follow from the pack value: a decision journals

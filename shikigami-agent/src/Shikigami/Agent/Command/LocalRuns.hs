@@ -24,7 +24,7 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Data.Time (diffUTCTime, getCurrentTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
-import Keiro.Workflow (WorkflowId (..), loadStepIndex)
+import Keiro.Workflow (WorkflowId, loadStepIndex, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.Approval (reviewRequestIdText)
 import Shikigami.Agent.Approval.LocalInbox (matchesPendingApproval)
@@ -45,6 +45,7 @@ import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Record
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import System.Environment (getProgName)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (hFlush, stderr, stdout)
@@ -109,12 +110,13 @@ runLocalRuns (WatchRun wid format) config = do
         Just (Watch.Refused err) -> die 1 (watchError err)
         Nothing -> die 1 "watch ended without a terminal verdict"
 runLocalRuns (ExplainRun identifier format) config = do
+  wid <- runIdentifier identifier
   connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local runs explain" config
   inbox <- approvalInboxDirectory config
   result <- try @IOException do
     verifyShikigamiMigrations connection
     withStore (defaultConnectionSettings connection) \store ->
-      Explain.explainRun store (WorkflowId identifier) getCurrentTime (Just (matchesPendingApproval inbox))
+      Explain.explainRun store wid getCurrentTime (Just (matchesPendingApproval inbox))
   case either (const (Left Explain.Unavailable)) id result of
     Left err -> die 1 (watchError err)
     Right view -> case format of
@@ -127,13 +129,14 @@ runLocalRuns RunsQuery {run, limit, agent, after, json, artifacts} config = case
     -- The detail view has always parsed --limit as an integer and ignored it.
     when (not (isJust (readMaybe @Int (Text.unpack limit)))) $
       die 2 "--limit must be an integer"
+    wid <- runIdentifier runId
     connection <- revealSecretText <$> requireDatabaseUrl "shikigami-local runs" config
     verifyShikigamiMigrations connection
     let settings = defaultConnectionSettings connection
     tracer <- noopTracer
     withStore settings \store -> do
       let appEnv = AppEnv {connectionSettings = settings, tracer, metrics = Nothing, store = Just store}
-      maybe (runDetail appEnv store (WorkflowId runId)) (runKeptFiles config appEnv (WorkflowId runId)) artifacts
+      maybe (runDetail appEnv store wid) (runKeptFiles config appEnv wid) artifacts
   Nothing -> do
     when (isJust artifacts) (die 2 "--artifacts needs a run id")
     query <- either (die 2) pure do
@@ -152,6 +155,9 @@ runLocalRuns RunsQuery {run, limit, agent, after, json, artifacts} config = case
     case json of
       RunsText -> TextIO.putStr (renderRunsText query count page)
       RunsJson -> LazyChar8.putStrLn (Aeson.encode (renderRunsJson count page))
+
+runIdentifier :: Text -> IO WorkflowId
+runIdentifier = either (\problem -> die 2 ("invalid run id: " <> problem)) pure . checkWorkflowId
 
 watchError :: Explain.Failure -> Text
 watchError = \case
@@ -177,7 +183,7 @@ runDetail :: AppEnv -> KirokuStore -> WorkflowId -> IO ()
 runDetail appEnv store runId = do
   let recordLimit = either (error . Text.unpack) id (mkRecordLimit 1000)
   events <- readRecord store.pool RecordQuery {run = Just runId, kinds = AllKinds, limit = recordLimit} >>= either (die 1 . recordErrorText) pure
-  if null events then die 1 ("no record of run " <> runId.unWorkflowId) else mapM_ (TextIO.putStrLn . renderRecordEvent) events
+  if null events then die 1 ("no record of run " <> unWorkflowId runId) else mapM_ (TextIO.putStrLn . renderRecordEvent) events
   steps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName runId 0)
   let locations = case either (const Nothing) (Map.lookup "deliver-outputs") steps of
         Just value | Aeson.Success (receipts :: [Either Text OutputReceipt]) <- Aeson.fromJSON value -> mapMaybe (either (const Nothing) (Just . (.location))) receipts
@@ -189,7 +195,7 @@ runDetail appEnv store runId = do
 runKeptFiles :: AppConfig -> AppEnv -> WorkflowId -> ArtifactsQuery -> IO ()
 runKeptFiles config appEnv runId ArtifactsQuery {selection, out} = do
   steps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName runId 0) >>= either (die 1 . Text.pack . show) pure
-  when (Map.null steps) (die 1 ("no agent run " <> runId.unWorkflowId <> " has been journaled"))
+  when (Map.null steps) (die 1 ("no agent run " <> unWorkflowId runId <> " has been journaled"))
   stateDirectory <- maybe defaultStateDirectory pure config.localOperatorStateDirectory
   found <- runArtifacts stateDirectory steps runId WholeRun selection >>= either (die 1) pure
   if null found then TextIO.putStrLn "no kept artifacts" else mapM_ (TextIO.putStrLn . renderArtifact) found
@@ -224,7 +230,7 @@ renderRunsText query count page =
 
 renderRun :: Index.RunIndexRow -> ([Text], [Text])
 renderRun row =
-  ( [row.runId.unWorkflowId, agentNameText row.agent, row.trigger, started, status, took, tally],
+  ( [unWorkflowId row.runId, agentNameText row.agent, row.trigger, started, status, took, tally],
     reportLines <> failureLines
   )
   where

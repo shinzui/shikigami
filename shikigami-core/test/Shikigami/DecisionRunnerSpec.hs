@@ -38,7 +38,6 @@ import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime (..), fromGregorian, getCurrentTime)
 import Data.Vector qualified as V
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Network.HTTP.Types (status200)
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp (testWithApplication)
@@ -65,6 +64,7 @@ import Shikigami.Prelude ((&), (.~))
 import Shikigami.Program.Decision
 import Shikigami.Program.DecisionRunner
 import Shikigami.Program.Runtime (ProgramRuntime (..))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.Adapter (ToPrompt)
 import Shikumi.LLM (defaultLLMConfig)
 import Shikumi.LLM qualified as LLM
@@ -108,7 +108,7 @@ decisionFrames =
     <> "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":12}}\n\n"
     <> "data: {\"type\":\"message_stop\"}\n\n"
 
-preparedFor registered binding = PreparedDecision (decisionPreparationId (String "preparation")) (runCorrelationId "run-1") (WorkflowId "workflow-1") initialDecisionGeneration triageDecisionSlot (descriptor (programRef registered)) (toJSON input) (modelDescriptor binding) Nothing
+preparedFor registered binding = PreparedDecision (decisionPreparationId (String "preparation")) (runCorrelationId "run-1") (knownWorkflowId "workflow-1") initialDecisionGeneration triageDecisionSlot (descriptor (programRef registered)) (toJSON input) (modelDescriptor binding) Nothing
 
 -- Each observed transport request, including its final schema and credential.
 data Seen = Seen !Text !(Maybe Text) !Bool

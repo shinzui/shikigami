@@ -42,7 +42,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Name (AgentName)
@@ -66,7 +66,7 @@ allocateRootForWorkflow creator agent workflow supplied envelope = do
 -- one database fact with the receipt that funded it. A refusal condemns the whole
 -- transaction: the caller must surface 'Left' rather than report success.
 allocateRootForWorkflowTx :: ExecutionRootId -> ResolvedAgentIdentity -> AgentName -> WorkflowId -> Maybe ExecutionRootId -> Envelope -> Transaction (Either ResourceError ExecutionRootId)
-allocateRootForWorkflowTx candidate creator agent (WorkflowId workflow) supplied envelope = do
+allocateRootForWorkflowTx candidate creator agent (unWorkflowId -> workflow) supplied envelope = do
   let binding = Aeson.object ["format" .= (1 :: Int), "creator" .= resolvedIdentity creator, "agent" .= agent, "envelope" .= envelope]
   existing <- Tx.statement workflow selectOrigin
   result <- case (existing, supplied) of
@@ -86,7 +86,7 @@ allocateRootForWorkflowTx candidate creator agent (WorkflowId workflow) supplied
 -- | Trigger-owned enrollment retains the first admitted envelope. The native
 -- origin, creator and agent remain immutable, including under concurrent retries.
 recoverRootForWorkflowTx :: ExecutionRootId -> ResolvedAgentIdentity -> AgentName -> WorkflowId -> Envelope -> Transaction (Either ResourceError ExecutionRootId)
-recoverRootForWorkflowTx candidate creator agent workflow@(WorkflowId key) proposed = do
+recoverRootForWorkflowTx candidate creator agent workflow@(unWorkflowId -> key) proposed = do
   let binding envelope = Aeson.object ["format" .= (1 :: Int), "creator" .= resolvedIdentity creator, "agent" .= agent, "envelope" .= envelope]
   Tx.statement (key, executionRootIdText candidate, binding proposed) insertOrigin
   existing <- Tx.statement key selectOrigin

@@ -28,7 +28,7 @@ import Keiro.Timer
     resumeClaimLeaseUntil,
     scheduleTimerTx,
   )
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), currentRunGeneration, loadStepIndex, runWorkflowWith)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowOutcome (..), currentRunGeneration, loadStepIndex, runWorkflowWith)
 import Keiro.Workflow.Awakeable (awakeableNamed)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Connection qualified as StoreConnection
@@ -51,6 +51,7 @@ import Shikigami.Trigger.Hook (noScheduleIntake)
 import Shikigami.Trigger.Schedule (CatchUpPolicy (SkipMissed), parseCron)
 import Shikigami.Trigger.Scheduler (SchedulerEnv (..))
 import Shikigami.Trigger.Timer (runTimerPass)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -65,8 +66,8 @@ tests fixture =
             tracer <- noopTracer
             let appEnv = AppEnv (defaultConnectionSettings connectionString) tracer Nothing Nothing
                 scheduler = testSchedulerEnv (StoreConnection.pool store)
-                name = WorkflowName "shikigami.execution"
-                workflowId = WorkflowId "timer-execution-fixture"
+                name = knownWorkflowName "shikigami.execution"
+                workflowId = knownWorkflowId "timer-execution-fixture"
                 reference = JobReference V1 (executionIdentity "execution-fixture") (fixtureOperationId "operation-fixture") (fixtureAttemptId "attempt-fixture")
                 body :: Eff (Workflow : AppEffects) JobReference
                 body = do

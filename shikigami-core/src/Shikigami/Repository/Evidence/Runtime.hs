@@ -18,7 +18,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as UTF8
 import Hasql.Pool (Pool)
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow (unWorkflowId, unWorkflowName)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Agent.Principal (AgentIdentity, AgentPrincipal, meiboPrincipal, principalText)
@@ -93,7 +93,7 @@ evidenceReader pool host run pin =
             Right (limits, file) -> commitRead pool run.fence binding pin request (Just limits) (Right file)
 
 bindingDigest :: EvidenceRun -> Text
-bindingDigest run = versionedDigest "shikigami.repository-evidence-admission/1" (run.fence.workflow.unWorkflowName, run.fence.runId.unWorkflowId, run.agent, run.identity, run.policy)
+bindingDigest run = versionedDigest "shikigami.repository-evidence-admission/1" (unWorkflowName run.fence.workflow, unWorkflowId run.fence.runId, run.agent, run.identity, run.policy)
 
 currentPolicy ::
   Maybe EvidenceHost ->

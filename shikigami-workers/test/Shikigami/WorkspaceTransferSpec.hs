@@ -24,7 +24,7 @@ import Hasql.Pool qualified as Pool
 import Hasql.Pool.Config qualified as Pool.Config
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Activity.Coordinate
@@ -70,6 +70,7 @@ import Shikigami.WorkerSession.Input qualified as WorkerInput
 import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Transfer
 import Shikigami.WorkerSession.Types hiding (assignmentIdFor)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog
@@ -120,7 +121,7 @@ tests fixture =
             digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
             policy = ((either (error . show) id . mkProcessPolicy) (ProcessPolicyInput ProcessPolicyV1 (((either (error . show) id . mkProcessImage) (ProcessImageInput (workspaceLocator "/qualified/root") digest (workspaceLocator "/bin/env") (workspaceLocator "/bin/deadline") (workspaceLocator "/qualified/collector")))) properties [((either (error . show) id . mkCommandRule) (CommandRuleInput (workspaceCoordinate "validate") (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") Map.empty ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)))] [(workspaceCoordinate "")] [(workspaceCoordinate "")]))
         withWorkspacePolicy False (Just policy) fixture \env binding context _ _ -> do
-          original <- (\admission -> admission & #filePolicy .~ Just transferableFilePolicy) <$> (right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor binding.request.runId.unWorkflowId) 65536)
+          original <- (\admission -> admission & #filePolicy .~ Just transferableFilePolicy) <$> (right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor (unWorkflowId binding.request.runId)) 65536)
           (profile, _) <- right =<< run env (runTransaction (reserveProcessProfileTx binding (bundleDigest original.instructions) policy (((either (error . show) id . mkIdentityRange) (IdentityRangeInput ((either (error . show) id . parseWorkspaceIdentity) 62000) ((either (error . show) id . parseWorkspaceIdentity) 62001))))))
           run env (runTransaction (readyProcessProfileTx binding profile)) >>= (@?= Right ())
           let runtime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ _ _ _ _ -> pure (Right ()))
@@ -141,7 +142,7 @@ tests fixture =
           child <- maybe (fail "missing follow-up child") pure started.childWorkflowId
           now <- getCurrentTime
           memory <- genSessionId
-          selection <- right (resolveExecutionSelection (Selection.assignmentIdFor child.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just context.rootId) now)
+          selection <- right (resolveExecutionSelection (Selection.assignmentIdFor (unWorkflowId child)) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just context.rootId) now)
           let assignment = SkillAssignment Nothing child (fixtureAgentName "worker") binding.request.owner memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot dispatch models")
           catalog <- right (mkWorkspaceCatalog [RepositoryPolicy binding.repository binding.source [binding.base] binding.base binding.policyRevision])
           repository <- right (resolveRepository catalog binding.repository Nothing)
@@ -191,7 +192,7 @@ tests fixture =
             (_, third) <- right =<< run env (Sessions.acceptMessage parent idle.revision (fixtureRevision 0) (fixtureOperationId "third-message") (Instruction V1 FollowUp (fixtureInstruction "continue again") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
             (_, started) <- right =<< run env (Sessions.startAssignment parent (advanceRevision idle.revision) (fixtureRevision 0) (fixtureOperationId "third-start") third.assignmentId)
             thirdRun <- maybe (fail "missing third child") pure started.childWorkflowId
-            selection <- right (resolveExecutionSelection (Selection.assignmentIdFor thirdRun.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just context.rootId) now)
+            selection <- right (resolveExecutionSelection (Selection.assignmentIdFor (unWorkflowId thirdRun)) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just context.rootId) now)
             let next = assignment & #runId .~ thirdRun & #selection .~ selection
             host.load next >>= \case Left _ -> pure (); Right _ -> assertFailure "a session result hid an active prior execution"
             (_, state) <- right =<< run env (Execution.loadExecution access)
@@ -208,7 +209,7 @@ tests fixture =
             digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
             policy = ((either (error . show) id . mkProcessPolicy) (ProcessPolicyInput ProcessPolicyV1 (((either (error . show) id . mkProcessImage) (ProcessImageInput (workspaceLocator "/qualified/root") digest (workspaceLocator "/bin/env") (workspaceLocator "/bin/deadline") (workspaceLocator "/qualified/collector")))) properties [((either (error . show) id . mkCommandRule) (CommandRuleInput (workspaceCoordinate "validate") (workspaceCoordinate "/bin/validate") [] (workspaceCoordinate "") Map.empty ((either (error . show) id . parseProcessSeconds) 30) ((either (error . show) id . parseProcessOutputBytes) 1024)))] [(workspaceCoordinate "")] [(workspaceCoordinate "")]))
         withTransferPolicy (Just policy) fixture \env binding intent supervisor _ -> do
-          original <- right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor binding.request.runId.unWorkflowId) 65536
+          original <- right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor (unWorkflowId binding.request.runId)) 65536
           (profile, _) <- right =<< run env (runTransaction (reserveProcessProfileTx binding (bundleDigest original.instructions) policy (((either (error . show) id . mkIdentityRange) (IdentityRangeInput ((either (error . show) id . parseWorkspaceIdentity) 62000) ((either (error . show) id . parseWorkspaceIdentity) 62001))))))
           run env (runTransaction (readyProcessProfileTx binding profile)) >>= (@?= Right ())
           -- Mutable instruction proposals cannot replace the pinned base.
@@ -219,7 +220,7 @@ tests fixture =
           now <- getCurrentTime
           selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just intent.rootId) now)
           let fileRuntime = FileRuntime env allowAllForTests (const (pure (Right ()))) (const (pure (Right ()))) (\_ admission _ kind _ -> pure (if kind == (workspaceCoordinate ("admit")) && map (.text) (bundleFiles admission.instructions) /= ["PINNED_ROOT_POLICY: validate before committing"] then Left "changed instruction identity" else Right ()))
-              assignment = SkillAssignment Nothing (WorkflowId childRun) intent.newWorker intent.newOwner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host loading cannot call a model")
+              assignment = SkillAssignment Nothing (knownWorkflowId childRun) intent.newWorker intent.newOwner session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host loading cannot call a model")
           catalog <- right (mkWorkspaceCatalog [RepositoryPolicy binding.repository binding.source [binding.base] binding.base binding.policyRevision])
           repository <- right (resolveRepository catalog binding.repository Nothing)
           let hostFor runtime = right (governedWorkspaceHostWithTransfers runtime [transferredWorkspaceEditAdapter runtime] [workspaceEditAdapter runtime, supervisedWorkspaceEditAdapter runtime] (\_ _ admission -> pure (Right admission)) (workspaceLocatorPath binding.storageRoot) (const (pure (Right repository))) (const (pure (Right ()))))
@@ -230,7 +231,7 @@ tests fixture =
           admission <- right =<< host.load assignment
           admission.owner @?= intent.newOwner
           admission.epoch @?= (fixtureRevision 1)
-          admission.runId @?= WorkflowId childRun
+          admission.runId @?= knownWorkflowId childRun
           admission.filePolicy @?= Just transferableFilePolicy
           host.load assignment >>= (@?= Right admission)
           token <- UUID4.nextRandom
@@ -253,10 +254,10 @@ tests fixture =
             Just (idle, _) <- right =<< run env (Sessions.inspectSession intent.sessionId)
             (_, nextMessage) <- right =<< run env (Sessions.acceptMessage parent idle.revision (fixtureRevision 1) (fixtureOperationId "successor-followup-message") (Instruction V1 FollowUp (fixtureInstruction "continue successor") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
             (_, nextStarted) <- right =<< run env (Sessions.startAssignment parent (advanceRevision idle.revision) (fixtureRevision 1) (fixtureOperationId "successor-followup-start") nextMessage.assignmentId)
-            nextRun <- maybe (fail "missing successor followup child") (pure . (.unWorkflowId)) nextStarted.childWorkflowId
+            nextRun <- maybe (fail "missing successor followup child") (pure . unWorkflowId) nextStarted.childWorkflowId
             nextSelection <- right (resolveExecutionSelection (Selection.assignmentIdFor nextRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just intent.rootId) now)
             let nextAssignment = assignmentFor nextRun nextSelection
-                assignmentFor run selected = SkillAssignment Nothing (WorkflowId run) intent.newWorker intent.newOwner session selected Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot call models")
+                assignmentFor run selected = SkillAssignment Nothing (knownWorkflowId run) intent.newWorker intent.newOwner session selected Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "host cannot call models")
             host.load nextAssignment >>= \case Left _ -> pure (); Right _ -> assertFailure "live prior successor execution admitted followup"
             _ <- right =<< run env (Execution.stopExecution snapshot.identity snapshot.executionId state.revision StopAsFailure (ExecutionPolicyRefused "fixture terminal"))
             nextAdmission <- right =<< host.load nextAssignment
@@ -351,7 +352,7 @@ withWorkspacePolicy transferring policy fixture callback = Fixture.withFixture f
       old = compatibilityIdentity (fixtureAgentName "worker")
       successor = compatibilityIdentity (fixtureAgentName "successor")
       actor = compatibilityIdentity (fixtureAgentName "coordinator")
-      session = SessionAdmission V1 (SessionScope (WorkerInput.workerCoordinate "fixture-parent") (WorkerInput.workerCoordinate "worker")) (ObjectiveRef (WorkerInput.workerCoordinate "fixture-checkpoints") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["worker", "successor"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentSession) Nothing (Just (WorkflowId "parent")) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "worker") old (fixtureLimit 10) (fixtureLimit 4)
+      session = SessionAdmission V1 (SessionScope (WorkerInput.workerCoordinate "fixture-parent") (WorkerInput.workerCoordinate "worker")) (ObjectiveRef (WorkerInput.workerCoordinate "fixture-checkpoints") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["worker", "successor"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentSession) Nothing (Just (knownWorkflowId "parent")) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "worker") old (fixtureLimit 10) (fixtureLimit 4)
   _ <- right =<< run env Catalog.registerProjectionCatalog
   run env (Roots.enrollRoot root (Resources.Envelope (Map.fromList [(dimension, Resources.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]) (addUTCTime 3600 now))) >>= (@?= Right Resources.Accepted)
   _ <- right =<< run env (Sessions.openSession session)
@@ -407,7 +408,7 @@ withSiteSession fixture use = Fixture.withFixture fixture \env source storage or
       old = compatibilityIdentity (fixtureAgentName "worker")
       successor = compatibilityIdentity (fixtureAgentName "successor")
       actor = compatibilityIdentity (fixtureAgentName "coordinator")
-      session = SessionAdmission V1 (SessionScope (WorkerInput.workerCoordinate "fixture-parent") (WorkerInput.workerCoordinate "worker")) (ObjectiveRef (WorkerInput.workerCoordinate "fixture-checkpoints") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["worker", "successor"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentSession) Nothing (Just (WorkflowId "parent")) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "worker") old (fixtureLimit 10) (fixtureLimit 4)
+      session = SessionAdmission V1 (SessionScope (WorkerInput.workerCoordinate "fixture-parent") (WorkerInput.workerCoordinate "worker")) (ObjectiveRef (WorkerInput.workerCoordinate "fixture-checkpoints") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["worker", "successor"]) (DelegateCtx (fixtureDelegationDepth 0) actor (Just parentSession) Nothing (Just (knownWorkflowId "parent")) [fixtureAgentName "coordinator"] Nothing (Just root) Nothing defaultDelegationBudget) (fixtureAgentName "worker") old (fixtureLimit 10) (fixtureLimit 4)
       site = either (error . show) id (parseWorkspaceSite "machines:relay-a")
       grantFor name identity = WorkspaceGrant (fixtureAgentName name) (declarationCoordinate (either (error . Text.unpack) id (identityText identity))) (repositoryIdentity original) Nothing site
       base = repositoryBase original
@@ -425,7 +426,7 @@ withSiteSession fixture use = Fixture.withFixture fixture \env source storage or
   (binding, _) <- right =<< run env (runTransaction (Workspaces.reserveSiteWorkspaceTx storage site (WorkspaceRequest child (Just (sessionIdFor session, message.assignmentId)) root old old (fixtureRevision 0)) repository))
   allocateWorkspace storage binding Reserved >>= (@?= Right ())
   run env (runTransaction (Workspaces.markWorkspaceReadyTx binding)) >>= (@?= Right ())
-  admission <- (#filePolicy .~ Just LocalHostFilesV1) <$> (right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor child.unWorkflowId) 65536)
+  admission <- (#filePolicy .~ Just LocalHostFilesV1) <$> (right =<< loadWorkspaceAdmission binding (Selection.assignmentIdFor (unWorkflowId child)) 65536)
   use
     SiteSession
       { env,
@@ -478,7 +479,7 @@ siteFollowup fixture = withSiteSession fixture \SiteSession {env, binding, admis
       (_, next) <- right =<< run env (Sessions.startAssignment access (advanceRevision idle.revision) (fixtureRevision 0) (fixtureOperationId "start-follow-up") followup.assignmentId)
       nextRun <- maybe (fail "missing follow-up child") pure next.childWorkflowId
       memory <- genSessionId
-      selection <- right (resolveExecutionSelection (Selection.assignmentIdFor nextRun.unWorkflowId) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
+      selection <- right (resolveExecutionSelection (Selection.assignmentIdFor (unWorkflowId nextRun)) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
       let assignment = SkillAssignment Nothing nextRun (fixtureAgentName "worker") old memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
       -- The follow-up names the session's workspace at the site.
       planned <- right =<< worker.request assignment
@@ -557,14 +558,14 @@ siteSuccessor fixture = withSiteSession fixture \SiteSession {env, binding, admi
     childRun <- establishSuccessor env binding intent proof
     memory <- genSessionId
     selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-    let assignment = SkillAssignment Nothing (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
+    let assignment = SkillAssignment Nothing (knownWorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model")
     planned <- right =<< taker.request assignment
     (planned.workspace, fmap (.workspace) planned.resumed, planned.request.owner, planned.request.epoch) @?= (binding.workspace, Just binding.workspace, successor, fixtureRevision 1)
     (refusing successorGrant).reserve assignment planned admission.instructions >>= \case Left _ -> pure (); Right _ -> assertFailure "a denied successor action admitted it"
     taker.reserve assignment planned admission.instructions >>= (@?= Right binding)
     taker.reserve assignment planned admission.instructions >>= (@?= Right binding)
     effective <- right =<< run env (runTransaction (Transfers.currentWorkspaceRequestTx binding))
-    fmap (\request -> (request.runId, request.owner, request.epoch)) effective @?= Just (WorkflowId childRun, successor, fixtureRevision 1)
+    fmap (\request -> (request.runId, request.owner, request.epoch)) effective @?= Just (knownWorkflowId childRun, successor, fixtureRevision 1)
     control >>= (@?= Right (Just (Workspaces.WorkspaceControl successor (fixtureRevision 1) Workspaces.AdmissionOpen)))
     -- Only the successor writes now.
     taker.admitWrite binding.workspace sessionId successor (fixtureRevision 1) (fixtureOperationId "successor-write") >>= (@?= Right ())
@@ -600,7 +601,7 @@ sitePartition fixture = withSiteSession fixture \SiteSession {env, binding, admi
       assignmentFor childRun = do
         memory <- genSessionId
         selection <- right (resolveExecutionSelection (Selection.assignmentIdFor childRun) (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-        pure (SkillAssignment Nothing (WorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
+        pure (SkillAssignment Nothing (knownWorkflowId childRun) intent.newWorker successor memory selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
   withOfflinePool \pool -> do
     let worker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings grant repository
         taker = workerSiteRun env pool disabledDirectoryHandle allowAllForTests settings successorGrant repository
@@ -640,7 +641,7 @@ sitePartition fixture = withSiteSession fixture \SiteSession {env, binding, admi
     Just (idle, _) <- right =<< run env (Sessions.inspectSession sessionId)
     (_, message) <- right =<< run env (Sessions.acceptMessage current idle.revision (fixtureRevision 1) (fixtureOperationId "successor-follow-up") (Instruction V1 FollowUp (fixtureInstruction "continue in the new workspace") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
     (_, started) <- right =<< run env (Sessions.startAssignment current (advanceRevision idle.revision) (fixtureRevision 1) (fixtureOperationId "start-successor-follow-up") message.assignmentId)
-    nextRun <- maybe (fail "missing successor follow-up child") (pure . (.unWorkflowId)) started.childWorkflowId
+    nextRun <- maybe (fail "missing successor follow-up child") (pure . unWorkflowId) started.childWorkflowId
     next <- assignmentFor nextRun
     resumed <- right =<< taker.request next
     (resumed.workspace, resumed.resumed) @?= (proof.successor, Just relocated)
@@ -694,7 +695,7 @@ establishHandoff env binding intent proof = do
   established <- current
   (_, message) <- right =<< run env (Sessions.acceptMessage access established.revision (fixtureRevision 1) (fixtureOperationId "successor-message") (Instruction V1 FollowUp (fixtureInstruction "continue fixture") (fixtureRevision 1) (fixtureRevision 1) (fixtureRevision 1) Nothing))
   (_, started) <- right =<< run env (Sessions.startAssignment access (advanceRevision established.revision) (fixtureRevision 1) (fixtureOperationId "successor-start") message.assignmentId)
-  maybe (fail "missing actual successor child") (pure . (,message.assignmentId) . (.unWorkflowId)) started.childWorkflowId
+  maybe (fail "missing actual successor child") (pure . (,message.assignmentId) . unWorkflowId) started.childWorkflowId
 
 run :: AppEnv -> Eff AppEffects a -> IO a
 run env action = runAppIO env action >>= right

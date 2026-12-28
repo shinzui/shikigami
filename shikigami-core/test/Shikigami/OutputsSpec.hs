@@ -9,7 +9,6 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Data.UUID qualified as UUID
 import Data.Unique (hashUnique, newUnique)
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
 import Keiro.Workflow.Awakeable (AwakeableId (..))
 import Shikigami.Agent.Approval (ApprovalRequest (..), localInboxChannel, reviewRequestIdFor, reviewRequestIdText)
 import Shikigami.Agent.Approval.LocalInbox
@@ -20,6 +19,7 @@ import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Duration (parseDuration)
 import Shikigami.Output
 import Shikigami.Output.Local
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.FilePath ((</>))
 import System.Posix.Files (fileMode, getFileStatus, intersectFileModes)
@@ -48,7 +48,7 @@ tests =
         either (const True) (const False) (mkOutputRegistry [localReportAdapter "/a", localReportAdapter "/b"] NoDefaultOutput) @?= True,
       testCase "local.report writes one private file per run and ordinal, idempotently" $ withDirectory \root -> do
         let adapter = localReportAdapter root
-            delivery = OutputDelivery {run = WorkflowId "run-1", agent = either (error . show) id (mkAgentName "note"), ordinal = 0, output = defaultLocalReport, result = object ["reply" .= ("Hello." :: Text)]}
+            delivery = OutputDelivery {run = knownWorkflowId "run-1", agent = either (error . show) id (mkAgentName "note"), ordinal = 0, output = defaultLocalReport, result = object ["reply" .= ("Hello." :: Text)]}
         DeliverInline deliver <- pure adapter.route
         Right first' <- deliver delivery
         Right again <- deliver delivery
@@ -64,7 +64,7 @@ tests =
         decl.outputs @?= [],
       testCase "the local inbox holds one private ask per review and nothing after removal" $ withDirectory \root -> do
         let inbox = localInboxDirectory root
-            reviewId = reviewRequestIdFor (WorkflowName "shikigami.agent-run") (WorkflowId "run-1") 0 "output-local.report-0"
+            reviewId = reviewRequestIdFor (knownWorkflowName "shikigami.agent-run") (knownWorkflowId "run-1") 0 "output-local.report-0"
             Right deadline = parseDuration 900
             token = AwakeableId (maybe (error "uuid") id (UUID.fromText "11111111-2222-3333-4444-555555555555"))
         Right () <- (localInboxNotifier inbox).postAsk reviewId token deadline ApprovalRequest {prompt = "Deliver?", context = Null, channel = localInboxChannel}
@@ -80,7 +80,7 @@ tests =
             Right deadline = parseDuration 900
             token = AwakeableId (maybe (error "uuid") id (UUID.fromText "11111111-2222-3333-4444-555555555555"))
             ask key prompt = do
-              let reviewId = reviewRequestIdFor (WorkflowName "shikigami.agent-run") (WorkflowId "run-1") 0 key
+              let reviewId = reviewRequestIdFor (knownWorkflowName "shikigami.agent-run") (knownWorkflowId "run-1") 0 key
               Right () <- (localInboxNotifier inbox).postAsk reviewId token deadline ApprovalRequest {prompt, context = Null, channel = localInboxChannel}
               readPendingApproval inbox (reviewRequestIdText reviewId) >>= maybe (assertFailure "the ask is unreadable") pure
             long = Text.replicate 900 "0123456789"

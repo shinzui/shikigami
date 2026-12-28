@@ -85,12 +85,13 @@ import Hasql.Pool (Pool)
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement, preparable)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Numeric.Natural (Natural)
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding (at, matching, (.=))
 import Shikigami.Telemetry.Metrics (ShikigamiMetrics, recordActionRecordEvent)
+import Shikigami.Workflow.Identity (checkWorkflowId, parseWorkflowId)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.FilePath (takeDirectory)
 import System.IO (IOMode (AppendMode), hClose, hFlush, withBinaryFile)
@@ -169,7 +170,7 @@ instance Aeson.ToJSON RecordEvent where
   toJSON RecordEvent {at, run, principal, tier, agent, entry = RecordEntry kind payload} =
     Aeson.object
       [ "at" .= at,
-        "run" .= fmap (.unWorkflowId) run,
+        "run" .= fmap unWorkflowId run,
         "principal" .= principal,
         "tier" .= tierLabelText tier,
         "agent" .= fmap agentNameText agent,
@@ -180,7 +181,7 @@ instance Aeson.ToJSON RecordEvent where
 instance Aeson.FromJSON RecordEvent where
   parseJSON = Aeson.withObject "RecordEvent" \value -> do
     at <- value .: "at"
-    run <- fmap WorkflowId <$> value .:? "run"
+    run <- value .:? "run" >>= traverse parseWorkflowId
     principal <- value .: "principal"
     tier <- value .: "tier" >>= either (fail . Text.unpack) pure . mkTierLabel
     agent <- value .:? "agent" >>= traverse (either (fail . Text.unpack) pure . mkAgentName)
@@ -215,10 +216,10 @@ observedRecord logger metrics ActionRecord {append = inner} =
         result <- inner event
         case result of
           Right () -> do
-            Log.logDebug logger "record.appended" ["kind" .= recordKindText kind, Log.runIdKey .= fmap (.unWorkflowId) run]
+            Log.logDebug logger "record.appended" ["kind" .= recordKindText kind, Log.runIdKey .= fmap unWorkflowId run]
             traverse_ (\m -> recordActionRecordEvent m (recordKindText kind) (decisionLabel payload)) metrics
           Left failure -> do
-            Log.logError logger "record.append_failed" ["kind" .= recordKindText kind, Log.runIdKey .= fmap (.unWorkflowId) run, "reason" .= recordErrorText failure]
+            Log.logError logger "record.append_failed" ["kind" .= recordKindText kind, Log.runIdKey .= fmap unWorkflowId run, "reason" .= recordErrorText failure]
             traverse_ (\m -> recordActionRecordEvent m (recordKindText kind) "append_failed") metrics
         pure result
     }
@@ -268,7 +269,7 @@ postgresRecord pool =
           <$> Pool.use
             pool
             ( Session.statement
-                (at, fmap (.unWorkflowId) run, principal, tierLabelText tier, fmap agentNameText agent, recordKindText kind, payload)
+                (at, fmap unWorkflowId run, principal, tierLabelText tier, fmap agentNameText agent, recordKindText kind, payload)
                 insertStatement
             )
     }
@@ -323,7 +324,7 @@ readRecord pool RecordQuery {run, kinds, limit = RecordLimit limitValue} = do
         AllKinds -> (Nothing, False)
         KindPrefix value -> (Just value, False)
         RefusalsOnly -> (Just "authority.decided", True)
-  result <- Pool.use pool (Session.statement (fmap (.unWorkflowId) run, prefix, refusals, limitValue) readStatement)
+  result <- Pool.use pool (Session.statement (fmap unWorkflowId run, prefix, refusals, limitValue) readStatement)
   pure case result of
     Left problem -> Left (RecordStoreUnavailable (Text.pack (show problem)))
     Right rows -> traverse decodeEventRow rows
@@ -358,7 +359,7 @@ maxRunEvents = 10000
 -- truncated run for a whole one.
 readRunEvents :: Pool -> WorkflowId -> IO (Either RecordError ([RecordEvent], Bool))
 readRunEvents pool runId = do
-  result <- Pool.use pool (Session.statement (runId.unWorkflowId, fromIntegral (maxRunEvents + 1)) runEventsStatement)
+  result <- Pool.use pool (Session.statement (unWorkflowId runId, fromIntegral (maxRunEvents + 1)) runEventsStatement)
   pure case result of
     Left problem -> Left (RecordStoreUnavailable (Text.pack (show problem)))
     Right rows -> do
@@ -369,7 +370,7 @@ readRunEvents pool runId = do
 -- has this text value, for example every run admitted under one key.
 readRunsWithPayload :: Pool -> RecordKind -> Text -> Text -> IO (Either RecordError [WorkflowId])
 readRunsWithPayload pool kind name value =
-  bimap (RecordStoreUnavailable . Text.pack . show) (fmap WorkflowId)
+  (>>= first RecordStoreUnavailable . traverse checkWorkflowId) . first (RecordStoreUnavailable . Text.pack . show)
     <$> Pool.use pool (Session.statement (recordKindText kind, name, value) runsWithPayloadStatement)
 
 decodeEventRow :: (UTCTime, Maybe Text, Text, Text, Maybe Text, Text, Value) -> Either RecordError RecordEvent
@@ -378,7 +379,8 @@ decodeEventRow (at, runId, principal, tierText, agentText, kindText, payload) =
     tier <- mkTierLabel tierText
     agent <- traverse mkAgentName agentText
     kind <- mkRecordKind kindText
-    pure RecordEvent {at, run = WorkflowId <$> runId, principal, tier, agent, entry = RecordEntry kind payload}
+    run <- traverse checkWorkflowId runId
+    pure RecordEvent {at, run, principal, tier, agent, entry = RecordEntry kind payload}
 
 eventRow :: Decoders.Row (UTCTime, Maybe Text, Text, Text, Maybe Text, Text, Value)
 eventRow =
@@ -484,7 +486,7 @@ renderRecordEvent RecordEvent {at, run, principal, tier, agent, entry} =
       source = maybe [] (\by -> ["(source: " <> by <> ")"]) (field "decidedBy")
    in Text.unwords
         ( [ Text.pack (iso8601Show at),
-            maybe "-" (.unWorkflowId) run,
+            maybe "-" unWorkflowId run,
             maybe "-" agentNameText agent,
             principal,
             tierLabelText tier,

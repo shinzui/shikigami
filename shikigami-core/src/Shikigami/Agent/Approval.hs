@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Shikigami.Agent.Approval
   ( ApprovalRequest (..),
@@ -56,9 +57,9 @@ import Keiro.Timer qualified as Timer
 import Keiro.Workflow
   ( StepName (..),
     Workflow,
-    WorkflowId (..),
+    WorkflowId,
     WorkflowJournalEvent (StepRecorded),
-    WorkflowName (..),
+    WorkflowName,
     appendJournalEntryReturningId,
     awakeableStepPrefix,
     currentRunGeneration,
@@ -67,6 +68,7 @@ import Keiro.Workflow
   )
 import Keiro.Workflow.Awakeable (AwakeableId, awakeableIdText, awakeableIdToUuid, awakeableNamed, signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), lookupAwakeable)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Id (SessionId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Error (StoreError)
@@ -78,6 +80,7 @@ import Shikigami.Authority (OutputKind, mkOutputKind, outputKindText)
 import Shikigami.Duration
 import Shikigami.Prelude
 import Shikigami.Sink.Permission (AgentIdentity)
+import Shikigami.Workflow.Identity (awakeableOwner, knownWorkflowId)
 
 data ApprovalRequest = ApprovalRequest
   { prompt :: !Text,
@@ -172,7 +175,7 @@ data ApprovalPolicySnapshot = ApprovalPolicySnapshot
 -- | Derive the stable public review id from durable parent coordinates and a
 -- caller-owned request key.
 reviewRequestIdFor :: WorkflowName -> WorkflowId -> Int -> Text -> ReviewRequestId
-reviewRequestIdFor (WorkflowName workflowName) (WorkflowId workflowId) generation requestKey =
+reviewRequestIdFor (unWorkflowName -> workflowName) (unWorkflowId -> workflowId) generation requestKey =
   ReviewRequestId
     ( "review_"
         <> UUID.toText
@@ -197,7 +200,7 @@ reviewRequestIdText :: ReviewRequestId -> Text
 reviewRequestIdText (ReviewRequestId reviewId) = reviewId
 
 approvalWorkflowId :: ReviewRequestId -> WorkflowId
-approvalWorkflowId = WorkflowId . reviewRequestIdText
+approvalWorkflowId = knownWorkflowId . reviewRequestIdText
 
 requiresApprovalFor :: ApprovalPolicySnapshot -> OutputKind -> Bool
 requiresApprovalFor ApprovalPolicySnapshot {requireFor} = (`Set.member` requireFor)
@@ -314,15 +317,15 @@ approvalTimeoutFireAction TimerRow {payload = timerPayload} =
     Just aid -> do
       _ <- signalAwakeable aid TimedOut
       lookupAwakeable (awakeableIdToUuid aid) >>= \case
-        Nothing -> pure Nothing
-        Just AwakeableRow {ownerWorkflowName, ownerWorkflowId, payload = storedPayload} -> do
+        Just row@AwakeableRow {payload = storedPayload} | Right (owner, workflowId) <- awakeableOwner row -> do
           now <- liftIO getCurrentTime
           let eventPayload = fromMaybe (toJSON TimedOut) storedPayload
           Just
             <$> appendJournalEntryReturningId
-              (WorkflowName ownerWorkflowName)
-              (WorkflowId ownerWorkflowId)
+              owner
+              workflowId
               (StepRecorded (awakeableStepPrefix <> awakeableIdText aid) eventPayload now)
+        _ -> pure Nothing
 
 -- | Use the shared service interpreter for store ownership and command options.
 runApp :: AppEnv -> Eff AppEffects a -> IO (Either StoreError a)
@@ -364,7 +367,7 @@ retireApprovalDeadline stepName = do
   void (cancelTimer (approvalTimeoutTimerId name wid generation stepName))
 
 approvalTimeoutTimerId :: WorkflowName -> WorkflowId -> Int -> StepName -> TimerId
-approvalTimeoutTimerId (WorkflowName workflowName) (WorkflowId workflowId) generation (StepName stepName) =
+approvalTimeoutTimerId (unWorkflowName -> workflowName) (unWorkflowId -> workflowId) generation (StepName stepName) =
   TimerId $
     UUID.V5.generateNamed UUID.V5.namespaceURL $
       nameBytes $
@@ -394,6 +397,6 @@ inspectDecisionTimer name wid generation aid = do
   found <- Timer.lookupTimerInspection (approvalTimeoutTimerId name wid generation (StepName "decision"))
   pure do
     row <- (.timer) <$> found
-    guard (row.processManagerName == name.unWorkflowName && row.correlationId == wid.unWorkflowId)
+    guard (row.processManagerName == unWorkflowName name && row.correlationId == unWorkflowId wid)
     guard (row.payload == Aeson.toJSON (approvalTimeoutPayload aid))
     pure (row.status, row.fireAt)

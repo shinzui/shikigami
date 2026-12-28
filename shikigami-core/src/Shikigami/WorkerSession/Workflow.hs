@@ -26,7 +26,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Effectful (Eff, IOE, raise, (:>))
 import Effectful.Exception (throwIO, trySync)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), appendJournalEntry, continueAsNew, currentRunGeneration, currentWorkflow, loadStepIndex, restoreSeed, step)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowId, WorkflowJournalEvent (..), appendJournalEntry, continueAsNew, currentRunGeneration, currentWorkflow, loadStepIndex, restoreSeed, step, unWorkflowId, unWorkflowName)
 import Keiro.Workflow qualified as Workflow
 import Keiro.Workflow.Awakeable (cancelAwakeable)
 import Keiro.Workflow.Child (ChildHandle (..), WorkflowChildCancelled, WorkflowChildFailed, awaitChild)
@@ -151,11 +151,11 @@ sessionWorkflow runtime initial = do
       instruction <- Store.readInstruction access message.assignmentId >>= require
       findings <- Store.readAssignmentContext access message.assignmentId >>= require
       childId <- maybe (throwIO (userError "started assignment has no child mapping")) pure message.childWorkflowId
-      let WorkflowName childName = agentRunWorkflowName
-      registered <- lookupChild childId.unWorkflowId childName
+      let childName = unWorkflowName agentRunWorkflowName
+      registered <- lookupChild (unWorkflowId childId) childName
       case registered of
         Just row -> do
-          let WorkflowName parentName = Generated.workflowName
+          let parentName = unWorkflowName Generated.workflowName
           unless (row.parentName == parentName && row.parentId == accepted.sessionId.value) (throwIO (userError "assignment child parent changed"))
           entries <- loadStepIndex agentRunWorkflowName childId 0
           if row.status == ChildSchema.Running && Map.notMember "ingest-job" entries
@@ -219,7 +219,7 @@ sessionWorkflow runtime initial = do
           Just (receipt, _) -> pure receipt
           Nothing -> do
             state <- currentState accepted.sessionId
-            let executionId = executionIdFor (Selection.assignmentIdFor childId.unWorkflowId)
+            let executionId = executionIdFor (Selection.assignmentIdFor (unWorkflowId childId))
             metadata <- Execution.inspectExecution executionId
             reference <- case metadata of
               Right (Just (_, binding, _)) | binding.identity == state.owner -> pure (Just executionId)

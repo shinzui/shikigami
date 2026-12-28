@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 -- | Authenticated run acceptance over the shared producer and atomic ledger.
 module Shikigami.AgentRun.Handler (agentRunServer) where
 
@@ -9,7 +11,7 @@ import Data.Generics.Labels ()
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Network.HTTP.Types.URI (encodePathSegments)
 import Relay.Pagination (Direction (..), PageRequest (..))
 import Relay.Pagination.Servant qualified as Relay
@@ -34,6 +36,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Server.Seam
 import Shikigami.Trigger.Enqueue (addressedRunJob)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import Shikigami.Workspace.Value (workspaceCoordinateText)
 
 agentRunServer :: ServerEnv -> ApiCaller -> AgentName -> AgentRunApi (AsServerT ServerM)
@@ -41,9 +44,9 @@ agentRunServer env caller agent = AgentRunApi {request = requestRun, show = show
   where
     showRun runId
       | isNothing (Catalog.lookupAgent env.catalog agent) = pure (RunShowAgentMissing missingAgent)
-      | not (validRunKey runId) = pure (RunMissing missingRun)
-      | otherwise =
-          liftIO (env.readRunStatus agent (WorkflowId runId)) >>= \case
+      | validRunKey runId,
+        Right workflowId <- checkWorkflowId runId =
+          liftIO (env.readRunStatus agent workflowId) >>= \case
             Left Status.RunStatusStoreUnavailable -> pure (RunShowUnavailable unavailable)
             Left Status.RunStatusHistoryInvalid -> pure (RunShowInternal (problem Internal "The stored run history cannot be interpreted."))
             Right Nothing -> pure (RunMissing missingRun)
@@ -52,11 +55,12 @@ agentRunServer env caller agent = AgentRunApi {request = requestRun, show = show
               case config.httpAuth of
                 AuthBearer {}
                   | caller.callerId /= "anonymous" && Set.member (caller.callerId, agentNameText agent) config.usageGrants ->
-                      liftIO (env.readRunUsage caller.callerId agent (WorkflowId runId)) >>= \case
+                      liftIO (env.readRunUsage caller.callerId agent workflowId) >>= \case
                         Right usage -> pure (RunFound ((statusView view) {usage}))
                         Left Usage.Unavailable -> pure (RunShowUnavailable unavailable)
                         Left _ -> pure (RunShowInternal (problem Internal "The stored usage cannot be interpreted."))
                 _ -> pure (RunFound (statusView view))
+      | otherwise = pure (RunMissing missingRun)
     listRuns page
       | isNothing (Catalog.lookupAgent env.catalog agent) = pure (RunListAgentMissing missingAgent)
       | page.pageSize == 0 = pure (RunPageInvalid (invalidPage page))
@@ -90,9 +94,9 @@ agentRunServer env caller agent = AgentRunApi {request = requestRun, show = show
                   Right (Ledger.Replayed row) -> logOutcome "server.run.replayed" row >> pure (RunReplayed (accepted row, location row))
                   Right (Ledger.Conflicting row) -> logOutcome "server.run.conflict" row >> pure (RunConflict (problem IdempotencyKeyConflict "This key was already accepted with a different payload."))
     unavailable = problem Unavailable "The run store or lifecycle directory is unavailable."
-    logOutcome event row = Log.logInfo env.logger event ["agent" .= row.agentName, "run_id" .= row.runId.unWorkflowId, "caller" .= caller.callerId]
-    accepted row = AgentRunAccepted row.runId.unWorkflowId (agentNameText row.agentName) (requestKeyText row.idempotencyKey) "accepted" row.acceptedAt
-    location row = Text.decodeUtf8 . LBS.toStrict . toLazyByteString $ encodePathSegments ["agents", agentNameText row.agentName, "runs", row.runId.unWorkflowId]
+    logOutcome event row = Log.logInfo env.logger event ["agent" .= row.agentName, "run_id" .= unWorkflowId row.runId, "caller" .= caller.callerId]
+    accepted row = AgentRunAccepted (unWorkflowId row.runId) (agentNameText row.agentName) (requestKeyText row.idempotencyKey) "accepted" row.acceptedAt
+    location row = Text.decodeUtf8 . LBS.toStrict . toLazyByteString $ encodePathSegments ["agents", agentNameText row.agentName, "runs", unWorkflowId row.runId]
 
 statusView :: Status.RunStatusView -> AgentRunStatus
 statusView view =
@@ -114,4 +118,4 @@ statusView view =
     renderOutcome (value :: Outcome.RunOutcome) = RunOutcomeView 1 (maybe "playbook" (const "validated_commit") value.workspace) (Outcome.stopCauseText <$> value.stoppedBy) value.stoppingStep value.passedGates value.overriddenGates (value.workspace <&> \decision -> ValidationView decision.repository decision.base (workspaceCoordinateText <$> decision.commit) (workspaceCoordinateText <$> decision.parent) (workspaceCoordinateText <$> decision.tree) [ValidationCheckView check.rule check.exitCode check.passed | check <- decision.checks])
 
 requestView :: Ledger.RunRequestRow -> RunRequestView
-requestView row = RunRequestView row.runId.unWorkflowId (requestKeyText row.idempotencyKey) row.acceptedAt (Ledger.callerAttributionText row.requestedBy) (Ledger.renderRunDisposition row.disposition)
+requestView row = RunRequestView (unWorkflowId row.runId) (requestKeyText row.idempotencyKey) row.acceptedAt (Ledger.callerAttributionText row.requestedBy) (Ledger.renderRunDisposition row.disposition)

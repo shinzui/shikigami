@@ -5,13 +5,14 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Effectful (Eff, IOE, liftIO, runEff, (:>))
 import Effectful.Error.Static (runErrorNoCallStack)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), runWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowOutcome (..), runWorkflow, step)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreResource)
 import Kiroku.Store.Effect.Resource (withKirokuStore)
 import Kiroku.Store.Error (StoreError)
 import Shikigami.App (AppEnv (..), noopTracer)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
@@ -53,8 +54,8 @@ runSpikeWorkflow appEnv counter shouldCrash =
     . withKirokuStore (appEnv.connectionSettings)
     . runStoreResource
     $ runWorkflow
-      (WorkflowName "shikigami.spike")
-      (WorkflowId "spike-replay")
+      (knownWorkflowName "shikigami.spike")
+      (knownWorkflowId "spike-replay")
       (spikeWorkflow counter shouldCrash)
 
 spikeWorkflow ::

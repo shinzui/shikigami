@@ -33,7 +33,7 @@ import Data.List (find, nub)
 import Data.Text qualified as Text
 import Effectful (Eff)
 import Effectful.Exception (trySync)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kioku.Id (SessionId)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (CoordinatingSkill), IdentityDecl (..))
 import Shikigami.Agent.DeclarationValue (agentEnabled, declarationCoordinate)
@@ -64,6 +64,7 @@ import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Transfer (TransferIntent, WorkspaceRef)
 import Shikigami.WorkerSession.Types
 import Shikigami.WorkerSession.Workflow (SessionRuntime (..), currentAssignmentAuthority)
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 data CoordinatorRun = CoordinatorRun
   { runId :: !WorkflowId,
@@ -75,10 +76,10 @@ data CoordinatorRun = CoordinatorRun
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON CoordinatorRun where
-  toJSON value = Aeson.object ["runId" .= value.runId.unWorkflowId, "identity" .= value.identity, "sessionId" .= value.sessionId, "rootId" .= value.rootId, "permittedAliases" .= value.permittedAliases]
+  toJSON value = Aeson.object ["runId" .= unWorkflowId value.runId, "identity" .= value.identity, "sessionId" .= value.sessionId, "rootId" .= value.rootId, "permittedAliases" .= value.permittedAliases]
 
 instance FromJSON CoordinatorRun where
-  parseJSON = Aeson.withObject "CoordinatorRun" \fields -> CoordinatorRun <$> (WorkflowId <$> fields .: "runId") <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .:? "rootId" <*> fields .:? "permittedAliases"
+  parseJSON = Aeson.withObject "CoordinatorRun" \fields -> CoordinatorRun <$> (fields .: "runId" >>= parseWorkflowId) <*> fields .: "identity" <*> fields .: "sessionId" <*> fields .:? "rootId" <*> fields .:? "permittedAliases"
 
 data WorkerSlot = WorkerSlot
   { workerKey :: !(WorkerCoordinate "worker-slot"),

@@ -71,9 +71,9 @@ import Data.Time (UTCTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Effectful (Eff, IOE, (:>))
 import Keiro.Workflow
-  ( WorkflowId (WorkflowId),
+  ( WorkflowId,
     WorkflowInstanceRow (..),
-    WorkflowName (WorkflowName),
+    WorkflowName,
     loadStepIndex,
   )
 import Shikigami.Agent.RunJob (RunJob (..))
@@ -82,7 +82,7 @@ import Shikigami.AgentRun.Status qualified as Status
 
 -- @lookupInstance@ and @statusToText@ are not re-exported by "Keiro.Workflow";
 -- the module that owns instance rows exports both.
-import Keiro.Workflow.Instance (lookupInstance, statusToText)
+import Keiro.Workflow.Instance (StoredWorkflow (..), lookupStoredWorkflow, statusToText)
 import Kioku.Id (SessionId, idText)
 import Kioku.Session (SessionRow (..))
 import Kioku.Session qualified as Session
@@ -102,6 +102,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Memory.Access (shikigamiMemorySpace)
 import Shikigami.Migrations (verifyShikigamiMigrations)
 import Shikigami.Sink.Coordinate (parseSinkSession)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -136,21 +137,23 @@ runRunsShow wfName wfId asJson config = do
     case gathered of
       Left storeError -> die ("store error: " <> Text.pack (show storeError))
       Right Nothing
-        | asJson && wfName == "shikigami.agent-run" -> do
-            accepted <- Ledger.lookupRunRequestById store.pool (WorkflowId wfId)
+        | asJson,
+          wfName == "shikigami.agent-run",
+          Right run <- checkWorkflowId wfId -> do
+            accepted <- Ledger.lookupRunRequestById store.pool run
             case accepted of
               Left _ -> die "run lifecycle store is unavailable"
               Right Nothing -> die ("no workflow instance named " <> wfName <> " with id " <> wfId)
               Right (Just request) -> do
-                result <- Status.deriveRunStatus store request.agentName (WorkflowId wfId)
+                result <- Status.deriveRunStatus store request.agentName run
                 case result of
                   Left failure -> die (Status.runStatusFailureText failure)
                   Right status -> LazyChar8.putStrLn (Aeson.encode (withLifecycle status (object ["workflow" .= Aeson.Null, "session" .= Aeson.Null])))
         | otherwise -> die ("no workflow instance named " <> wfName <> " with id " <> wfId)
-      Right (Just (row, link))
+      Right (Just (stored, link))
         | asJson -> do
             -- The journal is authoritative for the agent name, including failures before session open.
-            steps <- runStoreIO store (loadStepIndex (WorkflowName wfName) (WorkflowId wfId) (fromIntegral row.generation))
+            steps <- runStoreIO store (storedSteps stored)
             let agent = case steps of
                   Right index ->
                     Map.lookup "ingest-job" index >>= \value -> case Aeson.fromJSON value of
@@ -158,16 +161,16 @@ runRunsShow wfName wfId asJson config = do
                       _ -> Nothing
                   _ -> Nothing
             finalLifecycle <- case agent of
-              Just name | wfName == "shikigami.agent-run" -> Status.deriveRunStatus store name (WorkflowId wfId)
+              Just name | wfName == "shikigami.agent-run" -> Status.deriveRunStatus store name stored.storedId
               _ -> pure (Right Nothing)
             case finalLifecycle of
               Left failure -> die (Status.runStatusFailureText failure)
               Right status -> do
                 execution <- either (const (die "execution inspection store is unavailable")) (executionInspection config store) steps
-                LazyChar8.putStrLn (Aeson.encode (withCodingAgent (either (const Nothing) codingAgentInspection steps) (withExecution execution (withLifecycle status (runJson row link)))))
+                LazyChar8.putStrLn (Aeson.encode (withCodingAgent (either (const Nothing) codingAgentInspection steps) (withExecution execution (withLifecycle status (runJson stored.instanceRow link)))))
         | otherwise -> do
-            TextIO.putStr (renderRun row link)
-            steps <- runStoreIO store (loadStepIndex (WorkflowName wfName) (WorkflowId wfId) (fromIntegral row.generation))
+            TextIO.putStr (renderRun stored.instanceRow link)
+            steps <- runStoreIO store (storedSteps stored)
             execution <- either (const (die "execution inspection store is unavailable")) (executionInspection config store) steps
             TextIO.putStrLn "execution"
             LazyChar8.putStrLn (Aeson.encode execution)
@@ -226,16 +229,20 @@ gather ::
   KirokuStore ->
   Text ->
   Text ->
-  IO (Either StoreError (Maybe (WorkflowInstanceRow, SessionLink)))
+  IO (Either StoreError (Maybe (StoredWorkflow, SessionLink)))
 gather store wfName wfId =
   runStoreIO store do
-    found <- lookupInstance (WorkflowName wfName) (WorkflowId wfId)
+    found <- lookupStoredWorkflow wfName wfId
     traverse withSession found
   where
-    withSession row = do
-      steps <- loadStepIndex (WorkflowName wfName) (WorkflowId wfId) (fromIntegral row.generation)
+    withSession stored = do
+      steps <- storedSteps stored
       link <- resolveSession (sessionStep steps)
-      pure (row, link)
+      pure (stored, link)
+
+-- | A finished run stays readable whatever id it was stored under.
+storedSteps :: (Store :> es) => StoredWorkflow -> Eff es (Map Text Value)
+storedSteps stored = loadStepIndex stored.storedName stored.storedId (fromIntegral stored.instanceRow.generation)
 
 -- | Follow a recorded session id into kioku.
 resolveSession :: (Store :> es, IOE :> es) => SessionLink -> Eff es SessionLink

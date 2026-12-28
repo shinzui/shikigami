@@ -35,7 +35,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (getCurrentTime)
 import Effectful.Dispatch.Static (unsafeEff_)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Authority (Authority, Principal, invokeToolAction)
@@ -235,7 +235,7 @@ gitTool local runId worktree name input = case name of
               | parent /= expectedParent -> pure (Left ("HEAD is " <> parent <> ", not the expected parent; call status again"))
               | Text.null porcelain -> pure (Left "nothing changed; there is nothing to commit")
               | otherwise -> do
-                  let trailers = "\n\nShikigami-Run: " <> runId.unWorkflowId <> "\nShikigami-Agent: " <> agentNameText local.agent
+                  let trailers = "\n\nShikigami-Run: " <> unWorkflowId runId <> "\nShikigami-Agent: " <> agentNameText local.agent
                   added <- gitIn root ["add", "-A"]
                   committed <- gitIn root ["-c", "commit.gpgsign=false", "commit", "--no-verify", "--quiet", "-m", Text.strip message <> trailers]
                   newHead <- gitIn root ["rev-parse", "HEAD"]

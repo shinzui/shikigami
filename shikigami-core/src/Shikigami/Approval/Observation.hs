@@ -24,8 +24,9 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Types (WorkflowId, WorkflowName, unWorkflowId, unWorkflowName)
 import Shikigami.Agent.Approval (ReviewRequestId, reviewRequestIdText)
+import Shikigami.Workflow.Identity (checkWorkflowId, checkWorkflowName)
 
 data ApprovalAssociation = ApprovalAssociation
   { review :: !ReviewRequestId,
@@ -52,14 +53,14 @@ data ApprovalObservationError = ApprovalAssociationConflict | ApprovalMetadataCo
 -- | Compose with the owner's retained approval admission. Replaying an exact
 -- parent binding converges; another parent cannot reinterpret that approval.
 recordApprovalAssociationTx :: ReviewRequestId -> WorkflowName -> WorkflowId -> Transaction (Either ApprovalObservationError ())
-recordApprovalAssociationTx review (WorkflowName name) (WorkflowId identifier)
-  | not (valid name && valid identifier) = Tx.condemn >> pure (Left ApprovalMetadataCorrupt)
+recordApprovalAssociationTx review name identifier
+  | not (valid (unWorkflowName name) && valid (unWorkflowId identifier)) = Tx.condemn >> pure (Left ApprovalMetadataCorrupt)
   | otherwise = do
       Tx.statement
-        (reviewRequestIdText review, name, identifier)
+        (reviewRequestIdText review, unWorkflowName name, unWorkflowId identifier)
         (preparable "INSERT INTO shikigami.approval_observation_associations(review_id,parent_name,parent_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING" (contrazip3 text text text) D.noResult)
       saved <- approvalParent review
-      if saved == Just (WorkflowName name, WorkflowId identifier) then pure (Right ()) else Tx.condemn >> pure (Left ApprovalAssociationConflict)
+      if saved == Just (name, identifier) then pure (Right ()) else Tx.condemn >> pure (Left ApprovalAssociationConflict)
   where
     text = E.param (E.nonNullable E.text)
 
@@ -71,7 +72,7 @@ approvalParent review =
     ( preparable
         "SELECT parent_name,parent_id FROM shikigami.approval_observation_associations WHERE review_id=$1"
         (E.param (E.nonNullable E.text))
-        (D.rowMaybe ((\name identifier -> (WorkflowName name, WorkflowId identifier)) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text)))
+        (D.rowMaybe ((,) <$> D.column (D.nonNullable (D.refine checkWorkflowName D.text)) <*> D.column (D.nonNullable (D.refine checkWorkflowId D.text))))
     )
 
 -- | Bounded exact-parent join. Missing links remain unknown; a timer with no
@@ -80,7 +81,7 @@ observeApprovalAssociations :: NonEmpty (WorkflowName, WorkflowId) -> Transactio
 observeApprovalAssociations parents
   | NonEmpty.length parents > 256 = pure (Left ApprovalObservationBound)
   | otherwise = do
-      let coordinates = map (\(WorkflowName name, WorkflowId identifier) -> object ["name" .= name, "id" .= identifier]) (NonEmpty.toList parents)
+      let coordinates = map (\(name, identifier) -> object ["name" .= unWorkflowName name, "id" .= unWorkflowId identifier]) (NonEmpty.toList parents)
       rows <-
         Tx.statement
           (toJSON coordinates)

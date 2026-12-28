@@ -76,7 +76,7 @@ import Keiro.Telemetry (traceContextFromCurrentSpan)
 import Keiro.Workflow
   ( StepName (..),
     Workflow,
-    WorkflowId (..),
+    WorkflowId,
     WorkflowOutcome,
     currentWorkflow,
     runWorkflowWith,
@@ -86,6 +86,7 @@ import Keiro.Workflow qualified as Workflow
 import Keiro.Workflow.Child (WorkflowChildFailed (..))
 import Keiro.Workflow.Instance qualified as WorkflowInstance
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
+import Keiro.Workflow.Types (unWorkflowId)
 import Kioku.Api.Types (Confidence (MediumConfidence), MemoryRecord, MemoryType (MemoryPattern))
 import Kioku.Id (MemoryId, SessionId, genSessionId, idText)
 import Kioku.Memory qualified as Memory
@@ -412,7 +413,7 @@ runAdmittedAgent deps job = do
           runStep scoped (StepName "record-admission") do
             liftIO (recordAdmission scoped job decl)
             generation <- Workflow.currentRunGeneration
-            let wid = (runJobWorkflowId job).unWorkflowId
+            let wid = unWorkflowId (runJobWorkflowId job)
                 covered = case decl.behavior of
                   CodingAgent {} -> False
                   _ -> True
@@ -424,7 +425,7 @@ runAdmittedAgent deps job = do
                       (agentNameText job.agentName)
                       (either (const "") id (identityText job.identity))
                       (Just (jobIdempotencyKey job))
-                      (fmap (.unWorkflowId) job.parentRunWorkflowId)
+                      (fmap unWorkflowId job.parentRunWorkflowId)
                       Nothing
                       Nothing
                       generation
@@ -494,7 +495,7 @@ recordFinish :: AgentRunDeps -> RunJob -> Either AgentRunFailure AgentRunResult 
 recordFinish deps job result =
   appendRunEntry deps job (RunRecord.finishEntry (either (RunRecord.FinishedFailed . agentRunFailureDetail) (const RunRecord.Finished) result)) >>= \case
     Right () -> pure ()
-    Left problem -> Log.logError (depsLogger deps) "record.run_finished_unrecorded" ["reason" .= problem, Log.runIdKey .= (runJobWorkflowId job).unWorkflowId]
+    Left problem -> Log.logError (depsLogger deps) "record.run_finished_unrecorded" ["reason" .= problem, Log.runIdKey .= unWorkflowId (runJobWorkflowId job)]
 
 -- | Append one of the run's entries. A run whose identity has no principal
 -- text (an unresolved legacy identity) is recorded with an empty principal,
@@ -660,7 +661,7 @@ durableSkill decl = case decl.behavior of
 
 resolveRunSelection :: AgentRunDeps -> RunJob -> AgentDecl -> Maybe ResolvedProfile -> UTCTime -> Either Selection.ExecutionSelectionFailure (Maybe Selection.ExecutionSelection)
 resolveRunSelection deps job decl profile now
-  | usesDefaultModel deps.flows decl = Just <$> Selection.resolveExecutionSelection (SelectionRuntime.assignmentIdFor ((runJobWorkflowId job).unWorkflowId)) deps.decisions.catalog (Selection.defaultBinding deps.behaviorEnv.model deps.behaviorEnv.options) decl.execution job.executionRequest job.executionPermissions profile job.executionRootId now
+  | usesDefaultModel deps.flows decl = Just <$> Selection.resolveExecutionSelection (SelectionRuntime.assignmentIdFor (unWorkflowId (runJobWorkflowId job))) deps.decisions.catalog (Selection.defaultBinding deps.behaviorEnv.model deps.behaviorEnv.options) decl.execution job.executionRequest job.executionPermissions profile job.executionRootId now
   | isJust job.executionRequest = Left Selection.ExecutionBehaviorUnsupported
   | otherwise = Right Nothing
 
@@ -712,7 +713,7 @@ executionRuntime deps =
             profile = snapshot.sanctionedProfile,
             providers = deps.decisions.providers,
             baseEnv = deps.behaviorEnv,
-            runId = runCorrelationId snapshot.runId.unWorkflowId,
+            runId = runCorrelationId (unWorkflowId snapshot.runId),
             authorize = authority snapshot,
             transact = SelectionRuntime.selectionTransaction deps.appEnv deps.deliveryPool
           },
@@ -871,7 +872,7 @@ runSessionedAgent ::
   Eff (Workflow : AppEffects) (Either AgentRunFailure AgentRunResult)
 runSessionedAgent deps reader activeBehaviorEnv durableSelection resolvedProfile resolvedOverlays approvalPolicyForRun recordedIdentity job decl@AgentDecl {memory = MemoryPolicy {recallLimit = declaredRecallLimit}} sid = do
   prior <- runStep deps (StepName "recall") do
-    runTransaction (Reporting.bindSession (SelectionRuntime.assignmentIdFor (runJobWorkflowId job).unWorkflowId) (idText sid))
+    runTransaction (Reporting.bindSession (SelectionRuntime.assignmentIdFor (unWorkflowId (runJobWorkflowId job))) (idText sid))
     (liftIO (recallAgentLearnings ((.appEnv) deps) ((.deliveryPool) deps) declaredRecallLimit recordedIdentity (recallQuery decl (behaviorKindText ((.behavior) decl)) ((.triggerPayload) job))))
   behaviorE <-
     withSpan' "behavior" (spanArgs Internal) \traceSpan -> do
@@ -1178,7 +1179,7 @@ deliverOutputs deps policy sid job decl output = do
             Right (ApprovalWorkflow.ApprovalResolved _) -> pure (Right False)
     deliverInline ((ordinal, decl'), deliver) = do
       let runId = runJobWorkflowId job
-      decided <- case (identityText ((.identity) job), mkOutputTarget (runId.unWorkflowId :| [Text.pack (show ordinal)])) of
+      decided <- case (identityText ((.identity) job), mkOutputTarget (unWorkflowId runId :| [Text.pack (show ordinal)])) of
         (Right principal, Right target) -> do
           let action = EmitOutput decl'.kind target
           fmap (action,) <$> deps.actionAuthority.decide (declarationCoordinate principal) action
@@ -1194,7 +1195,7 @@ deliverOutputs deps policy sid job decl output = do
           for_ delivered \receipt ->
             appendRunEntry deps job (RunRecord.deliveredEntry "deliver-outputs" action receipt) >>= \case
               Right () -> pure ()
-              Left problem -> Log.logError (depsLogger deps) "record.output_delivered_unrecorded" ["reason" .= problem, Log.runIdKey .= runId.unWorkflowId]
+              Left problem -> Log.logError (depsLogger deps) "record.output_delivered_unrecorded" ["reason" .= problem, Log.runIdKey .= unWorkflowId runId]
           pure delivered
 
 finishRunFailure ::
@@ -2058,7 +2059,7 @@ logSinkResult logger job result =
     (levelFor ((.outcome) result))
     "sink.result"
     ( [ "agent" .= (agentNameText ((.agentName) job)),
-        Log.runIdKey .= (runJobWorkflowId job).unWorkflowId,
+        Log.runIdKey .= unWorkflowId (runJobWorkflowId job),
         "sink_kind" .= outputKindText ((.kind) result),
         "outcome" .= outcomeText ((.outcome) result)
       ]

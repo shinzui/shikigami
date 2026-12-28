@@ -32,7 +32,7 @@ tests =
         forM_
           [ "{\"executionId\":\"recorded-execution\",\"operationId\":\"accepted-operation\",\"runId\":\"recorded-run\",\"tag\":\"ExecutionOrigin\"}",
             "{\"conversationId\":\"conversation\",\"operationId\":\"accepted-operation\",\"runId\":\"recorded-run\",\"tag\":\"ConversationOrigin\",\"turnId\":\"turn\"}",
-            "{\"generation\":0,\"label\":\"step\",\"operationId\":\"accepted-operation\",\"tag\":\"FlowOrigin\",\"workflowId\":\"legacy:owner\"}"
+            "{\"generation\":0,\"label\":\"step\",\"operationId\":\"accepted-operation\",\"tag\":\"FlowOrigin\",\"workflowId\":\"recorded-owner\"}"
           ]
           \bytes -> do
             origin <- either assertFailure pure (Aeson.eitherDecode bytes :: Either String CreationOrigin)

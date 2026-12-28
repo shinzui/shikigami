@@ -9,7 +9,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as AliasText
 import Data.Time (addUTCTime)
 import Effectful (Eff)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowOutcome (Completed, ContinuedAsNew, Suspended), currentGeneration, loadStepIndex, runWorkflowWith)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowId, WorkflowOutcome (Completed, ContinuedAsNew, Suspended), currentGeneration, loadStepIndex, runWorkflowWith)
 import Keiro.Workflow.Awakeable (awakeableNamed)
 import Keiro.Workflow.Child (runChildWorkflow, spawnChild)
 import Keiro.Workflow.Gc (WorkflowGcPolicy (..), gcWorkflowsOnce)

@@ -19,7 +19,7 @@ import FlowPack.Watchdog.Waiting
 import Keiro.Timer qualified as Timer
 import Keiro.Workflow.Awakeable (AwakeableId)
 import Keiro.Workflow.Instance qualified as Workflow
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Types (unWorkflowName)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Error (StoreError)
 import Shikigami.Agent.Approval (ReviewRequestId, approvalTimeoutKind, reviewRequestIdText)
@@ -42,7 +42,7 @@ observeWaiting timeout requested associations = do
   workflows <- forM parents (readHeader timeout)
   assessed <- forM selected \association -> do
     let parent = WorkflowCoordinate association.parentName association.parentId
-        child = WorkflowCoordinate approvalWorkflowName.unWorkflowName (reviewRequestIdText association.review)
+        child = WorkflowCoordinate (unWorkflowName approvalWorkflowName) (reviewRequestIdText association.review)
     case filter ((== parent) . (.workflow)) workflows of
       [owner] | owner.status == HeaderUnavailable -> pure (Just (ApprovalObservation association.review parent Nothing ApprovalUnavailable owner.observedAt), Just parent)
       [owner] | owner.status `notElem` [HeaderRunning, HeaderSuspended] -> pure (Just (ApprovalObservation association.review parent Nothing ApprovalParentInactive owner.observedAt), Nothing)
@@ -57,12 +57,12 @@ observeWaiting timeout requested associations = do
   pure (WaitingPage workflows (catMaybes (map fst assessed)) (nub (omitted <> overflow <> [observation.workflow | observation <- workflows, observation.status == HeaderUnavailable] <> catMaybes (map snd assessed))))
   where
     timerFor parent review = do
-      pending <- bounded timeout (Timer.findPendingTimers (Timer.PendingTimerFilter (Just approvalWorkflowName.unWorkflowName) (Just (reviewRequestIdText review))) (Timer.PendingTimerPageRequest 1 Nothing))
+      pending <- bounded timeout (Timer.findPendingTimers (Timer.PendingTimerFilter (Just (unWorkflowName approvalWorkflowName)) (Just (reviewRequestIdText review))) (Timer.PendingTimerPageRequest 1 Nothing))
       pure case pending of
         Just (Right page) | page.next == Nothing -> case page.timers of
           [inspection]
             | validApprovalPayload inspection.timer.payload,
-              inspection.timer.processManagerName == approvalWorkflowName.unWorkflowName,
+              inspection.timer.processManagerName == unWorkflowName approvalWorkflowName,
               inspection.timer.correlationId == reviewRequestIdText review ->
                 (Just (ApprovalObservation review parent (Just inspection.timer.fireAt) ApprovalPending page.observedAt), Nothing)
           [] -> (Just (ApprovalObservation review parent Nothing ApprovalNoTimer page.observedAt), Nothing)
@@ -77,12 +77,12 @@ bounded duration action = do
 
 readHeader :: (WaitingEffects es) => Duration "watchdog-statement" -> WorkflowCoordinate -> Eff es WorkflowObservation
 readHeader duration workflow = do
-  observed <- bounded duration (Workflow.lookupInstance (WorkflowName workflow.name) (WorkflowId workflow.identifier))
+  observed <- bounded duration (Workflow.lookupStoredWorkflow workflow.name workflow.identifier)
   now <- liftIO getCurrentTime
   pure case observed of
     Nothing -> WorkflowObservation workflow Nothing HeaderUnavailable now
     Just Nothing -> WorkflowObservation workflow Nothing HeaderAbsent now
-    Just (Just row) ->
+    Just (Just Workflow.StoredWorkflow {instanceRow = row}) ->
       WorkflowObservation
         workflow
         (Just (fromIntegral row.generation))

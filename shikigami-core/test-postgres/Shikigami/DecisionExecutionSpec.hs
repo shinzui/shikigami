@@ -19,7 +19,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import Keiro.Timer qualified as Timer
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), runWorkflow, step)
+import Keiro.Workflow (StepName (..), WorkflowOutcome (..), runWorkflow, step, unWorkflowId)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
@@ -65,6 +65,7 @@ import Shikigami.Program.DecisionRunner
 import Shikigami.Program.Runtime (ProgramRuntime (..))
 import Shikigami.RouterWorkflowSpec qualified as Fixture
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -167,7 +168,7 @@ tests fixture =
                         )
                   )
               decisionEnv = Decision.DecisionEnv declaration [slot] (fixtureDecisionServices runtime.catalog) runtime.runtime Nothing evidence (Routing.RoutingRuntime (\_ -> error "unused routing catalog") (\_ _ _ -> error "unused routing evaluation")) runtime.timeoutMicros Nothing (const (pure ())) (const (pure ()))
-              parent = runWorkflow (WorkflowName "accepted-decision-slot") template.runId (Decision.runDecisionAccepted decisionEnv host policy (Decision.decide (Decision.decisionStep Decision.adaptiveSite Decision.UnaccountedCall (programRef investigationProgram)) alias (InvestigationInput "build" "early finding" "bounded catalog")))
+              parent = runWorkflow (knownWorkflowName "accepted-decision-slot") template.runId (Decision.runDecisionAccepted decisionEnv host policy (Decision.decide (Decision.decisionStep Decision.adaptiveSite Decision.UnaccountedCall (programRef investigationProgram)) alias (InvestigationInput "build" "early finding" "bounded catalog")))
               hold provider =
                 provider
                   & #complete
@@ -206,7 +207,7 @@ tests fixture =
               root <- right =<< run env (Roots.inspectRoot (maybe (error "root") id snapshot.selection.rootId))
               Shikigami.Execution.Counter.attemptNumber root.active @?= 2
               run env parent >>= (@?= Suspended)
-              run env (runWorkflow (WorkflowName "unrelated-ready-root") (WorkflowId "ready-during-decision") (step (StepName "progress") (pure True))) >>= (@?= Completed True)
+              run env (runWorkflow (knownWorkflowName "unrelated-ready-root") (knownWorkflowId "ready-during-decision") (step (StepName "progress") (pure True))) >>= (@?= Completed True)
               now <- getCurrentTime
               timer <- run env (Timer.claimDueTimer (addUTCTime 120 now)) >>= maybe (assertFailure "due observation timer did not progress") pure
               fired <- run env (observationFireAction timer)
@@ -227,7 +228,7 @@ tests fixture =
           readIORef count >>= (@?= 2)
           -- A committed parent result replays after implementations are retired.
           let retired = decisionEnv {Decision.services = decisionEnv.services & #programs .~ rightPure (programRegistry [])}
-          replayed <- run env (runWorkflow (WorkflowName "accepted-decision-slot") template.runId (Decision.runDecisionAccepted retired host policy (Decision.decide (Decision.decisionStep Decision.adaptiveSite Decision.UnaccountedCall (programRef investigationProgram)) alias (InvestigationInput "changed input ignored by replay" "finding" "catalog"))))
+          replayed <- run env (runWorkflow (knownWorkflowName "accepted-decision-slot") template.runId (Decision.runDecisionAccepted retired host policy (Decision.decide (Decision.decisionStep Decision.adaptiveSite Decision.UnaccountedCall (programRef investigationProgram)) alias (InvestigationInput "changed input ignored by replay" "finding" "catalog"))))
           replayed @?= final,
       testCase "an internal second call cannot escape the root attempt limit" $
         withDecision fixture (Map.insert R.ModelAttempts (R.Limited (rightPure (Shikigami.Execution.Quantity.parseResourceAmount 1)))) $ \env snapshot executor runtime evidence prepared load count _ -> do
@@ -251,7 +252,7 @@ withDecision fixture limits use = withConfiguredResourceFixture fixture id (limi
     let alias = rightPure (parseModelAlias "adaptive")
         binding = rightPure (modelBinding alias "1" "decision-fixture" "1" (stubModel & #modelId .~ "stub-investigate") emptyOptions Nothing)
         catalog = rightPure (modelCatalog [binding])
-        prepared = PreparedDecision (decisionPreparationId (toJSON ("accepted-decision" :: Text))) (runCorrelationId template.runId.unWorkflowId) template.runId initialDecisionGeneration investigationDecisionSlot (descriptor (programRef investigationProgram)) (toJSON (InvestigationInput "build" "finding" "bounded catalog")) (modelDescriptor binding) Nothing
+        prepared = PreparedDecision (decisionPreparationId (toJSON ("accepted-decision" :: Text))) (runCorrelationId (unWorkflowId template.runId)) template.runId initialDecisionGeneration investigationDecisionSlot (descriptor (programRef investigationProgram)) (toJSON (InvestigationInput "build" "finding" "bounded catalog")) (modelDescriptor binding) Nothing
     now <- getCurrentTime
     let assignment = assignmentIdFor ("typed-decision:" <> decisionPreparationIdText prepared.identity)
         selection = rightPure (resolveExecutionSelection assignment catalog (Left ExecutionAliasUnavailable) (Just (ExecutionPolicy alias [alias])) Nothing Nothing Nothing template.selection.rootId now)

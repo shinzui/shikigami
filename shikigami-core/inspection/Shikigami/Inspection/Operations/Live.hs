@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 -- | Live views share samples only within one immutable grant snapshot.
 module Shikigami.Inspection.Operations.Live (Live, newLive, graphRead, upgrade, GraphProvider) where
 
@@ -15,7 +17,7 @@ import Data.Time
 import Keiro.Ops.Http.Budget qualified as Budget
 import Keiro.Ops.Http.Feed qualified as Feed
 import Keiro.Wake qualified as Wake
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Network.WebSockets qualified as WS
 import Shikigami.AgentRun.Explanation qualified as E
@@ -43,7 +45,7 @@ graphRead refs store scope ref = do
       latest <- owner
       pure do
         e <- sample
-        unless (latest == Right run && e.root.identifier == (ownerId run).unWorkflowId && e.root.generation == fromIntegral (ownerGeneration run)) (Left E.Unavailable)
+        unless (latest == Right run && e.root.identifier == unWorkflowId (ownerId run) && e.root.generation == fromIntegral (ownerGeneration run)) (Left E.Unavailable)
         restrict scope (ownerTarget run) (referenceText ref) e
 
 -- Only follow the verified prefix. Never retain a private child deadline,
@@ -97,7 +99,7 @@ upgrade live@(Live _ replacements) provider inventory catalog hooks settings han
   let deliver :: IO a -> IO a
       deliver = Budget.withInspectionDelivery (inspectionLimitInt settings.deliveryDeadlineSeconds)
       valid = (== Just (Right ())) <$> timeout 500000 current
-      observe (WorkflowId raw) = do
+      observe (unWorkflowId -> raw) = do
         allowed <- valid
         case (provider, parseReference raw) of
           (Just sample, Just ref) | allowed && granted scope ReadGraph -> sample scope ref

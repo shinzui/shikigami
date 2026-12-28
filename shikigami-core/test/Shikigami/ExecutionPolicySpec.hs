@@ -16,7 +16,7 @@ import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector qualified as Vector
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (mkWorkflowId, unWorkflowId)
 import Shikigami.Behavior.Provider.Coordinate qualified as ProviderValue
 import Shikigami.Execution.Coordinate qualified as ExecutionValue
 import Shikigami.Execution.Payload (parsePayloadByteCount, parsePayloadDigest, parsePayloadId)
@@ -45,8 +45,8 @@ tests =
         assertBool "over budget" (isLeft (checkRequestSize defaultHarnessPolicy (bounds & #windowTokens .~ (size + 256 + 511)) request)),
       testCase "technical execution workflow identity has a stable separator-safe vector" do
         let workflow = executionWorkflowId (executionIdentity "execution:fixture")
-        workflow.unWorkflowId @?= "89a70fa2-523e-5bf7-908c-2bdeb675badb"
-        mkWorkflowId workflow.unWorkflowId @?= Right workflow,
+        unWorkflowId workflow @?= "89a70fa2-523e-5bf7-908c-2bdeb675badb"
+        mkWorkflowId (unWorkflowId workflow) @?= Right workflow,
       testCase "historical tool bindings retain unknown invoice cost and identical JSON" do
         let legacy = "{\"name\":\"observe\",\"revision\":\"1\",\"schemaDigest\":\"schema-digest\",\"recovery\":\"RepeatableObservation\"}"
         Aeson.eitherDecode @ToolBinding legacy @?= Right binding

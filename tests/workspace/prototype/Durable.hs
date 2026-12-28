@@ -24,7 +24,7 @@ import Data.Vector qualified as Vector
 import Effectful (Eff)
 import FixtureIdentity (fixtureRootId)
 import GHC.Generics (Generic)
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..), loadStepIndex)
+import Keiro.Workflow (WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Kikan.Shikigami.Binding.Authority (KikanEnSettings (..), authoritySettings, kikanAuthorityAdapter, loadKikanEnSettings)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Transaction (runTransaction)
@@ -196,7 +196,7 @@ workflowCase configFile prefix stage = do
               logger = Log.silentLogger,
               resolveRunProfile = \profile version -> pure (Left (UnknownProfile profile version))
             }
-        execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+        execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
         runtime = Agent.executionRuntime deps
         parent = right =<< Agent.runAgentRunWorkflow deps job
         metadata = right =<< run env (Execution.inspectExecution execution)

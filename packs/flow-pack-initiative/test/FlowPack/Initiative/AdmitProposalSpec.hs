@@ -22,7 +22,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowOutcome (..), unWorkflowId)
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.RunJob (RunJob (..), runJobWorkflowId)
 import Shikigami.Agent.Workflow qualified as Agent
@@ -74,7 +74,7 @@ tests fixture =
         admission <- admissionOf h row
         admission.stage @?= "launched"
         admission.digest @?= Policy.policyDigestText facts.digest
-        admission.coordinatorWorkflowId @?= Just (runJobWorkflowId coordinatorJob).unWorkflowId
+        admission.coordinatorWorkflowId @?= Just (unWorkflowId (runJobWorkflowId coordinatorJob))
         steps <- stepNames h job
         assertBool (show steps) (all (`elem` steps) ["initiative-admit", "objectives-initiative-admit", "initiative-fund", "objectives-initiative-grant", "objectives-initiative-staff", "initiative-launch", "emit-signal-initiative-admitted", "initiative-resolve"])
         -- Nobody was asked, and exactly one notice left, to the configured recipient.

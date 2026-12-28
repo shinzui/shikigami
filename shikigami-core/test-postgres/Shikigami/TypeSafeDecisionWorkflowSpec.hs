@@ -13,7 +13,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Effectful (liftIO)
 import Keiro.PGMQ qualified as Job
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), defaultWorkflowRunOptions, loadStepIndex, runWorkflowWith, step)
+import Keiro.Workflow (StepName (..), WorkflowOutcome (..), defaultWorkflowRunOptions, loadStepIndex, runWorkflowWith, step, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.Loader (loadAgent)
@@ -40,6 +40,7 @@ import Shikigami.RouterWorkflowSpec qualified as Fixture
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue qualified as Enqueue
 import Shikigami.Trigger.RequestKey qualified as RequestKey
+import Shikigami.Workflow.Identity (knownWorkflowName)
 import Shikumi.Decision.Setting (DecisionSetting (..))
 import Shikumi.Program (emptyParams, setDecisionSetting)
 import Shikumi.Stream qualified as SS
@@ -131,7 +132,7 @@ tests fixture =
                 pure Job.Done
               restored <- readOutcome app request
               toJSON restored @?= toJSON original
-              report <- either (assertFailure . show) pure =<< readDecisionReport (postgresDecisionEvidenceStore store.pool) (runCorrelationId (runJobWorkflowId request).unWorkflowId)
+              report <- either (assertFailure . show) pure =<< readDecisionReport (postgresDecisionEvidenceStore store.pool) (runCorrelationId (unWorkflowId (runJobWorkflowId request)))
               case report of
                 Just details -> do
                   length details.calls @?= 1
@@ -143,7 +144,7 @@ tests fixture =
           withShikigamiFreshDatabase fixture \connection -> do
             tracer <- noopTracer
             let app = AppEnv {connectionSettings = defaultConnectionSettings connection, tracer, metrics = Nothing, store = Nothing}
-                name = WorkflowName "test.shikigami-judgment-stream"
+                name = knownWorkflowName "test.shikigami-judgment-stream"
                 catalog = fixtureCatalog server.endpoint
                 prepared = fixturePrepared catalog
                 workflow = prepared.workflowId

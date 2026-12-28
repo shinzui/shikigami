@@ -15,7 +15,7 @@ import Data.Generics.Labels ()
 import Data.Text (Text)
 import Data.Text qualified as AliasText
 import Data.Time (UTCTime (..), fromGregorian)
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (mkWorkflowId, unWorkflowId)
 import Kioku.Id qualified as SinkSession
 import Shibuya.Core.Types (Attempt (..), Envelope (..), mkEnvelope)
 import Shikigami.Agent.DeclarationValue
@@ -384,7 +384,7 @@ identityBoundaryTests =
       testCase "a natural deduplication key derives a stable valid workflow ID" do
         let first = runJobWorkflowId sampleRunJob
         runJobWorkflowId sampleRunJob @?= first
-        mkWorkflowId first.unWorkflowId @?= Right first
+        mkWorkflowId (unWorkflowId first) @?= Right first
         case runJobWorkflowId ((sampleRunJob & #idempotencyKey .~ (fixtureRunKey "another:event"))) == first of
           False -> pure ()
           True -> assertFailure "distinct run keys collided"

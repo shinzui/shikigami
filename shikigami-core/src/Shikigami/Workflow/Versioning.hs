@@ -58,7 +58,7 @@ import Effectful.Error.Static (Error)
 import Effectful.Exception (catch, finally)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (JournalAppendOutcome (..), LeaseHeartbeat (..), PatchId (..), StepName (..), Workflow, WorkflowError (WorkflowJournalAppendError), WorkflowId (..), WorkflowJournalEvent (..), WorkflowLeaseLost (..), WorkflowName (..), WorkflowOutcome, WorkflowRunOptions (..), defaultWorkflowRunOptions, patchSetStepName, prepareJournalAppend, runWorkflowWith)
+import Keiro.Workflow (JournalAppendOutcome (..), LeaseHeartbeat (..), PatchId (..), StepName (..), Workflow, WorkflowError (WorkflowJournalAppendError), WorkflowId, WorkflowJournalEvent (..), WorkflowLeaseLost (..), WorkflowName, WorkflowOutcome, WorkflowRunOptions (..), defaultWorkflowRunOptions, patchSetStepName, prepareJournalAppend, runWorkflowWith, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Gc (WorkflowGcPolicy (..))
 import Keiro.Workflow.Instance (ClaimOutcome (..), claimInstance, releaseInstance)
 import Keiro.Workflow.Resume (WorkflowResumeOptions (..), defaultWorkflowResumeOptions)
@@ -193,11 +193,11 @@ prepareAdmittedInput name identity label value = do
   ingestion <- prepareJournalAppend name identity 0 (StepRecorded label.unStepName value now)
   pure do
     -- Same lifecycle lock used by the public journal's terminal writers.
-    lockWorkflowStepTx (workflowStepLockKey identity.unWorkflowId name.unWorkflowName 0 "__keiro_lifecycle__")
-    lockWorkflowStepTx (workflowStepLockKey identity.unWorkflowId name.unWorkflowName 0 label.unStepName)
-    original <- lookupStepResultTx identity.unWorkflowId name.unWorkflowName 0 label.unStepName
-    patches <- lookupStepResultTx identity.unWorkflowId name.unWorkflowName 0 patchSetStepName
-    markers <- workflowLifecycleMarkersTx identity.unWorkflowId name.unWorkflowName 0
+    lockWorkflowStepTx (workflowStepLockKey (unWorkflowId identity) (unWorkflowName name) 0 "__keiro_lifecycle__")
+    lockWorkflowStepTx (workflowStepLockKey (unWorkflowId identity) (unWorkflowName name) 0 label.unStepName)
+    original <- lookupStepResultTx (unWorkflowId identity) (unWorkflowName name) 0 label.unStepName
+    patches <- lookupStepResultTx (unWorkflowId identity) (unWorkflowName name) 0 patchSetStepName
+    markers <- workflowLifecycleMarkersTx (unWorkflowId identity) (unWorkflowName name) 0
     when (isNothing original && not (null markers)) (Tx.condemn >> throw (WorkflowJournalAppendError "an unadmitted terminal workflow cannot gain input"))
     when (isNothing original && isNothing patches) do
       snapshot >>= \case

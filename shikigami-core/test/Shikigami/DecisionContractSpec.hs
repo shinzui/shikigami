@@ -19,7 +19,6 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
 import Dhall qualified
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Behavior.Provider.Coordinate qualified as Coordinate
 import Shikigami.Decision.Contract
 import Shikigami.Decision.Contract qualified as Model
@@ -27,6 +26,7 @@ import Shikigami.Decision.ModelAlias qualified as Alias
 import Shikigami.Fixture.ExamplePack (triageDecisionSlot)
 import Shikigami.Log.Correlation (runCorrelationId)
 import Shikigami.Program.Decision
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.Adapter (ToPrompt)
 import Shikumi.Program (Demo (..), Params (..), Program (..), emptyParams, programShape)
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
@@ -55,7 +55,7 @@ model :: ModelDescriptor
 model = ModelDescriptor (fixtureModelAlias "triage") (fixtureModelRegistration "1") (modelDescriptorDigest (toJSON ("model" :: Text))) (Coordinate.providerCoordinate "stub") (Coordinate.providerCoordinate "stub") (Coordinate.providerCoordinate "in-process") (Coordinate.providerCoordinate "stub-a") Nothing (fixtureModelRegistration "stub-binding") (fixtureModelRegistration "1")
 
 prepared :: PreparedDecision
-prepared = PreparedDecision (decisionPreparationId (String "prepare-1")) (runCorrelationId "run-1") (WorkflowId "workflow-1") initialDecisionGeneration triageDecisionSlot (descriptor (programRef original)) (object ["request" .= ("hello" :: Text)]) model Nothing
+prepared = PreparedDecision (decisionPreparationId (String "prepare-1")) (runCorrelationId "run-1") (knownWorkflowId "workflow-1") initialDecisionGeneration triageDecisionSlot (descriptor (programRef original)) (object ["request" .= ("hello" :: Text)]) model Nothing
 
 tests :: TestTree
 tests =
@@ -202,11 +202,13 @@ tests =
         case toJSON outcome of
           Object fields -> assertBool "outcome shares the checked preparation commitment" (isLeft (eitherDecode @DecisionOutcome (encode (Object (KeyMap.insert "preparationId" (String "not-a-commitment") fields)))))
           _ -> assertFailure "outcome control was not an object"
-        -- The native runtime owns compatibility coordinates. The JSON adapter
-        -- keeps all historical strings rather than imposing new journal syntax.
-        forM_ ["", "legacy:workflow#1", "opaque λ"] \raw -> do
-          let value = prepared & #workflowId .~ WorkflowId raw
-          eitherDecode (encode value) @?= Right value,
+        -- Keiro parks a workflow whose id holds its delimiters, so no decision
+        -- of one can be replayed.
+        let renamed raw = case toJSON prepared of
+              Object fields -> eitherDecode @PreparedDecision (encode (Object (KeyMap.insert "workflowId" (String raw) fields)))
+              other -> eitherDecode (encode other)
+        renamed "opaque λ" @?= Right (prepared & #workflowId .~ knownWorkflowId "opaque λ")
+        forM_ ["", "legacy:workflow", "legacy#1"] \raw -> assertBool (show raw) (isLeft (renamed raw)),
       testCase "policy, preparation, outcome and failure round-trip" do
         let policy = DecisionPolicySnapshot [DecisionSlot triageDecisionSlot [descriptor (programRef original)] [fixtureModelAlias "triage"]] [model] Nothing
             outcome = DecisionOutcome prepared.identity prepared.program (Right (object ["answer" .= ("return" :: Text), "confidence" .= (0.9 :: Double)])) []

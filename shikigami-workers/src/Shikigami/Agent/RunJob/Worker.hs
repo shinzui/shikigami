@@ -38,7 +38,7 @@ import Data.Void (absurd)
 import Effectful (Eff, IOE, Limit (Limited), Persistence (Persistent), UnliftStrategy (ConcUnlift), runEff, withEffToIO, (:>))
 import Hasql.Pool qualified
 import Keiro.PGMQ (JobContext (..), JobOutcome (..), RetryDelay (..))
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowOutcome (..), unWorkflowId)
 import OpenTelemetry.Trace.Core qualified as Otel
 import Shibuya.Telemetry.Effect (SpanArguments, SpanKind (..), addAttribute, runTracing, withSpan')
 import Shikigami.Agent.Conversation qualified as Conversation
@@ -81,7 +81,7 @@ recordRunJobOutcome _ _ RunJob {routeKind = ExecutionOperationRoute} _ = pure ()
 recordRunJobOutcome logger pool job outcome = case outcome of
   Dead reason ->
     recordDeadLetter pool job.idempotencyKey reason >>= \case
-      Left _ -> Log.logError logger "worker.job.disposition_failed" ["run_id" .= (runJobWorkflowId job).unWorkflowId]
+      Left _ -> Log.logError logger "worker.job.disposition_failed" ["run_id" .= unWorkflowId (runJobWorkflowId job)]
       Right _ -> pure ()
   _ -> pure ()
 
@@ -397,7 +397,7 @@ runOneAgent env job =
       addAttribute traceSpan "agent.name" ((agentNameText ((.agentName) job)))
       addAttribute traceSpan "trigger.kind" (triggerKindText ((.triggerKind) job))
       addAttribute traceSpan "run.idempotency_key" ((runKeyText ((.idempotencyKey) job)))
-      addAttribute traceSpan "run.workflow_id" (runJobWorkflowId job).unWorkflowId
+      addAttribute traceSpan "run.workflow_id" (unWorkflowId (runJobWorkflowId job))
       liftIO do
         -- The resume loop of this process claims every running instance that
         -- has no lease, so the first drive holds the lease too (FRIC-86).
@@ -516,7 +516,7 @@ jobLog env job level event fields =
     level
     event
     ( [ "agent" .= (agentNameText ((.agentName) job)),
-        Log.runIdKey .= (runJobWorkflowId job).unWorkflowId,
+        Log.runIdKey .= unWorkflowId (runJobWorkflowId job),
         "trigger_kind" .= triggerKindText ((.triggerKind) job)
       ]
         <> fields

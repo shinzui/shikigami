@@ -12,7 +12,6 @@ import FlowPack.Watchdog.Classify
 import FlowPack.Watchdog.Observation
 import FlowPack.Watchdog.Observation.Read
 import FlowPack.Watchdog.Types
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Agent.Approval (parseReviewRequestId)
 import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
 import Shikigami.Coordination.Observation qualified as Coordinator
@@ -32,6 +31,7 @@ import Shikigami.StateRevision (advanceRevision, initialRevision)
 import Shikigami.WorkerSession.Input (workerCoordinate, workerSessionId)
 import Shikigami.WorkerSession.Observation qualified as Session
 import Shikigami.WorkerSession.Types qualified as Session
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -184,7 +184,7 @@ fixtureSubjects = do
       sessionId = workerSessionId "fixture-session"
       executionId = Owner.executionIdentity "fixture-execution"
       sessionMetadata = Session.SessionObservation sessionId initialRevision initialRevision initialRevision initialRevision initialRevision Session.Active (Session.ObjectiveRef (workerCoordinate "fixture") (workerCoordinate "objective")) (Just objectiveId) rootId identity Nothing Nothing Nothing Nothing 0 True instant
-      executionMetadata = Execution.ExecutionObservation executionId (WorkflowId "fixture-child") initialRevision initialRevision Owner.Active Nothing noPendingReceipts (Just rootId) (Just objectiveId) [] True True 0 Nothing instant
+      executionMetadata = Execution.ExecutionObservation executionId (knownWorkflowId "fixture-child") initialRevision initialRevision Owner.Active Nothing noPendingReceipts (Just rootId) (Just objectiveId) [] True True 0 Nothing instant
       objective = Objective.ObjectiveObservation objectiveId Objective.Open initialRevision initialRevision initialRevision goal [Objective.Member (Objective.RecordedAgent identity) [Objective.Coordinator]] [] [] 0 Nothing 0 True instant
       control = Coordinator.CoordinatorObservation objectiveId Nothing Nothing [] [] False True
       coordinator = SubjectObservation (ObjectiveCoordinator objectiveId) (Just objectiveId) (CoordinatorMark (CoordinatorActivity Objective.Open initialRevision Nothing Nothing 0 CoordinatorOpen)) [] (ObjectiveEvidence objectiveId initialRevision :| []) Complete (ObjectiveMetadata objective (Just control) [] []) [root] [] [] []

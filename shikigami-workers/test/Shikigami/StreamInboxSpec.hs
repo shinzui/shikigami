@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 module Shikigami.StreamInboxSpec (tests) where
 
 import Data.Aeson ((.=))
@@ -21,7 +23,7 @@ import Hasql.Transaction qualified as Tx
 import Keiro.Inbox (InboxRow (..), InboxStatus (InboxCompleted), KafkaDeliveryRef (..), lookupInbox)
 import Keiro.Inbox.Kafka (KafkaInboundRecord (..))
 import Keiro.Integration.Event (IntegrationContentType (ApplicationJson), IntegrationEvent (..), encodeJsonIntegrationEvent, integrationHeaders)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Pgmq (Message (..), MessageBody (..), MessageId (..), QueueName, ReadMessage (..), dropQueue, parseQueueName, readMessage)
 import Shibuya.Core.Ack (AckDecision (..))
@@ -386,7 +388,7 @@ chatEventBy actor source message activity payload =
       }
 
 workflowText :: WorkflowId -> Text
-workflowText (WorkflowId value) = value
+workflowText (unWorkflowId -> value) = value
 
 readCandidates :: Pool.Pool -> IO [(Text, Text, Maybe Text, Maybe Text, Maybe Text)]
 readCandidates pool =

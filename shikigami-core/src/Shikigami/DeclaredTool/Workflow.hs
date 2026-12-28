@@ -46,7 +46,7 @@ import Keiro.Workflow
   ( JournalAppendOutcome (..),
     StepName (..),
     Workflow,
-    WorkflowId (..),
+    WorkflowId,
     WorkflowJournalEvent (..),
     WorkflowName,
     currentRunGeneration,
@@ -56,6 +56,7 @@ import Keiro.Workflow
   )
 import Keiro.Workflow.Child (awaitChild, spawnChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Numeric.Natural (Natural)
@@ -66,6 +67,7 @@ import Shikigami.App (AppEffects)
 import Shikigami.Capability.Declared (ToolDecl, ToolName)
 import Shikigami.DeclaredToolStep.Generated.WorkflowRuntime qualified as Generated
 import Shikigami.Process.Attempt (AttemptResult, UncertainReason)
+import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), replayEarlierStepChild, stepChildId)
 
 -- | One call of a declared CLI tool, by name, with its arguments and a
 -- deadline of 1 to 720 minutes.
@@ -177,7 +179,7 @@ declaredToolStepWorkflowId DeclaredToolStepInput {parent, generation, key} = dec
 
 declaredToolChildId :: Text -> Int -> DeclarationCoordinate "tool-step-key" -> WorkflowId
 declaredToolChildId parent generation key =
-  WorkflowId (parent <> ":declared-tool:" <> Text.pack (show generation) <> ":" <> declarationCoordinateText key)
+  stepChildId StepChild {kind = DeclaredToolChild, parent, generation, key = declarationCoordinateText key}
 
 declaredToolStepWorkflow :: DeclaredToolRunners -> Maybe DeclaredToolStepInput -> Eff (Workflow : AppEffects) ToolStepOutcome
 declaredToolStepWorkflow runners supplied = do
@@ -215,17 +217,18 @@ runDeclaredToolChild ::
 runDeclaredToolChild agent identity key requested tools repository = do
   (_, parentId) <- currentWorkflow
   generation <- currentRunGeneration
-  let input = DeclaredToolStepInput {parent = parentId.unWorkflowId, generation, key, agent, identity, step = requested, tools, repository}
+  let input = DeclaredToolStepInput {parent = unWorkflowId parentId, generation, key, agent, identity, step = requested, tools, repository}
       childId = declaredToolStepWorkflowId input
-  child <- spawnChild declaredToolStepWorkflowName childId (pure (ToolFailed "the declared-tool child is driven from the workflow registry"))
-  now <- liftIO getCurrentTime
-  appendTx <- prepareJournalAppend declaredToolStepWorkflowName childId 0 StepRecorded {stepName = "ingest-declared-tool-step", result = Aeson.toJSON input, recordedAt = now}
-  admitted <-
-    runTransaction
-      ( appendTx >>= \case
-          JournalAppended {} -> pure (Right ())
-          JournalAlreadyPresent _ -> pure (Right ())
-          other -> Tx.condemn >> pure (Left (show other))
-      )
-  either (liftIO . ioError . userError) pure admitted
-  awaitChild child
+  replayEarlierStepChild StepChild {kind = DeclaredToolChild, parent = unWorkflowId parentId, generation, key = declarationCoordinateText key} do
+    child <- spawnChild declaredToolStepWorkflowName childId (pure (ToolFailed "the declared-tool child is driven from the workflow registry"))
+    now <- liftIO getCurrentTime
+    appendTx <- prepareJournalAppend declaredToolStepWorkflowName childId 0 StepRecorded {stepName = "ingest-declared-tool-step", result = Aeson.toJSON input, recordedAt = now}
+    admitted <-
+      runTransaction
+        ( appendTx >>= \case
+            JournalAppended {} -> pure (Right ())
+            JournalAlreadyPresent _ -> pure (Right ())
+            other -> Tx.condemn >> pure (Left (show other))
+        )
+    either (liftIO . ioError . userError) pure admitted
+    awaitChild child

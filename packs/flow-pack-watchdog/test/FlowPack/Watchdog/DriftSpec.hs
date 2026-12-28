@@ -41,7 +41,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Pool (Pool)
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), loadStepIndex)
+import Keiro.Workflow (StepName (..), WorkflowId, WorkflowName, WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Error (StoreError)
@@ -83,6 +83,7 @@ import Shikigami.RuntimePolicy (DefaultModelRequirement (DefaultModelOptional))
 import Shikigami.StateRevision (initialRevision)
 import Shikigami.WorkerSession.Input (workerSessionId)
 import Shikigami.WorkerSession.Types qualified as WorkerSessionOwner
+import Shikigami.Workflow.Identity (knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -293,7 +294,7 @@ decisionEnv h root =
     }
 
 workflowName :: WorkflowName
-workflowName = WorkflowName "shikigami.flow.spike"
+workflowName = knownWorkflowName "shikigami.flow.spike"
 
 runHarness :: Harness -> Decision.DecisionEnv -> WorkflowId -> Maybe (IO ()) -> IO (Either StoreError (WorkflowOutcome Value))
 runHarness h runtime workflow onAppend = do
@@ -332,7 +333,7 @@ objectiveState h = do
 
 decisionReport :: Harness -> WorkflowId -> IO DecisionEvidenceReport
 decisionReport h workflow = do
-  report <- right =<< readDecisionReport h.evidence (runCorrelationId workflow.unWorkflowId)
+  report <- right =<< readDecisionReport h.evidence (runCorrelationId (unWorkflowId workflow))
   maybe (assertFailure "decision report missing") pure report
 
 run :: AppEnv -> Eff AppEffects a -> IO a

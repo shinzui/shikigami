@@ -12,7 +12,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Shikigami.Agent.Command.PlaybookAdmission
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.Loader (loadAgentFile)
@@ -22,6 +22,7 @@ import Shikigami.Capability.Overlay (mkCapabilityId)
 import Shikigami.Playbook (Bundle (..), PinnedPlaybook (..), pinPlaybook)
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Site (WorkspaceSite (..))
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, listDirectory, makeAbsolute)
@@ -57,7 +58,7 @@ tests =
             fmap (.bundle.main) loaded @?= Right "two-repo-review"
             other <- load campaign.run "/elsewhere/bundle.dhall"
             assertBool "another bundle is refused for this run" (either (const True) (const False) other)
-            unrelated <- load (WorkflowId "another-run") campaign.bundle
+            unrelated <- load (knownWorkflowId "another-run") campaign.bundle
             fmap (.bundle.main) unrelated @?= Right "two-repo-review"
           Right NothingToCheck -> assertFailure "the run was not checked"
           Left problems -> assertFailure (show problems)
@@ -212,6 +213,6 @@ withCampaign use = withScratch \scratch -> do
   store <- openGrantStore state >>= either (assertFailure . show) pure
   let host = PreflightHost {approvals = emptyApprovals, store, stateDirectory = state, declaration}
       payload targets = object ["repositories" .= targets, "focus" .= ("x" :: Text)]
-      run = WorkflowId "campaign-run"
+      run = knownWorkflowId "campaign-run"
   pinned <- pinPlaybook bundle >>= either (assertFailure . show) pure
   use Campaign {home, a, b, state, host, decl, bundle, pinned, run, payload}

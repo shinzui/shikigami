@@ -388,7 +388,9 @@ library internal
     Shikigami.WorkerSession.Types
     Shikigami.WorkerSession.Workflow
     Shikigami.WorkerSessionLifecycle.Conformance
+    Shikigami.Workflow.Identity
     Shikigami.Workflow.Registry
+    Shikigami.Workflow.StepChild
     Shikigami.Workflow.Versioning
     Shikigami.Workspace.Admission
     Shikigami.Workspace.Catalog
@@ -539,7 +541,7 @@ library internal
     keiki,
     keiro,
     keiro-core,
-    keiro-pgmq ^>=0.26.0.0,
+    keiro-pgmq ^>=0.29.0.0,
     kioku-api,
     kioku-core,
     kiroku-store,
@@ -858,7 +860,9 @@ library
     Shikigami.WorkerSession.Transfer,
     Shikigami.WorkerSession.Types,
     Shikigami.WorkerSession.Workflow,
+    Shikigami.Workflow.Identity,
     Shikigami.Workflow.Registry,
+    Shikigami.Workflow.StepChild,
     Shikigami.Workflow.Versioning,
     Shikigami.Workspace.Admission,
     Shikigami.Workspace.Catalog,
@@ -923,8 +927,8 @@ library inspection
     http-media,
     http-types,
     keiro,
-    keiro-ops ==0.26.0.0,
-    keiro-ops-http ==0.26.0.0,
+    keiro-ops ==0.29.0.0,
+    keiro-ops-http ==0.29.0.0,
     kiroku-metrics ==0.4.0.1,
     kiroku-otel ==0.3.0.1,
     kiroku-store,
@@ -1014,6 +1018,7 @@ library flow-sdk
     Shikigami.StateRevision,
     Shikigami.WorkerSession.Observation,
     Shikigami.WorkerSession.Types,
+    Shikigami.Workflow.Identity,
     Shikigami.Workspace.Process,
     Shikigami.Workspace.ProcessObservation,
 
@@ -1108,7 +1113,7 @@ library local-host
     aeson,
     async,
     baikai,
-    baikai-mcp ^>=0.1.0.1,
+    baikai-mcp ^>=0.1.0.2,
     base,
     bytestring,
     case-insensitive,
@@ -1217,6 +1222,7 @@ test-suite shikigami-core-test
     Shikigami.TypeSafeDecisionSpec
     Shikigami.WireCompatSpec
     Shikigami.WorkerSessionPositionSpec
+    Shikigami.WorkflowIdentitySpec
     Shikigami.WorkspaceAdapterSpec
     Shikigami.WorkspaceCatalogSpec
     Shikigami.WorkspaceInstructionsSpec

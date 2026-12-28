@@ -24,8 +24,9 @@ module Shikigami.Agent.Preflight
   )
 where
 
-import Baikai.Agent (AgentRunRequest, CeilingViolation (TimeoutExceeded), ceilingViolations, parseAgentCapability, parseAgentProvider, renderCeilingViolation)
+import Baikai.Agent (AgentRunRequest (..), AgentSafety (..), CeilingViolation (TimeoutExceeded), ceilingViolations, parseAgentCapability, parseAgentProvider, renderCeilingViolation)
 import Baikai.Agent.Config (AgentConfigPaths (..), AgentJob (..), agentJob, agentJobRequest, defaultAgentConfigPaths, emptyAgentConfigPaths, loadAgentCeiling, renderAgentConfigError)
+import Baikai.ToolPolicy (AgentPolicyInput (ClaudeSettingsFile))
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -189,7 +190,7 @@ ceilingCheck name provider access needsArguments = do
           ( Just
               ( Problem
                   (Text.intercalate "; " (renderCeilingViolation <$> violations))
-                  ("widen the policy block of " <> file <> (if needsArguments then ", for example: policy { allow-provider-args #true }" else ""))
+                  ("widen the policy block of " <> file <> (if needsArguments then ", for example: policy { allow-provider-args #true; " <> (if provider == ClaudeCode then "allow-claude-settings #true " else "") <> "}" else ""))
               )
           )
   where
@@ -202,10 +203,13 @@ ceilingCheck name provider access needsArguments = do
           -- 32 MiB and carries the declared tools as provider arguments.
           shaped =
             job
-              { providerArgs = ["--settings" | needsArguments],
+              { providerArgs = ["--strict-mcp-config" | needsArguments],
                 outputLimit = Just 33554432
               }
-      pure (agentJobRequest shaped "preflight")
+          prepared = agentJobRequest shaped "preflight"
+          -- The gate hook reaches Claude Code in a settings file.
+          settings = if needsArguments && provider == ClaudeCode then Just (ClaudeSettingsFile "settings.json") else Nothing
+      pure prepared {safety = prepared.safety {policyInput = settings}}
     isTimeout = \case
       TimeoutExceeded {} -> True
       _ -> False

@@ -10,13 +10,14 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Shikigami.Agent.RunRecord
 import Shikigami.Authority (Action (EmitOutput), mkOutputKind, mkOutputTarget)
 import Shikigami.Fixture.RawOutput (rawOutput)
 import Shikigami.Output (OutputDecl (..), OutputReceipt (..), ResolvedOutputs (..))
 import Shikigami.Record
 import Shikigami.Record.Invariant
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -48,7 +49,7 @@ tests =
         violationsOf [admitted, allowed, withPayload delivered ["step" .= ("" :: Text)]] @?= [EffectOutsideStep 2 "output.delivered"]
         violationsOf [admitted, allowed, delivered, delivered] @?= [RepeatedEffect ("output.delivered " <> resource)],
       testCase "K8: two runs admitted under one key" $
-        (checkRun RunFacts {run = runId, keyAdmissions = [runId, WorkflowId "run-2", runId]} [admitted]).violations @?= [DuplicateAdmission [runId, WorkflowId "run-2"]],
+        (checkRun RunFacts {run = runId, keyAdmissions = [runId, knownWorkflowId "run-2", runId]} [admitted]).violations @?= [DuplicateAdmission [runId, knownWorkflowId "run-2"]],
       testCase "an effect naming no action is counted, not passed" do
         let result = check [admitted, event "process.finished" (object ["rule" .= ("build" :: Text)]), finished]
         result.violations @?= []
@@ -78,7 +79,7 @@ defaultKawaDigest :: OutputDecl
 defaultKawaDigest = rawOutput "kawa.digest" ["subjectType" .= ("agent-run" :: Text), "verb" .= ("agent.run.completed" :: Text)]
 
 runId :: WorkflowId
-runId = WorkflowId "run-1"
+runId = knownWorkflowId "run-1"
 
 resource :: Text
 resource = "local.report:run-1/0"

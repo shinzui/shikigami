@@ -7,7 +7,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Kioku.Id qualified as NominalId
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Decl
@@ -44,6 +44,7 @@ import Shikigami.Router.Catalog
   )
 import Shikigami.Router.SelectionLimit (SelectionLimit, parseSelectionLimit)
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -111,7 +112,7 @@ batchRequest :: Text -> Text -> DelegationRequest
 batchRequest key target = DelegationRequest {key = declarationCoordinate key, target = fixtureAgentName target, payload = Null}
 
 parentWorkflowId :: WorkflowId
-parentWorkflowId = WorkflowId "router-parent"
+parentWorkflowId = knownWorkflowId "router-parent"
 
 delegateCtx :: DelegateCtx
 delegateCtx =

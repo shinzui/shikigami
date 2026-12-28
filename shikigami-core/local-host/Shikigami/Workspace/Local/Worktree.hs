@@ -37,7 +37,7 @@ import Data.Char (isAlphaNum, isHexDigit)
 import Data.Functor ((<&>))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Record (RecordEntry, mkRecordEntry, mkRecordKind, recordErrorText)
@@ -155,7 +155,7 @@ openRunWorktree stateDirectory agent runId repository = case repository.placemen
   SeparateWorktree -> openWorktreeAt WorktreeAt {stateDirectory, agent, key = suffix, repository = repository.identity, source = repository.source, base = repository.base, git = noGitOptions}
   InPlace -> openInPlace
   where
-    suffix = Text.take 12 (Text.filter isHexDigit (Text.drop 7 (versionedDigest "shikigami.local-worktree/1" (runId.unWorkflowId, repositoryIdText repository.identity))))
+    suffix = Text.take 12 (Text.filter isHexDigit (Text.drop 7 (versionedDigest "shikigami.local-worktree/1" (unWorkflowId runId, repositoryIdText repository.identity))))
 
     openInPlace =
       inspectInPlace stateDirectory (Just runId) repository >>= \case
@@ -187,7 +187,7 @@ inspectInPlace stateDirectory asking repository =
     -- The run that holds the lock reopens without the clean-tree check: its
     -- own edits are what made the tree dirty. The lock records the base.
     Just (holder, base)
-      | Just holder == ((.unWorkflowId) <$> asking) ->
+      | Just holder == (unWorkflowId <$> asking) ->
           either (Left . GitFailed) (\branch -> Right HeldByRun {branch, base}) <$> gitIn repository.source ["symbolic-ref", "--short", "HEAD"]
       | otherwise -> pure (Left (CheckoutLocked holder))
     Nothing -> do
@@ -208,7 +208,7 @@ releaseRunWorktree stateDirectory runId RunWorktree {placement, repository}
   | otherwise = do
       let path = lockPath stateDirectory (repositoryDirectory repository)
       heldBy path >>= \case
-        Just (holder, _) | holder == runId.unWorkflowId -> removeFile path
+        Just (holder, _) | holder == unWorkflowId runId -> removeFile path
         _ -> pure ()
 
 lockPath :: FilePath -> FilePath -> FilePath
@@ -236,7 +236,7 @@ acquireLock path runId baseCommit = do
   case created of
     Right fd -> do
       closeFd fd
-      withFile path WriteMode (`hPutStr` Text.unpack (runId.unWorkflowId <> "\n" <> baseCommit <> "\n"))
+      withFile path WriteMode (`hPutStr` Text.unpack (unWorkflowId runId <> "\n" <> baseCommit <> "\n"))
       pure (Right ())
     Left (_ :: IOException) -> maybe (Left "unknown") (Left . fst) <$> heldBy path
 

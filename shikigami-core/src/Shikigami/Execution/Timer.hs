@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 -- | Observation deadlines use the one Shikigami timer dispatcher. A timer is
 -- owned by the generation that armed its opaque wake; it never signals a new
 -- generation after rotation.
@@ -13,7 +15,7 @@ import Effectful (Eff, IOE, (:>))
 import Effectful.Exception (throwIO)
 import Hasql.Transaction qualified as Tx
 import Keiro.Timer (TimerId (..), TimerRequest (..), TimerRow (..), cancelTimer, scheduleTimerOnceTx)
-import Keiro.Workflow (JournalAppendOutcome (..), Workflow, WorkflowError (..), WorkflowId (..), WorkflowJournalEvent (..), WorkflowName (..), awakeableStepPrefix, currentGeneration, currentRunGeneration, currentWorkflow, deterministicJournalId, prepareJournalAppend)
+import Keiro.Workflow (JournalAppendOutcome (..), Workflow, WorkflowError (..), WorkflowId, WorkflowJournalEvent (..), WorkflowName, awakeableStepPrefix, currentGeneration, currentRunGeneration, currentWorkflow, deterministicJournalId, prepareJournalAppend, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (awakeableIdText, awakeableIdToUuid)
 import Keiro.Workflow.Awakeable.Schema (AwakeableStatus (..), completeAwakeableTx, lookupAwakeableStatusTx)
 import Kiroku.Store.Effect (Store)
@@ -22,6 +24,7 @@ import Kiroku.Store.Types (EventId)
 import Shikigami.Execution.Attempt
 import Shikigami.Execution.Coordinate (executionGenerationInt)
 import Shikigami.Prelude hiding ((.=))
+import Shikigami.Workflow.Identity (parseWorkflowId, parseWorkflowName)
 
 data ObservationTimer = ObservationTimer
   { kind :: !Text,
@@ -33,10 +36,10 @@ data ObservationTimer = ObservationTimer
   deriving stock (Generic)
 
 instance ToJSON ObservationTimer where
-  toJSON value = Aeson.object ["kind" .= value.kind, "ownerName" .= value.ownerName.unWorkflowName, "ownerId" .= value.ownerId.unWorkflowId, "wake" .= value.wake, "reference" .= value.reference]
+  toJSON value = Aeson.object ["kind" .= value.kind, "ownerName" .= unWorkflowName value.ownerName, "ownerId" .= unWorkflowId value.ownerId, "wake" .= value.wake, "reference" .= value.reference]
 
 instance FromJSON ObservationTimer where
-  parseJSON = Aeson.withObject "ObservationTimer" \fields -> ObservationTimer <$> fields .: "kind" <*> (WorkflowName <$> fields .: "ownerName") <*> (WorkflowId <$> fields .: "ownerId") <*> fields .: "wake" <*> fields .: "reference"
+  parseJSON = Aeson.withObject "ObservationTimer" \fields -> ObservationTimer <$> fields .: "kind" <*> (fields .: "ownerName" >>= parseWorkflowName) <*> (fields .: "ownerId" >>= parseWorkflowId) <*> fields .: "wake" <*> fields .: "reference"
 
 armObservation :: (Workflow :> es, Store :> es, IOE :> es) => ExecutionWake -> JobReference -> Eff es ()
 armObservation wake reference = do
@@ -45,7 +48,7 @@ armObservation wake reference = do
 
 armSummaryObservation :: (Workflow :> es, Store :> es, IOE :> es) => UTCTime -> ExecutionWake -> JobReference -> Eff es ()
 armSummaryObservation deadline wake reference = do
-  (ownerName@(WorkflowName nameText), ownerId@(WorkflowId workflowText)) <- currentWorkflow
+  (ownerName@(unWorkflowName -> nameText), ownerId@(unWorkflowId -> workflowText)) <- currentWorkflow
   generation <- currentRunGeneration
   let request =
         TimerRequest

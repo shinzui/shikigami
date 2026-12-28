@@ -8,6 +8,31 @@ selected packages. Component bounds admit those pins. The Keiro DSL tool and
 the runtime use the same release, and `nix/qualification/cohort.json` records
 the solved runtime source and descriptor hashes.
 
+## Keiro 0.29 and Baikai 0.12 stage — selected 2026-12-28
+
+The fixed index moves to `2026-12-28T15:01:30Z`. All Keiro packages use
+0.29.0.0 and the three Kioku packages 0.16.0.0. Baikai core uses 0.12.0.0,
+Claude and OpenAI 0.8.0.0, agent 0.4.0.0, MCP 0.1.0.2, effectful 0.5.0.2,
+trace-otel 0.4.1.3 and TypeSafe 0.1.0.3. Shikumi and its tools use 0.6.0.0,
+with cache 0.2.2.0 and trace 0.3.3.0. Keiki moves to 0.10.0.0. Kiroku, Shibuya
+and PGMQ were already current. pg-migrate stays at 1.2.0.0, the newest that the
+Kioku and Keiro bounds admit. The frozen export holds 388 runtime packages.
+
+Kioku 0.16 admits Baikai 0.12, so the scoped `allow-newer` is gone and the solve
+needs no exception (FRIC-134).
+
+| Repository | Tag | Commit |
+| --- | --- | --- |
+| `mori://shinzui/keiro` | `keiro-0.29.0.0` | `17a7234d110bdb7422fa38c4136011702b020e64` |
+| `mori://shinzui/kioku` | `v0.16.0.0` | `7a18a79b248fefbcdcff34c6aea3da3d974c995f` |
+| `mori://shinzui/baikai` | `baikai-0.12.0.0` | `ede0344c12cc66cda924369bcb19bc6d1398ea73` |
+| `mori://shinzui/shikumi` | `shikumi-0.6.0.0` | `2dabcd4dbd6aa67f25e6651ec01bc25262ffec94` |
+
+Keiro makes workflow ids abstract and refuses `:` and `#` in them;
+[ADR 155](adr/0155-one-module-builds-every-workflow-id.md) records how Shikigami
+builds ids now. Databases need the
+[Keiro 0.29 rollout procedure](operations/keiro-0.29-rollout.md).
+
 ## Baikai MCP stage — selected 2026-12-01
 
 [Plan 142](plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider.md)

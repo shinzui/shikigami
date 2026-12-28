@@ -4,11 +4,12 @@
 -- the same bounded checkpoint adapter in a distinct, awaited native child.
 module Shikigami.Mandate.Workflow (registry, workflow, freshWorkflow, configuredHosts, Start (..), Seed (..), CycleStart (..), cycleWorkflowId) where
 
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Effectful (Eff, raise)
 import Effectful.Exception (throwIO)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), awaitStep, continueAsNew, currentRunGeneration, currentWorkflow, restoreSeed, step)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowId, awaitStep, continueAsNew, currentRunGeneration, currentWorkflow, restoreSeed, step)
 import Keiro.Workflow.Child (awaitChild, spawnChild)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
 import Kiroku.Store.Transaction (runTransaction)
@@ -24,6 +25,7 @@ import Shikigami.Objective.Types hiding (CreateRequest)
 import Shikigami.Prelude
 import Shikigami.RecurringCheckpointCycle.Generated.WorkflowRuntime qualified as Fresh
 import Shikigami.RecurringObjective.Generated.WorkflowRuntime qualified as Native
+import Shikigami.Workflow.Identity (scopedWorkflowId)
 import Shikigami.Workflow.Versioning qualified as Versioning
 
 newtype Start = Start {mandateId :: MandateId}
@@ -42,7 +44,7 @@ data CycleStart = CycleStart {mandateId :: !MandateId, revision :: !(StateRevisi
   deriving anyclass (ToJSON, FromJSON)
 
 cycleWorkflowId :: CycleStart -> WorkflowId
-cycleWorkflowId input = WorkflowId ("mandate-cycle:" <> input.mandateId.value <> ":" <> Text.pack (show (revisionNumber input.revision)))
+cycleWorkflowId input = scopedWorkflowId ("mandate-cycle" :| [input.mandateId.value]) (Text.pack (show (revisionNumber input.revision)))
 
 configuredHosts :: Objectives.ObjectiveRuntime -> Maybe (Owner.ObjectiveHost, AccessPrincipal -> Owner.ObjectiveHost)
 configuredHosts runtime = do

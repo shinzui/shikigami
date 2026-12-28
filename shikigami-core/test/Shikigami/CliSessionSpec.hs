@@ -5,7 +5,7 @@ module Shikigami.CliSessionSpec (tests, probeTests) where
 import Baikai.Content (AssistantContent (..), TextContent (..), ToolCall (..), ToolResultContent (..))
 import Baikai.Context (Context (..), emptyContext)
 import Baikai.Error (BaikaiError (..))
-import Baikai.Message (AssistantPayload (..), Message (..), ToolResultPayload (..), user)
+import Baikai.Message (AssistantPayload (..), Message (..), ToolProgress (..), ToolResultPayload (..), user)
 import Baikai.Options (Options, emptyOptions)
 import Baikai.Provider.Registry (ApiProvider (complete))
 import Baikai.Response (Response (..), responseError)
@@ -236,7 +236,7 @@ continue context response results =
          )
 
 resultFor :: ToolCall -> Text -> Bool -> Message
-resultFor call text failed = ToolResultMessage ToolResultPayload {toolCallId = call.id_, toolName = call.name, content = Vector.singleton (ToolResultText (TextContent text)), isError = failed, timestamp = Nothing}
+resultFor call text failed = ToolResultMessage ToolResultPayload {toolCallId = call.id_, toolName = call.name, content = Vector.singleton (ToolResultText (TextContent text)), isError = failed, progress = ToolFinished, timestamp = Nothing}
 
 assistantWith :: [AssistantContent] -> Message
 assistantWith blocks = AssistantMessage AssistantPayload {content = Vector.fromList blocks, usage = zeroUsage, stopReason = ToolUse, errorMessage = Nothing, timestamp = Nothing}

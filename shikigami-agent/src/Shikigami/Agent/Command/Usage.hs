@@ -6,12 +6,12 @@ import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
 import Shikigami.AgentRun.Usage qualified as U
 import Shikigami.App.Config (AppConfig, revealSecretText)
 import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Migrations (verifyShikigamiMigrations)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import System.Exit (die)
 
 data Scope = Run Text | Conversation Text deriving stock (Eq, Show)
@@ -24,7 +24,7 @@ runUsage scope json offset config
       result <- try @IOException do
         verifyShikigamiMigrations connection
         withStore (defaultConnectionSettings connection) \store -> case scope of
-          Run wid -> U.readRunUsage store (WorkflowId wid) offset
+          Run raw -> either (const (pure (Left U.Missing))) (\wid -> U.readRunUsage store wid offset) (checkWorkflowId raw)
           Conversation key -> U.readConversationUsage store key offset
       case either (const (Left U.Unavailable)) id result of
         Left U.Missing -> die "no admission for this run"

@@ -64,6 +64,7 @@ import Shikigami.Trigger.Scheduler (SchedulerEnv (..), runSchedulerTimerWorker)
 import Shikigami.WorkerSession.Capability qualified as Workers
 import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Types
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.Process qualified as Process
@@ -102,7 +103,7 @@ tests fixture = withResource (newMVar Map.empty) (const (pure ())) $ \resource -
         owned w.base (runWorkflow Agent.agentRunWorkflowName parent body) >>= (@?= Suspended)
         owned w.base (runChildWorkflow defaultWorkflowRunOptions Approval.approvalWorkflowName (Approval.approvalWorkflowId review) (Approval.approvalWorkflow notifier Nothing)) >>= (@?= Suspended)
         (permission, _) <- acceptedTool w True
-        (snapshot, operation) <- acceptedTool (w & #message . #childWorkflowId .~ Just (WorkflowId "watchdog-command-run")) False
+        (snapshot, operation) <- acceptedTool (w & #message . #childWorkflowId .~ Just (knownWorkflowId "watchdog-command-run")) False
         command <- runningCommand w snapshot operation
         grant <- right (resolveObservationGrant (Just w.settings) w.identity)
         page <- owned w.base (observePage grant defaultObservationBounds initialCursor) >>= right
@@ -161,7 +162,7 @@ tests fixture = withResource (newMVar Map.empty) (const (pure ())) $ \resource -
           policy @?= Right Nothing
           mapM_
             ( \command -> do
-                result <- owned w.base (runWorkflow (WorkflowName "watchdog-authority-probe") (WorkflowId (Text.pack (show command))) (FlowWorkers.runWorkers w.deps.coordination denyAll run policy (FlowWorkers.command (declarationCoordinate "refused") command)))
+                result <- owned w.base (runWorkflow (knownWorkflowName "watchdog-authority-probe") (knownWorkflowId (Text.pack (show command))) (FlowWorkers.runWorkers w.deps.coordination denyAll run policy (FlowWorkers.command (declarationCoordinate "refused") command)))
                 assertBool "command refused" (case result of Completed (Left _) -> True; _ -> False)
             )
             commands
@@ -298,7 +299,7 @@ runningCommand w snapshot operation = do
       digest = workspaceCoordinate ("sha256:" <> Text.replicate 64 "a")
   catalog <- right (mkWorkspaceCatalog [RepositoryPolicy (repositoryId "mori://fixture/repository") (workspaceLocator "/approved/source") [base] base (workspaceCoordinate "qualification")])
   repository <- right (resolveRepository catalog (repositoryId "mori://fixture/repository") Nothing)
-  let request = WorkspaceRequest (WorkflowId "watchdog-command") Nothing (maybe (error "no root") id snapshot.selection.rootId) snapshot.identity snapshot.identity initialRevision
+  let request = WorkspaceRequest (knownWorkflowId "watchdog-command") Nothing (maybe (error "no root") id snapshot.selection.rootId) snapshot.identity snapshot.identity initialRevision
   (binding, _) <- P.runTx w.base (Workspaces.reserveWorkspaceTx "/private/owned-workspaces" request repository) >>= right
   _ <- P.runTx w.base (Workspaces.markWorkspaceReadyTx binding) >>= right
   now <- getCurrentTime

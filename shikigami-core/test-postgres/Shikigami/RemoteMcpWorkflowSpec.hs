@@ -29,7 +29,7 @@ import Effectful (Eff)
 import Effectful.Dispatch.Static (unsafeEff_)
 import Effectful.Error.Static (throwError)
 import GHC.Generics (Generic)
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowOutcome (..), unWorkflowId)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.Decl (Behavior (..))
@@ -301,7 +301,7 @@ withRemoteSkill databaseFixture label body =
       now <- getCurrentTime
       let envelope = Resources.Envelope (Map.fromList [(d, Resources.ExplicitlyUnbounded) | d <- [minBound .. maxBound]]) (addUTCTime 3600 now)
       job <- expectRight =<< run appEnv (enrollRootRun envelope (capabilityJob agent (label <> ":run")))
-      let execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+      let execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
       body Harness {appEnv, job, execution, depsFor, depsWith, acquisitions, turns, observations}
 
 overlayName :: Text

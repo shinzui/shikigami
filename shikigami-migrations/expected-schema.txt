@@ -4,7 +4,7 @@ column	action_record.kind	text not null
 column	action_record.payload	jsonb not null
 column	action_record.principal	text not null
 column	action_record.run_id	text
-column	action_record.seq	bigint not null
+column	action_record.seq	bigint not null generated always as identity
 column	action_record.tier	text not null
 column	adaptive_checkpoint_listeners.generation	integer not null
 column	adaptive_checkpoint_listeners.listener	jsonb not null
@@ -99,9 +99,9 @@ column	execution_capacity_tickets.instance_id	integer
 column	execution_capacity_tickets.owner	text
 column	execution_capacity_tickets.phase	text not null default 'waiting'::text
 column	execution_capacity_tickets.root_key	text not null
-column	execution_capacity_tickets.sequence	bigint not null
+column	execution_capacity_tickets.sequence	bigint not null generated always as identity
 column	execution_capacity_tickets.ticket_key	text not null
-column	execution_instances.instance_id	integer not null
+column	execution_instances.instance_id	integer not null generated always as identity
 column	execution_instances.started_at	timestamp with time zone not null default now()
 column	execution_operations.operation_id	text not null
 column	execution_operations.request	jsonb not null
@@ -126,7 +126,7 @@ column	execution_selections.state	jsonb not null
 column	execution_summary_candidates.attempt_id	text not null
 column	execution_summary_candidates.execution_id	text not null
 column	execution_summary_candidates.operation_id	text not null
-column	execution_summary_candidates.sequence	bigint not null
+column	execution_summary_candidates.sequence	bigint not null generated always as identity
 column	execution_summary_candidates.state	jsonb not null
 column	execution_transcript_operations.dispatches	jsonb not null default '{}'::jsonb
 column	execution_transcript_operations.execution_id	text not null
@@ -299,7 +299,7 @@ column	objective_tracker_observations.disposition	text not null
 column	objective_tracker_observations.observation	jsonb not null
 column	objective_tracker_observations.observation_key	text not null
 column	objective_tracker_observations.observed_at	timestamp with time zone
-column	objective_tracker_observations.position	bigint not null
+column	objective_tracker_observations.position	bigint not null generated always as identity
 column	objective_tracker_proposals.binding_id	text not null
 column	objective_tracker_proposals.proposal_id	text not null
 column	objective_tracker_proposals.state	jsonb not null
@@ -326,7 +326,7 @@ column	operator_audit.operation_ref	text
 column	operator_audit.outcome	text not null
 column	operator_audit.policy_revision	text not null
 column	operator_audit.recorded_at	timestamp with time zone not null default clock_timestamp()
-column	operator_audit.seq	bigint not null
+column	operator_audit.seq	bigint not null generated always as identity
 column	operator_audit.subject	text not null
 column	operator_audit.target_ref	text
 column	operator_previews.command_kind	text not null
@@ -422,7 +422,7 @@ column	run_skips.idempotency_key	text not null
 column	run_skips.occurred_at	timestamp with time zone not null default now()
 column	run_skips.principal_id	text
 column	run_skips.reason	text not null
-column	run_skips.run_skip_id	bigint not null
+column	run_skips.run_skip_id	bigint not null generated always as identity
 column	run_skips.stage	text not null
 column	sanctioned_execution_profiles.created_at	timestamp with time zone not null default now()
 column	sanctioned_execution_profiles.issuer	text not null

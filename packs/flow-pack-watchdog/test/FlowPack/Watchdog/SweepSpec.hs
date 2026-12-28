@@ -37,7 +37,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Outbox qualified as Outbox
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowOutcome (..), WorkflowRunOptions (..), loadStepIndex, runWorkflowWith)
+import Keiro.Workflow (StepName (..), WorkflowOutcome (..), WorkflowRunOptions (..), loadStepIndex, runWorkflowWith)
 import Kikan.Shikigami.Binding.Outputs (DanwaTarget (..), danwaConversationKind)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (Flow))
@@ -74,6 +74,7 @@ import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Types (SessionAdmission (..), SessionScope (..), sessionIdFor)
 import Shikigami.WorkerSessionCapabilitySpec qualified as CapabilityFixture
 import Shikigami.WorkerSessionStoreSpec (withFixture)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.Value (workspaceCoordinate)
@@ -256,7 +257,7 @@ withSweepCount count fixture use = withFixture fixture \env admission access -> 
   let before = addUTCTime (-120) page.observedAt
       earlier = page & #observedAt .~ before
   sweep <- newSweepId
-  let origin = Ledger.SweepOrigin agentRunWorkflowName (WorkflowId "watchdog-prior") before principal
+  let origin = Ledger.SweepOrigin agentRunWorkflowName (knownWorkflowId "watchdog-prior") before principal
   _ <- right =<< run env (runTransaction (Ledger.openSweep sweep origin (snapshotGrant grant)))
   pool <- Ledger.newIdentityPool (map (.subject) page.subjects)
   _ <- right =<< run env (runTransaction (Ledger.recordSweepPage sweep Liveness before pool (classifyPage (grantWindows grant) earlier Map.empty)))
@@ -320,7 +321,7 @@ withDriftSweep fixture use = DriftFixture.withHarness fixture \h -> do
 seedMarks :: AppEnv -> ObservationGrant -> ObservationPage -> IO ()
 seedMarks env grant page = do
   sweep <- newSweepId
-  let origin = Ledger.SweepOrigin agentRunWorkflowName (WorkflowId "watchdog-prior") page.observedAt (grantPrincipal grant)
+  let origin = Ledger.SweepOrigin agentRunWorkflowName (knownWorkflowId "watchdog-prior") page.observedAt (grantPrincipal grant)
   _ <- right =<< run env (runTransaction (Ledger.openSweep sweep origin (snapshotGrant grant)))
   pool <- Ledger.newIdentityPool (map (.subject) page.subjects)
   _ <- right =<< run env (runTransaction (Ledger.recordSweepPage sweep Liveness page.observedAt pool (classifyPage (grantWindows grant) page Map.empty)))

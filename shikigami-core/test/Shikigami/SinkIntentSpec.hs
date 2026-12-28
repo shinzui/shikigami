@@ -12,7 +12,6 @@ import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
 import Data.UUID qualified as UUID
 import Keiro.Integration.Event (IntegrationEvent (..))
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kioku.Id qualified as SinkSession
 import Shikigami.Agent.Name qualified as Name
 import Shikigami.Agent.Principal (AgentIdentity (UnresolvedLegacyIdentity, VerifiedIdentity), mkAgentPrincipal)
@@ -25,6 +24,7 @@ import Shikigami.Sink.Intent
     decodeSinkIntentEvent,
     sinkIntentEvent,
   )
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
@@ -78,7 +78,7 @@ tests =
       -- The enqueuing run rides on the intent so the publisher records the
       -- delivery against it (plan 135, M6); an intent written before has none.
       testCase "an intent carries its enqueuing run, and one without it still decodes" do
-        let withRun = (intentFor canonicalSink) {run = Just (WorkflowId "run-workflow-1")}
+        let withRun = (intentFor canonicalSink) {run = Just (knownWorkflowId "run-workflow-1")}
             strict = LazyByteString.toStrict (encode withRun)
         ByteString.isInfixOf "\"run\":\"run-workflow-1\"" strict @?= True
         eitherDecodeStrict strict @?= Right withRun

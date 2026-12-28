@@ -30,10 +30,9 @@ import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Timer qualified as Timer
-import Keiro.Workflow (WorkflowOutcome (Suspended), defaultWorkflowRunOptions, runWorkflow)
+import Keiro.Workflow (WorkflowOutcome (Suspended), defaultWorkflowRunOptions, runWorkflow, unWorkflowName)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
@@ -70,6 +69,7 @@ import Shikigami.WorkerSession.Observation
 import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Types
 import Shikigami.WorkerSessionStoreSpec (withFixture)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Process qualified as Process
 import Shikigami.Workspace.ProcessStore qualified as ProcessStore
 import Shikigami.Workspace.Types qualified as Workspace
@@ -208,7 +208,7 @@ tests fixture =
           assertBool "uncorrelated approval is not a wait" (all (not . any isApprovalWait . (.waits)) unknown.subjects)
           run env (runTransaction (ApprovalMetadata.recordApprovalAssociationTx review agentRunWorkflowName parent)) >>= (@?= Right ())
           run env (runTransaction (ApprovalMetadata.recordApprovalAssociationTx review agentRunWorkflowName parent)) >>= (@?= Right ())
-          timerPage <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just ApprovalWorkflow.approvalWorkflowName.unWorkflowName) (Just (Approval.reviewRequestIdText review))) (Timer.PendingTimerPageRequest 1 Nothing))
+          timerPage <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just (unWorkflowName ApprovalWorkflow.approvalWorkflowName)) (Just (Approval.reviewRequestIdText review))) (Timer.PendingTimerPageRequest 1 Nothing))
           deadline <- case timerPage.timers of
             [timer] -> pure timer.timer.fireAt
             _ -> assertFailure "expected one owner approval timer"
@@ -226,7 +226,7 @@ tests fixture =
           assertBool "exact approval timer fired" (maybe False (const True) fired)
           expired <- right =<< run env (Watchdog.observePage grant Watchdog.defaultObservationBounds Watchdog.initialCursor)
           assertBool "fired timer no longer waits" (all (not . any isApprovalWait . (.waits)) expired.subjects)
-          run env (runTransaction (ApprovalMetadata.recordApprovalAssociationTx review agentRunWorkflowName (WorkflowId "another-parent"))) >>= (@?= Left ApprovalMetadata.ApprovalAssociationConflict),
+          run env (runTransaction (ApprovalMetadata.recordApprovalAssociationTx review agentRunWorkflowName (knownWorkflowId "another-parent"))) >>= (@?= Left ApprovalMetadata.ApprovalAssociationConflict),
       testCase "sparse active populations use indexes after terminal history accumulates" $
         withObjective fixture \env admission _ -> do
           access <- right =<< run env (Store.authorizeSession (sessionIdFor admission) admission.context.identity (pure (Right ())))
@@ -321,7 +321,7 @@ tests fixture =
           start env otherAccess
           ExecutionFixture.withFixtureIn env \_ snapshot _ -> do
             assignment <- right (parseAssignmentKey "watchdog-second-execution")
-            let other = snapshot & #selection . #assignmentId .~ assignment & #executionId .~ Execution.executionIdFor assignment & #runId .~ WorkflowId "watchdog-second-run"
+            let other = snapshot & #selection . #assignmentId .~ assignment & #executionId .~ Execution.executionIdFor assignment & #runId .~ knownWorkflowId "watchdog-second-run"
             run env (ExecutionStore.admitExecution other) >>= (@?= Right Accepted)
             grant <- fixtureGrantWithLimit 3
             first <- right =<< run env (Watchdog.observePage grant Watchdog.defaultObservationBounds Watchdog.initialCursor)

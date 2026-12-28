@@ -226,8 +226,8 @@ keiro-inspect:
     report="$(cabal run -v0 keiro-dsl -- inspect domain/shikigami.keiro-workspace --format=json)"
     printf '%s\n' "$report"
     fail() { echo "keiro-inspect: $1" >&2; exit 1; }
-    printf '%s' "$report" | grep -q '"languageSupport":"candidate"' \
-      || fail "the effective contract is not the expected Language 6 candidate"
+    printf '%s' "$report" | grep -q '"languageSupport":"stable"' \
+      || fail "the effective contract is not the expected stable Language 6"
     forms="$(printf '%s' "$report" | grep -o '"sourceForm":"[^"]*"' | sort -u)"
     [ "$forms" = '"sourceForm":"declared"' ] \
       || fail "a member does not declare its language version: $forms"
@@ -236,7 +236,7 @@ keiro-inspect:
       || fail "a member's effective language version is not 6: $versions"
     members="$(printf '%s' "$report" | grep -o '"sourceForm"' | wc -l | tr -d ' ')"
     [ "$members" -ge 1 ] || fail "the workspace reported no members"
-    echo "keiro-inspect: $members member(s), all declared at language 6 (candidate)"
+    echo "keiro-inspect: $members member(s), all declared at language 6 (stable)"
 
 keiro-topology-check:
     cabal run -v0 keiro-dsl -- topology domain/shikigami.keiro-workspace --check shikigami-core/data/shikigami.topology.json

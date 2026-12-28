@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 module Shikigami.AgentRun.IndexSpec (tests) where
 
 import Control.Monad (forM_, replicateM_)
@@ -13,7 +15,7 @@ import Data.Text qualified as Text
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.PGMQ (Job (..), QueueRef (..))
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..), WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowId, WorkflowOutcome (..), unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema (registerChildTx)
 import Keiro.Workflow.Instance (WorkflowStatus (..), recordCrashTx, upsertInstanceTx)
@@ -46,6 +48,7 @@ import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue (addressedRunJob, ensureRunQueue)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -132,7 +135,7 @@ tests fixture =
         Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.MissingAdmission)
         admit store older (Just job.agentName)
         seedInstance store older WfRunning Nothing [("ingest-job", toJSON job)]
-        _ <- right =<< runStoreIO store (runTransaction (recordCrashTx older.unWorkflowId agentRunWorkflowName.unWorkflowName "private"))
+        _ <- right =<< runStoreIO store (runTransaction (recordCrashTx (unWorkflowId older) (unWorkflowName agentRunWorkflowName) "private"))
         retry <- observe older
         map (.reason) retry.nodes @?= ["retrying"]
         observe older >>= (@?= retry)
@@ -142,8 +145,8 @@ tests fixture =
         terminal.edges @?= []
         map (.action) terminal.nodes @?= [Nothing],
       testCase "cycles, completed results and oversized child sets cannot authorize an action" $ withFixture fixture \store -> do
-        let name = agentRunWorkflowName.unWorkflowName
-            link parent child = registerChildTx child.unWorkflowId name parent.unWorkflowId name (childResultStepName child)
+        let name = unWorkflowName agentRunWorkflowName
+            link parent child = registerChildTx (unWorkflowId child) name (unWorkflowId parent) name (childResultStepName child)
             check run = do
               view <- right =<< Explain.explainRun store run (pure job.occurredAt) Nothing
               view.coverage @?= Explain.Partial
@@ -158,7 +161,7 @@ tests fixture =
             ( runTransaction do
                 link older older
                 link middle middle
-                forM_ [1 .. 101 :: Int] (link newer . WorkflowId . Text.pack . show)
+                forM_ [1 .. 101 :: Int] (link newer . knownWorkflowId . Text.pack . show)
             )
         mapM_ check [older, middle, newer],
       testCase "checked limits and canonical cursor bounds" do
@@ -206,8 +209,8 @@ tests fixture =
         seedInstance store middle WfCompleted Nothing [("ingest-job", Aeson.Null)]
         admit store newer (Just job.agentName)
         seedInstance store newer WfCompleted Nothing [("ingest-job", toJSON job), ("deliver-outputs", Aeson.String "bad")]
-        let missingIngest = WorkflowId "missing-ingest"
-            cancelled = WorkflowId "cancelled"
+        let missingIngest = knownWorkflowId "missing-ingest"
+            cancelled = knownWorkflowId "cancelled"
         admit store missingIngest (Just job.agentName)
         seedInstance store missingIngest WfCompleted Nothing []
         admit store cancelled (Just job.agentName)
@@ -224,13 +227,13 @@ tests fixture =
         admit store newer (Just alpha)
         first <- readPage store 1 Nothing Nothing
         next <- successor first
-        query store 1 Nothing (Just next) >>= (@?= Left (RunIndexRecordInvalid older.unWorkflowId))
+        query store 1 Nothing (Just next) >>= (@?= Left (RunIndexRecordInvalid (unWorkflowId older)))
         append store middle (Just alpha) "run.admitted" (object [])
-        query store 1 Nothing Nothing >>= (@?= Left (RunIndexRecordInvalid middle.unWorkflowId))
-        let badDelivery = WorkflowId "missing-location"
+        query store 1 Nothing Nothing >>= (@?= Left (RunIndexRecordInvalid (unWorkflowId middle)))
+        let badDelivery = knownWorkflowId "missing-location"
         admit store badDelivery (Just alpha)
         append store badDelivery (Just alpha) "output.delivered" (object [])
-        query store 1 Nothing Nothing >>= (@?= Left (RunIndexRecordInvalid badDelivery.unWorkflowId)),
+        query store 1 Nothing Nothing >>= (@?= Left (RunIndexRecordInvalid (unWorkflowId badDelivery))),
       testCase "store errors from either read fail the page with a safe diagnostic" $ withFixture fixture \store -> do
         admit store older (Just alpha)
         right =<< Pool.use store.pool (Session.script "DROP TABLE shikigami.agent_run_requests")
@@ -313,7 +316,7 @@ tests fixture =
           case failed of
             Right (Completed (Left (PermanentAgentRunFailure _))) -> pure ()
             other -> assertFailure (show other)
-          let failedWorkflow = WorkflowId "failed-workflow"
+          let failedWorkflow = knownWorkflowId "failed-workflow"
           admit store failedWorkflow (Just job.agentName)
           seedInstance store failedWorkflow WfFailed (Just ("token=private " <> Text.replicate 1000 "x")) [("ingest-job", toJSON job)]
           page <- readPage store 10 Nothing Nothing
@@ -382,12 +385,12 @@ successor :: RunIndexPage -> IO RunCursor
 successor page = maybe (assertFailure "expected a next cursor") pure page.next
 
 seedInstance :: KirokuStore -> WorkflowId -> WorkflowStatus -> Maybe Text -> [(Text, Value)] -> IO ()
-seedInstance store (WorkflowId workflowId) status lastError steps =
+seedInstance store (unWorkflowId -> workflowId) status lastError steps =
   right
     =<< runStoreIO
       store
       ( runTransaction do
-          let WorkflowName workflowName = agentRunWorkflowName
+          let workflowName = unWorkflowName agentRunWorkflowName
               generation = 2
           upsertInstanceTx workflowId workflowName generation status lastError
           forM_ steps \(stepName, result) ->
@@ -414,9 +417,9 @@ deliver :: KirokuStore -> WorkflowId -> Text -> Text -> IO ()
 deliver store runId step path = append store runId Nothing "output.delivered" (object ["step" .= step, "location" .= path])
 
 older, middle, newer :: WorkflowId
-older = WorkflowId "older"
-middle = WorkflowId "middle"
-newer = WorkflowId "newer"
+older = knownWorkflowId "older"
+middle = knownWorkflowId "middle"
+newer = knownWorkflowId "newer"
 
 alpha, beta :: AgentName
 alpha = checked (mkAgentName "alpha")

@@ -36,7 +36,7 @@ import Hasql.Pool qualified as Pool
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions qualified as Sessions
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Numeric.Natural (Natural)
 import Shikigami.Attestation.CallFacts
 import Shikigami.Attestation.Compliance (ComplianceRollUp, evaluateCallFacts)
@@ -48,6 +48,7 @@ import Shikigami.Behavior.Provider.Coordinate (providerCoordinate, providerCoord
 import Shikigami.Decision.Contract
 import Shikigami.Execution.Usage qualified as Reporting
 import Shikigami.Log.Correlation (CallCorrelationId, RunCorrelationId, callCorrelationId, renderCallCorrelationId, renderRunCorrelationId, runCorrelationId)
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 newtype DecisionEvidenceStore = DecisionEvidenceStore Pool
 
@@ -106,14 +107,14 @@ data InvocationBinding = InvocationBinding
   deriving stock (Eq, Show)
 
 instance ToJSON InvocationBinding where
-  toJSON value = object ["format" .= (1 :: Int), "identity" .= value.identity, "runId" .= value.runId, "workflowId" .= value.workflowId.unWorkflowId, "generation" .= value.generation, "label" .= value.label, "program" .= value.program, "model" .= value.model, "policy" .= value.policy, "inputDigest" .= value.inputDigest]
+  toJSON value = object ["format" .= (1 :: Int), "identity" .= value.identity, "runId" .= value.runId, "workflowId" .= unWorkflowId value.workflowId, "generation" .= value.generation, "label" .= value.label, "program" .= value.program, "model" .= value.model, "policy" .= value.policy, "inputDigest" .= value.inputDigest]
 
 instance FromJSON InvocationBinding where
   parseJSON = withObject "decision invocation binding" \o -> do
     format <- o .: "format"
     if format /= (1 :: Int)
       then fail "unsupported decision invocation format"
-      else InvocationBinding <$> o .: "identity" <*> o .: "runId" <*> (WorkflowId <$> o .: "workflowId") <*> o .: "generation" <*> o .: "label" <*> o .: "program" <*> o .: "model" <*> o .: "policy" <*> o .: "inputDigest"
+      else InvocationBinding <$> o .: "identity" <*> o .: "runId" <*> (o .: "workflowId" >>= parseWorkflowId) <*> o .: "generation" <*> o .: "label" <*> o .: "program" <*> o .: "model" <*> o .: "policy" <*> o .: "inputDigest"
 
 invocationBinding :: PreparedDecision -> InvocationBinding
 invocationBinding prepared = InvocationBinding prepared.identity prepared.runId prepared.workflowId prepared.generation prepared.label prepared.program prepared.model prepared.policy (InvocationInputDigest (versionedDigest "shikigami.decision-input/1" prepared.input))

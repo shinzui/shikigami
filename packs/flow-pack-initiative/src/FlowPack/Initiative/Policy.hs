@@ -65,7 +65,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..))
@@ -439,7 +439,7 @@ recordAdmissionStage proposal stage now = case stage of
   Created objective -> update "created" (Just (objectiveIdText objective)) Nothing Nothing Nothing
   Funded root -> update "funded" Nothing (Just (executionRootIdText root)) Nothing Nothing
   Staffed -> update "staffed" Nothing Nothing Nothing Nothing
-  Launched (WorkflowId workflow) -> update "launched" Nothing Nothing (Just workflow) Nothing
+  Launched workflow -> update "launched" Nothing Nothing (Just (unWorkflowId workflow)) Nothing
   AdmissionFailed kind detail -> update "refused" Nothing Nothing Nothing (Just (refusalKindText kind <> ": " <> Text.take 256 detail))
   where
     update name objective root workflow refusal =

@@ -52,6 +52,7 @@ import Baikai.Evidence
     newCallId,
     noThinkingRequested,
   )
+import Baikai.Evidence.Build (baikaiPackageVersion)
 import Baikai.Message (Message (..), ToolResultPayload (..))
 import Baikai.Model (Model)
 import Baikai.Model qualified as Model
@@ -537,7 +538,7 @@ responseEvidence bridge model options begun now session = case Options.evidence 
                 api = "shikigami.cli-session/1",
                 transport = TransportSubprocess,
                 endpoint = Nothing,
-                baikaiVersion = "0.11.0.0",
+                baikaiVersion = baikaiPackageVersion,
                 implementationVersion = Just bridge.version
               }
             (Model.modelId model)

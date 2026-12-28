@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | Imperative delegation from one durable agent run to another.
 module Shikigami.Agent.Delegate
@@ -33,7 +34,7 @@ import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUID.V5
 import Effectful (Eff, IOE, (:>))
 import Effectful.Exception (catchSync, throwIO, trySync)
-import Keiro.Workflow (Workflow, WorkflowId (..), currentWorkflow)
+import Keiro.Workflow (Workflow, WorkflowId, currentWorkflow, unWorkflowId)
 import Keiro.Workflow.Child (ChildHandle, WorkflowChildCancelled (..), WorkflowChildFailed (..), awaitChild, cancelChild, spawnChild)
 import Kiroku.Store.Effect (Store)
 import Numeric.Natural (Natural)
@@ -65,6 +66,7 @@ import Shikigami.Objective.Reference (ObjectiveAssociation)
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.Router.Catalog (CandidateAvailability (..), CandidateCatalog (..), CandidateEntry (..), ExclusionReason)
 import Shikigami.Router.SelectionLimit (selectionLimitNatural)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (admitWorkflowInput)
 
 -- | A pending delegated child run. The phantom @a@ is the value expected from
@@ -162,7 +164,7 @@ delegateWithObjective objective expectedIdentity executionRequest declarations d
       Nothing -> throwIO DelegationMissingSessionId
   (_, parentWorkflowId) <- currentWorkflow
   let childUuid = delegatedUuidV2 parentWorkflowId childAgent delegationKey
-      childWorkflowId = WorkflowId (UUID.toText childUuid)
+      childWorkflowId = knownWorkflowId (UUID.toText childUuid)
       (budgetId, seed) =
         case existingBudgetId of
           Just existing -> (existing, Nothing)
@@ -397,10 +399,10 @@ awaitDelegatedEither delegated =
         Nothing -> throwIO err
 
 delegatedWorkflowIdV2 :: WorkflowId -> AgentName -> DeclarationCoordinate "delegation-key" -> WorkflowId
-delegatedWorkflowIdV2 parent child key = WorkflowId (UUID.toText (delegatedUuidV2 parent child key))
+delegatedWorkflowIdV2 parent child key = knownWorkflowId (UUID.toText (delegatedUuidV2 parent child key))
 
 delegatedUuidV2 :: WorkflowId -> AgentName -> DeclarationCoordinate "delegation-key" -> UUID.UUID
-delegatedUuidV2 (WorkflowId parentWorkflowId) childAgent delegationKey =
+delegatedUuidV2 (unWorkflowId -> parentWorkflowId) childAgent delegationKey =
   UUID.V5.generateNamed UUID.V5.namespaceURL $
     nameBytes $
       versionedDigest

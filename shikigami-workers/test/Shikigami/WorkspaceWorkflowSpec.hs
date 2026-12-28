@@ -23,7 +23,7 @@ import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..), loadStepIndex)
+import Keiro.Workflow (WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Approval (autoApprovePolicy)
@@ -77,6 +77,7 @@ import Shikigami.WorkerSession.Input (SessionLimit (..))
 import Shikigami.WorkerSession.Input qualified as WorkerInput
 import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Types qualified as Sessions
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Allocation
 import Shikigami.Workspace.Catalog (repositoryBase)
@@ -133,7 +134,7 @@ tests fixture =
           catalog <- right (WorkspaceCatalog.mkWorkspaceCatalog [WorkspaceCatalog.RepositoryPolicy binding.repository binding.source [binding.base] binding.base binding.policyRevision])
           repository <- right (WorkspaceCatalog.resolveRepository catalog binding.repository Nothing)
           run env (runTransaction (Store.reserveWorkspaceTx root binding.request repository)) >>= (@?= Left WorkspaceBindingConflict)
-          (foreignBinding, _) <- right =<< run env (runTransaction (Store.reserveWorkspaceTx (root <> "-other") (binding.request & #runId .~ WorkflowId "foreign-workspace") repository))
+          (foreignBinding, _) <- right =<< run env (runTransaction (Store.reserveWorkspaceTx (root <> "-other") (binding.request & #runId .~ knownWorkflowId "foreign-workspace") repository))
           listing <- right =<< listWorkspaces runtime job.identity Nothing
           assertBool "operator listing omits other storage roots, local paths and private instructions" (all (\secret -> not (secret `Text.isInfixOf` Text.pack (show (Aeson.encode listing)))) [Text.pack root, Text.pack (workspaceLocatorPath binding.source), "PRIVATE_WORKFLOW_POLICY", (workspaceCoordinateText foreignBinding.workspace.resource)])
           Agent.runAgentRunWorkflow deps job >>= assertCompleted,
@@ -180,12 +181,12 @@ tests fixture =
       testCase "terminal cleanup refuses unsettled effects and a live idle session" $
         withWorkflow fixture \env root job _ deps _ -> do
           binding <- finishWorkspace env job deps
-          parentSession <- pure binding.request.runId.unWorkflowId
+          parentSession <- pure (unWorkflowId binding.request.runId)
           parent <- right =<< loadAgent "../agents/heartbeat.dhall"
-          access <- right =<< run env (Execution.authorizeReplay (executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)) job.identity (pure (Right ())))
+          access <- right =<< run env (Execution.authorizeReplay (executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))) job.identity (pure (Right ())))
           (snapshot, _) <- right =<< run env (Execution.loadExecution access)
           let coordinator = CompatibilityIdentity (fixtureAgentName "cleanup-coordinator")
-              admission = Sessions.SessionAdmission V1 (Sessions.SessionScope (WorkerInput.workerCoordinate parentSession) (WorkerInput.workerCoordinate "worker")) (Sessions.ObjectiveRef (WorkerInput.workerCoordinate "fixture") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "cleanup-coordinator" & #delegates .~ map fixtureAgentName ["workspace-worker"]) (DelegateCtx (fixtureDelegationDepth 0) coordinator (Just snapshot.sessionId) Nothing (Just (WorkflowId "cleanup-parent")) [fixtureAgentName "cleanup-coordinator"] Nothing (Just binding.request.rootId) Nothing defaultDelegationBudget) (fixtureAgentName "workspace-worker") job.identity (fixtureLimit 10) (fixtureLimit 4)
+              admission = Sessions.SessionAdmission V1 (Sessions.SessionScope (WorkerInput.workerCoordinate parentSession) (WorkerInput.workerCoordinate "worker")) (Sessions.ObjectiveRef (WorkerInput.workerCoordinate "fixture") (WorkerInput.workerCoordinate "objective")) (parent & #name .~ fixtureAgentName "cleanup-coordinator" & #delegates .~ map fixtureAgentName ["workspace-worker"]) (DelegateCtx (fixtureDelegationDepth 0) coordinator (Just snapshot.sessionId) Nothing (Just (knownWorkflowId "cleanup-parent")) [fixtureAgentName "cleanup-coordinator"] Nothing (Just binding.request.rootId) Nothing defaultDelegationBudget) (fixtureAgentName "workspace-worker") job.identity (fixtureLimit 10) (fixtureLimit 4)
           _ <- right =<< run env (Sessions.openSession admission)
           cleanupWorkspace (maintenance env root) job.identity binding.workspace >>= (@?= Left CleanupRefused)
           run env (runTransaction (inspectCleanupTx binding)) >>= (@?= Right Nothing)
@@ -229,7 +230,7 @@ tests fixture =
       testCase "real parent admission freezes instructions and child edits once across restart" $
         withWorkflow fixture \env root job host deps observed -> do
           Agent.runAgentRunWorkflow deps job >>= assertSuspended
-          let execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+          let execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
           Just (_, _, _) <- right =<< run env (Execution.inspectExecution execution)
           -- The retained snapshot must resume even when today's repository
           -- selector is unavailable; its base/instructions never reload.
@@ -260,7 +261,7 @@ tests fixture =
         withWorkflow fixture \env root job _ deps observed -> withStore env.connectionSettings \store -> do
           Agent.runAgentRunWorkflow deps job >>= assertSuspended
           binding <- admittedBinding env job
-          let execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+          let execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
           access <- right =<< run env (Execution.authorizeReplay execution job.identity (pure (Right ())))
           (snapshot, _) <- right =<< run env (Execution.loadExecution access)
           admission <- maybe (fail "workspace admission missing") pure snapshot.workspace
@@ -306,7 +307,7 @@ tests fixture =
       testCase "unreviewed instruction digest refuses before protected execution or model dispatch" $
         withWorkflowConfig (\settings -> settings & #repositories .~ [(entry & #revisions .~ ([(revision & #instructionDigest .~ workspaceCoordinate ("sha256:" <> Text.replicate 64 "0")) | revision <- entry.revisions])) | entry <- settings.repositories]) fixture \env _ job _ deps observed -> do
           Agent.runAgentRunWorkflow deps job >>= assertRefused
-          let execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+          let execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
           run env (Execution.inspectExecution execution) >>= (@?= Right Nothing)
           readIORef observed >>= (@?= []),
       testCase "allocation requires fresh external authority before reading the source" $
@@ -331,7 +332,7 @@ tests fixture =
       testCase "a configured write restriction refuses the accepted target without a file effect" $
         withWorkflowConfig (\settings -> settings & #repositories .~ [entry & #writePaths .~ [(workspaceCoordinate "other")] | entry <- settings.repositories]) fixture \env root job _ deps observed -> do
           Agent.runAgentRunWorkflow deps job >>= assertSuspended
-          let execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+          let execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
           _ <- right =<< driveExecutionForeground (Agent.executionRuntime deps) (ExecutionStart execution) 30
           access <- right =<< run env (Execution.authorizeReplay execution job.identity (pure (Right ())))
           (snapshot, _) <- right =<< run env (Execution.loadExecution access)
@@ -440,7 +441,7 @@ maintenance env root = MaintenanceRuntime env (workspaceLocator root) allowAllFo
 
 admittedBinding :: AppEnv -> RunJob -> IO WorkspaceBinding
 admittedBinding env job = do
-  let execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+  let execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
   access <- right =<< run env (Execution.authorizeReplay execution job.identity (pure (Right ())))
   (snapshot, _) <- right =<< run env (Execution.loadExecution access)
   admission <- maybe (fail "workspace admission missing") pure snapshot.workspace
@@ -450,7 +451,7 @@ admittedBinding env job = do
 finishWorkspace :: AppEnv -> RunJob -> Agent.AgentRunDeps -> IO WorkspaceBinding
 finishWorkspace env job deps = do
   Agent.runAgentRunWorkflow deps job >>= assertSuspended
-  let execution = executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+  let execution = executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
   _ <- right =<< driveExecutionForeground (Agent.executionRuntime deps) (ExecutionStart execution) 30
   Agent.runAgentRunWorkflow deps job >>= assertCompleted
   admittedBinding env job

@@ -22,7 +22,7 @@ import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId)
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), Subject (..))
@@ -36,6 +36,7 @@ import Shikigami.Objective.Types (ObjectiveId, objectiveIdText, parseObjectiveId
 import Shikigami.Program.Decision.Confidence (parseModelConfidence)
 import Shikigami.Repository (repositoryId)
 import Shikigami.StateRevision (advanceRevision, initialRevision)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -187,9 +188,9 @@ t0 = UTCTime (fromGregorian 2026 11 4) 3600
 t1 = addUTCTime 60 t0
 
 runOne, runOne', runTwo :: WorkflowId
-runOne = WorkflowId "run-one"
-runOne' = WorkflowId "run-one-prime"
-runTwo = WorkflowId "run-two"
+runOne = knownWorkflowId "run-one"
+runOne' = knownWorkflowId "run-one-prime"
+runTwo = knownWorkflowId "run-two"
 
 expiry :: Duration "initiative-proposal"
 expiry = remainingDuration 86400

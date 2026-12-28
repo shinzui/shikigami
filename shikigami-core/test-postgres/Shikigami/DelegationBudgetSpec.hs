@@ -6,7 +6,7 @@ import Data.Either (rights)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Shikigami.Agent.Decl (DelegationBudget, mkDelegationBudget)
 import Shikigami.Agent.Delegate.Context (DelegationBudgetId)
@@ -21,6 +21,7 @@ import Shikigami.Delegation.BudgetStore
     reserveDelegationSlots,
   )
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
@@ -38,9 +39,9 @@ tests databaseFixture =
 replayIsIdempotent :: DatabaseFixture -> IO ()
 replayIsIdempotent databaseFixture =
   (withFixture databaseFixture) \appEnv -> do
-    let root = WorkflowId "budget-root-replay"
+    let root = knownWorkflowId "budget-root-replay"
         budgetId = delegationBudgetIdFor root
-        child = WorkflowId "budget-child-replay"
+        child = knownWorkflowId "budget-child-replay"
     first <- reserve appEnv budgetId (Just (root, budget 1)) child
     second <- reserve appEnv budgetId Nothing child
     assertEqual "first occurrence consumes one slot" (Right DelegationSlotReserved) first
@@ -49,10 +50,10 @@ replayIsIdempotent databaseFixture =
 batchExhaustionIsAtomic :: DatabaseFixture -> IO ()
 batchExhaustionIsAtomic databaseFixture =
   (withFixture databaseFixture) \appEnv -> do
-    let root = WorkflowId "budget-root-atomic-batch"
+    let root = knownWorkflowId "budget-root-atomic-batch"
         budgetId = delegationBudgetIdFor root
-        firstChild = WorkflowId "budget-batch-first"
-        secondChild = WorkflowId "budget-batch-second"
+        firstChild = knownWorkflowId "budget-batch-first"
+        secondChild = knownWorkflowId "budget-batch-second"
     rejected <- reserveBatch appEnv budgetId (Just (root, budget 1)) (firstChild :| [secondChild])
     assertEqual "the complete oversized batch is rejected" (Right DelegationBatchExhausted) rejected
     firstAfterRejection <- reserve appEnv budgetId Nothing firstChild
@@ -63,9 +64,9 @@ batchExhaustionIsAtomic databaseFixture =
 batchReplayIsIdempotent :: DatabaseFixture -> IO ()
 batchReplayIsIdempotent databaseFixture =
   (withFixture databaseFixture) \appEnv -> do
-    let root = WorkflowId "budget-root-batch-replay"
+    let root = knownWorkflowId "budget-root-batch-replay"
         budgetId = delegationBudgetIdFor root
-        children = WorkflowId "budget-batch-replay-first" :| [WorkflowId "budget-batch-replay-second"]
+        children = knownWorkflowId "budget-batch-replay-first" :| [knownWorkflowId "budget-batch-replay-second"]
     first <- reserveBatch appEnv budgetId (Just (root, budget 2)) children
     second <- reserveBatch appEnv budgetId Nothing children
     assertEqual
@@ -80,9 +81,9 @@ batchReplayIsIdempotent databaseFixture =
 concurrentLimit :: DatabaseFixture -> IO ()
 concurrentLimit databaseFixture =
   (withFixture databaseFixture) \appEnv -> do
-    let root = WorkflowId "budget-root-concurrent"
+    let root = knownWorkflowId "budget-root-concurrent"
         budgetId = delegationBudgetIdFor root
-        children = [WorkflowId ("budget-child-" <> Text.pack (show ordinal)) | ordinal <- [1 :: Int .. 10]]
+        children = [knownWorkflowId ("budget-child-" <> Text.pack (show ordinal)) | ordinal <- [1 :: Int .. 10]]
     gate <- newEmptyMVar
     resultVars <- replicateM (length children) newEmptyMVar
     sequence_
@@ -106,9 +107,9 @@ concurrentLimit databaseFixture =
 missingLedger :: DatabaseFixture -> IO ()
 missingLedger databaseFixture =
   (withFixture databaseFixture) \appEnv -> do
-    let root = WorkflowId "budget-root-missing"
+    let root = knownWorkflowId "budget-root-missing"
         budgetId = delegationBudgetIdFor root
-    result <- reserve appEnv budgetId Nothing (WorkflowId "budget-child-missing")
+    result <- reserve appEnv budgetId Nothing (knownWorkflowId "budget-child-missing")
     assertEqual "a propagated id must already name a ledger" (Left (DelegationBudgetLedgerMissing budgetId)) result
 
 reserve :: AppEnv -> DelegationBudgetId -> Maybe (WorkflowId, DelegationBudget) -> WorkflowId -> IO (Either BudgetReservationError ReservationResult)

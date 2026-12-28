@@ -78,6 +78,7 @@ import Shikigami.Trigger.Stream (IncludeAgentActors (IncludeAgentActors), matche
 import Shikigami.TypeSafeDecisionSpec qualified as TypeSafeDecisionSpec
 import Shikigami.WireCompatSpec qualified as WireCompatSpec
 import Shikigami.WorkerSessionPositionSpec qualified as WorkerSessionPositionSpec
+import Shikigami.WorkflowIdentitySpec qualified as WorkflowIdentitySpec
 import Shikigami.WorkspaceAdapterSpec qualified as WorkspaceAdapterSpec
 import Shikigami.WorkspaceCatalogSpec qualified as WorkspaceCatalogSpec
 import Shikigami.WorkspaceInstructionsSpec qualified as WorkspaceInstructionsSpec
@@ -133,6 +134,7 @@ suite = do
             CapabilityOverlaySpec.tests,
             CapabilityProviderSpec.tests,
             DecisionContractSpec.tests,
+            WorkflowIdentitySpec.tests,
             DecisionModelCatalogSpec.tests,
             DecisionRunnerSpec.tests,
             TypeSafeDecisionSpec.tests,

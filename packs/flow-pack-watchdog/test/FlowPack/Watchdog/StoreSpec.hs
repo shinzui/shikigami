@@ -27,7 +27,6 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
 import Shikigami.App (AppEffects, AppEnv (..), runAppIO)
@@ -36,6 +35,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture)
 import Shikigami.StateRevision (advanceRevision, initialRevision)
 import Shikigami.WorkerSession.Types (sessionIdFor)
 import Shikigami.WorkerSessionStoreSpec (withFixture)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -303,7 +303,7 @@ open env grant name = do
 originFor :: String -> IO Store.SweepOrigin
 originFor name = do
   principal <- VerifiedIdentity <$> right (mkAgentPrincipal "agent_watchdog")
-  pure (Store.SweepOrigin (WorkflowName "fixture.watchdog") (WorkflowId (fromString name)) Fixture.instant principal)
+  pure (Store.SweepOrigin (knownWorkflowName "fixture.watchdog") (knownWorkflowId (fromString name)) Fixture.instant principal)
   where
     fromString = Text.pack
 

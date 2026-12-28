@@ -172,7 +172,7 @@ withSurfaces graphs (Just settings) logger connection store metrics extras actio
         let companions = [Ops.MountedSurface Ops.kirokuPrefix (boundedMetricsSocket settings serializedProviders.webSocketServer (Metrics.combinedAppWithProviders metricsConfig metrics [postgres] serializedProviders)), Ops.MountedSurface Ops.pgmqPrefix pgmq.runtimeApplication] <> extras
             boundedCompanions = map (\surface -> surface {Ops.application = boundedCompanion settings companionBudget surface.application}) companions
         let serve mounted stats = do
-              router <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.composeSurfaces (Ops.ComposeConfig (map inspectionOriginText settings.allowedOrigins)) (Ops.MountedSurface Ops.keiroPrefix keiro : mounted <> boundedCompanions))
+              router <- either (fail . Text.unpack . Ops.renderComposeError) pure (Ops.composeSurfaces Ops.defaultComposeConfig {Ops.allowedOrigins = map inspectionOriginText settings.allowedOrigins} (Ops.MountedSurface Ops.keiroPrefix keiro : mounted <> boundedCompanions))
               let native = authorizeFor (isJust graphs) settings logger router
                   application req respond = case pathInfo req of
                     "v1" : "shikigami" : "ops" : _ | Just mountedOps <- operations -> mountedOps req respond
@@ -234,6 +234,7 @@ metadataRead :: [Text] -> Bool
 metadataRead = \case
   [] -> True
   ["keiro", "health"] -> True
+  ["keiro", "ready"] -> True
   ["keiro", "ws"] -> True
   ["keiro", "topology", verb] -> verb `elem` ["show", "summary"]
   ["keiro", "aggregate", verb] -> verb `elem` ["types", "list", "show", "snapshot"]

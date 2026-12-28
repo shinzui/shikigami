@@ -23,13 +23,13 @@ import Data.Time (UTCTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import GHC.Generics (Generic)
 import Keiro.Timer qualified as Timer
-import Keiro.Workflow (WorkflowId (..), WorkflowInstanceRow (..), WorkflowName (..))
+import Keiro.Workflow (WorkflowId, WorkflowInstanceRow (..), WorkflowName, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (AwakeableId (..))
 import Keiro.Workflow.Awakeable.Schema qualified as Wake
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema qualified as Child
 import Keiro.Workflow.Inspection qualified as I
-import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, lookupTraceAwaitedStep)
+import Keiro.Workflow.Instance (StoredWorkflow (..), WorkflowStatus (..), lookupInstance, lookupStoredWorkflow, lookupTraceAwaitedStep)
 import Keiro.Workflow.Schema (stepExists)
 import Kiroku.Store.Connection (KirokuStore)
 import Kiroku.Store.Effect (Store, runStoreIO)
@@ -44,6 +44,7 @@ import Shikigami.Execution.AssignmentKey (assignmentIdFor)
 import Shikigami.Execution.Observation qualified as E
 import Shikigami.Execution.Transcript qualified as T
 import Shikigami.ExecutionDriver.Generated.WorkflowRuntime qualified as Driver
+import Shikigami.Workflow.Identity (checkWorkflowId, checkWorkflowName)
 
 data Key = Key {owner :: !Text, identifier :: !Text, generation :: !Int}
   deriving stock (Eq, Ord, Show, Generic)
@@ -133,7 +134,13 @@ node row =
 type Path es = (Coverage, [Node], Eff es Bool)
 
 traceWait :: (IOE :> es, Store :> es) => WorkflowId -> IO UTCTime -> Maybe LocalEvidence -> WorkflowInstanceRow -> Maybe E.ExecutionObservation -> Int -> Eff es (Path es)
-traceWait runId clock local row execution budget
+traceWait runId clock local row execution budget = case (,) <$> checkWorkflowName row.workflowName <*> checkWorkflowId row.workflowId of
+  -- Keiro parks a row whose stored id it refuses, so nothing explains its wait.
+  Left _ -> pure (Partial, [node row], pure True)
+  Right (name, wid) -> traceFrom runId clock local (name, wid) row execution budget
+
+traceFrom :: (IOE :> es, Store :> es) => WorkflowId -> IO UTCTime -> Maybe LocalEvidence -> (WorkflowName, WorkflowId) -> WorkflowInstanceRow -> Maybe E.ExecutionObservation -> Int -> Eff es (Path es)
+traceFrom runId clock local (name, wid) row execution budget
   | Just e <- execution, e.phase == T.Unresolved = pure (quality, [base {reason = "unresolved effect", deadline = Nothing}], pure True)
   | I.statusClassOf row /= I.ClassAwaiting = pure (quality, [base], pure True)
   | budget <= 0 = unknown
@@ -151,10 +158,10 @@ traceWait runId clock local row execution budget
         Right page | Nothing <- page.nextCursor -> do
           active <- filterM currentLink page.items
           case active of
-            [link] | link.childName == approvalWorkflowName.unWorkflowName -> do
+            [link] | link.childName == unWorkflowName approvalWorkflowName -> do
               associations <- runTransaction (observeApprovalAssociations ((name, wid) :| []))
               case associations of
-                Right links | [review] <- [a.review | a <- links, approvalWorkflowId a.review == WorkflowId link.childId] ->
+                Right links | [review] <- [a.review | a <- links, unWorkflowId (approvalWorkflowId a.review) == link.childId] ->
                   case execution of
                     Nothing -> reviewWait link review Nothing
                     Just e
@@ -169,8 +176,8 @@ traceWait runId clock local row execution budget
                 _ -> unknown
             [link]
               | Nothing <- execution,
-                link.childName == Driver.workflowName.unWorkflowName,
-                WorkflowId link.childId == T.executionWorkflowId execId -> do
+                link.childName == unWorkflowName Driver.workflowName,
+                link.childId == unWorkflowId (T.executionWorkflowId execId) -> do
                   observed <- readExecution execId
                   case observed of
                     Just e
@@ -189,26 +196,23 @@ traceWait runId clock local row execution budget
             _ -> unknown
         _ -> unknown
   where
-    name = WorkflowName row.workflowName
-    wid = WorkflowId row.workflowId
-    execId = T.executionIdFor (assignmentIdFor runId.unWorkflowId)
+    execId = T.executionIdFor (assignmentIdFor (unWorkflowId runId))
     base = node row
     quality = case execution of
       Just e | not (e.operationsComplete && e.activityComplete && all (.attemptsComplete) e.operations) -> Partial
       _ -> Complete
     unknown = pure (Partial, [base], pure True)
     currentLink (link :: Child.ChildRow)
-      | link.status == Child.Running && link.parentName == row.workflowName && link.parentId == row.workflowId && link.awaitStep == childResultStepName child = do
+      | Right child <- checkWorkflowId link.childId,
+        link.status == Child.Running && link.parentName == row.workflowName && link.parentId == row.workflowId && link.awaitStep == childResultStepName child = do
           let recorded = stepExists name wid base.key.generation
           spawned <- recorded (childSpawnStepName child)
           finished <- recorded (childResultStepName child)
           awaited <- lookupTraceAwaitedStep name wid base.key.generation
           pure (spawned && not finished && maybe True (== link.awaitStep) awaited)
       | otherwise = pure False
-      where
-        child = WorkflowId link.childId
     withChild (link :: Child.ChildRow) next = do
-      let lookupRow = lookupInstance (WorkflowName link.childName) (WorkflowId link.childId)
+      let lookupRow = fmap (.instanceRow) <$> lookupStoredWorkflow link.childName link.childId
       lookupRow >>= \case
         Just child | child.status `elem` [WfSuspended, WfRunning] -> do
           (coverage, path, check) <- next child
@@ -246,8 +250,8 @@ readExecution identifier =
 
 pendingReview :: (IOE :> es, Store :> es) => WorkflowInstanceRow -> Eff es (Maybe (AwakeableId, Timer.TimerStatus, UTCTime))
 pendingReview row
-  | row.status /= WfSuspended = pure Nothing
-  | otherwise =
+  | row.status == WfSuspended,
+    Right wid <- checkWorkflowId row.workflowId =
       I.listWorkflowAwakeablesPage approvalWorkflowName wid (I.OwnerPageQuery 1 Nothing) >>= \case
         Right page
           | Nothing <- page.nextCursor,
@@ -258,5 +262,4 @@ pendingReview row
               let aid = AwakeableId wake.awakeableId
               fmap (\(status, deadline) -> (aid, status, deadline)) <$> inspectDecisionTimer approvalWorkflowName wid (fromIntegral row.generation) aid
         _ -> pure Nothing
-  where
-    wid = WorkflowId row.workflowId
+  | otherwise = pure Nothing

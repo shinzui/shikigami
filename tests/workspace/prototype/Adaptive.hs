@@ -133,6 +133,7 @@ import Shikigami.WorkerSession.Store qualified as SessionStore
 import Shikigami.WorkerSession.Transfer qualified as Transfer
 import Shikigami.WorkerSession.Types qualified as WS
 import Shikigami.WorkerSession.Workflow qualified as Sessions
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Allocation (workspaceMetadata)
@@ -587,7 +588,7 @@ integrate original host repos suppliedRoot = do
     let role = "integrate-" <> repo.name
         runId = "adaptive-" <> role
     selection <- right (resolveExecutionSelection (assignmentIdFor runId) (checked (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-    admission <- right =<< host.load (SkillAssignment Nothing (W.WorkflowId runId) (agent role) (actor "coordinator") session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "integration host cannot dispatch a model"))
+    admission <- right =<< host.load (SkillAssignment Nothing (knownWorkflowId runId) (agent role) (actor "coordinator") session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "integration host cannot dispatch a model"))
     prepared <- prepareToolsFor (agent role) q.env q.authorizer q.current q.client admission [("overlay__workspace-integrate__plan", Aeson.toJSON (Integration.RequestInput repo.base artifacts))]
     (planned, outputs) <- runTools q prepared
     proposal <- case outputs of [value] -> pure value; _ -> fail "one integration proposal required"

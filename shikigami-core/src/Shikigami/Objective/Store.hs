@@ -76,11 +76,11 @@ import Keiro.Command (CommandError (..))
 import Keiro.Projection (ProjectionCommandOutcome (..), runCommandWithCatalogProjections)
 import Keiro.ReadModel (ReadModel, runQuery)
 import Keiro.Stream qualified as Stream
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Effect.Resource (KirokuStoreResource)
 import Kiroku.Store.Error (StoreError)
-import Shikigami.Agent.Delegate.Context (DelegateCtx (..), DelegationBudgetId)
+import Shikigami.Agent.Delegate.Context (DelegateCtx (..), DelegationBudgetId, delegationBudgetIdForScope)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Agent.Principal (AgentIdentity, identityText, principalText)
 import Shikigami.App (CommandEffects, commandOptions)
@@ -282,7 +282,7 @@ lookupCoordinationScope :: (ObjectiveEffects es) => Access -> Coordination.Coord
 lookupCoordinationScope access run pinned = protected do
   rows <- case pinned of
     Just fingerprint -> Tx.statement (executionDigestText fingerprint) selectScope
-    Nothing -> Tx.statement run.runId.unWorkflowId selectRunScope
+    Nothing -> Tx.statement (unWorkflowId run.runId) selectRunScope
   case rows of
     [] -> pure Nothing
     [(fingerprint, identifier, parsed)] -> do
@@ -639,7 +639,7 @@ executeWithTrackerCommit access identifier expected operation mutation trackerCo
                     Internal (RetainCoordination _ scope) -> do
                       let fingerprint = executionDigestText (Coordination.scopeFingerprint scope)
                       Tx.statement (fingerprint, objectiveIdText identifier, scope) insertScope
-                      Tx.statement (scope.run.runId.unWorkflowId, objectiveIdText identifier, toJSON (Coordination.scopeFingerprint scope)) insertScopePointer
+                      Tx.statement (unWorkflowId scope.run.runId, objectiveIdText identifier, toJSON (Coordination.scopeFingerprint scope)) insertScopePointer
                     Public (BindConversation conversation) -> Conversation.publishBinding next conversation receipt >>= require
                     _ -> pure ()
                   writeReceipt receipt (Right receipt)
@@ -1274,7 +1274,7 @@ coordinatorParentScope objective identity = WorkerInput.workerCoordinate (versio
 -- a claim that the coordinate names another running workflow. The budget row
 -- records the actual first native run as its origin when admitted.
 coordinatorBudgetId :: ObjectiveId -> AgentIdentity -> DelegationBudgetId
-coordinatorBudgetId objective identity = Budgets.delegationBudgetIdFor (WorkflowId ("objective-coordinator:" <> WorkerInput.workerCoordinateText (coordinatorParentScope objective identity)))
+coordinatorBudgetId objective identity = delegationBudgetIdForScope ("objective-coordinator:" <> WorkerInput.workerCoordinateText (coordinatorParentScope objective identity))
 
 selectObjectives :: Statement (Bool, Aeson.Value, Text, Int64) [(Text, Either () Objective)]
 selectObjectives = preparable "SELECT objective_id,state FROM shikigami.objectives WHERE objective_id > $3 AND ($1 OR EXISTS (SELECT 1 FROM jsonb_array_elements(state->'members') AS member WHERE member->'principal'=$2 AND jsonb_array_length(member->'roles') > 0)) ORDER BY objective_id LIMIT $4 FOR SHARE" (contrazip4 (E.param (E.nonNullable E.bool)) jsonParam textParam intParam) (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> jsonRow))

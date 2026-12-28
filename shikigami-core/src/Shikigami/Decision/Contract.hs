@@ -92,13 +92,14 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Generics (Generic)
 import GHC.TypeLits (Symbol)
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Numeric.Natural (Natural)
 import Shikigami.Attestation.Profile (SanctionedExecutionProfileRef)
 import Shikigami.Behavior.Provider.Coordinate
 import Shikigami.Decision.Answer (AnswerSnapshot, answerBytes, maxAnswerBytes)
 import Shikigami.Decision.ModelAlias
 import Shikigami.Log.Correlation (RunCorrelationId)
+import Shikigami.Workflow.Identity (parseWorkflowId)
 
 -- | Immutable operator/program registration coordinates. Each field has a
 -- nominal scope; opaque versions and implementation labels are not assumed to
@@ -384,13 +385,13 @@ data PreparedDecision = PreparedDecision
   }
   deriving stock (Eq, Show, Generic)
 
--- Keiro owns WorkflowId and exposes no JSON codec. This adapter preserves the
--- historical string, including its admitted compatibility coordinates.
+-- Keiro owns WorkflowId and exposes no JSON codec. An id it refuses does not
+-- decode.
 instance ToJSON PreparedDecision where
-  toJSON value = object ["identity" .= value.identity, "runId" .= value.runId, "workflowId" .= value.workflowId.unWorkflowId, "generation" .= value.generation, "label" .= value.label, "program" .= value.program, "input" .= value.input, "model" .= value.model, "policy" .= value.policy]
+  toJSON value = object ["identity" .= value.identity, "runId" .= value.runId, "workflowId" .= unWorkflowId value.workflowId, "generation" .= value.generation, "label" .= value.label, "program" .= value.program, "input" .= value.input, "model" .= value.model, "policy" .= value.policy]
 
 instance FromJSON PreparedDecision where
-  parseJSON = withObject "PreparedDecision" \o -> PreparedDecision <$> o .: "identity" <*> o .: "runId" <*> (WorkflowId <$> o .: "workflowId") <*> o .: "generation" <*> o .: "label" <*> o .: "program" <*> o .: "input" <*> o .: "model" <*> o .:? "policy"
+  parseJSON = withObject "PreparedDecision" \o -> PreparedDecision <$> o .: "identity" <*> o .: "runId" <*> (o .: "workflowId" >>= parseWorkflowId) <*> o .: "generation" <*> o .: "label" <*> o .: "program" <*> o .: "input" <*> o .: "model" <*> o .:? "policy"
 
 -- | A committed result is decoded by a retained pure codec, without executing
 -- the program or reapplying a deployment's current domain validator.

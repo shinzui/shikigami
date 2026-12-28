@@ -39,6 +39,7 @@ import Hasql.Transaction qualified as Tx
 import Keiro.Workflow qualified as W
 import Keiro.Workflow.Child.Schema qualified as Child
 import Keiro.Workflow.Resume (resumeWorkflowsOnce)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.AdaptiveDelivery.Generated.WorkflowRuntime qualified as Generated
@@ -98,6 +99,7 @@ import Shikigami.WorkerSession.Store qualified as SessionStore
 import Shikigami.WorkerSession.Transfer qualified as Transfer
 import Shikigami.WorkerSession.Types qualified as WS
 import Shikigami.WorkerSession.Workflow qualified as Sessions
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions)
 import Shikigami.Workspace.Catalog qualified as Workspace
 import Shikigami.Workspace.Store qualified as Workspace
@@ -310,7 +312,7 @@ scenario fixture loseAck hierarchical directWork handoff = Fixture.withConfigure
         forM_ current.reportedResults \reported -> when (reported.receipt.disposition /= WS.AssignmentSucceeded) do
           access <- Fixture.run env (SessionStore.authorizeSession reported.receipt.sessionId (identity "coordinator") (pure (Right ()))) >>= right
           message <- Fixture.run env (SessionStore.readAssignment access reported.receipt.assignmentId) >>= right
-          details <- forM (maybeToList message.childWorkflowId) \native -> Fixture.run env (Child.lookupChild native.unWorkflowId Agent.agentRunWorkflowName.unWorkflowName)
+          details <- forM (maybeToList message.childWorkflowId) \native -> Fixture.run env (Child.lookupChild (unWorkflowId native) (unWorkflowName Agent.agentRunWorkflowName))
           assertFailure (show (reported.receipt.disposition, map (fmap (.result)) details))
         provided <- readIORef checkedJourney
         when (not provided && (if directWork then maybe False ((== Done) . (.definition.state)) (find ((== work) . (.definition.assignmentId)) current.assignments) else any (\reported -> reported.assignmentId == work && revisionNumber reported.receipt.cursor > 3) current.reportedResults) && all (\key -> any ((== key) . (.assignmentId)) current.reportedResults) (if hierarchical then descendants else [])) do
@@ -353,7 +355,7 @@ scenario fixture loseAck hierarchical directWork handoff = Fixture.withConfigure
   when hierarchical do
     childJobs <- Fixture.run env (runTransaction (Tx.statement () (preparable "SELECT source_id FROM shikigami.objective_associations WHERE kind='run'" E.noParams (D.rowList (D.column (D.nonNullable D.text))))))
     forM_ childJobs \identifier -> do
-      steps <- Fixture.run env (W.loadStepIndex Agent.agentRunWorkflowName (W.WorkflowId identifier) 0)
+      steps <- Fixture.run env (W.loadStepIndex Agent.agentRunWorkflowName (knownWorkflowId identifier) 0)
       forM_ (Map.lookup "lookup-agent" steps) \raw -> case Aeson.fromJSON @(Maybe AgentDecl) raw of
         Aeson.Success (Just declaration) | declaration.name == local.name -> declaration.delegates @?= [leaf.name]
         _ -> pure ()

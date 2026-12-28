@@ -23,7 +23,6 @@ import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions qualified as Sessions
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Attestation.Compliance (ComplianceDecision (..), ComplianceRollUp (..), evaluateCallFacts)
 import Shikigami.Attestation.Evidence (CallRelationship (RootCall), ExpectedCall (..), providerAttempt)
@@ -38,6 +37,7 @@ import Shikigami.Decision.ModelAlias qualified as Alias
 import Shikigami.Fixture.ExamplePack (investigationDecisionSlot, triageDecisionSlot)
 import Shikigami.Log.Correlation (callCorrelationId, runCorrelationId)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -54,7 +54,7 @@ prepared =
   PreparedDecision
     (decisionPreparationId (String "invocation-a"))
     (runCorrelationId "run-evidence")
-    (WorkflowId "workflow-evidence")
+    (knownWorkflowId "workflow-evidence")
     initialDecisionGeneration
     triageDecisionSlot
     program

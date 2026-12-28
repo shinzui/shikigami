@@ -9,11 +9,11 @@ import FlowPack.Watchdog.Observation (PassCompletion (PassCompleted))
 import FlowPack.Watchdog.Runtime (sweepAgeGauge)
 import FlowPack.Watchdog.Store qualified as Ledger
 import FlowPack.Watchdog.Types
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
 import Kikan.Fixture.Watchdog (watchdogPackSettings)
 import Shikigami.App (runAppIO)
 import Shikigami.Flow.Pack (PackGauge (..))
 import Shikigami.Migrations.TestSupport (DatabaseFixture)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -29,7 +29,7 @@ tests fixture =
         sample (Just configured) >>= (@?= Right Nothing)
         now <- getCurrentTime
         sweep <- newSweepId
-        _ <- P.runTx h (Ledger.openSweep sweep (SweepOrigin (WorkflowName "telemetry-fixture") (WorkflowId "ledger-only") now configured.principal) (snapshotGrant grant)) >>= right
+        _ <- P.runTx h (Ledger.openSweep sweep (SweepOrigin (knownWorkflowName "telemetry-fixture") (knownWorkflowId "ledger-only") now configured.principal) (snapshotGrant grant)) >>= right
         _ <- P.runTx h (Ledger.closeSweep sweep (SweepSummary now 0 1 0 PassCompleted)) >>= right
         sample (Just configured) >>= \case
           Right (Just age) -> assertBool "the database-clock age is nonnegative" (age >= 0)

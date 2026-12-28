@@ -1,4 +1,5 @@
 {-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | Flow bodies get closed commands and durable event waits, without Store/IO.
 -- Registered callers must declare their concrete static label families in the
@@ -19,8 +20,9 @@ import Data.Text qualified as Text
 import Effectful (Dispatch (Dynamic), DispatchOf, Eff, Effect, IOE, (:>))
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Effectful.Exception (throwIO)
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowName (..), currentRunGeneration, currentWorkflow, step)
+import Keiro.Workflow (StepName (..), Workflow, currentRunGeneration, currentWorkflow, step)
 import Keiro.Workflow.Awakeable (awakeableNamed)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kiroku.Store.Effect (Store)
 import Shikigami.Agent.DeclarationValue
 import Shikigami.App (AppEffects, runAppIO)
@@ -115,7 +117,7 @@ runWorkers configured authorizer run policy = interpret \_ -> \case
               Left err -> pure (Left err)
         )
     operation label suffix = do
-      (WorkflowName name, WorkflowId workflow) <- currentWorkflow
+      (unWorkflowName -> name, unWorkflowId -> workflow) <- currentWorkflow
       generation <- currentRunGeneration
       pure (operationIdWithPrefix ('w' :| "orkers:") (versionedDigest "shikigami.flow-worker-command/1" (toJSON (name, workflow, generation, label, suffix :: Text))))
     events = \case Right (WorkerEvents values) -> Right values; Left err -> Left err; _ -> Left SessionBindingConflict

@@ -6,8 +6,8 @@ import Data.Either (isLeft, isRight)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian)
-import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Record
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removePathForcibly)
 import System.FilePath ((</>))
 import System.Posix.Files (fileMode, getFileStatus)
@@ -49,12 +49,12 @@ tests =
         (length . lines <$> readFile path) >>= (@?= 4)
         everything <- readRecordFile path RecordQuery {run = Nothing, kinds = AllKinds, limit = defaultRecordLimit}
         fmap length everything @?= Right 4
-        runOne <- readRecordFile path RecordQuery {run = Just (WorkflowId "run-1"), kinds = AllKinds, limit = defaultRecordLimit}
+        runOne <- readRecordFile path RecordQuery {run = Just (knownWorkflowId "run-1"), kinds = AllKinds, limit = defaultRecordLimit}
         fmap length runOne @?= Right 2
         refusals <- readRecordFile path RecordQuery {run = Nothing, kinds = RefusalsOnly, limit = defaultRecordLimit}
         fmap length refusals @?= Right 2
         latest <- readRecordFile path RecordQuery {run = Nothing, kinds = AllKinds, limit = either (error . Text.unpack) id (mkRecordLimit 1)}
-        fmap (fmap (.run)) latest @?= Right [Just (WorkflowId "run-2")]
+        fmap (fmap (.run)) latest @?= Right [Just (knownWorkflowId "run-2")]
         removePathForcibly directory
     ]
 
@@ -65,7 +65,7 @@ event :: Text -> Text -> RecordEvent
 event runId decision =
   RecordEvent
     { at = UTCTime (fromGregorian 2026 11 15) 0,
-      run = Just (WorkflowId runId),
+      run = Just (knownWorkflowId runId),
       principal = "agent_test",
       tier = unspecifiedTier,
       agent = Nothing,

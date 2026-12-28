@@ -24,6 +24,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.Repository
 import Shikigami.Repository.Evidence
 import Shikigami.Repository.Evidence.Local (acquireLocalEvidence)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import System.Directory (canonicalizePath, createDirectory, findExecutable)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -39,8 +40,8 @@ tests fixture =
     [ testCase "compiled evidence read journals raw committed text, length and SHA-256" $
         withSource \service pin ->
           withShikigamiFreshDatabase fixture \connection -> do
-            let name = Keiro.WorkflowName "examples.repository-evidence"
-                runId = Keiro.WorkflowId "read-pinned-file"
+            let name = knownWorkflowName "examples.repository-evidence"
+                runId = knownWorkflowId "read-pinned-file"
             result <-
               runEff
                 . runTracingNoop
@@ -78,8 +79,8 @@ tests fixture =
         withSource \provider _ ->
           withShikigamiFreshDatabase fixture \connection -> do
             calls <- newIORef (0 :: Int)
-            let name = Keiro.WorkflowName "examples.repository-evidence"
-                runId = Keiro.WorkflowId "request-binding"
+            let name = knownWorkflowName "examples.repository-evidence"
+                runId = knownWorkflowId "request-binding"
                 service = provider {read = \request -> modifyIORef' calls (+ 1) >> provider.read request}
                 drive path =
                   runEff
@@ -104,8 +105,8 @@ evidenceLabels :: DatabaseFixture -> IO (Set Text)
 evidenceLabels fixture =
   withSource \service _ ->
     withShikigamiFreshDatabase fixture \connection -> do
-      let name = Keiro.WorkflowName "examples.repository-evidence"
-          runId = Keiro.WorkflowId "repository-review-labels"
+      let name = knownWorkflowName "examples.repository-evidence"
+          runId = knownWorkflowId "repository-review-labels"
       result <-
         runEff
           . runTracingNoop

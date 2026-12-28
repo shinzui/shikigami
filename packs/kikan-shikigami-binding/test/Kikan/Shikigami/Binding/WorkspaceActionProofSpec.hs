@@ -22,7 +22,6 @@ import En.Check (CheckDecision (Allowed))
 import En.Revision qualified as En
 import En.Schema (ObjectType (..), RelationName (..))
 import En.Tuple (ObjectRef (..), Subject (SubjectId))
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kikan.En.Action qualified as Kikan
 import Kikan.En.Client (newActionProofVerifier, verifyIssuedAction)
 import Kikan.Shikigami.Binding.Authority (KikanEnMapping (..), toAgentAction)
@@ -48,6 +47,7 @@ import Shikigami.WorkerSession.Checkpoint (ObjectiveVersion (..))
 import Shikigami.WorkerSession.Input qualified as WorkerInput
 import Shikigami.WorkerSession.Transfer (TransferIntent (..))
 import Shikigami.WorkerSession.Types (AssignmentId, ObjectiveRef (..), WorkerSessionId, assignmentIdForDigest, workerSessionId)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.GitTypes qualified as Git
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Process
@@ -84,7 +84,7 @@ tests =
         workspaceId <- newWorkspaceId
         otherWorkspaceId <- newWorkspaceId
         let owner = VerifiedIdentity actor
-            request = WorkspaceRequest (WorkflowId "run") Nothing (fixtureRootId "root") owner owner (fixtureRevision 0)
+            request = WorkspaceRequest (knownWorkflowId "run") Nothing (fixtureRootId "root") owner owner (fixtureRevision 0)
             binding = WorkspaceBinding workspaceId request (WorkspaceRef (workspaceCoordinate ("shikigami.workspace/1")) (workspaceCoordinate "resource")) (repositoryId "mori://fixture/repo") ((workspaceCoordinate (Text.replicate 40 "a"))) (workspaceCoordinate "policy-1") (workspaceLocator "/private/workspaces") (workspaceLocator "/operator/source") CentralSite
             logical = OperationContext (executionIdentity "execution") (fixtureOperationId "operation") (fixtureOperationId "operation") (ExecutionValue.executionDigest "fingerprint") (ExecutionValue.executionDigest "scope")
             dispatch = DispatchContext logical (fixtureAttemptId "attempt") (fixtureOwner "claim-owner") (fixtureGeneration 1)
@@ -105,7 +105,7 @@ tests =
         checkedAt <- right (Kikan.mkConsistencyToken "snapshot-1")
         let issued = Kikan.IssuedActionProof proof minted.expiresAt [] checkedAt
         _ <- right =<< verifyIssuedAction verifier now actionRequest issued
-        let changedBindings = [binding & #id .~ otherWorkspaceId, binding & #repository .~ (repositoryId "mori://fixture/other"), binding & #base .~ workspaceCoordinate (Text.replicate 40 "b"), binding & #policyRevision .~ (workspaceCoordinate "policy-2"), binding & #workspace . #resource .~ (workspaceCoordinate "other-resource"), binding & #request . #rootId .~ fixtureRootId "other-root", binding & #request . #epoch .~ (fixtureRevision 1), binding & #request . #runId .~ WorkflowId "other-run"]
+        let changedBindings = [binding & #id .~ otherWorkspaceId, binding & #repository .~ (repositoryId "mori://fixture/other"), binding & #base .~ workspaceCoordinate (Text.replicate 40 "b"), binding & #policyRevision .~ (workspaceCoordinate "policy-2"), binding & #workspace . #resource .~ (workspaceCoordinate "other-resource"), binding & #request . #rootId .~ fixtureRootId "other-root", binding & #request . #epoch .~ (fixtureRevision 1), binding & #request . #runId .~ knownWorkflowId "other-run"]
         bindingActions <- mapM (\b -> admissionFor b >>= \a -> right (workspaceFileAction b a dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash"))) changedBindings
         changedPolicy <- right (mkInstructionBundle 65536 binding.repository binding.base [((workspaceCoordinate ("AGENTS.md")), "changed policy")])
         coordinateActions <-
@@ -335,7 +335,7 @@ tests =
         writeAdmission <- right (workspaceWriteAdmissionAction transferBinding transferBinding.workspace workerSession intent.newOwner (fixtureRevision 1) (fixtureOperationId "write"))
         mapM_ (\action -> verifyIssuedAction verifier now (fenceRequest & #action .~ kikanAction action) fenceIssued >>= \answer -> assertBool "fence proof binds complete transfer and cannot authorize writes" (case answer of Left Kikan.ProofWrongResource -> True; _ -> False)) (writeAdmission : changedFences)
         workspaceTransferAction provisionBinding intent @?= Left FileEffectRefused
-        let successorAdmission = provisionAdmission & #bindingDigest .~ workspaceBindingDigest transferBinding & #runId .~ WorkflowId "successor-run" & #assignmentId .~ (fixtureAssignment "successor-assignment") & #owner .~ intent.newOwner & #epoch .~ (fixtureRevision 1) & #filePolicy .~ Just transferableFilePolicy
+        let successorAdmission = provisionAdmission & #bindingDigest .~ workspaceBindingDigest transferBinding & #runId .~ knownWorkflowId "successor-run" & #assignmentId .~ (fixtureAssignment "successor-assignment") & #owner .~ intent.newOwner & #epoch .~ (fixtureRevision 1) & #filePolicy .~ Just transferableFilePolicy
             retainedProfile = profile & processProfileFields . #bindingDigest .~ workspaceBindingDigest transferBinding
             successorProcess = recordFor transferBinding successorAdmission dispatch command & #routing .~ Just (ProcessRouting ProcessRoutingV1 logical.executionId intent.newOwner (fixturePayloadDigest (workspaceCoordinateText command.profile)) NeedModel)
             successorGit raw = let changed = raw & #bindingDigest .~ workspaceBindingDigest transferBinding & #profileDigest .~ Git.gitProfileDigest retainedProfile & #routing . #identity .~ intent.newOwner in changed & #fingerprint .~ Git.gitFingerprint transferBinding changed
@@ -354,7 +354,7 @@ tests =
             right
             [ workspaceTransferredFileAction retainedProfile transferBinding (successorAdmission & #epoch .~ (fixtureRevision 2)) dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash"),
               workspaceTransferredFileAction retainedProfile transferBinding (successorAdmission & #owner .~ CompatibilityIdentity (fixtureAgentName "other-successor")) dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash"),
-              workspaceTransferredFileAction retainedProfile transferBinding (successorAdmission & #runId .~ WorkflowId "other-run") dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash"),
+              workspaceTransferredFileAction retainedProfile transferBinding (successorAdmission & #runId .~ knownWorkflowId "other-run") dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:parent") (workspaceCoordinate "input-hash"),
               workspaceTransferredFileAction retainedProfile transferBinding successorAdmission dispatch "replace" (workspaceCoordinate "src/file") (workspaceCoordinate "device:other-parent") (workspaceCoordinate "input-hash")
             ]
         verifyTargets successorFile (fileAction : changedSuccessorFiles)
@@ -377,17 +377,17 @@ tests =
         workspaceProvisionAction transferBinding successorAdmission retainedProfile boot (workspaceCoordinate "device:files") (workspaceCoordinate "device:scratch") @?= Left FileEffectRefused
         let followup = successorAdmission & #owner .~ transferBinding.request.owner & #epoch .~ transferBinding.request.epoch
         followupAction <- right (workspaceFollowupAdmissionAction transferBinding followup retainedProfile)
-        nextFollowupAction <- right (workspaceFollowupAdmissionAction transferBinding (followup & #runId .~ WorkflowId "next-followup" & #assignmentId .~ (fixtureAssignment "next-assignment")) retainedProfile)
+        nextFollowupAction <- right (workspaceFollowupAdmissionAction transferBinding (followup & #runId .~ knownWorkflowId "next-followup" & #assignmentId .~ (fixtureAssignment "next-assignment")) retainedProfile)
         verifyTargets followupAction [successorAction, nextFollowupAction]
         workspaceSuccessorAdmissionAction transferBinding followup retainedProfile @?= Left FileEffectRefused
-        let sourceBinding suffix = provisionBinding & #workspace . #resource .~ workspaceCoordinate (Text.replicate 64 suffix) & #request . #runId .~ WorkflowId ("artifact-" <> suffix)
+        let sourceBinding suffix = provisionBinding & #workspace . #resource .~ workspaceCoordinate (Text.replicate 64 suffix) & #request . #runId .~ knownWorkflowId ("artifact-" <> suffix)
             sourceRecord source = let raw = gitRecord & #bindingDigest .~ workspaceBindingDigest source & #phase .~ Git.GitApplied in raw & #fingerprint .~ Git.gitFingerprint source raw
             sourceOne = sourceBinding "d"
             sourceTwo = sourceBinding "e"
             sources = [(sourceOne, sourceRecord sourceOne), (sourceTwo, sourceRecord sourceTwo)]
             integrationAction admission selected = workspaceIntegrationAction transferBinding admission gitDispatch retainedProfile (fixturePayloadDigest (workspaceCoordinateText command.profile)) (workspaceCoordinate "device:files") selected
         exactIntegration <- right (integrationAction successorAdmission sources)
-        changedIntegrationRun <- right (integrationAction (successorAdmission & #runId .~ WorkflowId "other-integration-run") sources)
+        changedIntegrationRun <- right (integrationAction (successorAdmission & #runId .~ knownWorkflowId "other-integration-run") sources)
         let changedArtifact = (sourceOne, let raw = sourceRecord sourceOne & #candidate .~ Just (candidate & #result .~ workspaceCoordinate (Text.replicate 40 "f")) in raw & #fingerprint .~ Git.gitFingerprint sourceOne raw)
         changedIntegrationSource <- right (integrationAction successorAdmission (changedArtifact : tail sources))
         verifyTargets exactIntegration [successorStatus, changedIntegrationRun, changedIntegrationSource]

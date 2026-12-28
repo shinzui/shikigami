@@ -24,7 +24,7 @@ import Data.Maybe (catMaybes, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Time (UTCTime)
-import Keiro.Workflow (WorkflowId (..), WorkflowInstanceRow (..))
+import Keiro.Workflow (WorkflowId, WorkflowInstanceRow (..))
 import Keiro.Workflow.Instance (WorkflowStatus (..))
 import Kiroku.Store.Connection (KirokuStore (..))
 import Relay.Pagination qualified as Relay

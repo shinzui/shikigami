@@ -15,7 +15,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian, secondsToNominalDiffTime)
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), defaultWorkflowRunOptions, loadStepIndex, runWorkflow)
+import Keiro.Workflow (WorkflowId, WorkflowOutcome (..), defaultWorkflowRunOptions, loadStepIndex, runWorkflow, unWorkflowId)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Keiro.Workflow.Child.Schema (lookupChildrenOfParent)
 import Kioku.Id qualified as NominalId
@@ -82,6 +82,7 @@ import Shikigami.Router.Decision
   )
 import Shikigami.Router.SelectionLimit (SelectionLimit, parseSelectionLimit)
 import Shikigami.Sink (GrantSource (StaticGrants), defaultGrantTable)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -174,7 +175,7 @@ matchedReplayProof databaseFixture =
       assertEqual "the parent waits after spawning the complete accepted batch" (Right Suspended) parked
       assertEqual "catalog resolver runs once before the first journal append" 1 =<< readIORef ((.resolverCalls) originalProbe)
       assertEqual "evaluator runs once before the second journal append" 1 =<< readIORef ((.evaluatorCalls) originalProbe)
-      initialChildren <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId job).unWorkflowId "shikigami.agent-run")
+      initialChildren <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId job)) "shikigami.agent-run")
       assertEqual "exactly two child links are registered" (Right 2) (length <$> initialChildren)
 
       firstValue <- runSuccessfulChild appEnv deps firstChildId
@@ -197,7 +198,7 @@ matchedReplayProof databaseFixture =
 
       replayed <- AgentWorkflow.runAgentRunWorkflow changedDeps job
       assertEqual "completed replay returns the same parent value" resumed replayed
-      replayChildren <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId job).unWorkflowId "shikigami.agent-run")
+      replayChildren <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId job)) "shikigami.agent-run")
       assertEqual "replay creates no duplicate child link" (length <$> initialChildren) (length <$> replayChildren)
 
       stepIndex <- runAppIO appEnv (loadStepIndex AgentWorkflow.agentRunWorkflowName parentWorkflowId 0)
@@ -245,7 +246,7 @@ nonExecutableOutcomesSpawnNothing databaseFixture = do
             (object ["decision" .= decision, "results" .= ([] :: [Value])])
             behaviorOutput
         other -> assertFailure (Text.unpack label <> " should complete, got " <> show other)
-      children <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId job).unWorkflowId "shikigami.agent-run")
+      children <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId job)) "shikigami.agent-run")
       assertEqual (Text.unpack label <> " spawns zero children") (Right 0) (length <$> children)
 
 exhaustedBatchSpawnsNothing :: DatabaseFixture -> IO ()
@@ -259,7 +260,7 @@ exhaustedBatchSpawnsNothing databaseFixture = do
         deps = routerDeps appEnv behaviorEnv ((.runtime) probe) [constrainedRouter, successSpecialist "first"]
     refused <- try @DelegationError (AgentWorkflow.runAgentRunWorkflow deps job)
     assertEqual "budget exhaustion remains an operational failure" (Left DelegationBudgetExhausted) refused
-    children <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId job).unWorkflowId "shikigami.agent-run")
+    children <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId job)) "shikigami.agent-run")
     assertEqual "no child is registered after rejected batch reservation" (Right 0) (length <$> children)
 
 childFailureEscapes :: DatabaseFixture -> IO ()
@@ -309,8 +310,8 @@ runDirect appEnv behaviorEnv workflowId probe =
   runAppIO
     appEnv
     ( runWorkflow
-        (WorkflowName "shikigami.test-router")
-        (WorkflowId workflowId)
+        (knownWorkflowName "shikigami.test-router")
+        (knownWorkflowId workflowId)
         ( Routing.runRouting
             Routing.RoutingEnv
               { Routing.agent = routerDecl,

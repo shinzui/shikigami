@@ -10,7 +10,6 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Dhall qualified
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
 import Kioku.Api.Access (principalRefText)
 import Shikigami.Agent.Approval (ReviewRequestId, reviewRequestIdFor)
 import Shikigami.Agent.Delegate.Context (DelegationBudgetId, delegationBudgetIdFor)
@@ -24,6 +23,7 @@ import Shikigami.Fixture.RawOutput (fixtureKind)
 import Shikigami.Router.Catalog (CatalogVersion)
 import Shikigami.Router.SelectionLimit (SelectionLimit, parseSelectionLimit, selectionLimitNatural)
 import Shikigami.Sink.Permission (checkGrantStatic)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -38,8 +38,8 @@ tests =
         checkGrantStatic grants (VerifiedIdentity principal) kizashiSignalKind @?= Right ()
         assertBool "same text is a different identity" (isLeft (checkGrantStatic grants (CompatibilityIdentity compatibility) kizashiSignalKind)),
       testCase "retained deterministic identities reject malformed and wrong UUID domains" do
-        let review = reviewRequestIdFor (WorkflowName "agent") (WorkflowId "original-run") 0 "ask"
-            budget = delegationBudgetIdFor (WorkflowId "original-run")
+        let review = reviewRequestIdFor (knownWorkflowName "agent") (knownWorkflowId "original-run") 0 "ask"
+            budget = delegationBudgetIdFor (knownWorkflowId "original-run")
         eitherDecode (encode review) @?= Right review
         eitherDecode (encode budget) @?= Right budget
         for_ ["\"arbitrary\"", "\"123e4567-e89b-42d3-a456-426614174000\"", "\"A6EF7DB1-ECD3-5923-A9CE-3F95FFA4CDE4\""] \raw -> do

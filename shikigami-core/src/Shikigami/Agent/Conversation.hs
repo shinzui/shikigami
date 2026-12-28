@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Shikigami.Agent.Conversation
   ( ConversationEnv (..),
@@ -47,9 +48,9 @@ import Keiro.Workflow
     StepName (..),
     Workflow,
     WorkflowError (..),
-    WorkflowId (..),
+    WorkflowId,
     WorkflowJournalEvent (StepRecorded),
-    WorkflowName (..),
+    WorkflowName,
     WorkflowOutcome (..),
     awakeableAllocStepPrefix,
     awakeableStepPrefix,
@@ -70,6 +71,7 @@ import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), completeAwakeableTx, 
 import Keiro.Workflow.Awakeable.Schema qualified as Awakeable
 import Keiro.Workflow.Instance (WorkflowInstanceRow (..), WorkflowStatus (..), lookupInstance)
 import Keiro.Workflow.Resume (WorkflowDef (..), WorkflowRegistry)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Distill.Timer (l1TimerScheduleProjection)
 import Kioku.Id (SessionId, genSessionId, idText, parseId)
 import Kioku.Session qualified as Session
@@ -135,6 +137,7 @@ import Shikigami.Prelude hiding ((.=))
 import Shikigami.Sink.GrantStore (GrantSource)
 import Shikigami.Sink.Types (SinkOutcome (Delivered, Enqueued), SinkResult (..))
 import Shikigami.WorkerSession.Tools qualified as WorkerTools
+import Shikigami.Workflow.Identity (awakeableOwner, scopedWorkflowId, workflowIdParts)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Text.Read (readMaybe)
 
@@ -377,11 +380,8 @@ conversationWorkflowName = ConversationGenerated.workflowName
 
 -- | The workflow instance one epoch of a conversation runs as.
 --
--- __Epoch 0 keeps the historical id verbatim.__ That is a durable identity, and
--- every instance that existed before epochs did is epoch 0; only epoch 1 and
--- later carry the @:e\<n\>@ suffix, so nothing already journaled moves.
---
--- The epoch has to be here at all because a keiro workflow instance is
+-- Epoch 0 is named by the conversation alone; later epochs carry an @e\<n\>@
+-- part. The epoch has to be here because a keiro workflow instance is
 -- identified by its workflow id, and a __completed instance cannot be
 -- restarted__: running it again replays its recorded completion. A conversation
 -- that ended on an idle timeout and then received another message would
@@ -389,15 +389,11 @@ conversationWorkflowName = ConversationGenerated.workflowName
 -- message. Ending an epoch and opening the next one is only coherent if the next
 -- one is a different instance.
 conversationWorkflowId :: Int -> InboundMessage -> WorkflowId
-conversationWorkflowId epoch InboundMessage {conversationId} =
-  WorkflowId (conversationWorkflowIdText epoch (declarationCoordinateText conversationId))
-
-conversationWorkflowIdText :: Int -> Text -> Text
-conversationWorkflowIdText epoch conversationId
-  | epoch <= 0 = base
-  | otherwise = base <> ":e" <> Text.pack (show epoch)
+conversationWorkflowId epoch InboundMessage {conversationId}
+  | epoch <= 0 = scopedWorkflowId ("conversation" :| []) conversation
+  | otherwise = scopedWorkflowId ("conversation" :| [conversation]) ("e" <> Text.pack (show epoch))
   where
-    base = "conversation:" <> conversationId
+    conversation = declarationCoordinateText conversationId
 
 -- | Recover an epoch from a workflow id.
 --
@@ -406,12 +402,9 @@ conversationWorkflowIdText epoch conversationId
 -- epoch the conversation is moving past, and asking 'currentWorkflow' is exact
 -- where a carried counter would be one more thing to keep in step.
 conversationEpochOfWorkflowId :: WorkflowId -> Int
-conversationEpochOfWorkflowId (WorkflowId wid) =
-  case Text.breakOnEnd ":e" wid of
-    (prefix, suffix)
-      | not (Text.null prefix),
-        Just epoch <- readMaybe (Text.unpack suffix) ->
-          epoch
+conversationEpochOfWorkflowId (unWorkflowId -> identifier) =
+  case workflowIdParts identifier of
+    [_, _, suffix] | Just epoch <- Text.stripPrefix "e" suffix >>= readMaybe . Text.unpack -> epoch
     _ -> 0
 
 runConversationTurn :: ConversationEnv -> AgentDecl -> InboundMessage -> IO (Either ConversationTurnFailure ConversationTurnResult)
@@ -782,7 +775,7 @@ armConversationIdleTimeout deadline aid = do
   void (runTransaction (scheduleTimerOnceTx request))
 
 conversationIdleTimeoutTimerId :: WorkflowName -> WorkflowId -> Int -> TimerId
-conversationIdleTimeoutTimerId (WorkflowName workflowName) (WorkflowId workflowId) generation =
+conversationIdleTimeoutTimerId (unWorkflowName -> workflowName) (unWorkflowId -> workflowId) generation =
   TimerId $
     UUID.V5.generateNamed UUID.V5.namespaceURL $
       nameBytes $
@@ -822,18 +815,19 @@ conversationIdleTimeoutFireAction row = case parseConversationIdleTimeoutPayload
   Just timer -> do
     owner <- lookupAwakeable (awakeableIdToUuid timer.awakeableId)
     case owner of
-      Just awakeable | awakeable.ownerWorkflowName == unWorkflowName conversationWorkflowName -> do
-        let workflowId = WorkflowId awakeable.ownerWorkflowId
-        current <- currentGeneration conversationWorkflowName workflowId
-        index <- loadStepIndex conversationWorkflowName workflowId current
-        if maybe True (== current) timer.generation && timer.awakeableId `elem` pendingInputAids index
-          then do
-            _ <- signalConversationWake workflowId current timer.awakeableId IdleTimedOut
-            status <- lookupAwakeable (awakeableIdToUuid timer.awakeableId)
-            case status of
-              Just completed | completed.status == Awakeable.Completed -> pure (Just (deterministicJournalId conversationWorkflowName workflowId current (awakeableStepPrefix <> awakeableIdText timer.awakeableId)))
-              _ -> void (cancelTimer row.timerId) >> pure Nothing
-          else void (cancelTimer row.timerId) >> pure Nothing
+      Just awakeable
+        | Right (name, workflowId) <- awakeableOwner awakeable,
+          name == conversationWorkflowName -> do
+            current <- currentGeneration conversationWorkflowName workflowId
+            index <- loadStepIndex conversationWorkflowName workflowId current
+            if maybe True (== current) timer.generation && timer.awakeableId `elem` pendingInputAids index
+              then do
+                _ <- signalConversationWake workflowId current timer.awakeableId IdleTimedOut
+                status <- lookupAwakeable (awakeableIdToUuid timer.awakeableId)
+                case status of
+                  Just completed | completed.status == Awakeable.Completed -> pure (Just (deterministicJournalId conversationWorkflowName workflowId current (awakeableStepPrefix <> awakeableIdText timer.awakeableId)))
+                  _ -> void (cancelTimer row.timerId) >> pure Nothing
+              else void (cancelTimer row.timerId) >> pure Nothing
       _ -> void (cancelTimer row.timerId) >> pure Nothing
 
 resolveDeclStep :: ConversationEnv -> ConversationStart -> Eff (Workflow : AppEffects) AgentDecl
@@ -887,7 +881,7 @@ admitConversationExecution env recordedIdentity decl msg executionContext = do
     Right profile -> do
       (_, workflowId) <- currentWorkflow
       let context = fromMaybe (ExecutionContext Nothing Nothing Nothing) executionContext
-          assignment = SelectionRuntime.conversationAssignmentIdFor workflowId.unWorkflowId (declarationCoordinateText msg.messageId)
+          assignment = SelectionRuntime.conversationAssignmentIdFor (unWorkflowId workflowId) (declarationCoordinateText msg.messageId)
       selected <- step (StepName "resolve-conversation-execution") do
         now <- liftIO getCurrentTime
         root <- traverse Resources.inspectRoot context.rootId
@@ -911,7 +905,7 @@ admitConversationExecution env recordedIdentity decl msg executionContext = do
                       profile,
                       providers = env.decisions.providers,
                       baseEnv = env.behaviorEnv,
-                      runId = runCorrelationId workflowId.unWorkflowId,
+                      runId = runCorrelationId (unWorkflowId workflowId),
                       authorize = SelectionRuntime.currentExecutionAuthority (Directory.identityLifecycleAdmission env.directory (resolvedIdentity recordedIdentity)) profile env.resolveRunProfile,
                       transact = SelectionRuntime.selectionTransaction env.appEnv env.deliveryPool
                     }
@@ -927,13 +921,13 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
       (_, workflow) <- currentWorkflow
       generation <- currentRunGeneration
       let message = declarationCoordinateText msgMessageId
-          assignment = SelectionRuntime.conversationAssignmentIdFor workflow.unWorkflowId message
+          assignment = SelectionRuntime.conversationAssignmentIdFor (unWorkflowId workflow) message
           covered = case decl.behavior of Agent.Skill {} -> True; _ -> False
       runTransaction
         ( Reporting.recordMember
             ( Reporting.Member
                 assignment
-                workflow.unWorkflowId
+                (unWorkflowId workflow)
                 (agentNameText decl.name)
                 (resolvedIdentityText recordedIdentity)
                 Nothing
@@ -962,7 +956,7 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
             liftIO case (env.objectives, Objective.parseConversationRef (declarationCoordinateText msgConversationId)) of
               (Nothing, _) -> pure (Right Nothing)
               (Just host, Right conversation) ->
-                Objectives.resolveConversationScope host run (resolvedIdentity recordedIdentity) sid Nothing [] (SelectionRuntime.conversationAssignmentIdFor run.unWorkflowId (declarationCoordinateText msgMessageId)) conversation (Objective.turnReference (declarationCoordinateText userTurn.turnId)) >>= \case
+                Objectives.resolveConversationScope host run (resolvedIdentity recordedIdentity) sid Nothing [] (SelectionRuntime.conversationAssignmentIdFor (unWorkflowId run) (declarationCoordinateText msgMessageId)) conversation (Objective.turnReference (declarationCoordinateText userTurn.turnId)) >>= \case
                   Left Objective.ObjectiveUnavailable -> throwIO (TransientBehaviorFailure "conversation objective authority unavailable")
                   value -> pure value
               _ -> pure (Left Objective.ObjectiveDenied)
@@ -1071,7 +1065,7 @@ conversationExecutionRuntime env =
             profile = snapshot.sanctionedProfile,
             providers = env.decisions.providers,
             baseEnv = env.behaviorEnv,
-            runId = runCorrelationId snapshot.runId.unWorkflowId,
+            runId = runCorrelationId (unWorkflowId snapshot.runId),
             authorize = authority snapshot,
             transact = SelectionRuntime.selectionTransaction env.appEnv env.deliveryPool
           },

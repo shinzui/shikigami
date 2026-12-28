@@ -25,7 +25,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Vector qualified as Vector
 import Effectful.Dispatch.Static (unsafeEff_)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (WorkflowId (..), WorkflowJournalEvent (StepRecorded), WorkflowOutcome (..), loadStepIndex, prepareJournalAppend, runWorkflow)
+import Keiro.Workflow (WorkflowJournalEvent (StepRecorded), WorkflowOutcome (..), loadStepIndex, prepareJournalAppend, runWorkflow, unWorkflowId)
 import Keiro.Workflow.Resume (resumeWorkflowsOnce)
 import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
@@ -162,7 +162,7 @@ conversationCreation fixture = Fixture.withConfiguredResourceFixture fixture id 
       firstMessage = message (1 :: Int)
       secondMessage = message (2 :: Int)
       workflowId = Conversation.conversationWorkflowId 0 firstMessage
-      execution msg = Replay.executionIdFor (SelectionRuntime.conversationAssignmentIdFor workflowId.unWorkflowId (declarationCoordinateText msg.messageId))
+      execution msg = Replay.executionIdFor (SelectionRuntime.conversationAssignmentIdFor (unWorkflowId workflowId) (declarationCoordinateText msg.messageId))
       original = Agent.executionRuntime dependencies
       executor = original {Executor.withTools = \snapshot context requested use -> case original of Executor.ExecutionRuntime {withTools = actual} -> actual snapshot context requested (use . map wrap)}
       wrap bound =
@@ -232,7 +232,7 @@ oldShapeReplay fixture conversationCase = Fixture.withFixture fixture \env _ _ -
       name = if conversationCase then Conversation.conversationWorkflowName else Agent.agentRunWorkflowName
       input = if conversationCase then Aeson.object ["agentName" .= declaration.name, "identity" .= actor, "initialMessage" .= message] else toJSON job
       label = if conversationCase then "ingest-start" else "ingest-job"
-      assignment = if conversationCase then SelectionRuntime.conversationAssignmentIdFor run.unWorkflowId "old-message" else assignmentIdFor run.unWorkflowId
+      assignment = if conversationCase then SelectionRuntime.conversationAssignmentIdFor (unWorkflowId run) "old-message" else assignmentIdFor (unWorkflowId run)
       execution = Replay.executionIdFor assignment
   directory <- Directory.newDirectoryHandle (Directory.staticDirectorySource [Directory.PrincipalRecord (declarationCoordinate "agent_objectives_old_shape") (declarationCoordinate "worker") Directory.Active])
   Directory.refreshDirectory directory >>= (@?= Right ())
@@ -315,7 +315,7 @@ associatedSkillScenario fixture revoke = Fixture.withFixture fixture \env _ _ ->
   registry <- Provider.newProviderRegistryFrom [provider]
   let configured = base & #providerRegistry .~ Just registry
       dependencies = (RouterFixture.routerDeps env configured (Routing.RoutingRuntime (\_ -> pure RouterFixture.catalog) (\_ _ _ -> error "unused routing")) [declaration]) & #directory .~ directory & #objectives .~ Just runtime & #coordination .~ Just coordination & #decisions . #providers .~ [provider] & #deliveryPool .~ Just store.pool
-      execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+      execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
   _ <- Ledger.acceptObjectiveRunRequest settings store.pool job key (Ledger.callerAttribution "objective-source-owner") >>= right
   Agent.runAgentRunWorkflow dependencies job >>= (@?= Right Suspended)
   access <- Fixture.run env (Execution.authorizeReplay execution actor (Directory.identityLifecycleAdmission directory actor)) >>= right
@@ -380,7 +380,7 @@ skillScenario fixture scenario = Fixture.withConfiguredResourceFixture fixture i
   let runtime = Objectives.ObjectiveRuntime env settings directory allowAllForTests Nothing
       configured = base & #providerRegistry .~ Just registry
       dependencies = (RouterFixture.routerDeps env configured (Routing.RoutingRuntime (\_ -> pure RouterFixture.catalog) (\_ _ _ -> error "unused routing")) [declaration]) & #directory .~ directory & #objectives .~ Just runtime & #decisions . #providers .~ [provider] & #deliveryPool .~ Just store.pool
-      execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId job).unWorkflowId)
+      execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId job)))
       originalExecutor = Agent.executionRuntime dependencies
       executor = originalExecutor {Executor.withTools = \snapshot context requested use -> case originalExecutor of Executor.ExecutionRuntime {withTools = actual} -> actual snapshot context requested (use . map wrap)}
       wrap bound =
@@ -433,7 +433,7 @@ skillScenario fixture scenario = Fixture.withConfiguredResourceFixture fixture i
             laterJob = addressedRunJob now actor declaration.name AgentWorkflowRoute (Aeson.object []) (Ledger.httpRunKey declaration.name key) & #objective .~ Just reference & #executionRootId .~ seed.selection.rootId
             laterRuntime = runtime & #settings . #agentCreation .~ []
             laterDependencies = dependencies & #objectives .~ Just laterRuntime
-            laterExecution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId laterJob).unWorkflowId)
+            laterExecution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId laterJob)))
         _ <- Objectives.owned runtime (Goal.executeCommand owner goal (checked O.parseRevision 2) (checked parseOperationId "grant-later-run") (Command.GrantMember (O.VerifiedCaller caller) [O.Coordinator])) >>= right
         _ <- Ledger.acceptObjectiveRunRequest settings store.pool laterJob key (Ledger.callerAttribution "objective-continuity") >>= right
         atomicModifyIORef' laterTarget (const (Just goal, ()))
@@ -501,7 +501,7 @@ nativeScenario fixture loseAcknowledgement holdInspection = Fixture.withConfigur
       actor = VerifiedIdentity principal
       declaration = (RouterFixture.successSpecialist "worker") {identity = Just (IdentityDecl (declarationCoordinate "agent_objectives_native")), behavior = Skill (declarationCoordinate "unused-native-fixture")}
       job = addressedRunJob now actor declaration.name AgentWorkflowRoute (Aeson.object []) (checked parseRunKey "objective-native-consumer") & #executionRootId .~ seed.selection.rootId & #executionPermissions .~ Just seed.selection.permittedAliases
-      assignment = assignmentIdFor (runJobWorkflowId job).unWorkflowId
+      assignment = assignmentIdFor (unWorkflowId (runJobWorkflowId job))
       selection = seed.selection & #assignmentId .~ assignment & #rootId .~ (if holdInspection then Nothing else seed.selection.rootId)
       initial = seed & #executionId .~ Replay.executionIdFor assignment & #runId .~ runJobWorkflowId job & #identity .~ actor & #selection .~ selection
       settings = O.defaultObjectiveSettings & #enabled .~ O.ObjectivesEnabled & #agentCreation .~ [principal]

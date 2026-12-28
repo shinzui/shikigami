@@ -42,13 +42,15 @@ import Hasql.Encoders qualified as Encoders
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement, preparable)
-import Keiro.Workflow (WorkflowId (..), WorkflowInstanceRow (..))
+import Keiro.Workflow (WorkflowId, WorkflowInstanceRow (..), unWorkflowId)
 import Keiro.Workflow.Instance (WorkflowStatus (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore (..))
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
 import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Prelude hiding (view, (.=))
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import Text.Read (readMaybe)
 
 data RunIndexQuery = RunIndexQuery
@@ -150,7 +152,7 @@ instance ToJSON RunCursor where
 instance ToJSON RunIndexRow where
   toJSON RunIndexRow {runId, agent, principal, trigger, admittedAt, status, decisions, reports} =
     object
-      ( [ "runId" .= runId.unWorkflowId,
+      ( [ "runId" .= unWorkflowId runId,
           "agent" .= agent,
           "principal" .= principal,
           "trigger" .= trigger,
@@ -214,7 +216,7 @@ readRow store Admission {runId, principal, agent = agentText, trigger = triggerT
         pure (Classified view activity, reports)
   pure RunIndexRow {runId, agent, principal, trigger, admittedAt, status, decisions, reports}
   where
-    invalid = RunIndexRecordInvalid runId.unWorkflowId
+    invalid = RunIndexRecordInvalid (unWorkflowId runId)
 
 mergeReports :: RecordedDeliveries -> Reports -> [Either Text OutputReceipt] -> Maybe Reports
 mergeReports recorded visible receipts = do
@@ -313,7 +315,7 @@ indexStatement =
     admission =
       Admission
         <$> column Decoders.timestamptz
-        <*> (WorkflowId <$> column Decoders.text)
+        <*> column (Decoders.refine checkWorkflowId Decoders.text)
         <*> column Decoders.text
         <*> text
         <*> text
@@ -346,7 +348,7 @@ lookupFirstAdmission store runId = do
 -- later admission or interpret an invalid owner as a pending HTTP request.
 lookupFirstAdmissions :: KirokuStore -> [WorkflowId] -> IO (Either RunIndexFailure (Map.Map WorkflowId (Either RunIndexFailure FirstAdmission)))
 lookupFirstAdmissions store ids = do
-  result <- Pool.use store.pool (Session.statement (map (.unWorkflowId) ids) statement)
+  result <- Pool.use store.pool (Session.statement (map unWorkflowId ids) statement)
   pure (Map.fromList . map (\(_, wid, row) -> (wid, row)) <$> first (const RunIndexStoreUnavailable) result)
   where
     statement =
@@ -398,18 +400,18 @@ firstRow =
   assemble
     <$> column Decoders.int8
     <*> column Decoders.timestamptz
-    <*> column Decoders.text
+    <*> column (Decoders.refine checkWorkflowId Decoders.text)
     <*> Decoders.column (Decoders.nullable Decoders.text)
     <*> column Decoders.text
     <*> Decoders.column (Decoders.nullable Decoders.jsonb)
   where
     column = Decoders.column . Decoders.nonNullable
-    assemble number timestamp raw name principal value =
+    assemble number timestamp run name principal value =
       let key = case value of Just (Aeson.String k) -> Just k; _ -> Nothing
           row = case name >>= either (const Nothing) Just . mkAgentName of
             Just agent | not (Text.null (Text.strip principal)) -> Right (FirstAdmission number timestamp agent principal key)
-            _ -> Left (RunIndexRecordInvalid raw)
-       in (RunCursor number, WorkflowId raw, row)
+            _ -> Left (RunIndexRecordInvalid (unWorkflowId run))
+       in (RunCursor number, run, row)
 
 indexParams :: Encoders.Params RunIndexQuery
 indexParams =

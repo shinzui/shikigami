@@ -49,10 +49,11 @@ import Data.Text.Encoding qualified as Text.Encoding
 import Foreign.C (CInt (..), CString, Errno (..), eEXIST, eNOENT, getErrno, throwErrno, withCString)
 import Foreign.Ptr (castPtr, plusPtr)
 import GHC.IO.Exception (IOException (ioe_errno))
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Shikigami.CodingAgent.Local (finalMessageFile, fullFinalMessage, safeName)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Output.Local (boundedLocalText)
+import Shikigami.Workflow.StepChild (StepChild (..), StepChildKind (..), stepChildOf)
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath (dropTrailingPathSeparator, takeFileName, (</>))
 import System.Posix.Files (fileSize, getFdStatus, getSymbolicLinkStatus, isRegularFile)
@@ -102,8 +103,9 @@ runArtifacts stateDirectory journal run scope selection = case ambiguous of
       | entry <- Map.keys journal,
         Just child <- [Text.stripPrefix "child:" entry],
         not (isResult entry),
-        (kind, marker) <- [(FinalMessage, ":coding-agent:0:"), (ToolOutput, ":declared-tool:0:")],
-        Just key <- [Text.stripPrefix (run.unWorkflowId <> marker) child]
+        Just StepChild {kind = step, parent, generation = 0, key} <- [stepChildOf child],
+        parent == unWorkflowId run,
+        let kind = case step of CodingAgentChild -> FinalMessage; DeclaredToolChild -> ToolOutput
       ]
     -- A child's result is journaled under its own entry plus @:result@.
     isResult entry = maybe False (`Map.member` journal) (Text.stripSuffix ":result" entry)

@@ -23,7 +23,6 @@ import FlowPack.Initiative.Program.Assessment
 import FlowPack.Initiative.Settings (InitiativeSettings)
 import FlowPack.Initiative.Types hiding (NotActionable)
 import Keiro.Workflow (StepName (..))
-import Keiro.Workflow.Types (WorkflowId (..))
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), Subject (..))
 import Shikigami.Activity.Coordinate
 import Shikigami.Agent.Principal (AgentIdentity (..), mkAgentPrincipal)
@@ -42,6 +41,7 @@ import Shikigami.Program.Decision.Confidence (parseModelConfidence)
 import Shikigami.Program.DecisionRunner
 import Shikigami.Program.Runtime (ProgramRuntime (..))
 import Shikigami.Repository (RepositoryId, repositoryId)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikumi.LLM (defaultLLMConfig)
 import Shikumi.Schema (toSchema)
 import Test.Tasty (TestTree, testGroup)
@@ -166,7 +166,7 @@ assessThroughStub candidate = do
         PreparedDecision
           (decisionPreparationId (String "assessment"))
           (runCorrelationId "run-assessment")
-          (WorkflowId "workflow-assessment")
+          (knownWorkflowId "workflow-assessment")
           initialDecisionGeneration
           (either (error . show) id (parseDecisionSlotLabel "initiative-propose"))
           (descriptor ref)

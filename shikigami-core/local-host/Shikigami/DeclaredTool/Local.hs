@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 -- | The local runner of declared-tool steps (EP-3 M4 of MasterPlan 22).
 --
 -- Admission decides the call against the declaration (a declared pattern
@@ -26,7 +28,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (addUTCTime, diffUTCTime, getCurrentTime)
 import GHC.Generics (Generic)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Numeric.Natural (Natural)
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
 import Shikigami.Authority (Authority (..), invokeToolAction)
@@ -38,9 +40,11 @@ import Shikigami.Process.Attempt (AttemptResult (..))
 import Shikigami.Process.Local (AttemptCommand (..), quietHooks, runAttempt)
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind)
 import Shikigami.Trust.LocalOperator.Approvals (programPathText, resolveProgram)
+import Shikigami.Workflow.Identity (checkWorkflowId)
+import Shikigami.Workflow.StepChild (stepChildRun)
 import Shikigami.Workspace.Launch (worktreeRootPath)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
-import Shikigami.Workspace.Local.Worktree (RunWorktree (..), openRunWorktree, renderWorktreeError)
+import Shikigami.Workspace.Local.Worktree (RunWorktree (..), WorktreeError (BranchNameInvalid), openRunWorktree, renderWorktreeError)
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>))
 
@@ -107,11 +111,11 @@ admitStep local input@DeclaredToolStepInput {parent, step = requested, tools} =
             case decided of
               Left problem -> pure (Left (ToolRefused problem))
               Right () ->
-                openRunWorktree local.stateDirectory local.agent (WorkflowId parent) local.repository >>= \case
+                either (pure . Left . BranchNameInvalid) (\run -> openRunWorktree local.stateDirectory local.agent run local.repository) (checkWorkflowId parent) >>= \case
                   Left problem -> pure (Left (ToolFailed (renderWorktreeError problem)))
                   Right worktree -> do
                     now <- getCurrentTime
-                    let child = (declaredToolStepWorkflowId input).unWorkflowId
+                    let child = unWorkflowId (declaredToolStepWorkflowId input)
                         directory = local.stateDirectory </> "attempts" </> Text.unpack (Text.map (\c -> if isAlphaNum c || c == '-' then c else '_') child)
                     createDirectoryIfMissing True directory
                     pure
@@ -159,7 +163,7 @@ settleStep local admission result = do
                   "child" .= admission.child
                 ]
             ) ->
-          () <$ local.record.append RecordEvent {at, run = Just (WorkflowId (fst (Text.breakOn ":declared-tool:" admission.child))), principal = declarationCoordinateText local.principal, tier = local.tier, agent = Just local.agent, entry}
+          () <$ local.record.append RecordEvent {at, run = stepChildRun admission.child, principal = declarationCoordinateText local.principal, tier = local.tier, agent = Just local.agent, entry}
     _ -> pure ()
   pure outcome
   where

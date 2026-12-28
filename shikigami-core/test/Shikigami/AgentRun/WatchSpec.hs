@@ -7,12 +7,12 @@ import Control.Monad (replicateM_)
 import Data.IORef
 import Data.Time (UTCTime, addUTCTime)
 import Keiro.Wake qualified as Wake
-import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.Approval (parseReviewRequestId)
 import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.Status qualified as S
 import Shikigami.AgentRun.TaskGraph qualified as G
 import Shikigami.AgentRun.Watch
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -134,7 +134,7 @@ tests =
     ]
   where
     now = read "2026-01-01 00:00:00 UTC" :: UTCTime
-    runId = WorkflowId "natural"
+    runId = knownWorkflowId "natural"
     key = E.Key "shikigami.agent-run" "natural" 0
     initial = E.Explanation S.Running key now E.Complete [E.Node key "running" "running" Nothing Nothing] []
     final = initial {E.lifecycle = S.Cancelled}

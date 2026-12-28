@@ -30,7 +30,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Time (secondsToNominalDiffTime)
 import Effectful (Eff, IOE, liftIO, (:>))
-import Keiro.Workflow (PatchId (..), StepName (..), Workflow, WorkflowId (..), WorkflowName (..), WorkflowOutcome (..), WorkflowRunOptions (..), defaultWorkflowRunOptions, loadStepIndex, patch, patchSetStepName, patchStepName, runWorkflowWith, step)
+import Keiro.Workflow (PatchId (..), StepName (..), Workflow, WorkflowId, WorkflowName, WorkflowOutcome (..), WorkflowRunOptions (..), defaultWorkflowRunOptions, loadStepIndex, patch, patchSetStepName, patchStepName, runWorkflowWith, step)
 import Keiro.Workflow.Instance (ResurrectOutcome (..), resurrectFailedWorkflow)
 import Keiro.Workflow.Resume (ResumeSummary (..), WorkflowDef (..), WorkflowResumeOptions (..), resumeWorkflowsOnceUpTo)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
@@ -40,6 +40,7 @@ import Shikigami.Agent.Workflow.Input (awaitInput, deliverInputTo)
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.ObjectiveWorkflowSpec qualified as Objectives
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (LeasedRun (..), runWorkflowLeased, shikigamiActivePatches, shikigamiWorkflowResumeOptions, shikigamiWorkflowRunOptions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
@@ -98,7 +99,7 @@ leasedRunExcludesResume databaseFixture =
       plainRuns <- newIORef (0 :: Int)
       plainEntered <- newEmptyMVar
       plainRelease <- newEmptyMVar
-      plain <- async (runAppIO appEnv (runWorkflowWith (shikigamiWorkflowRunOptions appEnv) versioningWorkflowName (WorkflowId "lease-plain") (slowBody plainRuns plainEntered plainRelease)))
+      plain <- async (runAppIO appEnv (runWorkflowWith (shikigamiWorkflowRunOptions appEnv) versioningWorkflowName (knownWorkflowId "lease-plain") (slowBody plainRuns plainEntered plainRelease)))
       takeMVar plainEntered
       plainPass <- async (resumeOnce (slowBody plainRuns plainEntered plainRelease))
       waitUntil "the resume pass re-enters the unleased step" ((== 2) <$> readIORef plainRuns)
@@ -110,7 +111,7 @@ leasedRunExcludesResume databaseFixture =
       runs <- newIORef (0 :: Int)
       entered <- newEmptyMVar
       release <- newEmptyMVar
-      let leasedId = WorkflowId "lease-held"
+      let leasedId = knownWorkflowId "lease-held"
           leased = runAppIO appEnv (runWorkflowLeased appEnv timeout versioningWorkflowName leasedId (slowBody runs entered release))
       first <- async leased
       takeMVar entered
@@ -221,16 +222,16 @@ inFlightSurvivesDeploy databaseFixture =
         (Map.member "enrich" <$> fresh)
 
 versioningWorkflowName :: WorkflowName
-versioningWorkflowName = WorkflowName "shikigami.test-versioning"
+versioningWorkflowName = knownWorkflowName "shikigami.test-versioning"
 
 versioningPatch :: PatchId
 versioningPatch = PatchId "shikigami-test-versioning-v2"
 
 inFlightId :: WorkflowId
-inFlightId = WorkflowId "wid-inflight"
+inFlightId = knownWorkflowId "wid-inflight"
 
 freshId :: WorkflowId
-freshId = WorkflowId "wid-fresh"
+freshId = knownWorkflowId "wid-fresh"
 
 externalAnswerStep :: StepName
 externalAnswerStep = StepName "external-answer"
@@ -276,10 +277,10 @@ countCollect ref = do
 
 approvalReviewIdentityIsStable :: IO ()
 approvalReviewIdentityIsStable = do
-  let parentName = WorkflowName "shikigami.agent-run"
-      parentId = WorkflowId "heartbeat:test"
+  let parentName = knownWorkflowName "shikigami.agent-run"
+      parentId = knownWorkflowId "heartbeat-test"
       reviewId = Approval.reviewRequestIdFor parentName parentId 0 "sink-KawaDigest-0"
-      expected = "review_65c07499-2dd9-52d2-ab2b-035bdd321b06"
+      expected = "review_38c471c3-febe-5a16-a7ff-e3a8faba5e1d"
   assertEqual "the UUIDv5 review vector does not drift" expected (Approval.reviewRequestIdText reviewId)
   assertEqual "the public JSON encoding remains a bare text value" (Aeson.String expected) (Aeson.toJSON reviewId)
   assertBool
@@ -307,8 +308,8 @@ failedWorkflowResurrects databaseFixture =
   withShikigamiFreshDatabase databaseFixture \connStr -> do
     tracer <- noopTracer
     let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
-        name = WorkflowName "plan65.failure"
-        wid = WorkflowId "resurrect"
+        name = knownWorkflowName "plan65.failure"
+        wid = knownWorkflowId "resurrect"
         ingested = step (StepName "ingest") (pure () :: Eff (Workflow : AppEffects) ())
         broken = ingested >> step (StepName "dependency") (liftIO (ioError (userError "dependency unavailable")) :: Eff (Workflow : AppEffects) ())
         healthy = ingested >> step (StepName "dependency") (pure () :: Eff (Workflow : AppEffects) ())

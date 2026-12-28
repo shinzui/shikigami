@@ -40,7 +40,7 @@ import Data.Time
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
 import Keiro.Wake qualified as Wake
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Shikigami.AgentRun.Explanation qualified as E
 import Shikigami.AgentRun.TaskGraph qualified as G
@@ -192,7 +192,7 @@ sample r wid (Cache refs pos previous) batch = do
         else pure (Right (Cache refs' position (Just graph), end, offers))
   where
     project e
-      | e.root.identifier == wid.unWorkflowId = G.project r.source.policy refs e
+      | e.root.identifier == unWorkflowId wid = G.project r.source.policy refs e
       | otherwise = Left E.InvalidHistory
 
 produce :: Registry -> WorkflowId -> TVar Members -> IO ()

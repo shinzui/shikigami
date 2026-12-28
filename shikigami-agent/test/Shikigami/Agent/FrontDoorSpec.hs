@@ -19,7 +19,7 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Kioku.Id (genSessionId, idText)
 import Kioku.Session qualified as Session
 import Kioku.Session.Domain (StartSessionData (..))
@@ -163,7 +163,7 @@ tests =
           let job = addressedRunJob now (compatibilityIdentity agent) agent AgentWorkflowRoute (Aeson.object []) (Ledger.httpRunKey agent key)
           Ledger.Accepted accepted <- right =<< Ledger.acceptRunRequest store.pool job key (Ledger.callerAttribution "owner")
           let wid = accepted.runId
-              rid = wid.unWorkflowId
+              rid = unWorkflowId wid
               assignment = assignmentIdFor rid
           kind <- right (mkRecordKind "run.admitted")
           entry <- right (mkRecordEntry kind (Aeson.object []))

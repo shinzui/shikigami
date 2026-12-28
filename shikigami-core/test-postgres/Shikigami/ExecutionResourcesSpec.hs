@@ -17,7 +17,7 @@ import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Decl (mkDelegationBudget)
@@ -44,6 +44,7 @@ import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshData
 import Shikigami.Output (ResolvedOutputs (JournalOnly))
 import Shikigami.Record qualified as Record
 import Shikigami.StateRevision (StateRevision, parseRevision)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -116,29 +117,29 @@ tests fixture =
         ],
       testCase "root origin allocates once across concurrent and missing-response retries" $ withFixture fixture \env -> do
         let caller = either (error . show) id (mkAgentName "root-owner")
-            create supplied = allocateRootForWorkflow (CompatibilityAgent caller) caller (WorkflowId "native-root-run") supplied (envelope [])
+            create supplied = allocateRootForWorkflow (CompatibilityAgent caller) caller (knownWorkflowId "native-root-run") supplied (envelope [])
         values <- replicateConcurrently 8 (run env (create Nothing))
         identifier <- case values of Right first : _ -> pure first; other -> assertFailure (show other)
         values @?= replicate 8 (Right identifier)
         run env (create Nothing) >>= (@?= Right identifier)
         run env (create (Just identifier)) >>= (@?= Right identifier)
         rootOriginCounts env >>= (@?= (1, 1))
-        run env (allocateRootForWorkflow (CompatibilityAgent caller) caller (WorkflowId "native-root-run") Nothing (envelope [(Tokens, fixtureAmount 3)])) >>= (@?= Left IdentityConflict)
+        run env (allocateRootForWorkflow (CompatibilityAgent caller) caller (knownWorkflowId "native-root-run") Nothing (envelope [(Tokens, fixtureAmount 3)])) >>= (@?= Left IdentityConflict)
         other <- newExecutionRootId
         run env (create (Just other)) >>= (@?= Left IdentityConflict)
-        run env (allocateRootForWorkflow (CompatibilityAgent caller) caller (WorkflowId "unknown-run") (Just identifier) (envelope [])) >>= (@?= Left IdentityConflict)
+        run env (allocateRootForWorkflow (CompatibilityAgent caller) caller (knownWorkflowId "unknown-run") (Just identifier) (envelope [])) >>= (@?= Left IdentityConflict)
         rootOriginCounts env >>= (@?= (1, 1)),
       testCase "root origin binds the current creator and agent" $ withFixture fixture \env -> do
         let caller = either (error . show) id (mkAgentName "root-owner")
             other = either (error . show) id (mkAgentName "other-owner")
-            create creator agent = allocateRootForWorkflow creator agent (WorkflowId "native-root-run") Nothing (envelope [])
+            create creator agent = allocateRootForWorkflow creator agent (knownWorkflowId "native-root-run") Nothing (envelope [])
         _ <- run env (create (CompatibilityAgent caller) caller)
         run env (create (CompatibilityAgent other) caller) >>= (@?= Left IdentityConflict)
         run env (create (CompatibilityAgent caller) other) >>= (@?= Left IdentityConflict)
         rootOriginCounts env >>= (@?= (1, 1)),
       testCase "a root publication failure rolls its origin back before retry" $ withFixture fixture \env -> do
         let caller = either (error . show) id (mkAgentName "root-owner")
-            create = allocateRootForWorkflow (CompatibilityAgent caller) caller (WorkflowId "native-root-run") Nothing (envelope [])
+            create = allocateRootForWorkflow (CompatibilityAgent caller) caller (knownWorkflowId "native-root-run") Nothing (envelope [])
         run env (runTransaction (Tx.sql "CREATE FUNCTION shikigami.reject_root_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture root refusal'; END $$; CREATE TRIGGER reject_root_fixture BEFORE INSERT ON shikigami.execution_roots FOR EACH ROW EXECUTE FUNCTION shikigami.reject_root_fixture()"))
         failed <- runAppIO env create
         case failed of Left _ -> pure (); other -> assertFailure (show other)
@@ -491,42 +492,42 @@ tests fixture =
         settle env "a" 2,
       testCase "historical delegation exhaustion rolls back new root reservations" $ withFixture fixture \env -> do
         seed env []
-        let workflow = WorkflowId "delegating-root"
+        let workflow = knownWorkflowId "delegating-root"
             budgetId = delegationBudgetIdFor workflow
             cap = either (error . show) id (mkDelegationBudget 1)
-            children = WorkflowId "first" :| [WorkflowId "second"]
+            children = knownWorkflowId "first" :| [knownWorkflowId "second"]
         run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) children now) >>= (@?= Right DelegationBatchExhausted)
         snapshot <- root env
         snapshot.usage @?= emptyUsage
-        run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) (WorkflowId "first" :| []) now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0))),
+        run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) (knownWorkflowId "first" :| []) now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0))),
       testCase "resource refusal leaves historical descendant allowance untouched" $ withFixture fixture \env -> do
         seed env [(LifetimeDescendants, (fixtureAmount 1))]
-        let workflow = WorkflowId "delegating-root"
+        let workflow = knownWorkflowId "delegating-root"
             budgetId = delegationBudgetIdFor workflow
             cap = either (error . show) id (mkDelegationBudget 2)
-            children = WorkflowId "first" :| [WorkflowId "second"]
+            children = knownWorkflowId "first" :| [knownWorkflowId "second"]
         run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) children now) >>= (@?= Left (DelegationResourceRefused (ResourceExhausted LifetimeDescendants)))
         run env (reserveDelegationSlots budgetId (Just (workflow, cap)) children now) >>= (@?= Right (DelegationBatchReserved (reservationCount 2) (reservationCount 0))),
       testCase "descendant cannot replace its bound root to regain allowance" $ withFixture fixture \env -> do
         seed env []
-        let workflow = WorkflowId "delegating-root"
+        let workflow = knownWorkflowId "delegating-root"
             budgetId = delegationBudgetIdFor workflow
             cap = either (error . show) id (mkDelegationBudget 2)
             other = fixtureRootId "replacement-root"
-        run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) (WorkflowId "first" :| []) now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0)))
-        run env (reserveDelegationSlots budgetId Nothing (WorkflowId "second" :| []) now) >>= (@?= Left (DelegationResourceRefused IdentityConflict))
+        run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) (knownWorkflowId "first" :| []) now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0)))
+        run env (reserveDelegationSlots budgetId Nothing (knownWorkflowId "second" :| []) now) >>= (@?= Left (DelegationResourceRefused IdentityConflict))
         run env (enrollRoot other (envelope [])) >>= (@?= Right Accepted)
-        run env (reserveEnrolledDelegationSlots other budgetId Nothing (WorkflowId "second" :| []) now) >>= (@?= Left (DelegationResourceRefused IdentityConflict))
+        run env (reserveEnrolledDelegationSlots other budgetId Nothing (knownWorkflowId "second" :| []) now) >>= (@?= Left (DelegationResourceRefused IdentityConflict))
         run env (inspectRoot other) >>= \result -> case result of
           Right snapshot -> snapshot.usage @?= emptyUsage
           Left err -> assertFailure (show err)
-        run env (reserveEnrolledDelegationSlots rid budgetId Nothing (WorkflowId "second" :| []) now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0))),
+        run env (reserveEnrolledDelegationSlots rid budgetId Nothing (knownWorkflowId "second" :| []) now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0))),
       testCase "duplicate delegated children spend once across both ledgers" $ withFixture fixture \env -> do
         seed env []
-        let workflow = WorkflowId "delegating-root"
+        let workflow = knownWorkflowId "delegating-root"
             budgetId = delegationBudgetIdFor workflow
             cap = either (error . show) id (mkDelegationBudget 1)
-            children = WorkflowId "same" :| [WorkflowId "same"]
+            children = knownWorkflowId "same" :| [knownWorkflowId "same"]
         run env (reserveEnrolledDelegationSlots rid budgetId (Just (workflow, cap)) children now) >>= (@?= Right (DelegationBatchReserved (reservationCount 1) (reservationCount 0)))
         run env (reserveEnrolledDelegationSlots rid budgetId Nothing children now) >>= (@?= Right (DelegationBatchReserved (reservationCount 0) (reservationCount 1)))
         snapshot <- root env
@@ -558,12 +559,12 @@ tests fixture =
 recordMember :: AppEnv -> RunJob -> IO ()
 recordMember env input = do
   let workflow = runJobWorkflowId input
-      name = agentRunWorkflowName.unWorkflowName
+      name = unWorkflowName agentRunWorkflowName
   run
     env
     ( runTransaction do
-        upsertInstanceTx workflow.unWorkflowId name 0 WfRunning Nothing
-        recordStepTx (WorkflowStepRow workflow.unWorkflowId name 0 "ingest-job" (Aeson.toJSON input) now)
+        upsertInstanceTx (unWorkflowId workflow) name 0 WfRunning Nothing
+        recordStepTx (WorkflowStepRow (unWorkflowId workflow) name 0 "ingest-job" (Aeson.toJSON input) now)
     )
   let admission =
         RunRecord.RunAdmission

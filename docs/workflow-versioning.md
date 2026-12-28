@@ -319,6 +319,17 @@ deadline by the same timer identity used at first arm. This is idempotent
 cleanup for active instances. No step, await, payload or patch changes.
 A fired timer stays fired. Terminal workflows do not reopen for cleanup.
 
+## Step children spawned before Keiro 0.29
+
+[ADR 155](adr/0155-one-module-builds-every-workflow-id.md) changes the id of a
+coding-agent or declared-tool child, and so the parent's journal labels
+`child:<id>` and `child:<id>:result`. No `patch` guards this, because Keiro can
+no longer start a child under the old id. Before it dispatches,
+`replayEarlierStepChild` looks for the old labels in the parent's journal. It
+returns a recorded outcome, and it refuses a child that has none. Nothing writes
+the old labels any more, so every replay decides the same way. Keep that check
+while a run from before 2026-12-28 may still be replayed.
+
 ## The rules
 
 ### The one pre-v1 baseline exception

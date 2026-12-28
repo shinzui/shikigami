@@ -52,6 +52,7 @@ import Shikigami.Trigger.Hook (PackAllowance (..), ScheduledAllowance (..), noSc
 import Shikigami.Trigger.Schedule (CatchUpPolicy (..), CronSchedule, cronExpressionClaim, nextDue, parseCron)
 import Shikigami.Trigger.Scheduler (SchedulerEnv (..), armNextRun, parseSchedulePayload, runSchedulerTimerWorker, scheduleFireAction, scheduleTimerId, scheduleTimerPayload, shikigamiTimerFallback)
 import Shikigami.Workers.Config (schedulerSchedules)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import System.Exit (ExitCode (ExitFailure))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
@@ -67,10 +68,10 @@ tests databaseFixture =
             tracer <- noopTracer
             let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                 env = testSchedulerEnv (StoreConnection.pool store) Map.empty SkipMissed Log.silentLogger
-                name = Workflow.WorkflowName "plan65.sleep"
-                first = Workflow.WorkflowId "first"
-                second = Workflow.WorkflowId "second"
-                cancelled = Workflow.WorkflowId "cancelled"
+                name = knownWorkflowName "plan65.sleep"
+                first = knownWorkflowId "first"
+                second = knownWorkflowId "second"
+                cancelled = knownWorkflowId "cancelled"
                 sleeper = Sleep.sleepNamed (Workflow.StepName "wait") 60
             mapM_
               ( \wid -> do

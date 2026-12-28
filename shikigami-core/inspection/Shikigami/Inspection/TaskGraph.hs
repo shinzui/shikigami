@@ -22,10 +22,11 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as Text
 import Data.Time (UTCTime, getCurrentTime)
 import Keiro.Ops.Http.Budget qualified as Budget
+import Keiro.Ops.Http.Config (defaultAllowedHosts)
 import Keiro.Ops.Http.Cors qualified as Cors
 import Keiro.Ops.Http.Feed qualified as Feed
 import Keiro.Wake qualified as Wake
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId, mkWorkflowId, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Network.HTTP.Types
 import Network.Wai
@@ -74,7 +75,7 @@ withGraphs hooks settings handle store use = do
         application req respond
           | requestMethod req /= methodGet = refuse status405 "method"
           | BS.length (rawPathInfo req) + BS.length (rawQueryString req) > cap || any (\(name, value) -> name == hOrigin && BS.length value > cap) (requestHeaders req) = refuse status413 "request_too_large"
-          | not (Cors.originAllowed (map inspectionOriginText settings.allowedOrigins) (isSecure req) (requestHeaders req)) = refuse status403 "origin"
+          | not (Cors.originAllowed defaultAllowedHosts (map inspectionOriginText settings.allowedOrigins) (isSecure req) (requestHeaders req)) = refuse status403 "origin"
           | not (BS.null (rawQueryString req)) || hasBody req = refuse status400 "invalid_request"
           | otherwise = case pathInfo req of
               ["ws"]
@@ -377,7 +378,7 @@ connectionLoop protocol settings handle hooks stats registry connection = do
           Just Ping -> send (control "pong")
           Just (Unsubscribe name) -> remove name Nothing >> send (tag name (control "unsubscribed"))
           Just (Subscribe name wid) -> case protocol of
-            Operations valid _ | not (valid wid.unWorkflowId) -> send (tag name (problem "invalid_request"))
+            Operations valid _ | not (valid (unWorkflowId wid)) -> send (tag name (problem "invalid_request"))
             _ -> subscribe name (\token -> fmap W.release <$> W.attach registry wid (sinkFor protocol box name token))
           Just (SubscribeView name view filters) -> case protocol of
             Operations _ prepare | Just attach <- prepare view filters -> subscribe name (\token -> Just <$> attach (replacement box name token))

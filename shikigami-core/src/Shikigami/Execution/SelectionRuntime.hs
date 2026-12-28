@@ -328,7 +328,7 @@ buildExecutionEnvWith fence preparedCall env@SelectionRuntime {transact} selecti
 
 terminalResponse :: Model.Model -> TerminalPayload -> Maybe Response
 terminalResponse model payload = case payload.message of
-  Message.AssistantMessage message -> Just (Response message model (Model.api model) (Model.provider model) payload.responseId 0 payload.errorInfo payload.evidence)
+  Message.AssistantMessage message -> Just (Response message model (Model.api model) (Model.provider model) payload.responseId 0 payload.errorInfo payload.evidence payload.toolReport)
   _ -> Nothing
 
 errorResponseAt :: Model.Model -> Text -> IO Response

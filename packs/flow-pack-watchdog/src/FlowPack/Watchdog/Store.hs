@@ -47,7 +47,7 @@ import FlowPack.Watchdog.Store.Internal
 import FlowPack.Watchdog.Types
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Observation qualified as Execution
@@ -66,7 +66,7 @@ pageOutcomeView outcome = PageOutcomeView (map findingView outcome.notices) outc
 openSweep :: SweepId -> SweepOrigin -> GrantSnapshot -> Transaction (Either WatchdogError SweepId)
 openSweep proposed origin grant = atomic do
   let claim = claimKeyFor origin.principal grant.scope
-      args = object ["claim" .= claim, "principal" .= origin.principal, "scope" .= grant.scope, "id" .= proposed, "name" .= origin.workflowName.unWorkflowName, "workflow" .= origin.workflowId.unWorkflowId, "origin" .= origin, "grant" .= grant, "dueAt" .= origin.dueAt]
+      args = object ["claim" .= claim, "principal" .= origin.principal, "scope" .= grant.scope, "id" .= proposed, "name" .= unWorkflowName origin.workflowName, "workflow" .= unWorkflowId origin.workflowId, "origin" .= origin, "grant" .= grant, "dueAt" .= origin.dueAt]
   execute "INSERT INTO shikigami.watchdog_claims(claim_key,principal,scope) VALUES ($1->>'claim',$1->'principal',$1->'scope') ON CONFLICT DO NOTHING" args
   claimRow <- row "SELECT jsonb_build_object('active',active_sweep,'principal',principal,'scope',scope) FROM shikigami.watchdog_claims WHERE claim_key=$1->>'claim' FOR UPDATE" args >>= maybe (throwE LedgerCorrupt) pure
   (active, retainedPrincipal, retainedScope) <- decodeClaim claimRow

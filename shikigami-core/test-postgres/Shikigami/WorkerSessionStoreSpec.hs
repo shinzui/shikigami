@@ -17,7 +17,6 @@ import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Connection (defaultConnectionSettings)
 import Kiroku.Store.Read qualified as StoreRead
@@ -47,6 +46,7 @@ import Shikigami.WorkerSession.Input (InstructionText, SessionLimit (..), parseI
 import Shikigami.WorkerSession.Input qualified as WorkerInput
 import Shikigami.WorkerSession.Store qualified as Store
 import Shikigami.WorkerSession.Types
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -405,7 +405,7 @@ withConfiguredFixture fixture configure callback = withShikigamiFreshDatabase fi
             (SessionScope (WorkerInput.workerCoordinate "fixture-coordinator") (WorkerInput.workerCoordinate "logical-worker"))
             (ObjectiveRef (WorkerInput.workerCoordinate "fixture-checkpoint-provider") (WorkerInput.workerCoordinate "objective-1"))
             (parent & #name .~ fixtureAgentName "coordinator" & #delegates .~ map fixtureAgentName ["worker"])
-            (DelegateCtx (fixtureDelegationDepth 0) (compatibilityIdentity (fixtureAgentName "coordinator")) (Just parentSession) Nothing (Just (WorkflowId "original-parent")) [fixtureAgentName "coordinator"] (Just [fixtureModelAlias "worker-model"]) (Just root) Nothing defaultDelegationBudget)
+            (DelegateCtx (fixtureDelegationDepth 0) (compatibilityIdentity (fixtureAgentName "coordinator")) (Just parentSession) Nothing (Just (knownWorkflowId "original-parent")) [fixtureAgentName "coordinator"] (Just [fixtureModelAlias "worker-model"]) (Just root) Nothing defaultDelegationBudget)
             (fixtureAgentName "worker")
             (compatibilityIdentity (fixtureAgentName "worker"))
             (fixtureLimit 10)

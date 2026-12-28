@@ -33,7 +33,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId, OperationId, operationIdText, parseOperationId)
@@ -49,6 +49,7 @@ import Shikigami.WorkerSession.Input (parseAssignmentId, providerReceiptFor)
 import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Transfer
 import Shikigami.WorkerSession.Types hiding (assignmentIdFor)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Store qualified as Store
@@ -163,7 +164,7 @@ admitSuccessorTx binding admission = do
   control <- Store.inspectWorkspaceControlTx binding
   child <- lookupSessionChildTx admission.runId
   case child of
-    Right (Just current) | current.owner == admission.owner && current.epoch == admission.epoch && current.rootId == admission.rootId && admission.epoch > binding.request.epoch && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && matchesAdmission binding admission && laterAdmissionPolicy binding admission -> case current.handoff of
+    Right (Just current) | current.owner == admission.owner && current.epoch == admission.epoch && current.rootId == admission.rootId && admission.epoch > binding.request.epoch && admission.assignmentId == assignmentIdFor (unWorkflowId admission.runId) && matchesAdmission binding admission && laterAdmissionPolicy binding admission -> case current.handoff of
       Just progress | progress.stage == TransferEstablished && isJust progress.fence && isJust progress.checkpoint -> do
         transferred <- maybe (pure (Right Nothing)) (inspectTransferTx binding) (previousRevision admission.epoch)
         case transferred of
@@ -174,7 +175,7 @@ admitSuccessorTx binding admission = do
                 new = Store.WorkspaceControl intent.newOwner intent.newEpoch Store.AdmissionOpen
             if settled == Right True && earlier == Right True && (control == Right (Just old) || control == Right (Just new))
               then do
-                Tx.statement (admission.runId.unWorkflowId, (workspaceCoordinateText binding.workspace.resource), current.session.value, current.assignment.value, current.sequence, admission) insertAdmission
+                Tx.statement (unWorkflowId admission.runId, (workspaceCoordinateText binding.workspace.resource), current.session.value, current.assignment.value, current.sequence, admission) insertAdmission
                 stored <- inspectAdmissionTx binding admission.runId
                 if stored == Right (Just admission)
                   then Tx.statement ((workspaceCoordinateText binding.workspace.resource), toJSON intent.newOwner, intent.newEpoch) establishControl >> pure (Right ())
@@ -193,7 +194,7 @@ admitFollowupTx binding admission = do
   child <- lookupSessionChildTx admission.runId
   case (child, binding.request.assignment) of
     (Right (Just current), Just (session, origin))
-      | current.session == session && followable current origin && current.sequence > initialRevision && current.owner == binding.request.owner && current.epoch == binding.request.epoch && admission.owner == current.owner && admission.epoch == current.epoch && admission.runId /= binding.request.runId && admission.assignmentId == assignmentIdFor admission.runId.unWorkflowId && laterAdmissionPolicy binding admission && matchesAdmission binding admission -> do
+      | current.session == session && followable current origin && current.sequence > initialRevision && current.owner == binding.request.owner && current.epoch == binding.request.epoch && admission.owner == current.owner && admission.epoch == current.epoch && admission.runId /= binding.request.runId && admission.assignmentId == assignmentIdFor (unWorkflowId admission.runId) && laterAdmissionPolicy binding admission && matchesAdmission binding admission -> do
           -- A relocation's workspace was allocated by the successor's first
           -- assignment, under an origin no message carries.
           allocating <-
@@ -201,7 +202,7 @@ admitFollowupTx binding admission = do
               then startedAssignmentTx session binding.request.runId
               else pure (Right (Just origin))
           original <- case allocating of
-            Right (Just originalAssignment) -> assignmentTerminalTx session originalAssignment True (executionIdFor (assignmentIdFor binding.request.runId.unWorkflowId)) current.owner current.rootId
+            Right (Just originalAssignment) -> assignmentTerminalTx session originalAssignment True (executionIdFor (assignmentIdFor (unWorkflowId binding.request.runId))) current.owner current.rootId
             Right Nothing -> pure (Right False)
             Left err -> pure (Left err)
           earlier <- priorAdmissionsSettledTx binding current
@@ -209,7 +210,7 @@ admitFollowupTx binding admission = do
           settled <- workspaceSettledTx binding
           if prior == Right True && settled == Right True && control == Right (Just (Store.WorkspaceControl current.owner current.epoch Store.AdmissionOpen))
             then do
-              Tx.statement (admission.runId.unWorkflowId, (workspaceCoordinateText binding.workspace.resource), session.value, current.assignment.value, current.sequence, admission) insertAdmission
+              Tx.statement (unWorkflowId admission.runId, (workspaceCoordinateText binding.workspace.resource), session.value, current.assignment.value, current.sequence, admission) insertAdmission
               actual <- inspectAdmissionTx binding admission.runId
               pure (if actual == Right (Just admission) then Right () else Left WorkspaceBindingConflict)
             else pure (Left WorkspaceBindingConflict)
@@ -425,11 +426,11 @@ selectAdmission = preparable "SELECT admission FROM shikigami.workspace_successo
 
 inspectAdmissionTx :: WorkspaceBinding -> WorkflowId -> Transaction (Either WorkspaceError (Maybe WorkspaceAdmission))
 inspectAdmissionTx binding run = do
-  retained <- Tx.statement run.unWorkflowId selectAdmission
+  retained <- Tx.statement (unWorkflowId run) selectAdmission
   checkedRead do
     parsed <- sequence retained
     case parsed of
-      Just admission | admission.runId /= run || admission.assignmentId /= assignmentIdFor run.unWorkflowId || not (matchesAdmission binding admission) -> Left "inconsistent retained admission"
+      Just admission | admission.runId /= run || admission.assignmentId /= assignmentIdFor (unWorkflowId run) || not (matchesAdmission binding admission) -> Left "inconsistent retained admission"
       _ -> Right parsed
 
 admissionRow :: D.Row (Either Text (WorkflowId, WorkerSessionId, AssignmentId, WorkspaceAdmission))
@@ -439,7 +440,8 @@ admissionRow = assemble <$> text <*> text <*> text <*> jsonRow
     assemble run session assignment admission = do
       retained <- admission
       parsed <- parseAssignmentId assignment
-      pure (WorkflowId run, workerSessionId session, parsed, retained)
+      runId <- checkWorkflowId run
+      pure (runId, workerSessionId session, parsed, retained)
 
 selectCurrentAdmission :: Statement Text [Either Text (WorkflowId, WorkerSessionId, AssignmentId, WorkspaceAdmission)]
 selectCurrentAdmission = preparable "SELECT run_id,session_id,assignment_id,admission FROM shikigami.workspace_successor_admissions WHERE resource=$1 ORDER BY sequence DESC" textParam (D.rowList admissionRow)
@@ -480,7 +482,7 @@ priorAdmissionsSettledTx binding child = do
           pure (and <$> sequence states)
   where
     valid (run, session, assignment, admission) = do
-      unless (run == admission.runId && admission.assignmentId == assignmentIdFor run.unWorkflowId && matchesAdmission binding admission) (Left "inconsistent prior workspace admission")
+      unless (run == admission.runId && admission.assignmentId == assignmentIdFor (unWorkflowId run) && matchesAdmission binding admission) (Left "inconsistent prior workspace admission")
       pure (session, assignment, admission)
 
 priorAdmissions :: Statement (Text, StateRevision "worker-message") [Either Text (WorkflowId, WorkerSessionId, AssignmentId, WorkspaceAdmission)]

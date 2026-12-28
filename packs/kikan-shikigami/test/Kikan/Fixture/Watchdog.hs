@@ -34,7 +34,7 @@ import FlowPack.Watchdog.Store qualified as Ledger
 import FlowPack.Watchdog.Types
 import GHC.Generics (Generic)
 import Keiro.PGMQ (runJobEff, runJobOnce, withJobRuntime)
-import Keiro.Workflow (WorkflowId (..), WorkflowOutcome (..))
+import Keiro.Workflow (WorkflowOutcome (..))
 import Keiro.Workflow.Resume (defaultWorkflowResumeOptions, resumeWorkflowsOnce)
 import Kikan.Fixture.ExecutionIdentity (fixtureOperationId, fixtureRootId)
 import Kikan.Shikigami.Binding.Outputs (danwaConversationKind)
@@ -75,6 +75,7 @@ import Shikigami.Trigger.Scheduler (SchedulerEnv (..), armNextRun, runSchedulerT
 import Shikigami.WorkerSession.Input
 import Shikigami.WorkerSession.Store qualified as Sessions
 import Shikigami.WorkerSession.Types
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty.HUnit (assertBool, assertFailure)
 
 data Watchdog = Watchdog
@@ -107,7 +108,7 @@ withWatchdog fixture use = P.withProposing fixture P.defaultOptions \h -> do
   session <- genSessionId
   let workerRoot = fixtureRootId "watchdog-scheduled-worker"
       delegator = h.coordinator & #delegates .~ [h.declaration.name]
-      context = DelegateCtx initialDepth P.coordinatorIdentity (Just session) Nothing (Just (WorkflowId "watchdog-observed-parent")) [h.coordinator.name] Nothing (Just workerRoot) Nothing defaultDelegationBudget
+      context = DelegateCtx initialDepth P.coordinatorIdentity (Just session) Nothing (Just (knownWorkflowId "watchdog-observed-parent")) [h.coordinator.name] Nothing (Just workerRoot) Nothing defaultDelegationBudget
       admission = SessionAdmission V1 (SessionScope (workerCoordinate "watchdog-observed-parent") (workerCoordinate "one")) (ObjectiveRef (workerCoordinate "fixture") (workerCoordinate "separate-work")) delegator context h.declaration.name P.proposerIdentity (checked (parseSessionLimit 10)) (checked (parseSessionLimit 4))
   _ <- owned h (Roots.enrollRoot workerRoot (R.Envelope (Map.fromList [(dimension, R.ExplicitlyUnbounded) | dimension <- [minBound .. maxBound]]) (addUTCTime 3600 now))) >>= right
   _ <- owned h (Sessions.openSession admission) >>= right
@@ -173,7 +174,7 @@ seed w selected = do
   page <- owned w.base (observePage grant defaultObservationBounds initialCursor) >>= right
   let earlier = page & #observedAt .~ addUTCTime (-120) page.observedAt & #subjects .~ [subject | subject <- page.subjects, subject.subject `elem` selected]
   prior <- newSweepId
-  _ <- P.runTx w.base (Ledger.openSweep prior (Ledger.SweepOrigin Agent.agentRunWorkflowName (WorkflowId ("prior-" <> sweepIdText prior)) earlier.observedAt w.identity) (snapshotGrant grant)) >>= right
+  _ <- P.runTx w.base (Ledger.openSweep prior (Ledger.SweepOrigin Agent.agentRunWorkflowName (knownWorkflowId ("prior-" <> sweepIdText prior)) earlier.observedAt w.identity) (snapshotGrant grant)) >>= right
   identities <- Ledger.newIdentityPool (map (.subject) earlier.subjects)
   _ <- P.runTx w.base (Ledger.recordSweepPage prior Liveness earlier.observedAt identities (classifyPage (grantWindows grant) earlier Map.empty)) >>= right
   _ <- P.runTx w.base (Ledger.closeSweep prior (Ledger.SweepSummary earlier.observedAt (fromIntegral (length earlier.subjects)) 0 0 earlier.passCompleted)) >>= right

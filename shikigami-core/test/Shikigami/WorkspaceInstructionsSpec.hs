@@ -9,7 +9,7 @@ import Data.Generics.Labels ()
 import Data.Text (Text)
 import Data.Text qualified as AssignmentText
 import Data.Text qualified as Text
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (unWorkflowId)
 import Shikigami.Agent.Name (AgentName, mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (..))
 import Shikigami.Execution.AssignmentKey (AssignmentKey, parseAssignmentKey)
@@ -20,6 +20,7 @@ import Shikigami.Execution.Transcript
 import Shikigami.Fixture.ExecutionIdentity (fixtureRootId)
 import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.StateRevision (StateRevision, parseRevision)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Instructions
 import Shikigami.Workspace.Reference (WorkspaceRef (..))
 import Shikigami.Workspace.SiteValue (WorkspaceSite (..))
@@ -33,8 +34,8 @@ tests =
     "workspace instructions"
     [ testCase "historical admissions preserve JSON and cannot acquire a native file profile" $ do
         bundle <- right (mkInstructionBundle 65536 repository (workspaceCoordinate (base)) [])
-        let admission = WorkspaceAdmission (WorkspaceRef (workspaceCoordinate "provider") (workspaceCoordinate "resource")) (workspaceCoordinate "binding") (WorkflowId "run") (fixtureAssignment "assignment") (fixtureRootId "root") (CompatibilityIdentity (fixtureAgentName "worker")) (fixtureRevision 0) bundle Nothing CentralSite
-            historical = Aeson.object ["workspace" .= admission.workspace, "bindingDigest" .= admission.bindingDigest, "runId" .= admission.runId.unWorkflowId, "assignmentId" .= Aeson.String "assignment", "rootId" .= admission.rootId, "owner" .= admission.owner, "epoch" .= admission.epoch, "instructions" .= bundle]
+        let admission = WorkspaceAdmission (WorkspaceRef (workspaceCoordinate "provider") (workspaceCoordinate "resource")) (workspaceCoordinate "binding") (knownWorkflowId "run") (fixtureAssignment "assignment") (fixtureRootId "root") (CompatibilityIdentity (fixtureAgentName "worker")) (fixtureRevision 0) bundle Nothing CentralSite
+            historical = Aeson.object ["workspace" .= admission.workspace, "bindingDigest" .= admission.bindingDigest, "runId" .= unWorkflowId admission.runId, "assignmentId" .= Aeson.String "assignment", "rootId" .= admission.rootId, "owner" .= admission.owner, "epoch" .= admission.epoch, "instructions" .= bundle]
         Aeson.fromJSON historical @?= Aeson.Success admission
         Aeson.toJSON admission @?= historical
         Aeson.encode admission @?= Aeson.encode historical

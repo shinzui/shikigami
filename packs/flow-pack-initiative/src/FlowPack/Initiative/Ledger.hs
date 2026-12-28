@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | The only writer of the initiative tables. Every instant is a parameter
 -- supplied from a journaled step value or the receipt path, and every write is
@@ -44,7 +45,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
+import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Activity (ActivityId)
@@ -56,6 +57,7 @@ import Shikigami.Objective.Store (readObjectiveStatusTx)
 import Shikigami.Objective.Types qualified as Objective
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision (StateRevision, advanceRevision, initialRevision, parseRevision, revisionNumber)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 
 data LedgerError = LedgerCorrupt !Text | LedgerConflict | LedgerMissing
   deriving stock (Eq, Show)
@@ -356,6 +358,7 @@ decodeProposal row = do
   requested <- json "requested authority" row.requested
   status <- json "status" row.status
   revision <- corrupt "revision" (parseRevision (toInteger row.revision))
+  runId <- corrupt "run id" (checkWorkflowId row.runWorkflowId)
   pure
     Proposal
       { proposalId,
@@ -375,7 +378,7 @@ decodeProposal row = do
         resolvedAt = row.resolvedAt,
         suppressedUntil = row.suppressedUntil,
         revision,
-        runId = WorkflowId row.runWorkflowId
+        runId
       }
   where
     corrupt :: Text -> Either Text value -> Either LedgerError value
@@ -430,7 +433,7 @@ proposalColumns :: Text
 proposalColumns = "proposal_id,proposal_key,observer,source,subject_kind,subject_id,assessment,requested,status_detail,proposed_at,expires_at,resolved_at,suppressed_until,revision::bigint,run_workflow_id"
 
 workflowText :: WorkflowId -> Text
-workflowText (WorkflowId value) = value
+workflowText (unWorkflowId -> value) = value
 
 revisionNumberInt :: StateRevision scope -> Int64
 revisionNumberInt = fromInteger . revisionNumber

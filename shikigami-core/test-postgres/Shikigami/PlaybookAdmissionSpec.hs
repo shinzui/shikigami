@@ -10,7 +10,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (addUTCTime, getCurrentTime)
-import Keiro.Workflow (WorkflowId (..), loadStepIndex)
+import Keiro.Workflow (loadStepIndex, unWorkflowId)
 import Keiro.Workflow qualified as Keiro
 import Keiro.Workflow.Child (runChildWorkflow)
 import Kiroku.Store.Connection (defaultConnectionSettings, withStore)
@@ -53,7 +53,7 @@ tests databaseFixture =
                 deps hooks = (testDepsWithAgents appEnv behaviorEnv hooks [campaign]) {codingAgents = fixedCodingAgentRunner (recordingRunner attempts)}
                 run hooks = runAgentRunWorkflow (deps hooks) job
                 steps = runAppIO appEnv (loadStepIndex agentRunWorkflowName runId 0) >>= either (assertFailure . show) pure
-                drive key = runAppIO appEnv (runChildWorkflow (shikigamiWorkflowRunOptions appEnv) codingAgentStepWorkflowName (codingAgentChildId runId.unWorkflowId 0 (codingAgentKey key)) (codingAgentStepWorkflow (fixedCodingAgentRunner (recordingRunner attempts)) Nothing))
+                drive key = runAppIO appEnv (runChildWorkflow (shikigamiWorkflowRunOptions appEnv) codingAgentStepWorkflowName (codingAgentChildId (unWorkflowId runId) 0 (codingAgentKey key)) (codingAgentStepWorkflow (fixedCodingAgentRunner (recordingRunner attempts)) Nothing))
             write "mori://test/a"
             checked <- pinPlaybook file >>= either (assertFailure . show) pure
             write "mori://test/b"
@@ -110,7 +110,7 @@ recordingRunner attempts =
           ( Right
               CodingAgentAdmission
                 { step,
-                  child = (codingAgentChildId parent generation key).unWorkflowId,
+                  child = unWorkflowId (codingAgentChildId parent generation key),
                   repository = maybe "" id repository,
                   root = "/nonexistent",
                   branch = "fixture",
@@ -118,6 +118,7 @@ recordingRunner attempts =
                   deadline = addUTCTime 60 now,
                   attemptDirectory = "/nonexistent",
                   skills = [],
+                  claudeSettings = Nothing,
                   providerArgs = [],
                   toolLines = []
                 }

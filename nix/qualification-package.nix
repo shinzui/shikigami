@@ -69,7 +69,6 @@ let
     with-compiler: ghc-9.12.4
     tests: False
     benchmarks: False
-    allow-newer: kioku-core:baikai, kioku-core:baikai-claude, kioku-core:baikai-openai, kioku-core:baikai-effectful
   '' + lib.concatMapStrings
     (name:
       let

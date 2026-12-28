@@ -24,7 +24,7 @@ import Keiro.Command qualified as Command
 import Keiro.Projection.Catalog.Operations qualified as CatalogOps
 import Keiro.ReadModel.Rebuild qualified as Rebuild
 import Keiro.ReplayAudit qualified as ReplayAudit
-import Keiro.Workflow.Types (StepName (..), WorkflowId (..))
+import Keiro.Workflow.Types (StepName (..))
 import Kioku.Id qualified as NominalId
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Error (StoreError)
@@ -58,6 +58,7 @@ import Shikigami.Log.Correlation
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
 import Shikigami.Prelude
 import Shikigami.RunEvidence.Catalog qualified as EvidenceCatalog
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -773,7 +774,7 @@ pendingChild :: RelevantChild
 pendingChild =
   RelevantChild
     { childRunId = fixtureChildRunId,
-      parentRunWorkflowId = WorkflowId "run-evidence-m1",
+      parentRunWorkflowId = knownWorkflowId "run-evidence-m1",
       parentSessionId = Just nominalSessionFixture,
       phase = Running,
       calls = []
@@ -783,7 +784,7 @@ terminalChild :: RelevantChild
 terminalChild =
   RelevantChild
     { childRunId = fixtureChildRunId,
-      parentRunWorkflowId = WorkflowId "run-evidence-m1",
+      parentRunWorkflowId = knownWorkflowId "run-evidence-m1",
       parentSessionId = Just nominalSessionFixture,
       phase = EvidenceSealed,
       calls = [childRecorded]
@@ -1001,7 +1002,7 @@ twoCallEvidenceJson :: ByteString
 twoCallEvidenceJson =
   """
   {
-    "schema_version":"baikai.model-call-evidence/2.8",
+    "schema_version":"baikai.model-call-evidence/2.9",
     "run_id":"run-evidence-m1",
     "call_id":"baikai-two-1",
     "attempt":1,
@@ -1031,7 +1032,7 @@ retryEvidenceJson :: ByteString
 retryEvidenceJson =
   """
   {
-    "schema_version":"baikai.model-call-evidence/2.8",
+    "schema_version":"baikai.model-call-evidence/2.9",
     "run_id":"run-evidence-m1",
     "call_id":"baikai-retry-2",
     "attempt":2,
@@ -1061,7 +1062,7 @@ childEvidenceJson :: ByteString
 childEvidenceJson =
   """
   {
-    "schema_version":"baikai.model-call-evidence/2.8",
+    "schema_version":"baikai.model-call-evidence/2.9",
     "run_id":"run-evidence-child",
     "call_id":"baikai-child-1",
     "attempt":1,

@@ -24,7 +24,7 @@ import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Output
 import System.Directory (createDirectoryIfMissing, renameFile)
@@ -76,9 +76,9 @@ localReportAdapter root =
     Right format -> do
       let directory = root </> Text.unpack (agentNameText agent)
           extension = case format of Markdown -> "md"; Json -> "json"
-          path = directory </> (Text.unpack (Text.replace "/" "_" run.unWorkflowId) <> "-" <> show ordinal <> "." <> extension)
+          path = directory </> (Text.unpack (Text.replace "/" "_" (unWorkflowId run)) <> "-" <> show ordinal <> "." <> extension)
           rendered = case format of
-            Markdown -> Text.Encoding.encodeUtf8 (markdownOf (agentNameText agent) run.unWorkflowId result)
+            Markdown -> Text.Encoding.encodeUtf8 (markdownOf (agentNameText agent) (unWorkflowId run) result)
             Json -> LazyByteString.toStrict (Aeson.encode result)
           truncated = ByteString.length rendered > reportLimit
           bytes = if truncated then ByteString.take reportLimit rendered <> "\n\n[truncated at 1 MiB]\n" else rendered

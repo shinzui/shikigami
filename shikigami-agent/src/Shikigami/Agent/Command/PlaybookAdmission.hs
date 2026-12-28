@@ -19,7 +19,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.Preflight (PlaybookReadiness (..), PreflightHost (..), ProposalDisposition, passed, playbookRunChecks, renderCheck)
 import Shikigami.Playbook (PinnedPlaybook, pinPlaybook)

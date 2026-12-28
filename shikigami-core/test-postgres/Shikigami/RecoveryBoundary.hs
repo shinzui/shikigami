@@ -1,3 +1,5 @@
+{-# LANGUAGE ViewPatterns #-}
+
 -- | Transaction barriers for an isolated migrated test store only. An interrupted
 -- writer is discarded before its caller can observe the transaction result.
 module Shikigami.RecoveryBoundary where
@@ -15,13 +17,14 @@ import Data.Time (UTCTime)
 import Effectful (Eff, liftIO)
 import Effectful.Dispatch.Dynamic (interpose, passthrough)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow (WorkflowId, WorkflowName, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Schema (lookupStepResultTx)
 import Kiroku.Store.Effect (Store (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.App (AppEffects, AppEnv (..), runAppIO)
 import Shikigami.Process.Attempt (AttemptResult)
 import Shikigami.Process.Local
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Directory (doesFileExist, getFileSize)
 import System.FilePath ((</>))
 import Test.Tasty.HUnit (assertFailure, (@?=))
@@ -60,7 +63,7 @@ observe :: AppEnv -> Schedule -> Eff AppEffects a -> Eff AppEffects a
 observe env schedule = interpose @Store \local op -> do
   selected <- liftIO (next schedule)
   case (selected, op) of
-    (Just cut@(Cut side (Journal (WorkflowName name) (WorkflowId wid) key)), RunTransaction action) -> do
+    (Just cut@(Cut side (Journal (unWorkflowName -> name) (unWorkflowId -> wid) key)), RunTransaction action) -> do
       let present = isJust <$> lookupStepResultTx wid name 0 key
       (result, crossed) <-
         passthrough
@@ -84,7 +87,7 @@ observe env schedule = interpose @Store \local op -> do
 -- driver, it lets the command finish but never journals the return value.
 aroundAttempt :: Schedule -> Text -> FilePath -> UTCTime -> IO (AttemptResult Value) -> IO (AttemptResult Value)
 aroundAttempt schedule child dir deadline action = do
-  let wid = WorkflowId child
+  let wid = knownWorkflowId child
       files = attemptFiles dir
       ready = dir </> "blocked"
       release = dir </> "release"

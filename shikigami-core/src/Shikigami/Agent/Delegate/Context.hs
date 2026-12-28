@@ -3,6 +3,7 @@ module Shikigami.Agent.Delegate.Context
   ( DelegateCtx (..),
     DelegationBudgetId,
     delegationBudgetIdFor,
+    delegationBudgetIdForScope,
     delegationBudgetIdText,
     parseDelegationBudgetId,
     DelegationError (..),
@@ -20,7 +21,7 @@ import Data.Bits ((.&.))
 import Data.Text qualified as Text
 import Data.UUID qualified as UUID
 import Data.UUID.V5 qualified as UUID.V5
-import Keiro.Workflow.Types (WorkflowId (..), mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId, mkWorkflowId, unWorkflowId)
 import Kioku.Id (SessionId)
 import Shikigami.Agent.Decl (AgentDecl (..), DelegationBudget)
 import Shikigami.Agent.Delegate.Depth (DelegationDepth, depthInt, parseDelegationDepth)
@@ -38,13 +39,17 @@ newtype DelegationBudgetId = DelegationBudgetId Text
   deriving newtype (ToJSON)
 
 delegationBudgetIdFor :: WorkflowId -> DelegationBudgetId
-delegationBudgetIdFor (WorkflowId rootWorkflowId) =
+delegationBudgetIdFor = delegationBudgetIdForScope . unWorkflowId
+
+-- | The same budget for a delegation tree no workflow roots.
+delegationBudgetIdForScope :: Text -> DelegationBudgetId
+delegationBudgetIdForScope root =
   DelegationBudgetId
     ( Text.pack
         ( UUID.toString
             ( UUID.V5.generateNamed
                 UUID.V5.namespaceURL
-                (nameBytes ("shikigami:delegation-budget:" <> rootWorkflowId))
+                (nameBytes ("shikigami:delegation-budget:" <> root))
             )
         )
     )
@@ -88,7 +93,7 @@ instance ToJSON DelegateCtx where
         "identity" .= context.identity,
         "sessionId" .= context.sessionId,
         "parentSessionId" .= context.parentSessionId,
-        "parentRunWorkflowId" .= ((.unWorkflowId) <$> context.parentRunWorkflowId),
+        "parentRunWorkflowId" .= (unWorkflowId <$> context.parentRunWorkflowId),
         "lineage" .= context.lineage,
         "executionPermissions" .= context.executionPermissions,
         "executionRootId" .= context.executionRootId,

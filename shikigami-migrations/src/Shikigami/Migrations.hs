@@ -103,8 +103,7 @@ shikigamiMigrationPlan = do
 --
 -- Applying the plan is only half the job. Keiro records each read model's
 -- version and shape hash in a registry row and refuses to serve a query whose
--- row disagrees with the code, and @registerReadModel@ only ever /inserts/ — so
--- an existing row stays pinned at its old identity and every query for that
+-- row disagrees with the code. Nothing at runtime updates that row, so it stays pinned at its old identity and every query for that
 -- model fails closed after a Kioku upgrade. @kioku-migrate up@ reconciles the
 -- registry for hosts that use it; a host running a composed plan directly, as
 -- this one does, must call this itself.
@@ -115,7 +114,10 @@ reconcileShikigamiReadModels :: Text -> IO ()
 reconcileShikigamiReadModels connectionString =
   withNoopAppEnv (defaultConnectionSettings connectionString) \env -> do
     outcome <- runAppIO env reconcileReadModelRegistry
-    either throwIO (const (pure ())) outcome
+    case outcome of
+      Left storeError -> throwIO storeError
+      Right (Left refusal) -> ioError (userError ("the read model registry was not reconciled: " <> show refusal))
+      Right (Right _) -> pure ()
 
 -- | Read-only startup handshake. Refuse missing, changed, failed or unknown
 -- migration history before acquiring runtime resources. Only the migration

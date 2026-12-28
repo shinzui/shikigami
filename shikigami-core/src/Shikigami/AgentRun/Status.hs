@@ -26,7 +26,7 @@ import Data.Maybe (listToMaybe)
 import Data.Text qualified as Text
 import Hasql.Pool qualified as Pool
 import Hasql.Transaction.Sessions qualified as Tx
-import Keiro.Workflow (PatchId (..), WorkflowId (..), WorkflowInstanceRow (..), WorkflowName (..), patchSetStepName, patchStepName)
+import Keiro.Workflow (PatchId (..), WorkflowId, WorkflowInstanceRow (..), patchSetStepName, patchStepName, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, lookupInstanceSession)
 import Keiro.Workflow.Schema (lookupStepResult, lookupStepResultTx)
 import Kioku.Id (SessionId, parseId)
@@ -128,7 +128,7 @@ gatherAdmittedBatch store keys = do
       let receipts = Map.fromList [((row.agentName, row.runId), row) | row <- rows]
           readOne (_, Nothing) = pure (Right Nothing)
           readOne (key@(agent, runId), Just row) = do
-            let fetch = lookupStepResultTx runId.unWorkflowId agentRunWorkflowName.unWorkflowName (fromIntegral row.generation)
+            let fetch = lookupStepResultTx (unWorkflowId runId) (unWorkflowName agentRunWorkflowName) (fromIntegral row.generation)
             ingest <- fetch "ingest-job"
             let initial = maybe Map.empty (Map.singleton "ingest-job") ingest
             case recordedJob initial of
@@ -253,7 +253,7 @@ recordedJob steps =
 classifyRun :: AgentName -> WorkflowId -> RunFacts -> RunStatusView
 classifyRun agent runId facts =
   RunStatusView
-    { runId = runId.unWorkflowId,
+    { runId = unWorkflowId runId,
       agentName = agentNameText agent,
       lifecycle,
       trigger = triggerText . (.triggerKind) <$> recordedJob facts.steps,

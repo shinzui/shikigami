@@ -7,13 +7,13 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
-import Keiro.Workflow (WorkflowId (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinate, declarationCoordinateText)
 import Shikigami.Flow (DecisionMode (..), FlowDef (..), LifecycleDiagram (..))
 import Shikigami.Flow.Builtin (builtinFlowRegistry, builtinPack)
 import Shikigami.Flow.Pack
 import Shikigami.Program.Registry (noopSummaryTask)
 import Shikigami.RuntimePolicy (DefaultModelRequirement (..))
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -52,9 +52,9 @@ tests =
         length (refusals [builtinPack, (probePack "probe" ["adaptive-delivery"]) {decisionPrograms = builtinPack.decisionPrograms, retainedCodecs = builtinPack.retainedCodecs}]) @?= 3,
       testCase "optional observations preserve registration order and exact visibility" do
         now <- getCurrentTime
-        let wid = WorkflowId "visible"
+        let wid = knownWorkflowId "visible"
             allowed = PackObservation wid MachineWait now
-            hidden = PackObservation (WorkflowId "hidden") MachineWait now
+            hidden = PackObservation (knownWorkflowId "hidden") MachineWait now
             denied = PackObservation wid PendingReview now
             provider result = ObservationService (ObservationProvider (const (pure result)))
             pack =

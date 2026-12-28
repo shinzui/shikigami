@@ -39,7 +39,7 @@ import Keiro.Outbox qualified as Outbox
 import Keiro.PGMQ qualified as Job
 import Keiro.Timer qualified as Timer
 import Keiro.Wake qualified as Wake
-import Keiro.Workflow (StepName (..), Workflow, WorkflowId (..), WorkflowInstanceRow (..), WorkflowName (..), WorkflowOutcome (..), completedStepName, defaultWorkflowRunOptions, loadStepIndex, patchSetStepName, runWorkflow, runWorkflowWith)
+import Keiro.Workflow (StepName (..), Workflow, WorkflowInstanceRow (..), WorkflowOutcome (..), completedStepName, defaultWorkflowRunOptions, loadStepIndex, patchSetStepName, runWorkflow, runWorkflowWith, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (AwakeableId (..), signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
 import Keiro.Workflow.Child (runChildWorkflow)
@@ -154,6 +154,7 @@ import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Sink (GrantSource (DbGrants, StaticGrants), defaultGrantTable)
 import Shikigami.Sink.GrantStore (checkGrant, reconcileGrantPrincipal, revokeGrant, upsertGrant)
 import Shikigami.Trigger.Enqueue qualified as Enqueue
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Registry qualified as Registry
 import Shikigami.Workflow.Versioning (shikigamiWorkflowResumeOptions, shikigamiWorkflowRunOptions, terminalWorkflowRetention)
 import Shikumi.Schema (FromModel, ToSchema, Validatable)
@@ -204,7 +205,7 @@ playbookOutcomeCases databaseFixture =
           assertEqual "child pending" (Right Suspended) started
           Right (Just pending) <- status
           assertEqual "not yet terminal" RunStatus.Running pending.lifecycle
-          let child = Tool.declaredToolChildId runId.unWorkflowId 0 (declarationCoordinate "repo.check")
+          let child = Tool.declaredToolChildId (unWorkflowId runId) 0 (declarationCoordinate "repo.check")
           runAppIO env (runChildWorkflow (shikigamiWorkflowRunOptions env) Tool.declaredToolStepWorkflowName child (Tool.declaredToolStepWorkflow runners Nothing)) >>= assertEqual "input settled" (Right (Completed observed))
           forM_ decision \answer -> do
             drive >>= assertEqual "review pending" (Right Suspended)
@@ -323,7 +324,7 @@ tests databaseFixture =
             assertBool (show registered) (case registered of Right (Right _) -> True; _ -> False)
             Enqueue.ensureRunQueue _kirokuStore.pool >>= assertEqual "execution queue ready" (Right ())
             let newJob = runJob & #idempotencyKey .~ fixtureRunKey "overlay-lifecycle:durable"
-                execution = Replay.executionIdFor (assignmentIdFor (runJobWorkflowId newJob).unWorkflowId)
+                execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId newJob)))
             runAgentRunWorkflow deps newJob >>= assertEqual "new parent releases its advance" (Right Suspended)
             completed <- ExecutionFixture.driveExecutionChild appEnv (executionRuntime deps) execution 20
             assertEqual "durable overlay run succeeds" Replay.Succeeded completed.phase
@@ -960,8 +961,8 @@ tests databaseFixture =
                 case (firstTurn, secondTurn) of
                   (Right firstResult, Right secondResult) -> do
                     assertEqual "second human turn reuses the first kioku session" ((.sessionId) firstResult) ((.sessionId) secondResult)
-                    assertBool "first reply is represented by a durable outbox message" ("outbox:conversation:conv_thread_1:conversation-reply:msg_human_1" `Text.isPrefixOf` declarationCoordinateText ((.replyMessageId) firstResult))
-                    assertBool "second reply is represented by a durable outbox message" ("outbox:conversation:conv_thread_1:conversation-reply:msg_human_2" `Text.isPrefixOf` declarationCoordinateText ((.replyMessageId) secondResult))
+                    assertBool "first reply is represented by a durable outbox message" ("outbox:conversation~conv_thread_1:conversation-reply:msg_human_1" `Text.isPrefixOf` declarationCoordinateText ((.replyMessageId) firstResult))
+                    assertBool "second reply is represented by a durable outbox message" ("outbox:conversation~conv_thread_1:conversation-reply:msg_human_2" `Text.isPrefixOf` declarationCoordinateText ((.replyMessageId) secondResult))
 
                     turns <- runAppIO appEnv (Session.getTurns shikigamiMemorySpace ((.sessionId) firstResult))
                     case turns of
@@ -1449,7 +1450,7 @@ tests databaseFixture =
                 other -> assertFailure (show other)
               replay <- runAppIO appEnv (enrollRootRun envelope job)
               assertEqual "root admission is idempotent" (Right (Right job)) replay
-              descendant <- runAppIO appEnv (enrollRootRun envelope (job & #parentRunWorkflowId .~ Just (WorkflowId "parent")))
+              descendant <- runAppIO appEnv (enrollRootRun envelope (job & #parentRunWorkflowId .~ Just (knownWorkflowId "parent")))
               case descendant of
                 Right (Left (Resources.InvalidResourceRequest _)) -> pure ()
                 other -> assertFailure ("descendant enrollment should fail: " <> show other),
@@ -1461,10 +1462,10 @@ tests databaseFixture =
               let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                   root = fixtureRootId "delegation-resource-root"
                   envelope = Resources.Envelope (Map.singleton Resources.LifetimeDescendants (Resources.Limited (fixtureAmount 1))) (addUTCTime 3600 now)
-                  parentName = WorkflowName "shikigami.test-resource-parent"
-                  parentId = WorkflowId "resource-parent"
+                  parentName = knownWorkflowName "shikigami.test-resource-parent"
+                  parentId = knownWorkflowId "resource-parent"
                   childId = delegatedWorkflowIdV2 parentId (fixtureAgentName "heartbeat") (declarationCoordinate "first")
-                  deniedId = delegatedWorkflowIdV2 (WorkflowId "other-parent") (fixtureAgentName "heartbeat") (declarationCoordinate "second")
+                  deniedId = delegatedWorkflowIdV2 (knownWorkflowId "other-parent") (fixtureAgentName "heartbeat") (declarationCoordinate "second")
                   supervisor = decl & #delegates .~ map fixtureAgentName ["heartbeat"]
                   ctx = parentDelegateContext parentSession & #executionRootId .~ Just root
                   body key = void (delegate [decl] disabledDirectoryHandle supervisor ctx (declarationCoordinate key) (fixtureAgentName "heartbeat") (object []))
@@ -1477,7 +1478,7 @@ tests databaseFixture =
                   Error err -> assertFailure err
                 other -> assertFailure ("child ingestion absent: " <> show other)
               -- A different parent workflow still spends the same resource root.
-              denied <- try @DelegationError (runAppIO appEnv (runWorkflow parentName (WorkflowId "other-parent") (body "second")))
+              denied <- try @DelegationError (runAppIO appEnv (runWorkflow parentName (knownWorkflowId "other-parent") (body "second")))
               case denied of
                 Left (DelegationBudgetUnavailable _) -> pure ()
                 other -> assertFailure ("resource exhaustion should deny: " <> show other)
@@ -1490,8 +1491,8 @@ tests databaseFixture =
                 parentSession <- genSessionId
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                     deps = testDeps appEnv behaviorEnv defaultAgentRunHooks
-                    parentWorkflowName = WorkflowName "shikigami.test-delegate-parent"
-                    parentWorkflowId = WorkflowId "delegate-parent-1"
+                    parentWorkflowName = knownWorkflowName "shikigami.test-delegate-parent"
+                    parentWorkflowId = knownWorkflowId "delegate-parent-1"
                     childWorkflowId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "heartbeat") (declarationCoordinate "heartbeat")
                     parentBody = parentDelegateWorkflow parentSession
 
@@ -1518,8 +1519,8 @@ tests databaseFixture =
                 tracer <- noopTracer
                 parentSession <- genSessionId
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
-                    parentWorkflowName = WorkflowName "shikigami.test-delegate-cycle"
-                    parentWorkflowId = WorkflowId "delegate-cycle-parent"
+                    parentWorkflowName = knownWorkflowName "shikigami.test-delegate-cycle"
+                    parentWorkflowId = knownWorkflowId "delegate-cycle-parent"
                     supervisor = (decl & #delegates .~ ([(fixtureAgentName "heartbeat")]))
                     ctx =
                       DelegateCtx
@@ -1545,8 +1546,8 @@ tests databaseFixture =
                 tracer <- noopTracer
                 parentSession <- genSessionId
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
-                    parentWorkflowName = WorkflowName "shikigami.test-delegate-exhausted"
-                    parentWorkflowId = WorkflowId "delegate-exhausted-parent"
+                    parentWorkflowName = knownWorkflowName "shikigami.test-delegate-exhausted"
+                    parentWorkflowId = knownWorkflowId "delegate-exhausted-parent"
                     supervisor = (decl & #delegates .~ ([(fixtureAgentName "heartbeat")]))
                     zeroBudget = either (error . Text.unpack) id (mkDelegationBudget 0)
                     ctx = (parentDelegateContext parentSession) {budgetLimit = zeroBudget}
@@ -1566,8 +1567,8 @@ tests databaseFixture =
                     parentWorkflowId = runJobWorkflowId researchSupervisorJob
                     webWorkflowId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "web-researcher") (declarationCoordinate "delegate-0")
                     codeWorkflowId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "code-researcher") (declarationCoordinate "delegate-1")
-                    WorkflowId webWorkflowIdText = webWorkflowId
-                    WorkflowId codeWorkflowIdText = codeWorkflowId
+                    webWorkflowIdText = unWorkflowId webWorkflowId
+                    codeWorkflowIdText = unWorkflowId codeWorkflowId
                     expectedRunningChildLinks =
                       Set.fromList
                         [ ("shikigami.agent-run", webWorkflowIdText, "running"),
@@ -1576,7 +1577,7 @@ tests databaseFixture =
 
                 parked <- runAgentRunWorkflow deps researchSupervisorJob
                 assertEqual "research supervisor parks after spawning children" (Right Suspended) parked
-                childLinksAfterPark <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId researchSupervisorJob).unWorkflowId "shikigami.agent-run")
+                childLinksAfterPark <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId researchSupervisorJob)) "shikigami.agent-run")
                 assertEqual
                   "initial park creates two running child workflow links"
                   (Right expectedRunningChildLinks)
@@ -1584,7 +1585,7 @@ tests databaseFixture =
 
                 replayedWhileChildrenPending <- runAgentRunWorkflow deps researchSupervisorJob
                 assertEqual "parent replay while children are pending parks again" (Right Suspended) replayedWhileChildrenPending
-                childLinksAfterReplay <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId researchSupervisorJob).unWorkflowId "shikigami.agent-run")
+                childLinksAfterReplay <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId researchSupervisorJob)) "shikigami.agent-run")
                 assertEqual
                   "parent replay does not duplicate delegated children"
                   (childLinkSummary <$> childLinksAfterPark)
@@ -1674,8 +1675,8 @@ tests databaseFixture =
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                     deps = testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks [decl, missingTaskDecl]
                     supervisor = collectionSupervisorDecl
-                    parentWorkflowName = WorkflowName "shikigami.test-delegate-collect"
-                    parentWorkflowId = WorkflowId "delegate-collect-parent"
+                    parentWorkflowName = knownWorkflowName "shikigami.test-delegate-collect"
+                    parentWorkflowId = knownWorkflowId "delegate-collect-parent"
                     successId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "heartbeat") (declarationCoordinate "success")
                     failureId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "missing-task-agent") (declarationCoordinate "failure")
                     parentBody = parentCollectWorkflow parentSession supervisor
@@ -1700,8 +1701,8 @@ tests databaseFixture =
                 let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
                     deps = testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks [decl, missingTaskDecl]
                     supervisor = collectionSupervisorDecl
-                    parentWorkflowName = WorkflowName "shikigami.test-delegate-cancel"
-                    parentWorkflowId = WorkflowId "delegate-cancel-parent"
+                    parentWorkflowName = knownWorkflowName "shikigami.test-delegate-cancel"
+                    parentWorkflowId = knownWorkflowId "delegate-cancel-parent"
                     failureId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "missing-task-agent") (declarationCoordinate "failure-first")
                     siblingId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "heartbeat") (declarationCoordinate "cancelled-sibling")
                     parentBody = parentCancellationWorkflow parentSession supervisor
@@ -1762,7 +1763,7 @@ tests databaseFixture =
                   consume deps (assertEqual "parent parks on approval child" (Right Suspended))
                   parentSteps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName (runJobWorkflowId approvalJob) 0)
                   assertEqual "fresh parent journals its policy" (Right True) (Map.member "resolve-approval-policy" <$> parentSteps)
-                  children <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId approvalJob).unWorkflowId "shikigami.agent-run")
+                  children <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId approvalJob)) "shikigami.agent-run")
                   child <- case children of
                     Right [row] -> pure row
                     other -> assertFailure ("expected one approval child relation, got " <> show other)
@@ -1774,7 +1775,7 @@ tests databaseFixture =
                     other -> assertFailure ("expected one ask, got " <> show (length other))
                   assertBool "ask carries stable review id" (childId child `Text.isInfixOf` reviewRequestIdText reviewId)
 
-                  childSteps <- runAppIO appEnv (loadStepIndex ApprovalWorkflow.approvalWorkflowName (WorkflowId (childId child)) 0)
+                  childSteps <- runAppIO appEnv (loadStepIndex ApprovalWorkflow.approvalWorkflowName (knownWorkflowId (childId child)) 0)
                   assertEqual "child records the static notify step" (Right True) (Map.member "notify" <$> childSteps)
                   assertEqual "child allocates the static decision awakeable" (Right True) (Map.member "awkid:decision" <$> childSteps)
 
@@ -1804,7 +1805,7 @@ tests databaseFixture =
                   assertEqual "one remote logical effect" 1 . length =<< delivered
                   finalOutbox <- runAppIO appEnv (listOutbox "shinzui/shikigami")
                   assertEqual "replayed job emits no second intent" (Right 1) (length <$> finalOutbox)
-                  completeScenarioEvidence connStr (runCorrelationId (runJobWorkflowId approvalJob).unWorkflowId) approvalJob.idempotencyKey,
+                  completeScenarioEvidence connStr (runCorrelationId (unWorkflowId (runJobWorkflowId approvalJob))) approvalJob.idempotencyKey,
           testCase "a replacement generation during the local lookup invalidates the entire path" $
             withShikigamiFreshDatabase databaseFixture \connStr ->
               withStore (defaultConnectionSettings connStr) \store -> do
@@ -1820,8 +1821,8 @@ tests databaseFixture =
                         runAppIO
                           app
                           ( runTransaction do
-                              upsertInstanceTx wid.unWorkflowId agentRunWorkflowName.unWorkflowName 1 WfSuspended Nothing
-                              recordStepTx (WorkflowStepRow wid.unWorkflowId agentRunWorkflowName.unWorkflowName 1 "ingest-job" (toJSON approvalJob) now)
+                              upsertInstanceTx (unWorkflowId wid) (unWorkflowName agentRunWorkflowName) 1 WfSuspended Nothing
+                              recordStepTx (WorkflowStepRow (unWorkflowId wid) (unWorkflowName agentRunWorkflowName) 1 "ingest-job" (toJSON approvalJob) now)
                           )
                       pure True
                 Right Suspended <- runAgentRunWorkflow deps approvalJob
@@ -1968,7 +1969,7 @@ tests databaseFixture =
                 parentSteps <- runAppIO appEnv (loadStepIndex agentRunWorkflowName (runJobWorkflowId runJob) 0)
                 assertEqual "parent records fail-session" (Right True) (Map.member "fail-session" <$> parentSteps)
                 child <- onlyApprovalChild appEnv runJob
-                childSteps <- runAppIO appEnv (loadStepIndex ApprovalWorkflow.approvalWorkflowName (WorkflowId (childId child)) 0)
+                childSteps <- runAppIO appEnv (loadStepIndex ApprovalWorkflow.approvalWorkflowName (knownWorkflowId (childId child)) 0)
                 assertEqual "permanent notify outcome is journaled" (Right True) (Map.member "notify" <$> childSteps)
                 outbox <- runAppIO appEnv (listOutbox "shinzui/shikigami")
                 assertEqual "failed notification enqueues no sink" (Right 0) (length <$> outbox),
@@ -2001,9 +2002,9 @@ tests databaseFixture =
                   other -> assertFailure ("transient child resume failed unexpectedly: " <> show other)
                 readIORef posts >>= assertEqual "one notification attempt ran" 1
                 child <- onlyApprovalChild appEnv runJob
-                childSteps <- runAppIO appEnv (loadStepIndex ApprovalWorkflow.approvalWorkflowName (WorkflowId (childId child)) 0)
+                childSteps <- runAppIO appEnv (loadStepIndex ApprovalWorkflow.approvalWorkflowName (knownWorkflowId (childId child)) 0)
                 assertEqual "transient notify has no journal result" (Right False) (Map.member "notify" <$> childSteps)
-                instanceResult <- runAppIO appEnv (lookupInstance ApprovalWorkflow.approvalWorkflowName (WorkflowId (childId child)))
+                instanceResult <- runAppIO appEnv (lookupInstance ApprovalWorkflow.approvalWorkflowName (knownWorkflowId (childId child)))
                 case instanceResult of
                   Right (Just row) -> assertEqual "child attempt count increments" 1 (attempts row)
                   other -> assertFailure ("approval child instance missing: " <> show other)
@@ -2042,7 +2043,7 @@ tests databaseFixture =
                         runChildWorkflow
                           defaultWorkflowRunOptions
                           ApprovalWorkflow.approvalWorkflowName
-                          (WorkflowId (childId child))
+                          (knownWorkflowId (childId child))
                           (ApprovalWorkflow.approvalWorkflow childEnv Nothing)
 
                 firstAttempt <- try @ApprovalWorkflow.ApprovalNotificationTransientFailure runChild
@@ -2336,7 +2337,7 @@ childStatusText = \case
 
 onlyApprovalChild :: AppEnv -> RunJob -> IO ChildRow
 onlyApprovalChild appEnv runJob = do
-  children <- runAppIO appEnv (lookupChildrenOfParent (runJobWorkflowId runJob).unWorkflowId "shikigami.agent-run")
+  children <- runAppIO appEnv (lookupChildrenOfParent (unWorkflowId (runJobWorkflowId runJob)) "shikigami.agent-run")
   case children of
     Right [child] -> pure child
     other -> assertFailure ("expected one approval child, got " <> show other)

@@ -34,7 +34,6 @@ import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (WorkflowId (..))
 import Kioku.Id (genSessionId)
 import MachinePack.CommandFixture (Fixture (..), newFixture, revisionAt)
 import MachinePack.Gateway (GatewayHooks (..))
@@ -46,6 +45,7 @@ import MachinePack.Site
 import MachinePack.Store
 import MachinePack.Types
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
+import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.App (AppEnv)
 import Shikigami.Authority (allowAllForTests)
 import Shikigami.Behavior.Skill (SkillDir (..))
@@ -74,6 +74,7 @@ import Shikigami.StateRevision (StateRevision, advanceRevision, initialRevision,
 import Shikigami.Trust.LocalOperator.Approvals (ruleNameText)
 import Shikigami.WorkerSession.Input (parseProviderReceipt, providerReceiptFor, workerCommitmentFor)
 import Shikigami.WorkerSession.Transfer (FenceOutcome (..), FenceProof (..), PartitionProof (..), TransferIntent (..), WorkspaceProvider (..), WorkspaceRef (..), transferFingerprint)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Admission (WorkspaceHost (..))
 import Shikigami.Workspace.Catalog (RepositoryPolicy (..), mkWorkspaceCatalog, resolveRepository)
 import Shikigami.Workspace.GitStore (inspectGitPageTx, inspectGitTx, reserveGitTx)
@@ -99,13 +100,13 @@ tests fixture =
         fake <- newFake h.f
         (_, _) <- connect h fake
         (machineRun, events) <- runOf h "run-a"
-        provisioned <- provisionWorkspace machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
+        provisioned <- provisionRun machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
         (provisioned.commit, provisioned.instructions) @?= (h.f.commitC, bundleOf h.f)
         expectStored h.env (unpublishedSettlementsTx defaultCommandPage) >>= \rows -> length rows @?= 1
         kinds <- map (\event -> recordKindText (fst (recordEntry event.entry))) <$> events
         kinds @?= ["machine.provisioned"]
         -- Provisioning the same run again converges on its first command.
-        again <- provisionWorkspace machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
+        again <- provisionRun machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
         again.bindingDigest @?= provisioned.bindingDigest
         readTVarIO fake.calls >>= (@?= 1),
       testCase "a refused provisioning admits nothing and names the refusal" $ withRelay fixture True \h -> do
@@ -114,7 +115,7 @@ tests fixture =
           _ -> Unresolved
         (_, _) <- connect h fake
         (machineRun, events) <- runOf h "run-b"
-        provisionWorkspace machineRun h.assignment h.f.identity >>= \result -> either id (const "provisioned") result @?= "machine relay-a refused to provision: unknown-repository"
+        provisionRun machineRun h.assignment h.f.identity >>= \result -> either id (const "provisioned") result @?= "machine relay-a refused to provision: unknown-repository"
         events >>= (@?= []) . map (const ()),
       testCase "one replace is one command, one machine call and one tool result" $ withRelay fixture True \h -> do
         fake <- newFake h.f
@@ -241,7 +242,7 @@ tests fixture =
         origin <- freshOrigin h.f
         relayCall machineRun binding origin "workspace.git" "status" (object []) >>= (@?= Left "the machine refused: machine-revoked")
         (other, _) <- runOf h "run-j"
-        provisionWorkspace other h.assignment h.f.identity >>= \result -> either id (const "provisioned") result @?= "machine relay-a refused to provision: machine-revoked"
+        provisionRun other h.assignment h.f.identity >>= \result -> either id (const "provisioned") result @?= "machine relay-a refused to provision: machine-revoked"
         Just view <- expectStored h.env (inspectCommandTx provision)
         view.state @?= CommandSettled,
       testCase "an unknown or unenrolled machine, and processes on a machine without a profile, are refused" $ withRelay fixture True \h -> do
@@ -335,13 +336,13 @@ tests fixture =
         admission <- followup.host.load next >>= either (assertFailure . show) pure
         -- The same workspace, at the machine's bundle, admitted to the
         -- follow-up's run; the machine was asked nothing more.
-        (admission.workspace, admission.bindingDigest, admission.instructions, admission.runId, admission.owner, admission.epoch) @?= (binding.workspace, workspaceBindingDigest binding, bundleOf h.f, WorkflowId "worker-run-next", original.owner, original.epoch)
+        (admission.workspace, admission.bindingDigest, admission.instructions, admission.runId, admission.owner, admission.epoch) @?= (binding.workspace, workspaceBindingDigest binding, bundleOf h.f, knownWorkflowId "worker-run-next", original.owner, original.epoch)
         readIORef resumed >>= (@?= [bundleOf h.f])
         readTVarIO fake.calls >>= (@?= 1)
         length <$> allRows h.env >>= (@?= 1)
         -- A binding the machine never provisioned is not resumed.
         root <- maybe (assertFailure "no root") pure first'.selection.rootId
-        Right (unprovisioned, _) <- transact h.env (reserveSiteWorkspaceTx "/private/workspaces" relaySite (WorkspaceRequest (WorkflowId "never-provisioned") Nothing root first'.identity first'.identity initialRevision) run.repository)
+        Right (unprovisioned, _) <- transact h.env (reserveSiteWorkspaceTx "/private/workspaces" relaySite (WorkspaceRequest (knownWorkflowId "never-provisioned") Nothing root first'.identity first'.identity initialRevision) run.repository)
         orphan <- workerSite h (resuming unprovisioned)
         orphan.host.load next >>= \result -> either show (const "admitted") result @?= show (ExecutionPolicyRefused "machine relay-a never provisioned the session's workspace")
         readTVarIO fake.calls >>= (@?= 1),
@@ -591,6 +592,12 @@ withRelay database listening use = withRegistry database \env -> do
     then withAsync (runListener relay) \_ -> threadDelay 300000 >> use harness
     else use harness
 
+-- | Provision the workspace of a run 'runOf' made.
+provisionRun :: MachineRun -> AssignmentKey -> AgentIdentity -> IO (Either Text ProvisionedWorkspace)
+provisionRun machineRun assignment identity = do
+  runId <- maybe (assertFailure "the machine run names no run") pure machineRun.runId
+  provisionWorkspace machineRun runId assignment identity
+
 -- | The run of one local-operator invocation at @machines:relay-a@, and its
 -- action record.
 runOf :: Harness -> Text -> IO (MachineRun, IO [RecordEvent])
@@ -604,7 +611,7 @@ runOf h run = do
           authority = allowAllForTests,
           principal = declarationCoordinate "principal_local_maintainer",
           record,
-          runId = WorkflowId run,
+          runId = Just (knownWorkflowId run),
           agent = h.f.agent,
           repository = repositoryId "mori://fixture/repo",
           base = "HEAD",
@@ -804,7 +811,7 @@ workerAssignment h run = do
   root <- newExecutionRootId
   session <- genSessionId
   selection <- either (assertFailure . show) pure (resolveExecutionSelection h.assignment (either (error . show) id (modelCatalog [])) (defaultBinding stubModel emptyOptions) Nothing Nothing Nothing Nothing (Just root) now)
-  pure (SkillAssignment Nothing (WorkflowId run) h.f.agent h.f.identity session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
+  pure (SkillAssignment Nothing (knownWorkflowId run) h.f.agent h.f.identity session selection Nothing emptyResolvedCapabilitySet (Right defaultHarnessPolicy) (SkillDir "fixture") (fail "the site cannot call a model"))
 
 -- | A provisioned run and the binding its tool commands carry.
 provisionedRun :: Harness -> Text -> IO (MachineRun, SiteBinding)
@@ -814,7 +821,7 @@ provisionedRun h run = (\(machineRun, binding, _) -> (machineRun, binding)) <$> 
 provisionedRunRecorded :: Harness -> Text -> IO (MachineRun, SiteBinding, IO [RecordEvent])
 provisionedRunRecorded h run = do
   (machineRun, events) <- runOf h run
-  provisioned <- provisionWorkspace machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
+  provisioned <- provisionRun machineRun h.assignment h.f.identity >>= either (assertFailure . Text.unpack) pure
   pure
     ( machineRun,
       SiteBinding

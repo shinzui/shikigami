@@ -32,7 +32,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Shikigami.Record (RecordEvent (..), recordEntry, recordKindText)
 
 -- | What the caller knows about the run besides its events.
@@ -96,7 +96,7 @@ renderViolation violation =
     UnboundedRun -> "run.admitted names neither a resource root nor a lease"
     EffectOutsideStep at kind -> "event " <> showText at <> " (" <> kind <> ") names no journaled step"
     RepeatedEffect key -> "the effect " <> key <> " was recorded twice"
-    DuplicateAdmission runs -> "the key admitted " <> showText (length runs) <> " runs: " <> Text.intercalate ", " ((.unWorkflowId) <$> runs)
+    DuplicateAdmission runs -> "the key admitted " <> showText (length runs) <> " runs: " <> Text.intercalate ", " (unWorkflowId <$> runs)
 
 -- | The result of one check: the violations, and how much of the record
 -- the check could pair.

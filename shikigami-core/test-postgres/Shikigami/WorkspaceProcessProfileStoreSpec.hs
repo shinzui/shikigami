@@ -13,7 +13,6 @@ import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow.Types (WorkflowId (..))
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Delegate.Context (DelegateCtx (..))
 import Shikigami.App (AppEnv, runAppIO)
@@ -24,6 +23,7 @@ import Shikigami.Repository (RepositoryId, repositoryId, repositoryIdText)
 import Shikigami.StateRevision (initialRevision)
 import Shikigami.WorkerSession.Types (SessionAdmission (..))
 import Shikigami.WorkerSessionStoreSpec qualified as Fixture
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import Shikigami.Workspace.Catalog
 import Shikigami.Workspace.ProcessPolicy
 import Shikigami.Workspace.ProcessProfileStore
@@ -106,7 +106,7 @@ withProfile fixture callback = Fixture.withFixture fixture \env session _ -> do
   catalog <- right (mkWorkspaceCatalog [RepositoryPolicy (repositoryId "mori://fixture/repository") (workspaceLocator "/approved/source") [base] base (processPolicyIdentity policy)])
   repository <- right (resolveRepository catalog (repositoryId "mori://fixture/repository") Nothing)
   root <- maybe (fail "missing root") pure session.context.executionRootId
-  let request = WorkspaceRequest (WorkflowId "profile-run") Nothing root session.identity session.identity initialRevision
+  let request = WorkspaceRequest (knownWorkflowId "profile-run") Nothing root session.identity session.identity initialRevision
   (binding, _) <- right =<< run env (Workspaces.reserveWorkspaceTx "/private/owned-workspaces" request repository)
   run env (Workspaces.markWorkspaceReadyTx binding) >>= (@?= Right ())
   (profile, state) <- right =<< run env (reserveProcessProfileTx binding digest policy range)

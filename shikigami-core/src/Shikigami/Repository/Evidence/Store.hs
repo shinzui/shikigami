@@ -29,7 +29,7 @@ import Hasql.Pool qualified as Pool
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions qualified as TxSession
-import Keiro.Workflow (WorkflowId (..), WorkflowLeaseLost (..), WorkflowName (..))
+import Keiro.Workflow (WorkflowId, WorkflowLeaseLost (..), WorkflowName, unWorkflowId, unWorkflowName)
 import Shikigami.Behavior.Error (TransientBehaviorFailure (..))
 import Shikigami.Flow.RepositoryEvidence (ReadRequest (..))
 import Shikigami.Repository.Evidence
@@ -255,11 +255,11 @@ lockOwner =
       AND (leased_by IS NULL OR lease_expires_at > clock_timestamp())
     FOR UPDATE
     """
-    (contrazip4 runParam ((.unWorkflowName) >$< textParam) intParam nullableText)
+    (contrazip4 runParam (unWorkflowName >$< textParam) intParam nullableText)
     (maybe False id <$> D.rowMaybe (D.column (D.nonNullable D.bool)))
 
 runParam :: E.Params WorkflowId
-runParam = (.unWorkflowId) >$< textParam
+runParam = unWorkflowId >$< textParam
 
 textParam :: E.Params Text
 textParam = E.param (E.nonNullable E.text)

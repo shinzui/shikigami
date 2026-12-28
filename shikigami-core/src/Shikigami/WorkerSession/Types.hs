@@ -10,7 +10,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.List (nub)
 import Data.Text qualified as Text
 import Keiro.Workflow.Awakeable (AwakeableId)
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..), mkWorkflowId)
+import Keiro.Workflow.Types (WorkflowId, WorkflowName, mkWorkflowId, unWorkflowId, unWorkflowName)
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.Delegate.Context (DelegateCtx (..), assertMayDelegate, checkCycle, checkDepth)
 import Shikigami.Agent.Delegate.Depth (depthInt)
@@ -25,6 +25,7 @@ import Shikigami.Prelude hiding ((.=))
 import Shikigami.StateRevision
 import Shikigami.WorkerSession.Input
 import Shikigami.WorkerSession.Position
+import Shikigami.Workflow.Identity (parseWorkflowId, parseWorkflowName)
 
 data ObjectiveRef = ObjectiveRef {provider :: !(WorkerCoordinate "objective-provider"), key :: !(WorkerCoordinate "objective-locator")}
   deriving stock (Eq, Show, Generic)
@@ -154,8 +155,8 @@ instance ToJSON SessionListener where
     Aeson.object
       ( [ "token" .= listener.token,
           "generation" .= listener.generation,
-          "ownerName" .= listener.ownerName.unWorkflowName,
-          "ownerId" .= listener.ownerId.unWorkflowId,
+          "ownerName" .= unWorkflowName listener.ownerName,
+          "ownerId" .= unWorkflowId listener.ownerId,
           "after" .= listener.after
         ]
           <> case listener of CheckpointSessionListener {} -> ["checkpointHint" .= True]; _ -> []
@@ -168,8 +169,8 @@ instance FromJSON SessionListener where
     constructor
       <$> fields .: "token"
       <*> fields .: "generation"
-      <*> (WorkflowName <$> fields .: "ownerName")
-      <*> (WorkflowId <$> fields .: "ownerId")
+      <*> (fields .: "ownerName" >>= parseWorkflowName)
+      <*> (fields .: "ownerId" >>= parseWorkflowId)
       <*> fields .: "after"
 
 instance Show SessionListener where show _ = "SessionListener <protected>"
@@ -256,7 +257,7 @@ instance ToJSON MessageReceipt where
         "assignmentRevision" .= value.assignmentRevision,
         "epoch" .= value.epoch,
         "phase" .= value.phase,
-        "childWorkflowId" .= fmap (.unWorkflowId) value.childWorkflowId,
+        "childWorkflowId" .= fmap unWorkflowId value.childWorkflowId,
         "executionId" .= value.executionId,
         "context" .= value.context,
         "permittedAliases" .= value.permittedAliases

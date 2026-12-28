@@ -14,10 +14,11 @@ import FlowPack.Watchdog.Grant (GrantSnapshot, ObservationScope)
 import FlowPack.Watchdog.Observation (CoverageCursor, PassCompletion)
 import FlowPack.Watchdog.Types
 import GHC.Generics (Generic)
-import Keiro.Workflow.Types (WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow.Types (WorkflowId, WorkflowName, unWorkflowId, unWorkflowName)
 import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Objective.Types (ObjectiveId)
+import Shikigami.Workflow.Identity (parseWorkflowId, parseWorkflowName)
 
 data WatchdogError = SweepClaimHeld !SweepId | SweepMissing | SweepClosed | LedgerBindingConflict | LedgerCorrupt | LedgerBounds | IdentityPoolTooSmall | StaleObservation | IncompletePass
   deriving stock (Eq, Show)
@@ -151,19 +152,16 @@ instance FromJSON PassOutcome where
   parseJSON = withObject "PassOutcome" \fields -> PassOutcome <$> fields .: "closedEpisodes" <*> fields .: "unknownSubjects" <*> fields .: "complete"
 
 instance ToJSON SweepOrigin where
-  toJSON value = object ["workflowName" .= value.workflowName.unWorkflowName, "workflowId" .= value.workflowId.unWorkflowId, "dueAt" .= value.dueAt, "principal" .= value.principal]
+  toJSON value = object ["workflowName" .= unWorkflowName value.workflowName, "workflowId" .= unWorkflowId value.workflowId, "dueAt" .= value.dueAt, "principal" .= value.principal]
 
 instance FromJSON SweepOrigin where
   parseJSON = withObject "SweepOrigin" \fields ->
     SweepOrigin
-      <$> (WorkflowName <$> (fields .: "workflowName" >>= coordinate 512))
-      <*> (WorkflowId <$> (fields .: "workflowId" >>= coordinate 4096))
+      <$> (fields .: "workflowName" >>= coordinate 512 >>= parseWorkflowName)
+      <*> (fields .: "workflowId" >>= coordinate 4096 >>= parseWorkflowId)
       <*> fields .: "dueAt"
       <*> fields .: "principal"
     where
-      -- Native historical AgentRun names/ids contain separators rejected by
-      -- Keiro's constructors for newly designed families. Preserve their exact
-      -- bytes; this view neither derives an identity nor supplies authority.
       coordinate maximum value
         | not (Text.null value) && Text.length value <= maximum && not (Text.any isControl value) = pure value
         | otherwise = fail "invalid native watchdog origin coordinate"

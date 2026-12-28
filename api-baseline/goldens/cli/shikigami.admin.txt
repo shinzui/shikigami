@@ -75,6 +75,7 @@ Available commands:
   shard                    Inspect and operate sharded-subscription ownership
   snapshot                 Inspect and operate advisory snapshots
   stream                   Inspect and operate Kiroku streams
+  preflight                Read-only upgrade preflights
   replay-audit             Audit candidate-code replay against configured
                            targets
   rebuild                  Inspect and operate the mounted projection catalog

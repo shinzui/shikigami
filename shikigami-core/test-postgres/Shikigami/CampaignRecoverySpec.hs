@@ -25,6 +25,7 @@ import Keiro.Workflow.Awakeable.Schema qualified as Promises
 import Keiro.Workflow.Child qualified as Child
 import Keiro.Workflow.Child.Schema qualified as Links
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
+import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
 import Kioku.Id (idText)
 import Kioku.Memory qualified as Memory
 import Kioku.Memory.ReadModel (MemoryRow (..))
@@ -57,6 +58,7 @@ import Shikigami.RecoveryBoundary
 import Shikigami.Repository (repositoryId)
 import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Grant (Interaction (..), openGrantStore, resolveGrant)
+import Shikigami.Workflow.Identity (knownWorkflowId, knownWorkflowName)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
@@ -89,7 +91,7 @@ parentStep :: Text -> Point
 parentStep = Journal Agent.agentRunWorkflowName runId
 
 codingId :: Int -> K.WorkflowId
-codingId i = Coding.codingAgentChildId runId.unWorkflowId 0 (declarationCoordinate (stepKey i "improve"))
+codingId i = Coding.codingAgentChildId (unWorkflowId runId) 0 (declarationCoordinate (stepKey i "improve"))
 
 stepKey :: Int -> Text -> Text
 stepKey i label = "each-repository." <> T.pack (show i) <> "." <> label
@@ -114,7 +116,7 @@ matrix =
   where
     repository i =
       let prefix = show i <> "-"
-          tool label = Tool.declaredToolChildId runId.unWorkflowId 0 (declarationCoordinate (stepKey i label))
+          tool label = Tool.declaredToolChildId (unWorkflowId runId) 0 (declarationCoordinate (stepKey i label))
           child label name wid ingest body =
             [ (prefix <> label <> "-" <> key, point)
             | (key, point) <-
@@ -177,9 +179,9 @@ tests database = do
         ]
   pure (testGroup "CampaignRecovery" (controls <> cases <> (if full then adversity else [])))
   where
-    scenario After (Intent wid) = Stranded (if wid == codingId 0 then 0 else if wid == codingId 1 then 3 else if "each-repository.0" `T.isInfixOf` wid.unWorkflowId then index wid else 3 + index wid)
+    scenario After (Intent wid) = Stranded (if wid == codingId 0 then 0 else if wid == codingId 1 then 3 else if "each-repository.0" `T.isInfixOf` unWorkflowId wid then index wid else 3 + index wid)
     scenario _ _ = Approve
-    index wid = if "tree-after" `T.isSuffixOf` wid.unWorkflowId then 1 else 2
+    index wid = if "tree-after" `T.isSuffixOf` unWorkflowId wid then 1 else 2
     sample label scenario' cuts = testCase label $ withShikigamiFreshDatabase database \conn -> do
       let settings = defaultConnectionSettings conn
       temporary <- getTemporaryDirectory
@@ -242,7 +244,7 @@ exercise root env scenario schedule progress = do
                     when (scenario == Lost) (writeFile (a.attemptDirectory </> "lose") "")
                     aroundAttempt schedule a.child a.attemptDirectory a.deadline (real.attempt a),
                   Coding.settle = \a result -> do
-                    let point = Commit (K.WorkflowId a.child)
+                    let point = Commit (knownWorkflowId a.child)
                         count n = git a.root ["rev-list", "--count", T.unpack a.base <> "..HEAD"] >>= (@?= n)
                     at schedule Before point (count "0\n")
                     outcome <- real.settle a result
@@ -284,11 +286,11 @@ exercise root env scenario schedule progress = do
             drive :: Effectful.Eff AppEffects a -> IO a
             drive = run current . observe current schedule
             parent = drive (K.runWorkflowWith options Agent.agentRunWorkflowName runId (Agent.agentRunWorkflow deps (Just job)))
-            children = run current (Links.lookupChildrenOfParent runId.unWorkflowId Agent.agentRunWorkflowName.unWorkflowName)
+            children = run current (Links.lookupChildrenOfParent (unWorkflowId runId) (unWorkflowName Agent.agentRunWorkflowName))
             child row = do
               writeIORef progress (T.unpack row.childId)
-              let wid = K.WorkflowId row.childId
-                  name = K.WorkflowName row.childName
+              let wid = knownWorkflowId row.childId
+                  name = knownWorkflowName row.childName
                   runChild :: (A.ToJSON a) => Effectful.Eff (K.Workflow : AppEffects) a -> IO (K.WorkflowOutcome a)
                   runChild action = drive (Child.runChildWorkflow options name wid action)
               if name == Coding.codingAgentStepWorkflowName
@@ -398,7 +400,7 @@ exercise root env scenario schedule progress = do
     Stranded n -> do
       let (i, kind) = n `divMod` 3
           key = stepKey i (if kind == 1 then "tree-after" else "branch")
-          tool = Tool.declaredToolChildId runId.unWorkflowId 0 (declarationCoordinate key)
+          tool = Tool.declaredToolChildId (unWorkflowId runId) 0 (declarationCoordinate key)
       if kind == 0
         then uncertain Coding.codingAgentStepWorkflowName (codingId i) IntentWithoutLaunch
         else uncertain Tool.declaredToolStepWorkflowName tool IntentWithoutLaunch
@@ -430,7 +432,7 @@ exercise root env scenario schedule progress = do
     headCommit <- T.strip . T.pack <$> git admission.root ["rev-parse", "HEAD"]
     completed.result @?= CodingTypes.Committed headCommit
     git admission.root ["diff", "--name-only", T.unpack admission.base, "HEAD"] >>= (@?= "README.md\n")
-  timers <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just Approval.approvalWorkflowName.unWorkflowName) Nothing) (Timer.PendingTimerPageRequest 50 Nothing))
+  timers <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just (unWorkflowName Approval.approvalWorkflowName)) Nothing) (Timer.PendingTimerPageRequest 50 Nothing))
   map (\row -> (row.timer.processManagerName, row.timer.correlationId)) timers.timers @?= []
 
 -- Adjacent journal cuts also bracket the non-journal writes. Inspect their
@@ -438,7 +440,7 @@ exercise root env scenario schedule progress = do
 witness :: AppEnv -> Cut -> IO ()
 witness env (Cut side (Journal name wid key)) = do
   let children = [(n, w) | (_, Journal n w label) <- matrix, "ingest-" `T.isPrefixOf` label]
-      link (n, w) = run env (Links.lookupChild w.unWorkflowId n.unWorkflowName)
+      link (n, w) = run env (Links.lookupChild (unWorkflowId w) (unWorkflowName n))
       predecessors = "recall-playbook-learnings" : map (Child.childResultStepName . snd) children
   when (name == Agent.agentRunWorkflowName) do
     forM_ (zip predecessors children) \(prior, target@(_, w)) -> do
@@ -449,7 +451,7 @@ witness env (Cut side (Journal name wid key)) = do
         fmap (.status) row @?= Just (if side == Before then Links.Running else Links.ChildCompleted)
   when (name == Approval.approvalWorkflowName) do
     let checkTimers n = do
-          page <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just name.unWorkflowName) (Just wid.unWorkflowId)) (Timer.PendingTimerPageRequest 5 Nothing))
+          page <- right =<< run env (Timer.findPendingTimers (Timer.PendingTimerFilter (Just (unWorkflowName name)) (Just (unWorkflowId wid))) (Timer.PendingTimerPageRequest 5 Nothing))
           length page.timers @?= n
     when (key == "notify" && side == After) (checkTimers 0)
     when (K.awakeableStepPrefix `T.isPrefixOf` key) do
@@ -462,7 +464,7 @@ witness env (Cut side (Journal name wid key)) = do
 witness _ _ = pure ()
 
 outputKey :: FilePath
-outputKey = "output-" <> T.unpack runId.unWorkflowId <> "-0"
+outputKey = "output-" <> T.unpack (unWorkflowId runId) <> "-0"
 
 visibleEffects :: FilePath -> IO [FilePath]
 visibleEffects root = sort . filter (\f -> any (`isPrefixOf` f) ["review_", "output-"]) <$> listDirectory root

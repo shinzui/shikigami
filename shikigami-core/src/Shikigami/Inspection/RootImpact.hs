@@ -16,7 +16,7 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (StepName (..), WorkflowId (..), WorkflowName (..))
+import Keiro.Workflow (StepName (..), WorkflowId, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Schema (lookupStepResultTx)
 import Shikigami.Agent.Delegate.Context (delegationBudgetIdFor, delegationBudgetIdText)
 import Shikigami.Agent.Name (agentNameText)
@@ -28,6 +28,7 @@ import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId, executionRootIdText)
 import Shikigami.Execution.Resources (Root (..))
 import Shikigami.Execution.ResourcesStore (inspectRootTx)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 
 -- | Hold every returned agent workflow incarnation through transaction end.
 -- A missing, ambiguous or unguardable instance must fail the review.
@@ -69,13 +70,13 @@ reviewTx hold permitted root = runMaybeT do
   guard (maybe True (== delegationBudgetIdText budget) budgetId && maybe True (== budget) parent.delegationBudgetId)
   guard (binding == A.object ["format" A..= (1 :: Int), "creator" A..= parent.identity, "agent" A..= parent.agentName, "envelope" A..= state.envelope])
   guard (all child (Map.elems (Map.delete origin owners)))
-  let impact = [(a.runId.unWorkflowId, a.sequenceNumber, Map.lookup a.runId identities, job) | (a, job) <- zip admissions jobs]
+  let impact = [(unWorkflowId a.runId, a.sequenceNumber, Map.lookup a.runId identities, job) | (a, job) <- zip admissions jobs]
   pure (versionedDigest "shikigami.agent-root-impact/1" (root, impact))
   where
     verify identities admission = do
       (created, generation) <- MaybeT (pure (Map.lookup admission.runId identities))
       guard (generation == 0 && created <= admission.at)
-      raw <- MaybeT (lookupStepResultTx admission.runId.unWorkflowId agentRunWorkflowName.unWorkflowName 0 ingestJobStepName.unStepName)
+      raw <- MaybeT (lookupStepResultTx (unWorkflowId admission.runId) (unWorkflowName agentRunWorkflowName) 0 ingestJobStepName.unStepName)
       job <- MaybeT (pure (case A.fromJSON raw of A.Success value -> Just value; _ -> Nothing))
       guard (job.routeKind == AgentWorkflowRoute && runJobWorkflowId job == admission.runId && job.executionRootId == Just root)
       guard (Just (agentNameText job.agentName) == admission.agent && identityText job.identity == Right admission.principal)
@@ -118,7 +119,7 @@ originQuery =
                  AND e.request->>'kind'='ChildOperation' AND e.request->>'operationId'=e.operation_id))
     """
     parameter
-    (D.rowMaybe ((,,) <$> (WorkflowId <$> text) <*> D.column (D.nonNullable D.jsonb) <*> D.column (D.nullable D.text)))
+    (D.rowMaybe ((,,) <$> D.column (D.nonNullable (D.refine checkWorkflowId D.text)) <*> D.column (D.nonNullable D.jsonb) <*> D.column (D.nullable D.text)))
 
 -- Compare both directions before reading any journal. A later duplicate
 -- admission cannot override the first one, even if it names this root.
@@ -153,4 +154,4 @@ admissionsQuery =
      ORDER BY a.run_id LIMIT 101
     """
     parameter
-    (D.rowList (Admission <$> (WorkflowId <$> text) <*> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.timestamptz) <*> D.column (D.nullable D.text) <*> text <*> D.column (D.nullable D.jsonb)))
+    (D.rowList (Admission <$> D.column (D.nonNullable (D.refine checkWorkflowId D.text)) <*> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.timestamptz) <*> D.column (D.nullable D.text) <*> text <*> D.column (D.nullable D.jsonb)))

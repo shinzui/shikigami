@@ -23,7 +23,6 @@ import Data.ByteString.Lazy.Char8 qualified as LazyChar8
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import Keiro.Workflow (WorkflowId (..))
 import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
 import Shikigami.Agent.RunRecord (admittedKind)
 import Shikigami.App.Config (AppConfig, revealSecretText)
@@ -45,6 +44,7 @@ import Shikigami.Record
     renderRecordEvent,
   )
 import Shikigami.Record.Invariant (InvariantViolation, RunCheck (..), RunFacts (..), checkRun, invariantOf, renderViolation)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.IO (hPutStrLn, stderr)
 
@@ -65,10 +65,11 @@ runRecordList RecordListOptions {run, refusals, kindPrefix, limit, json} config 
     (True, Nothing) -> pure RefusalsOnly
     (False, Just prefix) -> pure (KindPrefix prefix)
     (False, Nothing) -> pure AllKinds
+  selected <- traverse (either (die "record list") pure . checkWorkflowId) run
   connStr <- revealSecretText <$> requireDatabaseUrl "record list" config
   verifyShikigamiMigrations connStr
   withStore (defaultConnectionSettings connStr) \KirokuStore {pool} ->
-    readRecord pool RecordQuery {run = WorkflowId <$> run, kinds, limit = recordLimit} >>= \case
+    readRecord pool RecordQuery {run = selected, kinds, limit = recordLimit} >>= \case
       Left failure -> die "record list" (recordErrorText failure)
       Right [] | not json -> putStrLn "no record events"
       Right events
@@ -84,10 +85,10 @@ data RecordCheckOptions = RecordCheckOptions
 -- violation, 1 when it shows one, 2 when the record cannot be read whole.
 runRecordCheck :: RecordCheckOptions -> AppConfig -> IO ()
 runRecordCheck RecordCheckOptions {run, json} config = do
+  runId <- either (dieWith 2 "record check") pure (checkWorkflowId run)
   connStr <- revealSecretText <$> requireDatabaseUrl "record check" config
   verifyShikigamiMigrations connStr
   withStore (defaultConnectionSettings connStr) \KirokuStore {pool} -> do
-    let runId = WorkflowId run
     (events, truncated) <- readRunEvents pool runId >>= either (die "record check" . recordErrorText) pure
     when truncated (dieWith 2 "record check" ("the run has more than " <> Text.pack (show maxRunEvents) <> " events; refusing to check a partial record"))
     when (null events) (dieWith 2 "record check" ("no record events for run " <> run))

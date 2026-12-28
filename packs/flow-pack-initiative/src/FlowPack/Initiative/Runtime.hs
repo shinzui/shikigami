@@ -39,7 +39,7 @@ import FlowPack.Initiative.Types hiding (NotActionable, Pending)
 import FlowPack.Initiative.Types qualified as Types
 import GHC.Generics (Generic)
 import Hasql.Transaction (Transaction)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Shikigami.Activity (ActivityEnvelope (..))
 import Shikigami.Agent.Decl (AgentDecl (..), IdentityDecl (..))
 import Shikigami.Agent.DeclarationValue (declarationCoordinateText)
@@ -363,7 +363,7 @@ launchStep runtime proposal funded = do
             Right identifier -> do
               Policy.recordAdmissionStage identifier Policy.Staffed now
               Policy.recordAdmissionStage identifier (Policy.Launched workflow) now
-          pure (Right workflow.unWorkflowId)
+          pure (Right (unWorkflowId workflow))
 
 proposalStep :: (Store :> es, IOE :> es) => InitiativeRuntime -> Opened -> Assessment -> Eff es (Either SkipReason ProposalView)
 proposalStep runtime opened assessment = do

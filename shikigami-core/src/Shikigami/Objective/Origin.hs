@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | Runtime source proofs have no wire decoder. Model input cannot construct
 -- the replay permit or native Workflow context that produces these values.
@@ -16,7 +17,8 @@ where
 import Data.Char (isAlphaNum, isAscii)
 import Data.Text qualified as Text
 import Effectful (Eff, (:>))
-import Keiro.Workflow (Workflow, WorkflowId (..), WorkflowName (..), currentRunGeneration, currentWorkflow)
+import Keiro.Workflow (Workflow, WorkflowName, currentRunGeneration, currentWorkflow, unWorkflowId)
+import Keiro.Workflow.Types (unWorkflowName)
 import Kioku.Id (idText)
 import Shikigami.Agent.Principal (AgentIdentity, identityText)
 import Shikigami.App (AppEffects)
@@ -50,7 +52,7 @@ executionAuthority access operation = do
   source <- acceptedOperation access operation
   pure do
     snapshot <- source
-    pure (ExecutionAuthority access snapshot.identity (ExecutionOrigin (runReference snapshot.runId.unWorkflowId) snapshot.executionId operation))
+    pure (ExecutionAuthority access snapshot.identity (ExecutionOrigin (runReference (unWorkflowId snapshot.runId)) snapshot.executionId operation))
 
 conversationAuthority :: Capability.ObjectiveHost -> Execution.ReplayAccess -> ConversationRef -> TurnReference -> OperationId -> Eff AppEffects (Either ObjectiveError OriginAuthority)
 conversationAuthority host access conversation turn operation = do
@@ -58,7 +60,7 @@ conversationAuthority host access conversation turn operation = do
   case source of
     Left err -> pure (Left err)
     Right snapshot -> do
-      admitted <- Capability.readConversationTurn host (runReference snapshot.runId.unWorkflowId) turn conversation
+      admitted <- Capability.readConversationTurn host (runReference (unWorkflowId snapshot.runId)) turn conversation
       pure do
         recorded <- admitted >>= maybe (Left ObjectiveDenied) Right
         unless (recorded.participant == snapshot.identity && recorded.sessionId == idText snapshot.sessionId) (Left ObjectiveDenied)
@@ -66,20 +68,20 @@ conversationAuthority host access conversation turn operation = do
         -- turn key; the execution owner derives its assignment from the same
         -- workflow/message pair. Another turn in this session is insufficient.
         message <- maybe (Left ObjectiveDenied) Right (Text.stripPrefix "conversation:user:" (turnReferenceText turn))
-        unless (not (Text.null message) && snapshot.selection.assignmentId == conversationAssignmentIdFor snapshot.runId.unWorkflowId message) (Left ObjectiveDenied)
-        pure (ConversationAuthority access snapshot.identity (ConversationOrigin conversation turn (runReference snapshot.runId.unWorkflowId) operation))
+        unless (not (Text.null message) && snapshot.selection.assignmentId == conversationAssignmentIdFor (unWorkflowId snapshot.runId) message) (Left ObjectiveDenied)
+        pure (ConversationAuthority access snapshot.identity (ConversationOrigin conversation turn (runReference (unWorkflowId snapshot.runId)) operation))
 
 flowAuthority :: (Workflow :> es) => AgentIdentity -> OriginLabel -> Eff es (Either ObjectiveError OriginAuthority)
 flowAuthority identity label = do
-  (WorkflowName name, workflow@(WorkflowId key)) <- currentWorkflow
+  (workflowName, workflow@(unWorkflowId -> key)) <- currentWorkflow
   generation <- currentRunGeneration
   pure do
     _ <- either (const (Left ObjectiveDenied)) Right (identityText identity)
     let raw = originLabelText label
     unless (not (Text.null raw) && Text.length raw <= 100 && Text.all (\c -> isAscii c && (isAlphaNum c || c `elem` ['_', '-'])) raw && maybe False (isAlphaNum . fst) (Text.uncons raw)) (Left (ObjectiveInvalid "origin requires a static workflow label"))
     version <- either (const (Left ObjectiveDenied)) Right (parseRevision (toInteger generation))
-    let operation = flowOperation name key (toInteger generation) label
-    pure (FlowAuthority identity (WorkflowName name) (FlowOrigin workflow version label operation))
+    let operation = flowOperation (unWorkflowName workflowName) key (toInteger generation) label
+    pure (FlowAuthority identity workflowName (FlowOrigin workflow version label operation))
 
 verifyCreationOrigin :: OriginAuthority -> AccessPrincipal -> CreationOrigin -> Eff AppEffects (Either ObjectiveError ())
 verifyCreationOrigin authority actor candidate
@@ -96,7 +98,7 @@ verifyCreationOrigin authority actor candidate
         source <- acceptedOperation access origin.operationId
         pure do
           snapshot <- source
-          unless (snapshot.identity == identity && runReference snapshot.runId.unWorkflowId == origin.runId) (Left ObjectiveDenied)
+          unless (snapshot.identity == identity && runReference (unWorkflowId snapshot.runId) == origin.runId) (Left ObjectiveDenied)
           case origin of
             ExecutionOrigin {executionId} -> unless (executionId == snapshot.executionId) (Left ObjectiveDenied)
             ConversationOrigin {} -> pure () -- its retained turn was checked by the factory
@@ -119,7 +121,7 @@ lookupCreatedInScope authority host objective = do
     within historical = case (authority, authorityOrigin authority, historical) of
       (ExecutionAuthority {}, ExecutionOrigin run execution _, ExecutionOrigin oldRun oldExecution _) -> run == oldRun && execution == oldExecution
       (ConversationAuthority {}, ConversationOrigin conversation turn run _, ConversationOrigin oldConversation oldTurn oldRun _) -> conversation == oldConversation && turn == oldTurn && run == oldRun
-      (FlowAuthority _ (WorkflowName name) _, FlowOrigin workflow generation _ _, FlowOrigin oldWorkflow oldGeneration label operation) -> workflow == oldWorkflow && generation == oldGeneration && operation == flowOperation name workflow.unWorkflowId (revisionNumber generation) label
+      (FlowAuthority _ (unWorkflowName -> name) _, FlowOrigin workflow generation _ _, FlowOrigin oldWorkflow oldGeneration label operation) -> workflow == oldWorkflow && generation == oldGeneration && operation == flowOperation name (unWorkflowId workflow) (revisionNumber generation) label
       _ -> False
 
 flowOperation :: Text -> Text -> Integer -> OriginLabel -> OperationId

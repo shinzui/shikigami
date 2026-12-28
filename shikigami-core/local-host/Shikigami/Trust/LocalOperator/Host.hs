@@ -27,7 +27,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (WorkflowId)
 import Shikigami.Agent.Decl (AgentDecl (..), IdentityDecl (..), codingAgentAccessOf)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate, declarationCoordinateText)
 import Shikigami.Agent.Name (AgentName, agentNameText)
@@ -43,6 +43,7 @@ import Shikigami.Trust.LocalOperator.Approvals
 import Shikigami.Trust.LocalOperator.Authority (LocalSelection (..), isLocalOutput, localOperatorAuthority)
 import Shikigami.Trust.LocalOperator.Grant
 import Shikigami.Trust.Tier (TrustTier (LocalOperator), trustTierLabel)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import Shikigami.Workspace.Local.Adapters (LocalWorkspace (..))
 import Shikigami.Workspace.Local.Checkout (processCheckoutResolver)
 import Shikigami.Workspace.Local.Launcher (hostProcessLauncher)
@@ -128,12 +129,12 @@ queuedCodingAgents paths record agents CodingAgentStepInput {agent, parent, repo
               Right approvals -> do
                 selected <- selectRepository processCheckoutResolver approvals (repositorySelectorText named)
                 store <- openGrantStore paths.stateDirectory
-                let runId = WorkflowId parent
-                    principal = compatibilityPrincipal decl.name
-                case (selected, store) of
-                  (Left problem, _) -> pure (Left (WorkspaceUnavailable (renderApprovalsError problem)))
-                  (_, Left problem) -> pure (Left (WorkspaceUnavailable (Text.pack (show problem))))
-                  (Right repo, Right grants) ->
+                let principal = compatibilityPrincipal decl.name
+                case (selected, store, checkWorkflowId parent) of
+                  (_, _, Left problem) -> pure (Left (Misconfigured problem))
+                  (Left problem, _, _) -> pure (Left (WorkspaceUnavailable (renderApprovalsError problem)))
+                  (_, Left problem, _) -> pure (Left (WorkspaceUnavailable (Text.pack (show problem))))
+                  (Right repo, Right grants, Right runId) ->
                     resolveGrant Unattended approvals grants (recordGrantIn record principal (Just runId) decl.name) CentralSite decl repo >>= \case
                       Left refusal -> pure (Left (grantFailure refusal))
                       Right grant ->

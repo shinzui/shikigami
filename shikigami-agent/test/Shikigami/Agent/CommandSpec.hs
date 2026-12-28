@@ -26,7 +26,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import GHC.Clock (getMonotonicTimeNSec)
-import Keiro.Workflow (WorkflowId (..))
+import Keiro.Workflow (unWorkflowId)
 import Options.Applicative
 import Options.Applicative.Types (OptReader (..), Option (..), Parser (..))
 import Shikigami.Activity.Coordinate
@@ -60,6 +60,7 @@ import Shikigami.AgentRun.Status qualified as Status
 import Shikigami.App.Config (AppConfig (..), Role (..), defaultAppConfig)
 import Shikigami.Attestation.Profile (ProfileId (..), ProfileVersion (..))
 import Shikigami.Trigger.Schedule (parseCron)
+import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Directory (createDirectory, createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -345,12 +346,12 @@ approvalAskTests =
         assertBool (Text.unpack line) ("review_x  until 2026-12-15T08:00:10Z  Ship it?" `Text.isPrefixOf` line)
         assertBool (Text.unpack line) ("(9009 bytes; shikigami local approvals show review_x)" `Text.isSuffixOf` line)
         assertBool "a short ask needs no pointer" (not ("approvals show" `Text.isInfixOf` renderPendingLine longAsk {prompt = "Ship it?", promptBytes = 8}))
-        let shown = renderAsk longAsk (AskedBy agentRunWorkflowName (WorkflowId "run-identifier")) (Right [])
+        let shown = renderAsk longAsk (AskedBy agentRunWorkflowName (knownWorkflowId "run-identifier")) (Right [])
         assertBool "the whole prompt is shown" (longAsk.prompt `Text.isPrefixOf` shown)
         assertBool (Text.unpack shown) ("run run-identifier\n" `Text.isInfixOf` shown)
         assertBool (Text.unpack shown) ("shikigami local approvals resolve review_x" `Text.isInfixOf` shown),
       testCase "no form of an ask holds its token" do
-        let run = AskedBy agentRunWorkflowName (WorkflowId "run-identifier")
+        let run = AskedBy agentRunWorkflowName (knownWorkflowId "run-identifier")
             encoded = Text.decodeUtf8Lenient . LazyByteString.toStrict . Aeson.encode
         forM_ [renderPendingLine longAsk, renderAsk longAsk run (Right []), encoded (pendingValue longAsk), encoded (askValue longAsk run (Right []))] \text ->
           assertBool "the token leaked" (not (longAsk.token `Text.isInfixOf` text)),
@@ -381,12 +382,12 @@ filteredQuery = Index.RunIndexQuery {agent = Just (fixtureAgentName "parent's ag
 
 listedPage :: Index.RunIndexPage
 listedPage =
-  let runId = WorkflowId "run-identifier"
+  let runId = knownWorkflowId "run-identifier"
       agent = fixtureAgentName "parent's agent"
       started = read "2026-12-16 08:00:01 UTC"
       status =
         Status.RunStatusView
-          { runId = runId.unWorkflowId,
+          { runId = unWorkflowId runId,
             agentName = "parent's agent",
             lifecycle = Status.Failed,
             trigger = Just "operator",
