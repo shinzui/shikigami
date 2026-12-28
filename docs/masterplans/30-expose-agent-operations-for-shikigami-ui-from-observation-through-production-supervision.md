@@ -240,10 +240,10 @@ Both hosts passed late settlement and attention isolation checks.
 EP-4 passed all six suites, including 656 PostgreSQL tests. Repeat with real decision and review
 sources when EP-5 and EP-6 register them.
 
-EP-5 serves receipt and audit reads. Its tested root transaction still uses a
-simulated workflow guard. Replace it, prove all admission writers participate,
-connect the trusted grant publisher and required kernel decisions, then test
-mounted submission and lost-reply recovery. That M1 acceptance releases EP-6.
+EP-5 serves receipt and audit reads. The root owner now holds the reviewed
+workflow incarnations through commit. Enrollment and legacy seeding
+serialize and root-backed record appends lock the root. Qualify the
+trusted grant publisher, mounted submission and lost-reply recovery. That M1 acceptance releases EP-6.
 EP-5 M2 additionally needs EP-3 M1. Worker transfer checks have owner coverage
 only. No command submission is mounted. EP-7 awaits all six children. Neither
 release is ready and no gateway or production trial has run.

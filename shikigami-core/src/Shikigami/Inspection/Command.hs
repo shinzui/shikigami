@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 
--- | Transactional root-control owner. The host must provide both a current
--- authority check and a complete locked membership proof. Never dispatch
+-- | Transactional root-control owner. The host supplies current permissions.
+-- The owner guards every affected workflow through commit. Never dispatch
 -- through this module using an operator-supplied description of the impact.
 module Shikigami.Inspection.Command
   ( Actor (..),
@@ -38,10 +38,12 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
+import Shikigami.Agent.RunJob (RunJob)
 import Shikigami.Decision.Contract (versionedDigest)
 import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Execution.Resources (Cancellation (..), Root (..))
 import Shikigami.Execution.ResourcesStore (inspectRootTx, setRootControlTx)
+import Shikigami.Inspection.RootImpact qualified as Impact
 import Shikigami.StateRevision (StateRevision)
 
 data Actor = Actor
@@ -49,8 +51,7 @@ data Actor = Actor
     subject :: !Text,
     policyRevision :: !Text,
     validUntil :: !UTCTime,
-    -- The returned commitment must cover every affected member and generation.
-    review :: !(ExecutionRootId -> Transaction (Maybe Text)),
+    permitted :: !(RunJob -> Bool),
     canInspect :: !(ExecutionRootId -> Transaction Bool)
   }
 
@@ -62,7 +63,7 @@ newReferences = References <$> fresh "preview_" <*> fresh "operation_"
     fresh prefix = (prefix <>) . UUID.toText <$> UUID.nextRandom
 
 data Preview = Preview
-  {reference :: !Text, operation :: !Text, expires :: !UTCTime, revision :: !(StateRevision "execution-root")}
+  {reference :: !Text, operation :: !Text, expires :: !UTCTime, revision :: !(StateRevision "execution-root"), affected :: !Int}
   deriving stock (Eq, Show)
 
 data Receipt = Receipt {operation :: !Text, target :: !Text, recordedAt :: !UTCTime}
@@ -154,13 +155,13 @@ previewStopTx actor (References ref operation) root target =
       inspectRootTx root >>= \case
         Left _ -> pure (Left Missing)
         Right state ->
-          actor.review root >>= \case
-            Just impact | state.cancelled == ContinueWork && not (T.null impact) -> do
-              let reviewed = object ["root" .= root, "revision" .= state.revision, "impact" .= impact]
+          Impact.reviewTx actor.permitted root >>= \case
+            Just impact | state.cancelled == ContinueWork -> do
+              let reviewed = object ["version" .= (2 :: Int), "root" .= root, "revision" .= state.revision, "impact" .= impact.digest, "members" .= impact.members]
                   bounded = actor {validUntil = min actor.validUntil deadline}
                   input = object ["actor" .= binding bounded ref, "operation" .= operation, "target" .= target, "reviewed" .= reviewed]
               expiry <- Tx.statement input insert
-              pure (maybe (Left Expired) (\end -> Right (Preview ref operation end state.revision)) expiry)
+              pure (maybe (Left Expired) (\end -> Right (Preview ref operation end state.revision (length impact.members))) expiry)
             _ -> pure (Left Missing)
   where
     insert =
@@ -179,6 +180,14 @@ previewStopTx actor (References ref operation) root target =
 
 decodeReview :: Value -> Maybe (ExecutionRootId, Revision, Text)
 decodeReview = parseMaybe (A.withObject "root review" \fields -> (,,) <$> fields .: "root" <*> fields .: "revision" <*> fields .: "impact")
+
+-- Version-one receipts remain readable. An old preview lacks an
+-- incarnation proof and can never authorize a new effect.
+decodePreview :: Value -> Maybe (ExecutionRootId, Revision, Impact.Review)
+decodePreview value = do
+  (root, revision, digest) <- decodeReview value
+  (2 :: Int, members) <- parseMaybe (A.withObject "guarded root" \fields -> (,) <$> fields .: "version" <*> fields .: "members") value
+  if null members || length members > 100 then Nothing else Just (root, revision, Impact.Review digest members)
 
 receipt :: D.Row Receipt
 receipt = Receipt <$> text <*> text <*> timestamp
@@ -240,8 +249,8 @@ confirm actor ref key decision reason
             _ -> pure (Left Missing)
         [] -> case candidate of
           Nothing -> pure (Left Missing)
-          Just reviewed -> case decodeReview reviewed of
-            Nothing -> pure (Left Unavailable)
+          Just reviewed -> case decodePreview reviewed of
+            Nothing -> pure (Left Expired)
             Just (root, revision, impact) ->
               lockGrant actor root >>= \case
                 Nothing -> pure (Left Missing)
@@ -251,21 +260,23 @@ confirm actor ref key decision reason
     commit root revision impact deadline =
       inspectRootTx root >>= \case
         Left _ -> pure (Left Missing)
-        Right state ->
-          actor.review root >>= \case
-            Nothing -> pure (Left Missing)
-            Just current
-              | current /= impact || state.revision /= revision || state.cancelled /= ContinueWork -> pure (Left Conflict)
-              | otherwise -> do
-                  let bounded = actor {validUntil = min actor.validUntil deadline}
-                  result <- Tx.statement (submission bounded) publish
-                  case result of
-                    Nothing -> pure (Left Expired)
-                    Just accepted -> do
-                      Tx.statement input audit
-                      setRootControlTx root revision StopWork state.activeLimit >>= \case
-                        Left _ -> Tx.condemn >> pure (Left Conflict)
-                        Right () -> pure (Right accepted)
+        Right state
+          | state.revision /= revision || state.cancelled /= ContinueWork -> pure (Left Conflict)
+          | otherwise -> do
+              guarded <- Impact.confirmTx actor.permitted root impact do
+                let bounded = actor {validUntil = min actor.validUntil deadline}
+                result <- Tx.statement (submission bounded) publish
+                case result of
+                  Nothing -> pure (Left Expired)
+                  Just accepted -> do
+                    Tx.statement input audit
+                    setRootControlTx root revision StopWork state.activeLimit >>= \case
+                      Left _ -> Tx.condemn >> pure (Left Conflict)
+                      Right () -> pure (Right accepted)
+              pure case guarded of
+                Left Impact.Changed -> Left Conflict
+                Left Impact.Ineligible -> Left Missing
+                Right result -> result
     valid limit value = not (T.null (T.strip value)) && T.length value <= limit
     keyDigest = versionedDigest "shikigami.operator-key/1" (actor.deployment, actor.subject, key)
     requestDigest = versionedDigest "shikigami.stop-root/1" (ref, keyDigest, decision, reason)

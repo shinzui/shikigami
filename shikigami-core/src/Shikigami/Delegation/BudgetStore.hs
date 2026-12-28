@@ -124,7 +124,17 @@ reserveDelegationSlots ::
   UTCTime ->
   Eff es (Either BudgetReservationError BatchReservationResult)
 reserveDelegationSlots budgetId seed childWorkflowIds now =
-  runTransaction (reserveDelegationSlotsTx Nothing budgetId seed childWorkflowIds now)
+  runTransaction do
+    -- A legacy seed must never open an unbound ledger for an enrolled
+    -- origin. Subsequent reservations check the locked budget binding.
+    enrolled <- case seed of
+      Nothing -> pure False
+      Just (workflow, _) -> Resources.lockOriginTx (unWorkflowId workflow) >> Tx.statement (unWorkflowId workflow) hasOrigin
+    if enrolled
+      then pure (Left (DelegationResourceRefused Resources.IdentityConflict))
+      else reserveDelegationSlotsTx Nothing budgetId seed childWorkflowIds now
+  where
+    hasOrigin = preparable "SELECT EXISTS (SELECT 1 FROM shikigami.execution_root_origins WHERE workflow_id=$1)" (Encoders.param (Encoders.nonNullable Encoders.text)) (Decoders.singleRow (Decoders.column (Decoders.nonNullable Decoders.bool)))
 
 reserveDelegationSlotsTx :: Maybe ExecutionRootId -> DelegationBudgetId -> Maybe (WorkflowId, DelegationBudget) -> NonEmpty WorkflowId -> UTCTime -> Tx.Transaction (Either BudgetReservationError BatchReservationResult)
 reserveDelegationSlotsTx enrolled budgetId seed childWorkflowIds now = do

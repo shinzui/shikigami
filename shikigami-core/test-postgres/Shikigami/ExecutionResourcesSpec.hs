@@ -1,7 +1,8 @@
 module Shikigami.ExecutionResourcesSpec (tests) where
 
 import Contravariant.Extras (contrazip2)
-import Control.Concurrent.Async (concurrently, replicateConcurrently)
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (concurrently, replicateConcurrently, wait, withAsync)
 import Control.Lens ((&), (.~))
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson qualified as Aeson
@@ -302,13 +303,9 @@ tests fixture =
             budget = delegationBudgetIdFor origin
             descendant = parent {agentName = hidden, identity = compatibilityIdentity hidden, triggerKind = TriggeredByDelegation, idempotencyKey = key, parentRunWorkflowId = Just origin, delegationBudgetId = Just budget}
             childId = runJobWorkflowId descendant
-            -- Only the generation lock is simulated. Both ingest steps and
-            -- admissions, the origin and both reservation ledgers are real.
-            hold generation ids = pure (Just (Map.fromList [(wid, (now, generation)) | wid <- ids]))
-            review = Impact.reviewTx (hold 0)
-            full = review (const True)
-            visible = review (\input -> input.agentName == parent.agentName)
-            check provider = run env (runTransaction (provider rid))
+            full = const True
+            visible input = input.agentName == parent.agentName
+            check allowed = run env (runTransaction (Impact.reviewTx allowed rid))
         Right allocated <- run env (runTransaction (allocateRootForWorkflowTx rid (CompatibilityAgent parent.agentName) parent.agentName origin Nothing (envelope [])))
         allocated @?= rid
         check full >>= (@?= Nothing)
@@ -322,31 +319,99 @@ tests fixture =
               run env (runTransaction (Command.previewStopTx caller refs rid "target_1"))
         Right first <- preview actor
         Right limit <- pure (mkDelegationBudget 2)
+        run env (reserveDelegationSlots budget (Just (origin, limit)) (childId :| []) now) >>= (@?= Left (DelegationResourceRefused IdentityConflict))
+        check full >>= (@?= Just original)
         Right _ <- run env (reserveEnrolledDelegationSlots rid budget (Just (origin, limit)) (childId :| []) now)
         check full >>= (@?= Nothing)
         recordMember env descendant
         Just expanded <- check full
         assertBool "new member changes impact even at the same root revision" (expanded /= original)
         check visible >>= (@?= Nothing)
-        let recreated ids = pure (Just (Map.fromList [(wid, (if wid == childId then expiry else now, 0)) | wid <- ids]))
-        check (Impact.reviewTx recreated (const True)) >>= (@?= Nothing)
-        check (Impact.reviewTx (hold 1) (const True)) >>= (@?= Nothing)
-        check (Impact.reviewTx (const (pure (Just Map.empty))) (const True)) >>= (@?= Nothing)
+        length expanded.members @?= 2
         before <- root env
-        preview actor {Command.review = visible} >>= (@?= Left Command.Missing)
+        preview actor {Command.permitted = visible} >>= (@?= Left Command.Missing)
         let submit caller ref = run env (runTransaction (Command.confirmStopTx caller ref "stop" True "incident"))
         submit actor first.reference >>= (@?= Left Command.Conflict)
         Right current <- preview actor
-        submit actor {Command.review = visible} current.reference >>= (@?= Left Command.Missing)
+        submit actor {Command.permitted = visible} current.reference >>= (@?= Left Command.Missing)
         root env >>= (@?= before)
         Right receipt <- submit actor current.reference
         receipt.operation @?= current.operation
         stopped <- root env
         stopped.cancelled @?= StopWork,
-      testCase "only the exact current write grant can spend a preview" $ withFixture fixture \env -> do
-        seed env []
+      testCase "stop rejects rotation, collection and recreation with identical creation time" $ withFixture fixture \env -> do
+        seedCommand env
+        installStopGrant env
         expiry <- addUTCTime 600 <$> getCurrentTime
-        let actor = Command.Actor "test" "alice" "7" expiry (const (pure (Just "reviewed"))) (const (pure True))
+        let actor = Command.Actor "test" "alice" "7" expiry (const True) (const (pure True))
+            execute sql = run env (runTransaction (Tx.sql sql))
+        refs <- Command.newReferences
+        Right reviewed <- run env (runTransaction (Command.previewStopTx actor refs rid "target_1"))
+        before <- root env
+        let refuse = do
+              run env (runTransaction (Command.confirmStopTx actor reviewed.reference "stop" True "incident")) >>= (@?= Left Command.Conflict)
+              run env (runTransaction (Command.lookupReceiptTx actor reviewed.operation)) >>= (@?= Nothing)
+              root env >>= (@?= before)
+        execute "UPDATE keiro.keiro_workflows SET generation=1"
+        refuse
+        execute "UPDATE keiro.keiro_workflows SET generation=0,gc_started=true"
+        refuse
+        execute "CREATE TABLE shikigami.original_workflow AS TABLE keiro.keiro_workflows; DELETE FROM keiro.keiro_workflow_steps; DELETE FROM keiro.keiro_workflows"
+        refuse
+        ingest env (Workflow.job {executionRootId = Just rid})
+        execute "UPDATE keiro.keiro_workflows w SET created_at=o.created_at,updated_at=o.updated_at FROM shikigami.original_workflow o WHERE w.workflow_id=o.workflow_id"
+        Just fresh <- run env (runTransaction (Impact.reviewTx (const True) rid))
+        length fresh.members @?= 1
+        refuse,
+      testCase "busy workflow refuses immediately and confirmation holds workflow and root until commit" $ withFixture fixture \env -> do
+        seedCommand env
+        installStopGrant env
+        expiry <- addUTCTime 600 <$> getCurrentTime
+        let actor = Command.Actor "test" "alice" "7" expiry (const True) (const (pure True))
+        refs <- Command.newReferences
+        Right reviewed <- run env (runTransaction (Command.previewStopTx actor refs rid "target_1"))
+        let submit = Command.confirmStopTx actor reviewed.reference "stop" True "incident"
+        withStore env.connectionSettings \controller -> do
+          Right locked <- Pool.use controller.pool do
+            Session.script "BEGIN; SELECT * FROM keiro.keiro_workflows FOR UPDATE"
+            result <- liftIO (timeout 2000000 (run env (runTransaction submit)))
+            Session.script "ROLLBACK"
+            pure result
+          locked @?= Just (Left Command.Conflict)
+          run env (runTransaction (Command.lookupReceiptTx actor reviewed.operation)) >>= (@?= Nothing)
+          let commit =
+                run
+                  env
+                  ( runTransaction do
+                      result <- submit
+                      Tx.sql "SELECT pg_advisory_xact_lock(617171)"
+                      pure result
+                  )
+              blocked = do
+                waiting <- run env (runTransaction (Tx.statement () (preparable "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND locktype='advisory' AND objid=617171 AND NOT granted)" E.noParams (D.singleRow (D.column (D.nonNullable D.bool))))))
+                if waiting then pure () else threadDelay 10000 >> blocked
+          withAsync
+            ( do
+                Right observed <- Pool.use controller.pool do
+                  Session.script "BEGIN; SELECT pg_advisory_xact_lock(617171)"
+                  result <- liftIO (timeout 5000000 blocked)
+                  lockedRows <- Session.statement () (preparable "SELECT EXISTS (SELECT 1 FROM keiro.keiro_workflows FOR UPDATE SKIP LOCKED) OR EXISTS (SELECT 1 FROM shikigami.execution_roots FOR UPDATE SKIP LOCKED)" E.noParams (D.singleRow (D.column (D.nonNullable D.bool))))
+                  Session.script "COMMIT"
+                  pure (result, lockedRows)
+                pure observed
+            )
+            \probe -> do
+              let ready = do
+                    held <- run env (runTransaction (Tx.statement () (preparable "SELECT NOT pg_try_advisory_xact_lock(617171)" E.noParams (D.singleRow (D.column (D.nonNullable D.bool))))))
+                    if held then pure () else threadDelay 10000 >> ready
+              Just () <- timeout 2000000 ready
+              Right receipt <- commit
+              wait probe >>= (@?= (Just (), False))
+              run env (runTransaction (Command.lookupReceiptTx actor reviewed.operation)) >>= (@?= Just receipt),
+      testCase "only the exact current write grant can spend a preview" $ withFixture fixture \env -> do
+        seedCommand env
+        expiry <- addUTCTime 600 <$> getCurrentTime
+        let actor = Command.Actor "test" "alice" "7" expiry (const True) (const (pure True))
             preview caller target = do
               refs <- Command.newReferences
               run env (runTransaction (Command.previewStopTx caller refs target "target_1"))
@@ -375,10 +440,10 @@ tests fixture =
         run env (runTransaction (Command.lookupReceiptTx actor reviewed.operation)) >>= (@?= Nothing)
         root env >>= (@?= before),
       testCase "simultaneous identical confirmations recover one receipt" $ withFixture fixture \env -> do
-        seed env []
+        seedCommand env
         installStopGrant env
         expiry <- addUTCTime 600 <$> getCurrentTime
-        let actor = Command.Actor "test" "alice" "7" expiry (const (pure (Just "reviewed"))) (const (pure True))
+        let actor = Command.Actor "test" "alice" "7" expiry (const True) (const (pure True))
         refs <- Command.newReferences
         Right reviewed <- run env (runTransaction (Command.previewStopTx actor refs rid "target_1"))
         let submit = run env (runTransaction (Command.confirmStopTx actor reviewed.reference "shared" True "incident"))
@@ -389,13 +454,13 @@ tests fixture =
         snapshot.revision @?= fixtureRevision 1
         snapshot.cancelled @?= StopWork,
       testCase "operator root confirmation is atomic and replayable after preview cleanup" $ withFixture fixture \env -> do
-        seed env []
+        seedCommand env
         reserveModel env "one"
         run env (begin "a" "one") >>= (@?= Right Accepted)
         let cap = Just (fixtureAmount 0)
         run env (setRootControl rid (fixtureRevision 0) ContinueWork cap) >>= (@?= Right ())
         expiry <- addUTCTime 600 <$> getCurrentTime
-        let actor = Command.Actor "test" "alice" "7" expiry (\target -> pure (if target == rid then Just "reviewed-members" else Nothing)) (pure . (== rid))
+        let actor = Command.Actor "test" "alice" "7" expiry (const True) (pure . (== rid))
             preview = do
               refs <- Command.newReferences
               Right value <- run env (runTransaction (Command.previewStopTx actor refs rid "target_1"))
@@ -411,8 +476,10 @@ tests fixture =
         submit actor {Command.subject = "bob"} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
         submit actor {Command.deployment = "other"} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
         submit actor {Command.policyRevision = "8"} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
-        submit actor {Command.review = const (pure Nothing)} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
-        submit actor {Command.review = const (pure (Just "changed-members"))} first.reference "key" True "incident" >>= (@?= Left Command.Conflict)
+        submit actor {Command.permitted = const False} first.reference "key" True "incident" >>= (@?= Left Command.Missing)
+        legacy <- preview
+        run env (runTransaction (Tx.statement legacy.reference (preparable "UPDATE shikigami.operator_previews SET reviewed=reviewed-'members'-'version' WHERE preview_ref=$1" (E.param (E.nonNullable E.text)) D.noResult)))
+        submit actor legacy.reference "legacy" True "incident" >>= (@?= Left Command.Expired)
         submit actor {Command.validUntil = addUTCTime (-1200) expiry} first.reference "key" True "incident" >>= (@?= Left Command.Expired)
         counts >>= (@?= (0, 0))
         root env >>= (@?= before)
@@ -439,6 +506,7 @@ tests fixture =
         submit actor stale.reference "new" True "incident" >>= (@?= Left Command.Conflict)
         revokeStopGrant env
         run env (runTransaction (Tx.sql "DELETE FROM shikigami.operator_previews"))
+        run env (runTransaction (Tx.sql "UPDATE shikigami.operator_receipts SET reviewed=reviewed-'members'-'version'"))
         replicateConcurrently 3 (confirm winner) >>= (@?= replicate 3 (Right receipt))
         submit actor first.reference winner True "different" >>= (@?= Left Command.Conflict)
         run env (runTransaction (Command.lookupReceiptTx actor first.operation)) >>= (@?= Just receipt)
@@ -589,8 +657,15 @@ tests fixture =
         Map.lookup CostMicroUsd final.known @?= Just (fixtureAmount 3)
     ]
 
-recordMember :: AppEnv -> RunJob -> IO ()
-recordMember env input = do
+seedCommand :: AppEnv -> IO ()
+seedCommand env = do
+  let parent = Workflow.job {executionRootId = Just rid}
+  Right allocated <- run env (runTransaction (allocateRootForWorkflowTx rid (CompatibilityAgent parent.agentName) parent.agentName (runJobWorkflowId parent) Nothing (envelope [])))
+  allocated @?= rid
+  recordMember env parent
+
+ingest :: AppEnv -> RunJob -> IO ()
+ingest env input = do
   let workflow = runJobWorkflowId input
       name = unWorkflowName agentRunWorkflowName
   run
@@ -599,7 +674,12 @@ recordMember env input = do
         upsertInstanceTx (unWorkflowId workflow) name 0 WfRunning Nothing
         recordStepTx (WorkflowStepRow (unWorkflowId workflow) name 0 "ingest-job" (Aeson.toJSON input) now)
     )
-  let admission =
+
+recordMember :: AppEnv -> RunJob -> IO ()
+recordMember env input = do
+  ingest env input
+  let workflow = runJobWorkflowId input
+      admission =
         RunRecord.RunAdmission
           { digest = RunRecord.declarationDigest Workflow.decl,
             trigger = if input.triggerKind == TriggeredByDelegation then "delegation" else "event",

@@ -1,12 +1,12 @@
 -- | Review ordinary, enrolled agent runs and their delegated descendants.
 -- An unverified reservation or an unsupported owner closes the whole review.
 -- No production guard may be built from a point-in-time header observation.
-module Shikigami.Inspection.RootImpact (Guard, reviewTx) where
+module Shikigami.Inspection.RootImpact (Review (..), Refusal (..), reviewTx, confirmTx) where
 
 import Control.Monad (guard)
 import Control.Monad.Trans.Maybe (MaybeT (..), runMaybeT)
 import Data.Aeson qualified as A
-import Data.Int (Int32, Int64)
+import Data.Int (Int64)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -16,8 +16,8 @@ import Hasql.Encoders qualified as E
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction (Transaction)
 import Hasql.Transaction qualified as Tx
-import Keiro.Workflow (StepName (..), WorkflowId, unWorkflowId, unWorkflowName)
-import Keiro.Workflow.Schema (lookupStepResultTx)
+import Keiro.Workflow (WorkflowId, unWorkflowId)
+import Keiro.Workflow.Guard qualified as Guard
 import Shikigami.Agent.Delegate.Context (delegationBudgetIdFor, delegationBudgetIdText)
 import Shikigami.Agent.Name (agentNameText)
 import Shikigami.Agent.Principal (identityText)
@@ -30,9 +30,12 @@ import Shikigami.Execution.Resources (Root (..))
 import Shikigami.Execution.ResourcesStore (inspectRootTx)
 import Shikigami.Workflow.Identity (checkWorkflowId)
 
--- | Hold every returned agent workflow incarnation through transaction end.
--- A missing, ambiguous or unguardable instance must fail the review.
-type Guard = [WorkflowId] -> Transaction (Maybe (Map.Map WorkflowId (UTCTime, Int32)))
+-- Private proof. The digest alone cannot distinguish a replacement at
+-- the same generation, creation time and journal contents.
+data Review = Review {digest :: !Text, members :: ![Guard.WorkflowExpectation]}
+  deriving stock (Eq, Show)
+
+data Refusal = Ineligible | Changed deriving stock (Eq, Show)
 
 data Admission = Admission
   { runId :: !WorkflowId,
@@ -46,8 +49,30 @@ data Admission = Admission
 -- | Take the same root lock as reserveEnrolledDelegationSlots before
 -- enumerating membership. A replay can fill an outstanding slot, so even
 -- one reserved child without a verified admission prevents a stop.
-reviewTx :: Guard -> (RunJob -> Bool) -> ExecutionRootId -> Transaction (Maybe Text)
-reviewTx hold permitted root = runMaybeT do
+reviewTx :: (RunJob -> Bool) -> ExecutionRootId -> Transaction (Maybe Review)
+reviewTx permitted root =
+  prepare permitted root >>= \case
+    Nothing -> pure Nothing
+    Just (keys, verify) -> Guard.lockWorkflowInstancesTx keys >>= either (const (pure Nothing)) verify
+
+-- | Acquire application locks first. After the guard, only publish to
+-- the already locked root and the reserved receipt and audit coordinates.
+confirmTx :: (RunJob -> Bool) -> ExecutionRootId -> Review -> Transaction a -> Transaction (Either Refusal a)
+confirmTx permitted root expected publish =
+  prepare permitted root >>= \case
+    Nothing -> pure (Left Ineligible)
+    Just (keys, verify)
+      | Set.fromList keys /= Set.fromList (map (.key) expected.members) -> pure (Left Changed)
+      | otherwise -> do
+          result <- Guard.withExpectedWorkflowsTx expected.members \locked ->
+            verify locked >>= \case
+              Nothing -> pure (Left Ineligible)
+              Just current | current == expected -> Right <$> publish
+              _ -> pure (Left Changed)
+          pure (either (const (Left Changed)) id result)
+
+prepare :: (RunJob -> Bool) -> ExecutionRootId -> Transaction (Maybe ([Guard.WorkflowKey], Guard.WorkflowReview -> Transaction (Maybe Review)))
+prepare permitted root = runMaybeT do
   state <- MaybeT (either (const Nothing) Just <$> inspectRootTx root)
   let readRoot :: Statement Text a -> Transaction a
       readRoot statement = Tx.statement (executionRootIdText root) statement
@@ -55,28 +80,32 @@ reviewTx hold permitted root = runMaybeT do
   admissions <- MaybeT (Just <$> readRoot admissionsQuery)
   let keys = map (.runId) admissions
   guard (length keys <= 100 && origin `elem` keys && Set.size (Set.fromList keys) == length keys)
-  identities <- MaybeT (hold keys)
-  guard (Map.keysSet identities == Set.fromList keys)
-  jobs <- traverse (verify identities) admissions
-  let owners = Map.fromList (zip keys jobs)
-      reachesOrigin seen wid
-        | wid == origin = True
-        | Set.member wid seen = False
-        | otherwise = maybe False (reachesOrigin (Set.insert wid seen)) (Map.lookup wid owners >>= (.parentRunWorkflowId))
-      budget = delegationBudgetIdFor origin
-      child job = job.triggerKind == TriggeredByDelegation && job.delegationBudgetId == Just budget && reachesOrigin Set.empty (runJobWorkflowId job)
-  parent <- MaybeT (pure (Map.lookup origin owners))
-  guard (parent.parentRunWorkflowId == Nothing && parent.triggerKind /= TriggeredByDelegation)
-  guard (maybe True (== delegationBudgetIdText budget) budgetId && maybe True (== budget) parent.delegationBudgetId)
-  guard (binding == A.object ["format" A..= (1 :: Int), "creator" A..= parent.identity, "agent" A..= parent.agentName, "envelope" A..= state.envelope])
-  guard (all child (Map.elems (Map.delete origin owners)))
-  let impact = [(unWorkflowId a.runId, a.sequenceNumber, Map.lookup a.runId identities, job) | (a, job) <- zip admissions jobs]
-  pure (versionedDigest "shikigami.agent-root-impact/1" (root, impact))
+  let wanted = [(agentRunWorkflowName, wid) | wid <- keys]
+  pure
+    ( wanted,
+      \identities -> runMaybeT do
+        guard (Map.keysSet identities == Set.fromList wanted)
+        jobs <- traverse (verify identities) admissions
+        let owners = Map.fromList (zip keys jobs)
+            reachesOrigin seen wid
+              | wid == origin = True
+              | Set.member wid seen = False
+              | otherwise = maybe False (reachesOrigin (Set.insert wid seen)) (Map.lookup wid owners >>= (.parentRunWorkflowId))
+            budget = delegationBudgetIdFor origin
+            child job = job.triggerKind == TriggeredByDelegation && job.delegationBudgetId == Just budget && reachesOrigin Set.empty (runJobWorkflowId job)
+        parent <- MaybeT (pure (Map.lookup origin owners))
+        guard (parent.parentRunWorkflowId == Nothing && parent.triggerKind /= TriggeredByDelegation)
+        guard (maybe True (== delegationBudgetIdText budget) budgetId && maybe True (== budget) parent.delegationBudgetId)
+        guard (binding == A.object ["format" A..= (1 :: Int), "creator" A..= parent.identity, "agent" A..= parent.agentName, "envelope" A..= state.envelope])
+        guard (all child (Map.elems (Map.delete origin owners)))
+        let impact = [(unWorkflowId a.runId, a.sequenceNumber, Guard.createdAt <$> Map.lookup (agentRunWorkflowName, a.runId) identities, job) | (a, job) <- zip admissions jobs]
+        pure (Review (versionedDigest "shikigami.agent-root-impact/2" (root, impact)) (map Guard.expectation (Map.elems identities)))
+    )
   where
     verify identities admission = do
-      (created, generation) <- MaybeT (pure (Map.lookup admission.runId identities))
-      guard (generation == 0 && created <= admission.at)
-      raw <- MaybeT (lookupStepResultTx (unWorkflowId admission.runId) (unWorkflowName agentRunWorkflowName) 0 ingestJobStepName.unStepName)
+      observed <- MaybeT (pure (Map.lookup (agentRunWorkflowName, admission.runId) identities))
+      guard ((Guard.expectation observed).generation == 0 && Guard.createdAt observed <= admission.at)
+      raw <- MaybeT (Guard.lookupReviewedStepTx observed ingestJobStepName)
       job <- MaybeT (pure (case A.fromJSON raw of A.Success value -> Just value; _ -> Nothing))
       guard (job.routeKind == AgentWorkflowRoute && runJobWorkflowId job == admission.runId && job.executionRootId == Just root)
       guard (Just (agentNameText job.agentName) == admission.agent && identityText job.identity == Right admission.principal)

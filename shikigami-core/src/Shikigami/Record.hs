@@ -276,12 +276,18 @@ postgresRecord pool =
             )
     }
 
+-- A root-backed admission must take the same lock as delegation and
+-- operator control. Keep the lock through append in this single statement.
 insertStatement :: Statement (UTCTime, Maybe Text, Text, Text, Maybe Text, Text, Value) ()
 insertStatement =
   preparable
     """
     INSERT INTO shikigami.action_record (at, run_id, principal, tier, agent, kind, payload)
-    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    SELECT $1, $2, $3, $4, $5, $6, $7
+     WHERE $6::text <> 'run.admitted' OR $7::jsonb->>'root' IS NULL
+        OR EXISTS (SELECT 1 FROM shikigami.execution_roots
+                    WHERE root_id=$7->>'root' FOR UPDATE)
+     RETURNING true
     """
     ( ((\(a, _, _, _, _, _, _) -> a) >$< Encoders.param (Encoders.nonNullable Encoders.timestamptz))
         <> ((\(_, b, _, _, _, _, _) -> b) >$< Encoders.param (Encoders.nullable Encoders.text))
@@ -291,7 +297,7 @@ insertStatement =
         <> ((\(_, _, _, _, _, f, _) -> f) >$< Encoders.param (Encoders.nonNullable Encoders.text))
         <> ((\(_, _, _, _, _, _, g) -> g) >$< Encoders.param (Encoders.nonNullable Encoders.jsonb))
     )
-    Decoders.noResult
+    (() <$ Decoders.singleRow (Decoders.column (Decoders.nonNullable Decoders.bool)))
 
 -- | Which events to read. Results are always the most recent @limit@ matching
 -- events, returned oldest first.

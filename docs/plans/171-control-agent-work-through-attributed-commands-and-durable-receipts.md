@@ -37,6 +37,11 @@ provenance:
       at: 2026-12-28T19:09:41Z
       mode: "update"
       note: "Apply the released workflow guard and reviewed cancellation with safe recovery."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T20:18:09Z
+      mode: "implement"
+      note: "Fence root confirmation with Keiro incarnation evidence and recheck admission writers."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -146,7 +151,30 @@ listeners passed all 16 Hurl requests. All three operations scenarios,
 admission and authority checks across writers, mounted confirmation and
 recovery tests remain open. M2 still requires Plan 169 M1.
 
+2026-12-28. The owner now holds the Keiro workflow incarnation through
+commit. All 62 focused PostgreSQL cases passed for RunIndex, Record,
+Delegation and ExecutionResources. The two-connection test paused after
+publication, verified that neither workflow nor root was available for
+update, then retrieved the receipt after commit. Rotation, collection,
+recreation with matching timestamps, contention and a version-one
+preview all refused without a success receipt. Old receipts still decode.
+Mounted qualification is in progress.
+
 ## Surprises & Discoveries
+
+The action record append previously published an enrolled admission
+without taking the root lock. It now locks the named root in the same
+statement. A legacy seed could open a new unbound budget for an enrolled
+origin. Enrollment and legacy seeding now serialize on the workflow id.
+The legacy path refuses an enrolled origin or a bound ledger.
+
+The enrolled delegation path locks the root before its budget. The
+execution and worker writers call `checkedLockRoot` and `validateRoot`
+before insertion. Allocation also holds the root. An initiative funds a
+new objective-associated workflow before publishing its first admission.
+An absent admission, an objective job or a funded initiative each
+independently disqualify that root. Roll out all these writers together
+before granting authority.
 
 [FRIC-166](../friction-log/166-reviewed-generations-cannot-be-held-through-a-resource-transaction.md)
 led to the completed `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76`.
@@ -193,6 +221,13 @@ before retiring its file policy. An early revocation also prevents delayed
 installation. Grant installation never occurs on request. The earlier of
 credential and grant expiry bounds the preview. Exact receipt replay still
 requires current read authority and cannot issue another stop.
+
+2026-12-28. Treat root admission control as a local resource transaction.
+It does not invoke a capability, emit output or launch a coding agent.
+Record the exact operator decision in the same transaction. Worker tools
+still require their separate recorded capability decisions. Keep old
+receipts readable and reject previews lacking version-two incarnation
+evidence. No workflow body or durable step changed.
 
 ## Outcomes & Retrospective
 

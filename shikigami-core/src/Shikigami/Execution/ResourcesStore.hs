@@ -6,6 +6,7 @@ module Shikigami.Execution.ResourcesStore
   ( module Shikigami.Execution.RootObservation,
     allocateRootForWorkflow,
     allocateRootForWorkflowTx,
+    lockOriginTx,
     recoverRootForWorkflowTx,
     enrollRoot,
     reserveOperation,
@@ -67,12 +68,18 @@ allocateRootForWorkflow creator agent workflow supplied envelope = do
   candidate <- liftIO newExecutionRootId
   runTransaction (allocateRootForWorkflowTx candidate creator agent workflow supplied envelope)
 
+-- | Serialize the first enrollment against a legacy delegation seed.
+-- Until enrollment commits there may be no root row to lock.
+lockOriginTx :: Text -> Transaction ()
+lockOriginTx key = Tx.statement key (preparable "SELECT pg_advisory_xact_lock(hashtextextended($1,617172))" textParam D.noResult)
+
 -- | The same allocation inside a caller-owned transaction, so a root can become
 -- one database fact with the receipt that funded it. A refusal condemns the whole
 -- transaction: the caller must surface 'Left' rather than report success.
 allocateRootForWorkflowTx :: ExecutionRootId -> ResolvedAgentIdentity -> AgentName -> WorkflowId -> Maybe ExecutionRootId -> Envelope -> Transaction (Either ResourceError ExecutionRootId)
 allocateRootForWorkflowTx candidate creator agent (unWorkflowId -> workflow) supplied envelope = do
   let binding = Aeson.object ["format" .= (1 :: Int), "creator" .= resolvedIdentity creator, "agent" .= agent, "envelope" .= envelope]
+  lockOriginTx workflow
   existing <- Tx.statement workflow selectOrigin
   result <- case (existing, supplied) of
     (Nothing, Just _) -> pure (Left IdentityConflict)
@@ -93,6 +100,7 @@ allocateRootForWorkflowTx candidate creator agent (unWorkflowId -> workflow) sup
 recoverRootForWorkflowTx :: ExecutionRootId -> ResolvedAgentIdentity -> AgentName -> WorkflowId -> Envelope -> Transaction (Either ResourceError ExecutionRootId)
 recoverRootForWorkflowTx candidate creator agent workflow@(unWorkflowId -> key) proposed = do
   let binding envelope = Aeson.object ["format" .= (1 :: Int), "creator" .= resolvedIdentity creator, "agent" .= agent, "envelope" .= envelope]
+  lockOriginTx key
   Tx.statement (key, executionRootIdText candidate, binding proposed) insertOrigin
   existing <- Tx.statement key selectOrigin
   result <- case existing of
