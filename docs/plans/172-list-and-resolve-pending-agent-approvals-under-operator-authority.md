@@ -101,6 +101,10 @@ requalification and the cancellation race are still open. Keep both
 milestones open through pagination, notification linkage, the additional
 owner races and full regression.
 
+2026-12-28. All 115 watchdog tests passed. The watchdog fixture now
+journals its parent input before the spawn, as an actual agent does.
+The guard correctly refused the former unregistered synthetic parent.
+
 ## Surprises & Discoveries
 
 2026-12-28. The scheduler's claimed time can be synthetic in a test.

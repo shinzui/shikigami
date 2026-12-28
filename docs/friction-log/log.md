@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+* **Update**: FRIC-167 resolved: All 115 watchdog tests pass without exposing private approval or cancellation writers to packs.
+
+
 * **Addition**: FRIC-167 records detour tooling friction with mori://shinzui/shikigami: The watchdog suite recompiles core fixtures outside their package
 
 

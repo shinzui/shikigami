@@ -31,7 +31,7 @@ import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Timer qualified as Timer
-import Keiro.Workflow (WorkflowOutcome (Suspended), defaultWorkflowRunOptions, runWorkflow, unWorkflowId, unWorkflowName)
+import Keiro.Workflow (StepName (..), WorkflowOutcome (Suspended), defaultWorkflowRunOptions, runWorkflow, step, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (runChildWorkflow)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
 import Kioku.Id (genSessionId)
@@ -198,7 +198,8 @@ tests fixture =
           duration <- right (parseDuration 2)
           let review = Approval.reviewRequestIdFor agentRunWorkflowName parent 0 "watchdog-observation-approval"
               childEnv = ApprovalWorkflow.ApprovalWorkflowEnv (ApprovalWorkflow.ApprovalNotifier (\_ _ opaque _ -> writeIORef token (Just opaque)) (\_ _ _ _ -> pure (Right ())))
-              parentBody = ApprovalWorkflow.requestBoundApproval review session (Approval.ApprovalRequest "WATCHDOG_PRIVATE_SENTINEL" (object []) Approval.configuredApprovalChannel) duration
+              -- A live agent has already journaled its input when it spawns.
+              parentBody = step (StepName "watchdog-fixture-ingest") (pure ()) >> ApprovalWorkflow.requestBoundApproval review session (Approval.ApprovalRequest "WATCHDOG_PRIVATE_SENTINEL" (object []) Approval.configuredApprovalChannel) duration
           run env (runWorkflow agentRunWorkflowName parent parentBody) >>= (@?= Suspended)
           run env (runChildWorkflow defaultWorkflowRunOptions ApprovalWorkflow.approvalWorkflowName (Approval.approvalWorkflowId review) (ApprovalWorkflow.approvalWorkflow childEnv Nothing)) >>= (@?= Suspended)
           grant <- fixtureGrant

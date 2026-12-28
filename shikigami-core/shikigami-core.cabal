@@ -1396,6 +1396,7 @@ library postgres-fixtures
   other-modules:
     Shikigami.ExecutionSelectionWorkflowSpec
     Shikigami.Fixture.AcknowledgementFlow
+    Shikigami.Fixture.Conversation
     Shikigami.Fixture.DecisionExampleFlow
     Shikigami.Fixture.DecisionExamples
     Shikigami.Fixture.ExamplePack
