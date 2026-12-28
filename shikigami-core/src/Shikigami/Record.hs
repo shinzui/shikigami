@@ -56,6 +56,7 @@ module Shikigami.Record
     readRecordFile,
     maxRunEvents,
     readRunEvents,
+    readActivity,
     readRunsWithPayload,
 
     -- * Rendering
@@ -85,6 +86,7 @@ import Hasql.Pool (Pool)
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement, preparable)
+import Hasql.Transaction qualified as Tx
 import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Numeric.Natural (Natural)
 import Shikigami.Agent.Name (AgentName, agentNameText, mkAgentName)
@@ -498,3 +500,32 @@ renderRecordEvent RecordEvent {at, run, principal, tier, agent, entry} =
             <> source
             <> [Text.take 200 (Text.Encoding.decodeUtf8Lenient (LazyByteString.toStrict (Aeson.encode payload))) | null decided]
         )
+
+-- | The sequence orders the source even when the clock steps backwards.
+-- Restrict both kind and outcome in SQL. No payload or principal is decoded.
+readActivity :: WorkflowId -> Int64 -> Tx.Transaction [(Int64, UTCTime, Text, Text)]
+readActivity run firstAdmission =
+  Tx.statement
+    (unWorkflowId run, firstAdmission)
+    ( preparable
+        """
+        SELECT seq,at,
+          CASE WHEN kind IN ('run.admitted','run.finished','output.delivered','authority.decided')
+            THEN kind ELSE 'activity' END,
+          CASE WHEN kind='run.finished' AND payload->>'outcome' IN ('completed','failed') THEN payload->>'outcome'
+            WHEN kind='authority.decided' AND payload->>'decision' IN ('allowed','refused','denied','unavailable') THEN payload->>'decision'
+            ELSE 'recorded' END
+        FROM shikigami.action_record WHERE run_id=$1 AND seq>=$2 ORDER BY seq DESC LIMIT 257
+        """
+        ( (fst >$< Encoders.param (Encoders.nonNullable Encoders.text))
+            <> (snd >$< Encoders.param (Encoders.nonNullable Encoders.int8))
+        )
+        ( Decoders.rowList
+            ( (,,,)
+                <$> Decoders.column (Decoders.nonNullable Decoders.int8)
+                <*> Decoders.column (Decoders.nonNullable Decoders.timestamptz)
+                <*> Decoders.column (Decoders.nonNullable Decoders.text)
+                <*> Decoders.column (Decoders.nonNullable Decoders.text)
+            )
+        )
+    )

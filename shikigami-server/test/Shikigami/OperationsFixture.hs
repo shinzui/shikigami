@@ -86,6 +86,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
   receiptToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   auditor <- UUID.toASCIIBytes <$> UUID.nextRandom
   traceToken <- UUID.toASCIIBytes <$> UUID.nextRandom
+  historyToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
   now <- getCurrentTime
   let entry subject token seconds permissions =
@@ -104,10 +105,10 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       unrestricted subject token permission = case entry subject token 300 [permission] of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= Null, "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-      traceGrant = case entry "trace" traceToken 300 ["runs.list", "runs.read", "relations.read"] of
+      traceGrant who token extra = case entry who token 300 (["runs.list", "runs.read", "relations.read"] <> extra) of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= String "scope", "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-  publish "test" 1 [alice, bob, traceGrant, unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
+  publish "test" 1 [alice, bob, traceGrant "trace" traceToken [], traceGrant "history" historyToken ["evidence.read"], unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
   let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
@@ -128,7 +129,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       let hooks = defaultGraphHooks {clock = addUTCTime <$> readIORef offset <*> getCurrentTime, beforeSend = \name -> when (name == "held") (putMVar blocked () >> takeMVar release)}
           providers = Operations.Providers catalog directory [] [] (Just (refs, store)) (Just (Operations.graphRead refs store)) Nothing
           inputs = ServerInputs catalog directory [] [] refs
-          serve use = case host of
+          serve credential use = case host of
             Mounted -> withServerOperations inputs hooks (Just config) Log.silentLogger (defaultConnectionSettings connection) store metrics \case
               Nothing -> assertFailure "inspection did not start"
               Just runtime -> use runtime.port
@@ -141,7 +142,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                   Http.responseStatus disabled @?= status404
                 testHost config providers {Operations.graphs = Nothing} \port -> do
                   manager <- Http.newManager Http.defaultManagerSettings
-                  caps <- Client.discover manager port first
+                  caps <- Client.discover manager port credential
                   caps.disabled @?= [("graph.read", "unavailable")]
                   caps.feeds @?= ["fleet", "overview"]
                 testHost config providers use
@@ -157,15 +158,16 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             Http.responseStatus page @?= status400
             Just (Object fields) <- pure (decode (Http.responseBody page))
             Keys.lookup "code" fields @?= Just (String "invalid_cursor")
+      retainedEvents <- newEmptyMVar
       priorCursor <- newEmptyMVar
-      serve \port -> do
+      serve first \port -> do
         manager <- Http.newManager Http.defaultManagerSettings
         cursor <- firstPage manager port
         writeIORef offset 121
         rejectCursor manager port cursor
         writeIORef offset 0
         firstPage manager port >>= putMVar priorCursor
-      serve \port -> do
+      serve first \port -> do
         manager <- Http.newManager Http.defaultManagerSettings
         takeMVar priorCursor >>= rejectCursor manager port
         let url = "/v1/shikigami/ops/capabilities"
@@ -431,7 +433,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             zipWith (-) afterDetach before @?= if host == Loopback then [14, 13, 20] else [0, 0, 0]
             threadDelay 500000
             counts >>= (@?= afterDetach)
-            Trace.traceDelegations (host == Loopback) store manager port (bearer traceToken)
+            Trace.traceDelegations (host == Loopback) store manager port (bearer traceToken) (bearer historyToken) >>= putMVar retainedEvents
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"
@@ -491,3 +493,11 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
         expect status401 [auth]
         BS.writeFile path "{"
         expect status503 [auth]
+
+      -- Reopen with new credentials. Retired tokens stay retired.
+      discovery <- UUID.toASCIIBytes <$> UUID.nextRandom
+      reader <- UUID.toASCIIBytes <$> UUID.nextRandom
+      publish "test" 5 [entry "alice" discovery 300 ["graph.read", "runs.list", "runs.read", "agents.list", "agents.read", "overview.read"], traceGrant "history" reader ["evidence.read"]]
+      serve discovery \port -> do
+        manager <- Http.newManager Http.defaultManagerSettings
+        takeMVar retainedEvents >>= Trace.reopen manager port (hAuthorization, "Bearer " <> reader)

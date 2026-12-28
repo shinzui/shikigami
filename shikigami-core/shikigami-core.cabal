@@ -81,6 +81,7 @@ library internal
     Shikigami.AgentRun.RequestKey
     Shikigami.AgentRun.Status
     Shikigami.AgentRun.TaskGraph
+    Shikigami.AgentRun.Timeline
     Shikigami.AgentRun.Usage
     Shikigami.AgentRun.Watch
     Shikigami.App
@@ -905,6 +906,7 @@ library inspection
     Shikigami.Inspection.Operations.Live
     Shikigami.Inspection.Operations.Relations
     Shikigami.Inspection.Operations.Selection
+    Shikigami.Inspection.Operations.Timeline
     Shikigami.Inspection.Operations.Views
     Shikigami.Inspection.TaskGraph
 

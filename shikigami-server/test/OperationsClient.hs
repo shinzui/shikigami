@@ -1,5 +1,5 @@
 -- | Frozen first consumer. No server types or domain codecs.
-module OperationsClient (Capabilities (..), discover, fetch, Position (..), advance, subscribe, watchSelection, replacement) where
+module OperationsClient (Event (..), Capabilities (..), discover, fetch, Position (..), advance, subscribe, watchSelection, replacement) where
 
 import Control.Monad (unless)
 import Data.Aeson
@@ -98,3 +98,11 @@ replacement view =
 
 subscribe :: Text -> Text -> Value
 subscribe name ref = object ["version" .= Number 1, "type" .= String "subscribe", "id" .= name, "run" .= ref]
+
+data Event = Event {eventId :: !Text, source :: !Text, kind :: !Text, state :: !Text, uncertain :: !Bool}
+  deriving stock (Eq, Show)
+
+instance FromJSON Event where
+  parseJSON = withObject "retained event" \row -> do
+    (_ :: Maybe Text) <- row .: "at"
+    Event <$> row .: "eventId" <*> row .: "source" <*> row .: "kind" <*> row .: "state" <*> row .: "uncertain"

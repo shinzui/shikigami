@@ -57,7 +57,9 @@ access can verify a result without opening protected model or tool content.
 - [x] 2026-12-28. Added assignment, worker, checkpoint, handoff, resource,
   process and optional enrolled-machine relations. Tested owner projections,
   machine dispatch bindings and request budgets.
-- [ ] M1. A live relationship view separates delegated work, assignments and current waits.
+- [x] 2026-12-28. M1. A live relationship view separates delegated work, assignments and current waits.
+- [x] 2026-12-28. History and evidence routes passed both host fixtures with
+  restart, tied records, changing authority and garbage collection.
 - [ ] M2. A retained timeline survives restart and explains verified outcomes and gaps.
 
 
@@ -65,7 +67,11 @@ access can verify a result without opening protected model or tool content.
 
 The foreground explanation is a path of at most three nodes. Execution observations
 have limited operations and attempts. A parked approval can have a recorded
-model operation on the same page. Compare only the confirmed wait edges. A missing item can reflect paging or retention.
+model operation on the same page. Compare only the confirmed wait edges.
+The execution owner retains a position and a phase for many operations but
+no timestamp of the effect. The worker result has a cursor. Neither a lease
+expiry nor the current read time can fill those gaps. An old worker result
+can outlive its session’s active assignment. A missing item can reflect paging or retention.
 
 
 ## Decision Log
@@ -86,6 +92,14 @@ the added service preserves both existing pack constructors. Reviewed and
 pinned the additive SDK export and seven new HTTP relation kinds. Both
 SDKs and both operations baselines passed. No workflow steps changed.
 
+2026-12-28. Require both run and evidence grants to open history. Require
+review permission for recorded permission transitions. Bind the evidence
+lookup to workflow and admitted key, and suppress the aggregate verdict if
+any call cannot be included. Keep event ids stable across host restart and
+freeze membership on append. Recheck for mutation or loss on every page.
+Reviewed the two compatible HTTP additions and pinned the new schema.
+Both operations surfaces checked clean.
+
 
 ## Outcomes & Retrospective
 
@@ -98,8 +112,19 @@ never recurses. Each execution samples at most 32 operations, and at most four
 site providers see at most 32 verified dispatches each. A missing provider or
 a restricted scope cannot imply complete coverage. Native byte and deadline
 limits apply to the host. All 150 machine tests and the 58 focused PostgreSQL
-tests passed. No command provider is mounted. Confirm the remaining cycle and
-recovery cases before releasing the full milestone.
+tests passed. No command provider is mounted. The mounted and loopback
+fixtures also rejected a self-link and recovered the retained timeline after
+a host restart with fresh credentials. The final focused run passed 156 cases.
+
+The standalone client walked tied actions and 109 calls both ways, continued
+an older page after an append and rejected a cursor after child reclassification.
+Collection returned a gap. Pages contain at most 100 history items. In addition
+to two authorization reads, evidence uses two metadata statements with a
+257-row lookahead bound. History reads 257 action headers, at most 32 operation
+headers, 101 attempts, 101 summaries and one validation decision, with optional
+worker metadata. A truncated source yields a gap. Reuse the evidence and
+current-state reads independently. The full regression and workflow gates
+are pending.
 
 
 ## Context and Orientation

@@ -304,8 +304,12 @@ tests fixture =
           (_, pending) <- current env admission
           pending.checkpointIntent @?= Just (fixtureOperationId "checkpoint")
           pending.consumedCursor @?= (fixtureRevision 0)
-          let progress = do
+          let child = assignmentChildWorkflowIdV2 pending.sessionId admission.worker first.assignmentId
+              progress = do
                 Right [(_, Right session)] <- run env (runTransaction (Observation.observeSessionsFor (pending.sessionId NE.:| [])))
+                result <- run env (runTransaction (Observation.observedResult session child))
+                fmap snd result @?= Just (fixtureRevision 3)
+                run env (runTransaction (Observation.observedResult session (knownWorkflowId "foreign-child"))) >>= (@?= Nothing)
                 run env (runTransaction (Observation.observeProgress session))
           progress >>= (@?= Just (Observation.ProgressObservation pending.owner True Nothing))
           run env (Store.prepareCheckpoint access (fixtureRevision 4) (fixtureRevision 0) (fixtureOperationId "overlap") version (fixtureRevision 0) (fixtureRevision 3)) >>= (@?= Left AssignmentConflict)

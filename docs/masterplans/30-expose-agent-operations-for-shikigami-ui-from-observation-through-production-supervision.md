@@ -232,8 +232,9 @@ hosts passed the fleet checks and the 654-case PostgreSQL suite passed.
 The measured batch read releases EP-3 and EP-4. EP-3 verified direct
 delegation and parallel wait evidence before display filtering and tested live
 relations on both hosts. Worker and optional machine observations are wired.
-The retained timeline and qualification remain open. The read alone cannot
-fence cancellation.
+The retained timeline survived restart on both hosts. EP-3 M1 supplies the
+owner inventory for EP-5 M2 once EP-5 M1 is accepted. The read alone cannot
+fence cancellation. EP-3 regression qualification is running.
 
 EP-5 serves receipt and audit reads. Its tested root transaction still uses a
 simulated workflow guard. Replace it, prove all admission writers participate,

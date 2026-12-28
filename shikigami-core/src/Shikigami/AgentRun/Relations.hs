@@ -8,6 +8,7 @@ module Shikigami.AgentRun.Relations
     Wait (..),
     Work (..),
     readWork,
+    retainedWork,
     readDelegations,
     readDelegationsWith,
   )
@@ -138,8 +139,13 @@ data Work = Work
 -- A job alone cannot authorize inspection of an objective. Require its
 -- retained assignment, the exact owner and, for a worker, the active child.
 readWork :: WorkflowId -> Proof -> Transaction (Coverage, Maybe Work)
-readWork wid proof = case proof.association of
-  Nothing -> pure (Complete, Nothing)
+readWork wid proof = do
+  (coverage, work, _) <- retainedWork wid proof
+  pure (coverage, work)
+
+retainedWork :: WorkflowId -> Proof -> Transaction (Coverage, Maybe Work, Maybe (Worker.ResultDisposition, Bool))
+retainedWork wid proof = case proof.association of
+  Nothing -> pure (Complete, Nothing, Nothing)
   Just ref -> do
     retained <- Associations.lookupRunTx wid
     if retained /= Right (Just ref)
@@ -154,7 +160,7 @@ readWork wid proof = case proof.association of
               assignment.owner == proof.identity -> do
                 let work = Work assignment.state
                 case assignment.sessionId of
-                  Nothing -> pure (Complete, Just (work Nothing))
+                  Nothing -> pure (Complete, Just (work Nothing), Nothing)
                   Just sid -> do
                     sessions <- Sessions.observeSessionsFor (sid :| [])
                     case sessions of
@@ -165,13 +171,19 @@ readWork wid proof = case proof.association of
                           current.objective == Objectives.referenceFor ref.objectiveId ref.assignmentId,
                           current.epoch == assignment.ownerEpoch,
                           Just current.rootId == assignment.rootId,
-                          current.assignmentObserved,
-                          current.childWorkflowId == Just wid -> do
+                          current.assignmentObserved -> do
                             progress <- Sessions.observeProgress current
-                            pure case progress of
-                              Just facts | facts.owner == proof.identity -> (Complete, Just (work (Just (current.phase, facts))))
-                              _ -> (Partial, Just (work Nothing))
-                      _ -> pure (Partial, Just (work Nothing))
+                            case progress of
+                              Just facts
+                                | facts.owner == proof.identity && current.childWorkflowId == Just wid ->
+                                    pure (Complete, Just (work (Just (current.phase, facts))), Nothing)
+                              Just facts | facts.owner == proof.identity -> do
+                                result <- Sessions.observedResult current wid
+                                pure case result of
+                                  Just (disposition, cursor) -> (Complete, Just (work Nothing), Just (disposition, cursor <= current.consumedCursor))
+                                  Nothing -> (Partial, Just (work Nothing), Nothing)
+                              _ -> pure (Partial, Just (work Nothing), Nothing)
+                      _ -> pure (Partial, Just (work Nothing), Nothing)
           _ -> pure unknown
   where
-    unknown = (Partial, Nothing)
+    unknown = (Partial, Nothing, Nothing)

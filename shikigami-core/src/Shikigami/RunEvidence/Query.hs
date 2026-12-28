@@ -5,11 +5,14 @@ module Shikigami.RunEvidence.Query
     StoredCallEvidence (..),
     RawStoredRun,
     findRunTransaction,
+    Metadata (..),
+    findMetadata,
     decodeStoredRun,
   )
 where
 
 import Data.Aeson (Result (..), Value, fromJSON)
+import Data.Functor.Contravariant ((>$<))
 import Data.Int (Int32, Int64)
 import Data.Text qualified as Text
 import Hasql.Decoders qualified as Decoders
@@ -161,3 +164,52 @@ findCallsStatement =
             <*> Decoders.column (Decoders.nonNullable Decoders.jsonb)
         )
     )
+
+-- | The caller must already hold evidence permission for this admission.
+-- Do not join children, infer a run from a provider id, or load call bodies.
+-- Stable keys stay private to the cursor owner. Read one lookahead row.
+data Metadata = Metadata
+  { updatedAt :: !UTCTime,
+    status :: !Text,
+    verdict :: !(Maybe Text),
+    calls :: ![(Text, UTCTime, Text, Text)],
+    complete :: !Bool
+  }
+  deriving stock (Eq, Show)
+
+findMetadata :: Text -> Text -> Tx.Transaction (Maybe Metadata)
+findMetadata workflow admittedKey = do
+  header <-
+    Tx.statement
+      (workflow, admittedKey)
+      ( preparable
+          """
+          SELECT updated_at,status,verdict FROM shikigami.run_evidence
+          WHERE run_id=$1 AND binding->>'idempotencyKey'=$2
+          """
+          ( (fst >$< Encoders.param (Encoders.nonNullable Encoders.text))
+              <> (snd >$< Encoders.param (Encoders.nonNullable Encoders.text))
+          )
+          (Decoders.rowMaybe ((,,) <$> stamp <*> field <*> Decoders.column (Decoders.nullable Decoders.text)))
+      )
+  case header of
+    Nothing -> pure Nothing
+    Just (at, status, verdict) -> do
+      items <-
+        Tx.statement
+          workflow
+          ( preparable
+              """
+              SELECT CASE WHEN relationship<>'child' AND source_run_id=run_id AND octet_length(call_id)<=1024 THEN call_id ELSE '' END,updated_at,relationship,
+                CASE WHEN call_status IN ('succeeded','failed','cancelled','refused','incomplete') THEN call_status ELSE 'unknown' END
+              FROM shikigami.run_evidence_calls WHERE run_id=$1
+              ORDER BY call_id LIMIT 257
+              """
+              (Encoders.param (Encoders.nonNullable Encoders.text))
+              (Decoders.rowList ((,,,) <$> field <*> stamp <*> field <*> field))
+          )
+      let safe = [item | item@(key, _, _, _) <- take 256 items, not (Text.null key)]
+      pure (Just (Metadata at status (if length items == length safe then verdict else Nothing) safe (length items == length safe)))
+  where
+    stamp = Decoders.column (Decoders.nonNullable Decoders.timestamptz)
+    field = Decoders.column (Decoders.nonNullable Decoders.text)

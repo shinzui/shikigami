@@ -1,8 +1,9 @@
 -- | Bounded, immutable membership. The only key sent to a caller is a
 -- fresh random handle. It has no reuse across selections or processes.
-module Shikigami.Inspection.Operations.Selection (Cache, newCache, freeze, resume, resumeCurrent, pageError, interval) where
+module Shikigami.Inspection.Operations.Selection (Cache, newCache, freeze, resume, resumeCurrent, resumeRetained, pageError, interval) where
 
 import Control.Concurrent.STM
+import Data.List (isSubsequenceOf)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -67,6 +68,12 @@ resume = resumeIf (\_ _ -> True)
 resumeCurrent :: (Eq a) => Cache a -> Scope -> Text -> Text -> [a] -> PageRequest -> IO (Maybe (Connection a))
 resumeCurrent cache scope filters coverage rows request =
   fmap snd <$> resumeIf (\label entries -> coverage == label && rows == entries) cache scope filters request
+
+-- New source rows may arrive before or between previously frozen rows.
+-- Reject deletion or mutation, preserve the original window on append.
+resumeRetained :: (Eq a) => Cache a -> Scope -> Text -> [a] -> PageRequest -> IO (Maybe (Connection a))
+resumeRetained cache scope filters rows request =
+  fmap snd <$> resumeIf (\_ entries -> entries `isSubsequenceOf` rows) cache scope filters request
 
 resumeIf :: (Text -> [a] -> Bool) -> Cache a -> Scope -> Text -> PageRequest -> IO (Maybe (Text, Connection a))
 resumeIf matches (Cache clock cache) scope filters request = do

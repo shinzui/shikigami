@@ -7,6 +7,7 @@ module Shikigami.WorkerSession.Observation
     SessionObservationScope (..),
     ProgressObservation (..),
     observeProgress,
+    observedResult,
     observeOpenSessions,
     observeSessionsFor,
     observeSessionsUnderObjectives,
@@ -33,7 +34,7 @@ import Shikigami.Agent.Principal (AgentIdentity)
 import Shikigami.Execution.Coordinate (ExecutionId)
 import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Generated.Nominals (ObjectiveId)
-import Shikigami.StateRevision (StateRevision)
+import Shikigami.StateRevision (StateRevision, revisionNumber)
 import Shikigami.WorkerSession.Types
 import Shikigami.Workflow.Identity (parseWorkflowId)
 
@@ -215,3 +216,30 @@ observationSql =
    'assignmentObserved',(s.state->'activeAssignment'='null'::jsonb OR m.assignment_id IS NOT NULL),
    'updatedAt',s.updated_at) AS value) metadata
   """
+
+-- | Match a settled message to a single exact child in the observed epoch.
+-- No result content, command key or protected payload reference is read.
+observedResult :: SessionObservation -> WorkflowId -> Transaction (Maybe (ResultDisposition, StateRevision "worker-event"))
+observedResult session child = do
+  rows <-
+    Tx.statement
+      (workerSessionIdText session.sessionId, unWorkflowId child, toJSON session.epoch)
+      ( preparable
+          """
+          SELECT r.state->'disposition',r.state->'cursor'
+          FROM shikigami.worker_session_messages m JOIN shikigami.worker_session_results r
+            ON m.session_id=r.session_id AND m.assignment_id=r.assignment_id
+          WHERE m.session_id=$1 AND m.state->>'childWorkflowId'=$2 AND m.state->'epoch'=$3
+            AND m.state->>'phase'='AssignmentFinished' AND m.state->>'sessionId'=m.session_id
+            AND m.state->>'assignmentId'=m.assignment_id AND r.state->>'assignmentId'=r.assignment_id
+            AND r.state->>'sessionId'=r.session_id AND r.state->'format'='1'::jsonb
+          LIMIT 2
+          """
+          (contrazip3 (E.param (E.nonNullable E.text)) (E.param (E.nonNullable E.text)) (E.param (E.nonNullable E.jsonb)))
+          (D.rowList ((,) <$> D.column (D.nonNullable D.jsonb) <*> D.column (D.nonNullable D.jsonb)))
+      )
+  pure do
+    [(raw, position)] <- pure rows
+    Aeson.Success result <- pure (Aeson.fromJSON raw)
+    Aeson.Success cursor <- pure (Aeson.fromJSON position)
+    if revisionNumber cursor > 0 && cursor <= session.eventCursor then Just (result, cursor) else Nothing

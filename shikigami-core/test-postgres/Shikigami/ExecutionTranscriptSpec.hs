@@ -453,6 +453,7 @@ tests fixture =
           Just verdict <- expectRight =<< Start.readExecutionVerdict executor snapshot.identity start result
           verdict.checks @?= [RuleResult "validate" Nothing False]
           verdict.commit @?= Nothing
+          run env (runTransaction (Observation.retainedValidation start.executionId)) >>= (@?= Right (Just False))
           Start.readExecutionVerdict executor snapshot.identity start (result & #executionId .~ original.executionId) >>= (@?= Left ExecutionIdentityConflict)
           length <$> calls >>= (@?= 3),
       testCase "summary preserves pending format repair across restart and duplicate delivery" $
@@ -2743,6 +2744,8 @@ pageRun fixture discover revoke background = withConfiguredResourceFixture fixtu
                       when (background && kind == ModelTurn && ordinal == 3) do
                         Just candidate <- expectRight =<< run env (Store.inspectCandidate start.executionId)
                         candidate.status @?= Attempt.Consumed
+                        summaries <- run env (runTransaction (Observation.retainedSummaries start.executionId))
+                        assertBool "adoption retained separately from joining" (any (\(_, status, joined) -> status == "Consumed" && joined == candidate.joined) summaries)
                         ((input.provenance >>= (.summary)) <&> (.operationId)) @?= Just candidate.attempt.operationId
                         Just prior <- readIORef saved
                         [active] <- pure [cursor | ContinuationTurn cs <- input.view.context.messages, cursor <- cs]

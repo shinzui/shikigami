@@ -14,6 +14,9 @@ module Shikigami.Execution.Observation
     observeExecutionsUnderObjectives,
     observationSql,
     observedDispatches,
+    retainedAttempts,
+    retainedSummaries,
+    retainedValidation,
     summaryCounts,
     summaryWait,
   )
@@ -41,6 +44,7 @@ import Shikigami.Execution.Transcript (ExecutionError (CorruptReplay), Execution
 import Shikigami.Generated.Nominals (ObjectiveId)
 import Shikigami.StateRevision (StateRevision, revisionNumber)
 import Shikigami.WorkerSession.Input (WorkerSessionId)
+import Shikigami.Workspace.Validation qualified as Validation
 
 data ExecutionObservationScope = AllExecutions | ExecutionsForObjectives !(NonEmpty ObjectiveId)
   deriving stock (Eq, Show)
@@ -268,4 +272,65 @@ summaryWait execution =
         """
         (E.param (E.nonNullable E.text))
         (D.rowMaybe ((,) <$> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.timestamptz)))
+    )
+
+-- | Attempt phase only. A lease expiry is not the time of a dispatch.
+-- Read one lookahead item, never a prompt, wake or result.
+retainedAttempts :: ExecutionId -> Transaction [(Text, Text)]
+retainedAttempts identifier =
+  Tx.statement
+    (executionIdText identifier)
+    ( preparable
+        """
+        SELECT d.key,
+          CASE WHEN d.value->>'phase' IN ('AwaitingDispatch','Claimed','DispatchStarted','AttemptCommitted',
+            'AttemptAbandoned','AttemptUncertain','AttemptSuperseded') THEN d.value->>'phase' ELSE 'unknown' END
+        FROM shikigami.execution_transcript_operations o CROSS JOIN LATERAL
+          (SELECT key,value FROM jsonb_each(o.dispatches) ORDER BY key DESC LIMIT 101) d
+        WHERE o.execution_id=$1 AND d.value->>'executionId'=o.execution_id
+          AND d.value->>'operationId'=o.operation_id AND d.value#>>'{request,operationId}'=o.operation_id
+          AND d.value#>>'{request,attemptId}'=d.key AND octet_length(d.key)<=128
+        ORDER BY o.position DESC,d.key DESC LIMIT 101
+        """
+        (E.param (E.nonNullable E.text))
+        (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.text)))
+    )
+
+-- | Reuse the completion owner's verdict. Never return its repository,
+-- commit, tree, rule names or process data to the projection.
+retainedValidation :: ExecutionId -> Transaction (Either ExecutionError (Maybe Bool))
+retainedValidation identifier = do
+  value <-
+    Tx.statement
+      (executionIdText identifier)
+      ( preparable
+          """
+          SELECT CASE WHEN octet_length((state->'verdict')::text)<=262144
+            THEN state->'verdict' ELSE 'null'::jsonb END
+          FROM shikigami.executions WHERE execution_id=$1 AND state->>'executionId'=$1
+            AND state->'format'='1'::jsonb AND state->'verdict'<>'null'::jsonb
+          """
+          (E.param (E.nonNullable E.text))
+          (D.rowMaybe (D.column (D.nonNullable D.jsonb)))
+      )
+  pure case value of
+    Nothing -> Right Nothing
+    Just raw -> case Aeson.fromJSON raw of
+      Aeson.Success decision -> Right (Just (Validation.satisfied decision))
+      Aeson.Error _ -> Left CorruptReplay
+
+-- | Joined and consumed are different historical facts. Both survive
+-- replacement of the foreground wait.
+retainedSummaries :: ExecutionId -> Transaction [(Int64, Text, Bool)]
+retainedSummaries identifier =
+  Tx.statement
+    (executionIdText identifier)
+    ( preparable
+        """
+        SELECT sequence,state->>'status',COALESCE(state->'joined'='true'::jsonb,false)
+        FROM shikigami.execution_summary_candidates WHERE execution_id=$1
+        ORDER BY sequence DESC LIMIT 101
+        """
+        (E.param (E.nonNullable E.text))
+        (D.rowList ((,,) <$> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.text) <*> D.column (D.nonNullable D.bool)))
     )

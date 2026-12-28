@@ -17,6 +17,7 @@ module Shikigami.Inspection.Operations.Reference
     ownerId,
     ownerGeneration,
     ownerProof,
+    ownerAdmission,
   )
 where
 
@@ -34,6 +35,7 @@ import Keiro.Workflow (WorkflowId, unWorkflowId)
 import Kiroku.Store.Connection (KirokuStore)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.AgentRun.Fleet qualified as Fleet
+import Shikigami.AgentRun.Index (FirstAdmission)
 import Shikigami.AgentRun.Ledger qualified as Ledger
 import Shikigami.Inspection.Operations.Authority
 
@@ -55,6 +57,10 @@ ownerTarget (VerifiedRun _ _ _ target) = target
 
 ownerId :: VerifiedRun -> WorkflowId
 ownerId (VerifiedRun wid _ _ _) = wid
+
+ownerAdmission :: VerifiedRun -> Maybe FirstAdmission
+ownerAdmission (VerifiedRun _ (Fleet.Admission row _) _ _) = Just row
+ownerAdmission _ = Nothing
 
 ownerProof :: VerifiedRun -> Fleet.Proof
 ownerProof (VerifiedRun _ _ proof _) = proof

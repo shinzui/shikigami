@@ -7,8 +7,8 @@ cabal run -v0 shikigami-operations-openapi > "$work/openapi.json"
 cmp "$root/openapi.json" "$work/openapi.json"
 jq -e '
   .openapi == "3.1.0" and
-  (.paths | keys == ["/v1/shikigami/ops/agents","/v1/shikigami/ops/agents/batch","/v1/shikigami/ops/agents/{agent}","/v1/shikigami/ops/audit","/v1/shikigami/ops/capabilities","/v1/shikigami/ops/commands","/v1/shikigami/ops/commands/batch","/v1/shikigami/ops/commands/{id}","/v1/shikigami/ops/overview","/v1/shikigami/ops/runs","/v1/shikigami/ops/runs/batch","/v1/shikigami/ops/runs/{run}","/v1/shikigami/ops/runs/{run}/graph","/v1/shikigami/ops/runs/{run}/relations"]) and
-  ([.paths[][].operationId] | sort == ["batchGetAgents","batchGetCommands","batchGetRuns","getAgent","getCapabilities","getCommand","getOverview","getRun","getRunGraph","listAgents","listAudit","listCommands","listRelations","listRuns"]) and
+  (.paths | keys == ["/v1/shikigami/ops/agents","/v1/shikigami/ops/agents/batch","/v1/shikigami/ops/agents/{agent}","/v1/shikigami/ops/audit","/v1/shikigami/ops/capabilities","/v1/shikigami/ops/commands","/v1/shikigami/ops/commands/batch","/v1/shikigami/ops/commands/{id}","/v1/shikigami/ops/overview","/v1/shikigami/ops/runs","/v1/shikigami/ops/runs/batch","/v1/shikigami/ops/runs/{run}","/v1/shikigami/ops/runs/{run}/evidence","/v1/shikigami/ops/runs/{run}/graph","/v1/shikigami/ops/runs/{run}/relations","/v1/shikigami/ops/runs/{run}/timeline"]) and
+  ([.paths[][].operationId] | sort == ["batchGetAgents","batchGetCommands","batchGetRuns","getAgent","getCapabilities","getCommand","getOverview","getRun","getRunGraph","listAgents","listAudit","listCommands","listEvidence","listRelations","listRuns","listTimeline"]) and
   (.components.schemas.CommandIds.properties.ids | .minItems == 1 and .maxItems == 100 and .items."$ref" == "#/components/schemas/CommandReference") and
   (.components.schemas.CommandBatch.properties.commands.items."$ref" == .paths["/v1/shikigami/ops/commands/{id}"].get.responses["200"].content["application/json"].schema."$ref") and
   (.components.schemas.AgentIds.properties.ids | .minItems == 1 and .maxItems == 100 and .items."$ref" == "#/components/schemas/AgentReference") and
@@ -21,12 +21,12 @@ jq -e '
     .security == [{"operator":[]}] and
     ((.operationId == "listRuns" or .operationId == "listCommands" or .operationId == "listAudit" or .operationId == "getOverview") == (.responses | has("422"))) and
     (.responses | del(."422") | keys == ["200","400","401","403","404","409","413","429","500","503"]) and
-    (if .operationId == "listRuns" or .operationId == "listCommands" or .operationId == "listAudit" or .operationId == "listAgents" or .operationId == "listRelations" then
+    (if .operationId == "listRuns" or .operationId == "listCommands" or .operationId == "listAudit" or .operationId == "listAgents" or .operationId == "listRelations" or .operationId == "listEvidence" or .operationId == "listTimeline" then
        .responses["400"].content["application/json"].schema."$ref" == "#/components/schemas/RelayPageError"
      else .responses["400"].content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem" end) and
     (.responses | del(."200",."400") | all(.[]; .content["application/problem+json"].schema."$ref" == "#/components/schemas/Problem")))
 ' "$work/openapi.json" >/dev/null
-for pair in "CommandReceipt receipt" "AuditEntry audit" "Overview overview" "AgentDetail agent" "RunDetail run" "Connection_RunSummary empty-runs"; do
+for pair in "ActivityEvent activity" "CommandReceipt receipt" "AuditEntry audit" "Overview overview" "AgentDetail agent" "RunDetail run" "Connection_RunSummary empty-runs"; do
   read -r schema example <<< "$pair"
   jq --arg name "$schema" '{components, "$ref": ("#/components/schemas/"+$name)}' "$work/openapi.json" > "$work/$schema.json"
   check-jsonschema --schemafile "$work/$schema.json" "$root/$example.json"

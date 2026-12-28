@@ -428,12 +428,23 @@ data Relation = Relation
   deriving stock (Eq, Generic)
   deriving anyclass (A.ToJSON, O.ToSchema)
 
+data HistoryView = Timeline | Evidence
+
+data ActivityEvent = ActivityEvent
+  {eventId :: !Text, source :: !Text, kind :: !Text, at :: !(Maybe UTCTime), state :: !Text, uncertain :: !Bool}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
+type ActivityPage = Operator :> RelayPage 20 100 :> MultiVerb 'GET '[JSON] (PageResponses ActivityEvent) (PageResult ActivityEvent)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
     history :: mode :- NamedRoutes CommandRoutes,
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
+    listTimeline :: mode :- "runs" :> Capture "run" RunReference :> "timeline" :> ActivityPage,
+    listEvidence :: mode :- "runs" :> Capture "run" RunReference :> "evidence" :> ActivityPage,
     listRelations :: mode :- "runs" :> Capture "run" RunReference :> "relations" :> Operator :> RelayPage 20 99 :> MultiVerb 'GET '[JSON] (PageResponses Relation) (PageResult Relation),
     graph :: mode :- "runs" :> Capture "run" RunReference :> "graph" :> Operator :> Description "Operator-only live observation of one run. Exempt from entity batch lookup because this is a fresh graph snapshot." :> MultiVerb 'GET '[JSON] (Responses RunGraph) (Result RunGraph)
   }
@@ -454,6 +465,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & nullable "Overview" ["visibleAgents", "availableAgents"]
         & nullable "AgentDetail" ["recentRuns"]
         & nullable "VisibleNode" ["deadline"]
+        & nullable "ActivityEvent" ["at"]
         & nullable "Relation" ["run", "blocking"]
         & nullable "RunSummary" ["disposition", "lifecycle", "trigger", "activity"]
         & O.paths %~ Map.mapWithKey assign
@@ -486,6 +498,8 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
                 "/v1/shikigami/ops/runs" -> "listRuns"
                 "/v1/shikigami/ops/runs/{run}" -> "getRun"
                 "/v1/shikigami/ops/capabilities" -> "getCapabilities"
+                "/v1/shikigami/ops/runs/{run}/timeline" -> "listTimeline"
+                "/v1/shikigami/ops/runs/{run}/evidence" -> "listEvidence"
                 "/v1/shikigami/ops/runs/{run}/relations" -> "listRelations"
                 "/v1/shikigami/ops/runs/{run}/graph" -> "getRunGraph"
                 _ -> error "missing operations id"

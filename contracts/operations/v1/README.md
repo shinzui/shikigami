@@ -97,6 +97,26 @@ the operation and gives no amount. An `execution-site` row confirms that
 at least one verified attempt reached the enrolled machine command store.
 An absent site row leaves the location unknown.
 
+With `runs.read` and `evidence.read`, use
+`GET /v1/shikigami/ops/runs/{run}/timeline` and
+`GET /v1/shikigami/ops/runs/{run}/evidence`. Both return connections of
+[activity events](activity.json) with 1–100 rows per page. The timeline
+groups actions in descending record sequence, then execution observations
+in owner order. Approval metadata additionally requires `reviews.read`.
+A null `at` means the owner did not retain an event time. An update time
+describes the observed state. Do not infer causality from timestamps or
+sum overlapping durations. Treat `eventId` as an opaque identity within
+the run and replace its state on refresh.
+
+Resume with an exclusive cursor. Appends do not change a frozen page.
+If a retained row disappears or changes, reopen the head. After restart
+rediscover the run and merge by event identity. A `gap` or partial coverage
+means some history is unavailable. Each selection samples at most 256
+actions, 32 operations, 100 attempts and 100 summary candidates. The
+evidence view includes the attestation and up to 256 call headers in
+stable key order. A missing source is distinct from a negative verdict.
+Call inputs, tool results, local paths and private identifiers are excluded.
+
 Open `/v1/shikigami/ops/ws` on the same gateway. Send the first message in the
 [example sequence](socket.json). An ack reserves the local subscription id.
 Wait for a snapshot before rendering. Apply an update only when the stream matches,
