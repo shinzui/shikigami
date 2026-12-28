@@ -178,7 +178,8 @@ authorization and initial command intent. Keep cancellation unmounted
 until the real policy, per-target owner eligibility, receipt recovery,
 nested approvals and mounted controls pass. The 1,007 core tests and
 Keiro conformance passed. The gate classified the change as replay-neutral.
-PostgreSQL and worker regression are running.
+All 659 PostgreSQL tests and all 314 worker tests passed. The next
+cancellation case needs Plan 172 to bind a nested approval wait.
 
 ## Surprises & Discoveries
 
