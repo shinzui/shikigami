@@ -1,5 +1,6 @@
 module Shikigami.OperationsFixture (tests) where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar
 import Control.Exception (try)
 import Control.Monad (forM_, when)
@@ -16,8 +17,9 @@ import Data.Text.Encoding qualified as Text
 import Data.Time
 import Data.UUID qualified as UUID
 import Data.UUID.V4 qualified as UUID
+import Hasql.Pool qualified as Pool
 import Keiro.Ops.Http qualified as Ops
-import Kiroku.Store.Connection (defaultConnectionSettings)
+import Kiroku.Store.Connection (ConnectionSettingsM (poolSize), KirokuStore (pool), defaultConnectionSettings)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types
 import Network.Wai.Handler.Warp (testWithApplication)
@@ -35,7 +37,7 @@ import Shikigami.Inspection.Settings
 import Shikigami.Inspection.Store (withObservedStore)
 import Shikigami.InspectionHttpSpec (Parked (..), inspectionLimit, profile, readCredential, withParked)
 import Shikigami.Log qualified as Log
-import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Migrations.TestSupport (DatabaseFixture, preparedExecutions, withShikigamiFreshDatabase)
 import Shikigami.OperationsFleetSpec qualified as Fleet
 import Shikigami.OperationsHistorySpec qualified as History
 import Shikigami.Runtime (registerRuntimeCatalog)
@@ -113,7 +115,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
   verify <- Operations.fileVerifier config settings
   withShikigamiFreshDatabase fixture \connection -> do
     tracer <- noopTracer
-    withObservedStore tracer (defaultConnectionSettings connection) \store metrics -> do
+    withObservedStore tracer (defaultConnectionSettings connection) {poolSize = 1} \store metrics -> do
       registerRuntimeCatalog store
       blocked <- newEmptyMVar
       release <- newEmptyMVar
@@ -364,7 +366,42 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             Keys.lookup "edges" finished @?= Just (toJSON ([] :: [Value]))
             WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "fleet"]))
             frameType peer "unsubscribed"
-            afterCompletion
+            finish <- afterCompletion
+            -- Both subscribers follow one scan past the 100-key boundary.
+            -- Only loopback uses the instrumented connection. The production
+            -- mount must leave this writer pool untouched.
+            let counts = do
+                  Right values <- Pool.use store.pool (traverse preparedExecutions ["keiro-workflow-batch-v1", "SELECT a.seq, a.at, a.run_id", "FROM shikigami.agent_run_requests"])
+                  pure values
+                watchCompleted conn = do
+                  WS.sendTextData conn (encode (Client.watchSelection "churn" "overview" (object ["lifecycle" .= String "succeeded"])))
+                  frameType conn "ack"
+                sample conn total = do
+                  frame <- readFrame conn
+                  Just (position, Object body) <- pure (Client.replacement "overview" frame)
+                  Keys.lookup "total" body @?= Just (toJSON (total :: Int))
+                  Keys.lookup "coverage" body @?= Just (String (if total == 123 then "admissions-and-own-receipts" else "partial"))
+                  pure position
+                detach conn = do
+                  WS.sendTextData conn (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "churn"]))
+                  frameType conn "unsubscribed"
+            before <- counts
+            socket \joined -> do
+              watchCompleted peer
+              _ <- sample peer 20
+              watchCompleted joined
+              finish
+              forM_ [40, 60, 80, 100, 120, 123] \total -> do
+                position <- sample peer total
+                sample joined total >>= (@?= position)
+              detach joined
+              detach peer
+            afterDetach <- counts
+            -- Seven scans, six previous selections (the last takes two
+            -- workflow chunks), one pending lane and six pending rechecks.
+            zipWith (-) afterDetach before @?= if host == Loopback then [14, 13, 20] else [0, 0, 0]
+            threadDelay 500000
+            counts >>= (@?= afterDetach)
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"

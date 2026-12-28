@@ -2,13 +2,19 @@
 -- Runtime packages must never acquire PostgreSQL through this test boundary.
 module Shikigami.Migrations.TestSupport
   ( DatabaseFixture,
+    preparedExecutions,
     withShikigamiMigratedSuite,
     withShikigamiFreshDatabase,
     withShikigamiMigratedDatabase,
   )
 where
 
+import Data.Int (Int64)
 import Data.Text (Text)
+import Hasql.Decoders qualified as D
+import Hasql.Encoders qualified as E
+import Hasql.Session qualified as Session
+import Hasql.Statement (preparable)
 import Keiro.Test.Postgres qualified as Postgres
 import Kioku.Migrations qualified as Kioku
 import Pgmq.Migration qualified as Pgmq
@@ -38,3 +44,14 @@ withShikigamiFreshDatabase fixture use =
 withShikigamiMigratedDatabase :: (Text -> IO a) -> IO a
 withShikigamiMigratedDatabase use =
   withShikigamiMigratedSuite \fixture -> withShikigamiFreshDatabase fixture use
+
+-- | Cumulative counters on this connection. Use a single-connection pool,
+-- sample either side of the action and subtract. The sampler contains no
+-- literal query fragments, so it cannot count itself.
+preparedExecutions :: Text -> Session.Session Int64
+preparedExecutions fragment =
+  Session.statement fragment $
+    preparable
+      "SELECT coalesce(sum(generic_plans + custom_plans), 0)::bigint FROM pg_prepared_statements WHERE strpos(statement, $1) > 0"
+      (E.param (E.nonNullable E.text))
+      (D.singleRow (D.column (D.nonNullable D.int8)))

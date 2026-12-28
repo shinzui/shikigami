@@ -99,7 +99,7 @@ fromOwner wid admission result =
           A.Success job <- pure (A.fromJSON @RunJob value)
           guard (job.routeKind == AgentWorkflowRoute && job.agentName == admission.agent && runJobWorkflowId job == wid)
           guard (Just (runKeyText job.idempotencyKey) == admission.idempotencyKey && identityText job.identity == Right admission.principal)
-          guard (row.createdAt <= admission.admittedAt && row.generation == 0)
+          guard (row.createdAt <= admission.admittedAt && row.generation == 0 && row.streamShare == 0)
           guard (all (\receipt -> receipt.runKey == job.idempotencyKey && receipt.payloadFingerprint == Ledger.runRequestFingerprint job) facts.request)
           let proof = Proof row.createdAt row.generation job.repository (objectiveIdText . (.objectiveId) <$> job.objective)
               status = Status.classifyRun admission.agent wid facts

@@ -20,15 +20,16 @@ where
 
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Foldable (traverse_)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
 import Data.Text qualified as Text
 import Hasql.Pool qualified as Pool
-import Hasql.Transaction.Sessions qualified as Tx
-import Keiro.Workflow (PatchId (..), WorkflowId, WorkflowInstanceRow (..), patchSetStepName, patchStepName, unWorkflowId, unWorkflowName)
-import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, lookupInstanceSession)
-import Keiro.Workflow.Schema (lookupStepResult, lookupStepResultTx)
+import Keiro.Workflow (PatchId (..), WorkflowId, WorkflowInstanceRow (..), patchSetStepName, patchStepName, unWorkflowId)
+import Keiro.Workflow.Inspection qualified as Inspection
+import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance)
+import Keiro.Workflow.Schema (lookupStepResult)
 import Kioku.Id (SessionId, parseId)
 import Kioku.Session (SessionRow (..))
 import Kioku.Session qualified as Session
@@ -115,39 +116,38 @@ gatherAdmittedRunFacts = gatherStoredFacts AdmittedIndex
 
 -- | Only gather facts that affect the fleet lifecycle or validate its journal.
 -- Session content, evidence, delivery locations and refusal details belong to
--- other views. Use one pool checkout and a shared read-only step snapshot.
--- Keiro still requires point queries for each header and named step.
+-- other views. Read each header and all its steps in the same statement.
+-- A larger selection can span snapshots, but a single run never does.
 gatherAdmittedBatch :: KirokuStore -> [(AgentName, WorkflowId)] -> IO [Either RunStatusFailure (Maybe RunFacts)]
 gatherAdmittedBatch _ [] = pure []
-gatherAdmittedBatch store keys = do
-  let unavailable = replicate (length keys) (Left RunStatusStoreUnavailable)
-      headers = traverse (lookupInstanceSession agentRunWorkflowName . snd) keys
-  admittedRequests store.pool keys >>= \case
-    Left _ -> pure unavailable
-    Right rows -> do
-      let receipts = Map.fromList [((row.agentName, row.runId), row) | row <- rows]
-          readOne (_, Nothing) = pure (Right Nothing)
-          readOne (key@(agent, runId), Just row) = do
-            let fetch = lookupStepResultTx (unWorkflowId runId) (unWorkflowName agentRunWorkflowName) (fromIntegral row.generation)
-            ingest <- fetch "ingest-job"
-            let initial = maybe Map.empty (Map.singleton "ingest-job") ingest
-            case recordedJob initial of
-              Just job | job.agentName == agent -> do
-                linked <- forM lifecycleLabels \label -> (label,) <$> fetch label
-                let steps = initial <> Map.fromList [(label, value) | (label, Just value) <- linked]
-                pure do
-                  _ <- outcomeFacts steps
-                  _ <- sessionLink steps
-                  pure (Just (RunFacts (Map.lookup key receipts) (Just row) steps Nothing Nothing Nothing))
-              _ -> pure (Left RunStatusHistoryInvalid)
-      result <- Pool.use store.pool do
-        before <- headers
-        facts <- Tx.transaction Tx.RepeatableRead Tx.Read (traverse readOne (zip keys before))
-        after <- headers
-        -- A replacement must never inherit the original admission's proof.
-        let identity = fmap (\row -> (row.createdAt, row.generation))
-        pure (if map identity before == map identity after then facts else unavailable)
-      pure (either (const unavailable) id result)
+gatherAdmittedBatch store keys
+  | Left _ <- traverse_ (\chunk -> Inspection.validateWorkflowBatch chunk labels) chunks = pure unavailable
+  | otherwise =
+      admittedRequests store.pool keys >>= \case
+        Left _ -> pure unavailable
+        Right rows -> do
+          let receipts = Map.fromList [((row.agentName, row.runId), row) | row <- rows]
+          result <- Pool.use store.pool (traverse (\chunk -> Inspection.lookupCurrentWorkflowsSession chunk labels) chunks)
+          pure case result of
+            Right batches | Right current <- sequence batches -> zipWith (readOne receipts) keys (concat current)
+            _ -> unavailable
+  where
+    unavailable = replicate (length keys) (Left RunStatusStoreUnavailable)
+    labels = "ingest-job" : lifecycleLabels
+    chunks = splitKeys keys
+    splitKeys [] = []
+    splitKeys remaining =
+      let (chunk, rest) = splitAt Inspection.maxWorkflowBatchKeys remaining
+       in map ((agentRunWorkflowName,) . snd) chunk : splitKeys rest
+    readOne _ _ Nothing = Right Nothing
+    readOne receipts key@(agent, _) (Just (Inspection.CurrentWorkflow row results)) = do
+      let steps = Map.fromList [(label, value) | (label, Just value) <- zip labels results]
+      case recordedJob steps of
+        Just job | job.agentName == agent -> do
+          _ <- outcomeFacts steps
+          _ <- sessionLink steps
+          pure (Just (RunFacts (Map.lookup key receipts) (Just row) steps Nothing Nothing Nothing))
+        _ -> Left RunStatusHistoryInvalid
 
 lifecycleLabels :: [Text]
 lifecycleLabels = ["open-session", "complete", "lookup-agent", patchSetStepName, patchStepName outcomePatch, "outcome-contract", "run-outcome"]

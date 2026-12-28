@@ -2,34 +2,37 @@
 
 module Shikigami.AgentRun.IndexSpec (tests) where
 
+import Control.Concurrent.Async (concurrently_)
 import Control.Monad (forM_, replicateM_)
 import Data.Aeson (Value, object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Either (isLeft)
 import Data.Foldable (toList)
+import Data.Int (Int64)
 import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (getCurrentTime)
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Keiro.PGMQ (Job (..), QueueRef (..))
 import Keiro.Workflow (WorkflowId, WorkflowOutcome (..), unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema (registerChildTx)
-import Keiro.Workflow.Instance (WorkflowStatus (..), recordCrashTx, upsertInstanceTx)
+import Keiro.Workflow.Instance (WorkflowInstanceRow (..), WorkflowStatus (..), recordCrashTx, upsertInstanceTx)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
-import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, withStore)
+import Kiroku.Store.Connection (ConnectionSettingsM (poolSize), KirokuStore (..), defaultConnectionSettings, withStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Transaction (runTransaction)
 import Pgmq qualified
 import Relay.Pagination qualified as Relay
 import Shikigami.Agent.Name (AgentName, mkAgentName)
-import Shikigami.Agent.Principal (compatibilityIdentity)
-import Shikigami.Agent.Run.Key (parseRunKey)
+import Shikigami.Agent.Principal (compatibilityIdentity, identityText)
+import Shikigami.Agent.Run.Key (parseRunKey, runKeyText)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..), runJobWorkflowId)
-import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), defaultAgentRunHooks, runAgentRunWorkflow)
+import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), StepResult (..), defaultAgentRunHooks, runAgentRunWorkflow)
 import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Fleet qualified as Fleet
@@ -43,7 +46,7 @@ import Shikigami.App (AppEnv (..), noopTracer)
 import Shikigami.Authority (allowAllForTests, recordedIn)
 import Shikigami.Behavior.Run (newBehaviorEnv)
 import Shikigami.Log qualified as Log
-import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Migrations.TestSupport (DatabaseFixture, preparedExecutions, withShikigamiFreshDatabase)
 import Shikigami.Output (OutputReceipt (..))
 import Shikigami.Record (ActionRecord (..), RecordEvent (..), mkRecordEntry, mkRecordKind, postgresRecord, unspecifiedTier)
 import Shikigami.RunJobs qualified as RunJobs
@@ -242,6 +245,87 @@ tests fixture =
         query store 10 Nothing Nothing >>= (@?= Left RunIndexStoreUnavailable)
         Explain.explainRun store older (pure job.occurredAt) Nothing >>= (@?= Left Explain.Unavailable)
         runIndexFailureText RunIndexStoreUnavailable @?= "the run index is unavailable",
+      testCase "fleet batches preserve lifecycle, misses, duplicates and nulls with bounded SQL" $ withShikigamiFreshDatabase fixture \connection ->
+        withStore (defaultConnectionSettings connection) {poolSize = 1} \store -> do
+          let valid = [("ingest-job", toJSON job)]
+              corrupt = knownWorkflowId "invalid-session"
+              missing = knownWorkflowId "absent"
+              counts = right =<< Pool.use store.pool (traverse preparedExecutions ["FROM keiro.keiro_workflows", "FROM keiro.keiro_workflow_steps", "keiro-workflow-batch-v1", "FROM shikigami.agent_run_requests", "SELECT a.seq, a.at, a.run_id"])
+              measure :: [Int64] -> IO a -> IO a
+              measure expected action = do
+                before <- counts
+                result <- action
+                after <- counts
+                zipWith (-) after before @?= expected
+                pure result
+              observe keys = Status.gatherAdmittedBatch store keys
+              project (agent, wid) = fmap (fmap ((.lifecycle) . Status.classifyRun agent wid))
+              inputs = [(job.agentName, wid) | wid <- [older, middle, newer, missing, corrupt]] <> [(alpha, older)]
+          seedInstance store older WfSuspended Nothing valid
+          seedInstance store middle WfCompleted Nothing (("complete", toJSON (StepProduced ())) : valid)
+          seedInstance store newer WfFailed Nothing valid
+          seedInstance store corrupt WfRunning Nothing (("open-session", Aeson.Null) : valid)
+          reference <- traverse (uncurry (Status.gatherAdmittedRunFacts store)) inputs
+          forM_ [(1, 1), (20, 1), (100, 1), (101, 2), (216, 3)] \(size, batches) -> do
+            let keys = take size (cycle inputs)
+            results <- measure [batches, batches, batches, 1, 0] (observe keys)
+            zipWith project keys results @?= zipWith project keys (cycle reference)
+          measure [0, 0, 0, 0, 0] (observe []) >>= (@?= [])
+          forM_ ["bad\0id", Text.replicate 90000 "界"] \invalid ->
+            measure [0, 0, 0, 0, 0] (observe [(alpha, knownWorkflowId invalid)]) >>= (@?= [Left Status.RunStatusStoreUnavailable])
+          let ids = [knownWorkflowId ("lost-" <> Text.pack (show i)) | i <- [1 .. 121 :: Int]]
+              access = Fleet.Access (Ledger.callerAttribution "operator") Nothing (\_ _ _ _ -> True)
+          forM_ ids \wid -> admit store wid (Just alpha)
+          rows <- right =<< measure [2, 2, 2, 2, 1] (Fleet.lookupRows store access ids)
+          map (.retention) rows @?= replicate 121 Fleet.NotRetained
+          seedInstance store missing WfRunning Nothing (("lookup-agent", Aeson.String (Text.replicate 4194304 "x")) : valid)
+          measure [1, 1, 1, 1, 0] (observe [(job.agentName, older), (job.agentName, missing)]) >>= (@?= replicate 2 (Left Status.RunStatusStoreUnavailable))
+          admit store missing (Just job.agentName)
+          failed <- Fleet.lookupRows store access [missing]
+          assertBool "overflow cannot become an empty selection" (isLeft failed)
+          right =<< Pool.use store.pool (Session.script "DROP TABLE keiro.keiro_workflow_steps")
+          observe [(job.agentName, older)] >>= (@?= [Left Status.RunStatusStoreUnavailable]),
+      testCase "fleet rotation keeps the header and journal together and retires navigation" $ withShikigamiFreshDatabase fixture \connection -> do
+        let settings = defaultConnectionSettings connection
+        withStore settings \store -> withStore settings \writer -> do
+          let wid = runJobWorkflowId job
+              keys = replicate 100 (job.agentName, wid)
+              access = Fleet.Access (Ledger.callerAttribution "operator") Nothing (\_ _ _ _ -> True)
+              install generation =
+                right
+                  =<< runStoreIO
+                    writer
+                    ( runTransaction do
+                        let workflowName = unWorkflowName agentRunWorkflowName
+                            workflowId = unWorkflowId wid
+                            input = job {triggerPayload = toJSON generation}
+                        upsertInstanceTx workflowId workflowName generation WfRunning Nothing
+                        recordStepTx (WorkflowStepRow workflowId workflowName (fromIntegral generation) "ingest-job" (toJSON input) job.occurredAt)
+                    )
+              observe = do
+                facts <- Status.gatherAdmittedBatch store keys
+                let pair (Right (Just retained)) = do
+                      row <- retained.instance_
+                      value <- Map.lookup "ingest-job" retained.steps
+                      Aeson.Success input <- pure (Aeson.fromJSON @RunJob value)
+                      pure (row.generation, input.triggerPayload)
+                    pair _ = Nothing
+                Just (generation, payload) : _ <- pure (map pair facts)
+                payload @?= toJSON generation
+                map pair facts @?= replicate 100 (Just (generation, payload))
+                pure generation
+          install 0
+          stamp <- getCurrentTime
+          principal <- right (identityText job.identity)
+          entry <- right (mkRecordEntry (checked (mkRecordKind "run.admitted")) (object ["idempotencyKey" .= runKeyText job.idempotencyKey]))
+          right =<< (postgresRecord store.pool).append (RecordEvent stamp (Just wid) principal unspecifiedTier (Just job.agentName) entry)
+          initial <- right =<< Fleet.lookupRows store access [wid]
+          map (.retention) initial @?= [Fleet.Retained]
+          observe >>= (@?= 0)
+          concurrently_ (mapM_ install [1 .. 12]) (replicateM_ 12 observe)
+          observe >>= (@?= 12)
+          replaced <- right =<< Fleet.lookupRows store access [wid]
+          length replaced @?= 0,
       testCase "fleet receipt becomes one authoritative run and never supplies a missing repository" $ withShikigamiFreshDatabase fixture \connection -> do
         let settings = defaultConnectionSettings connection
         withStore settings \store -> do

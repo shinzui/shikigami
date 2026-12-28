@@ -417,5 +417,5 @@ admittedRequests pool keys =
 
 readReceipts :: Pool -> Snippet.Snippet -> IO (Either Text [RunRequestRow])
 readReceipts pool selection = do
-  rows <- safeUse pool (Session.statement () (Snippet.toStatement selection (D.rowList rowDecoder)))
+  rows <- safeUse pool (Session.statement () (Snippet.toPreparableStatement selection (D.rowList rowDecoder)))
   pure (rows >>= sequence)

@@ -37,6 +37,11 @@ provenance:
       at: 2026-12-28T19:09:41Z
       mode: "update"
       note: "Use the released workflow batch API and verify query counts and lifecycle parity."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:18:51Z
+      mode: "implement"
+      note: "Read current headers and steps together and measure bounded SQL through churn and detachment."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -62,14 +67,14 @@ the inventory is incomplete.
 
 ## Progress
 
-- [ ] M1. A scoped caller finds and opens admitted runs across triggers with one workflow statement per bounded batch.
-- [ ] M2. Live directory and overview changes remain permission-filtered with measured query counts per shared view under churn.
+- [x] 2026-12-28. M1. All 14 RunIndex cases and both hosts passed. The lifecycle read uses one workflow statement for 1, 20 or 100 keys, two for 101 and three for 216, plus one receipt query. Empty and invalid inputs issued no queries. Overflow and storage failure refused the read. Concurrent rotation preserved coherent generations and retired the old link.
+- [x] 2026-12-28. M2. Two overview subscribers shared seven replacements across 121 newer completions and a concurrent finish. Loopback recorded 14 workflow, 13 admission and 20 receipt statements in total and zero more over two idle intervals after detach. The production mount matched the frames and issued no fleet reads on the writer pool.
 
-
-2026-12-28. Resume M1 in `Status.gatherAdmittedBatch`. The pinned release
-supplies the missing read. Replace the per-run queries and prove parity and
-statement counts before handing selection to Plans 169 and 170. M2 needs
-shared-view query counts under churn and after the last subscriber detaches.
+The three contract scenarios passed with 16 Hurl requests per host.
+Seven GETs found the oldest active run in 60 ms on loopback and 58 ms
+on the mounted listener. These timings describe disposable fixtures.
+The full core, public API, server and kernel checks passed 1,007, 38,
+120 and 11 tests respectively. The broad PostgreSQL suite is running.
 
 2026-12-27. Before the upgrade all twelve RunIndex PostgreSQL tests and
 three operations scenarios passed, with 16 Hurl requests on each host.

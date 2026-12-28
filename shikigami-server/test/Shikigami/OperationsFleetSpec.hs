@@ -39,7 +39,7 @@ data Summary = Summary !Text !Text !(Maybe Text) deriving stock (Eq, Show)
 instance FromJSON Summary where
   parseJSON = withObject "summary" \item -> Summary <$> item .: "id" <*> item .: "retention" <*> item .:? "activity"
 
-discoverRun :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Text -> IO (Text, IO ())
+discoverRun :: KirokuStore -> Http.Manager -> Int -> Header -> Header -> Text -> IO (Text, IO (IO ()))
 discoverRun store manager port auth other raw = do
   let path = "/v1/shikigami/ops/runs"
       fetch credential suffix = Client.fetch manager port methodGet (path <> suffix) [credential]
@@ -123,19 +123,20 @@ discoverRun store manager port auth other raw = do
     Just (Object issue) <- pure (decode (Http.responseBody response))
     Keys.lookup "code" issue @?= Just (String "invalid_filter")
   let afterCompletion = do
-        admitBetweenPages store manager port auth
-        check "?lifecycle=succeeded" 20 0 "partial"
-        check "?lifecycle=succeeded" 22 0 complete
+        finish <- admitBetweenPages store manager port auth
+        forM_ [20, 40 .. 120 :: Int] \count -> check "?lifecycle=succeeded" (fromIntegral count) 0 "partial"
+        check "?lifecycle=succeeded" 122 0 complete
         start <- getCurrentTime
-        checkActivity "?activity=executing" 0 0 0 "partial"
+        forM_ [1 .. 6 :: Int] \_ -> checkActivity "?activity=executing" 0 0 0 "partial"
         checkActivity "?activity=executing" 1 1 0 complete
         elapsed <- flip diffUTCTime start <$> getCurrentTime
-        putStrLn ("Two overview scans with 21 newer completed workflows took " <> show elapsed)
+        putStrLn ("Seven overview scans with 121 newer completed workflows took " <> show elapsed)
+        pure finish
   pure (ref, afterCompletion)
 
 -- Seed a real retained HTTP request. Install the corresponding workflow
 -- through its owner while a client still holds the original page cursors.
-admitBetweenPages :: KirokuStore -> Http.Manager -> Int -> Header -> Assertion
+admitBetweenPages :: KirokuStore -> Http.Manager -> Int -> Header -> IO (IO ())
 admitBetweenPages store manager port auth = do
   Right agent <- pure (mkAgentName "portable-note")
   Right _ <- ensureRunQueue store.pool
@@ -196,4 +197,17 @@ admitBetweenPages store manager port auth = do
   -- cached. UUID ordering must never decide which one a refresh reuses.
   forM_ [1 .. 8 :: Int] \_ -> page >>= \again -> again @?= fresh
   Ledger.lookupRunRequest store.pool agent receipt.runId >>= (@?= Right (Just receipt))
-  forM_ [1 .. 21 :: Int] \i -> enqueue ("completed-" <> T.pack (show i)) >>= install WfCompleted
+  forM_ [1 .. 121 :: Int] \i -> enqueue ("completed-" <> T.pack (show i)) >>= install WfCompleted
+  -- Finish the old active run between the first and final shared samples.
+  pure do
+    stamp <- getCurrentTime
+    let workflow = unWorkflowName agentRunWorkflowName
+        wid = unWorkflowId receipt.runId
+    Right () <-
+      runStoreIO
+        store
+        ( runTransaction do
+            recordStepTx (WorkflowStepRow wid workflow 0 "complete" (toJSON (StepProduced ())) stamp)
+            upsertInstanceTx wid workflow 0 WfCompleted Nothing
+        )
+    pure ()
