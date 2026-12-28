@@ -260,7 +260,9 @@ failure, expiry, late settlement and interrupted external claims.
 Migration isolation, the 12 migration tests and 11 smoke cases passed
 after reviewing and rebuilding the embedded schema. The HTTP, socket and
 CLI comparisons, 11 kernel checks and Keiro conformance against
-`api-baseline-v1` passed. The trials used disposable databases and private
+`api-baseline-v1` passed. The full server suite caught the missing admin inventory entry. After adding
+that entry and checking both required private file arguments, all 121
+server tests passed. The trials used disposable databases and private
 temporary credentials. No deployment or gateway was changed.
 
 

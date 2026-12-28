@@ -60,6 +60,7 @@ tests =
                 ("runs", AgentsAndRuns),
                 ("flows", AgentsAndRuns),
                 ("approvals", Authority),
+                ("publish-root-grants", Authority),
                 ("grants", Authority),
                 ("mandates", Authority),
                 ("directory", Authority),
@@ -73,6 +74,11 @@ tests =
                 ("enqueue-run", EarlierSpellings),
                 ("resolve-approval", EarlierSpellings)
               ],
+      testCase "publishing root authority requires both private files" do
+        let parses args = case execParserPure adminPrefs adminInfo ("publish-root-grants" : args) of Success (Just _, _) -> True; _ -> False
+            policy = ["--policy", "next.json"]
+            grants = ["--grants", "roots.json"]
+        map parses [[], policy, grants, policy <> grants] @?= [False, False, False, True],
       testCase "each object-and-verb spelling parses where its earlier spelling does" $
         mapM_
           ( \(new, earlier) -> do
