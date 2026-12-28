@@ -52,6 +52,7 @@ serve manager (port, socket) upstream active nonce html done action = do
           else
             if path == B.pack base <> nonce && W.requestMethod req == methodGet
               then do
+                putStrLn "browser login request"
                 previous <- atomicModifyIORef' used (\old -> (True, old))
                 case find ((== "viewer") . role) logins of
                   Just login

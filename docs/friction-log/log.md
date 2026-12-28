@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+* **Update**: FRIC-169 accepted: Two consecutive probes completed using the same profile isolation and network checks.
+
+
+* **Addition**: FRIC-169 records detour environment friction with mori://google/chrome: Desktop Chrome intermittently stalls before the loopback login
+
+
 * **Update**: FRIC-168 accepted: The immediately repeated guest installed dependencies successfully without a trust change.
 
 

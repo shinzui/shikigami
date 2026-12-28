@@ -71,6 +71,13 @@ printf '[127.0.0.1]:%s %s\n' "$port" "$hostkey" > "$taskdir/known_hosts"
 export NIX_SSHOPTS="-F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$taskdir/known_hosts"
 target="ssh-ng://root@127.0.0.1:$port?ssh-key=$taskdir/key"
 nix store info --store "$target"
+if [[ $probe == operations ]]; then
+  if [[ $source_ref == . ]]; then source_ref="path:$PWD"; fi
+  # Use this checkout's locked PostgreSQL, and run the test as an unprivileged user.
+  postgres=$(nix build --store "$target" --no-link --json --impure --expr \
+    "(builtins.getFlake \"$source_ref\").inputs.nixpkgs.legacyPackages.aarch64-linux.postgresql_18" | jq -er '.[0].outputs.out')
+  container exec "$name" /usr/sbin/runuser -u nobody -- "$postgres/bin/initdb" --version
+fi
 # Limit build load; FRIC-21 also recurred at two cores. A stalled build can use
 # the configured remote builder while runtime qualification stays in Apple containers.
 nix build --cores 2 --option timeout 3600 --option max-silent-time 600 --print-build-logs \
@@ -83,10 +90,6 @@ print(result[0]['outputs']['out'])
 PY
 )
 if [[ $probe == operations ]]; then
-  if [[ $source_ref == . ]]; then source_ref="path:$PWD"; fi
-  # Use this checkout's locked PostgreSQL, and run the test as an unprivileged user.
-  postgres=$(nix build --store "$target" --no-link --print-out-paths --impure --expr \
-    "(builtins.getFlake \"$source_ref\").inputs.nixpkgs.legacyPackages.aarch64-linux.postgresql_18")
   container exec --interactive "$name" /usr/sbin/runuser -u nobody -- /usr/bin/env -i \
     PATH="$runtime/bin:$postgres/bin:/usr/bin:/bin" HOME=/tmp TMPDIR=/tmp LANG=C.UTF-8 \
     /usr/bin/timeout 120 /bin/bash -s <tests/operations/probe-linux.sh | tee "$taskdir/probe.log"

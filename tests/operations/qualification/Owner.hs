@@ -6,7 +6,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 -- Fixture writer only. No application types cross the consumer boundary.
-module Owner (withOwners, verifyParent, seedLoad, legacyCharge, lateChild) where
+module Owner (withOwners, verifyParent, seedLoad, legacyCharge, lateChild, claimTimeout) where
 
 import Baikai.Options (emptyOptions)
 import Control.Monad (forM_, unless, void)
@@ -15,6 +15,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Data.Time
 import Hasql.Transaction (Transaction)
+import Keiro.Timer qualified as Timer
 import Keiro.Workflow (unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Child (childResultStepName, childSpawnStepName)
 import Keiro.Workflow.Child.Schema (registerChildTx)
@@ -24,6 +25,7 @@ import Kiroku.Store.Connection (KirokuStore (..), defaultConnectionSettings, wit
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Error (StoreError)
 import Kiroku.Store.Transaction (runTransaction)
+import Shikigami.Agent.Approval (approvalTimeoutFireAction)
 import Shikigami.Agent.Name (agentNameText, mkAgentName)
 import Shikigami.Agent.Principal (ResolvedAgentIdentity (..), compatibilityIdentity, identityText)
 import Shikigami.Agent.Run.Key (parseRunKey, runKeyText)
@@ -227,3 +229,19 @@ legacyCharge :: IO ()
 legacyCharge = do
   connection <- T.pack <$> getEnv "PG_CONNECTION_STRING"
   withStore (defaultConnectionSettings connection) (void . accounting True)
+
+-- Keep only the owner's original claim and event across the store restart.
+-- No live database connection survives to the backup step.
+claimTimeout :: IO (IO ())
+claimTimeout = do
+  let once action = do
+        connection <- T.pack <$> getEnv "PG_CONNECTION_STRING"
+        withStore (defaultConnectionSettings connection) action
+  once \store -> do
+    now <- getCurrentTime
+    Right (Just claim) <- runStoreIO store (Timer.claimDueTimer now)
+    Right (Just event) <- runStoreIO store (approvalTimeoutFireAction claim)
+    pure $ once \restored -> do
+      Right (Just repeated) <- runStoreIO restored (approvalTimeoutFireAction claim)
+      True <- pure (event == repeated)
+      pure ()

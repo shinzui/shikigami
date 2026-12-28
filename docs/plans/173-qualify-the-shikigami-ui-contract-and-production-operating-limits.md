@@ -125,6 +125,23 @@ candidate and independent kit still need acceptance evidence.
 records a transient guest signature verification failure. Recreating
 the guest preserved package verification.
 
+The extended development matrix completed 288 measured workflows,
+six decisions, two full selection expiries and all shutdown checks.
+The stock worker was killed after owner acceptance and its replacement
+completed the original job. A blocked audit transaction left no
+committed approval or receipt. A timer retry on a restored database
+returned the exact original event. Chrome for Testing headless shell
+161.0.8219.4 completed the browser trial twice after the intermittent
+desktop launch issue in [FRIC-169](../friction-log/169-desktop-chrome-intermittently-stalls-before-the-loopback-login.md).
+The native Linux binaries reported the pinned revision. The first
+database probe combined the PostgreSQL manual and binary output paths.
+Select the out output alone and verify initdb before building again.
+
+The full compatibility rerun passed all 27 surfaces, 39 public Hurl
+requests and migration isolation. The 662 PostgreSQL, 121 server,
+314 worker, 11 migration and 50 baseline tests passed. The focused
+operations suite, 11 kernel checks and replay-neutral Keiro gate passed.
+
 ## Surprises & Discoveries
 
 The first development load rehearsal failed the second capacity

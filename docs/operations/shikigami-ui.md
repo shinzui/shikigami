@@ -21,7 +21,10 @@ that exact Nix runtime. In the kit run `bash rehearse.sh smoke`.
 Recovery also requires PRIOR_BIN for b9f2e8f0d93eaa283a6ec86ddb6b9d4459181045.
 Use an unprivileged account with private temporary storage, PostgreSQL 18
 client and server tools, Bash, cp, ps, Hurl and a Chrome executable.
-Set CHROME to its absolute path outside standard macOS installations.
+Set CHROME to the absolute path of Chrome for Testing headless shell to
+pin the browser. The runner prefers this executable on PATH, then a
+local Playwright arm64 macOS installation, then desktop Chrome. The
+desktop build intermittently stalled before login on this test host.
 Keep the driver on the build platform with its linked libraries available.
 The runner uses temporary local sockets, a new database cluster with TCP
 disabled, a fresh browser profile, loopback ports, generated credentials

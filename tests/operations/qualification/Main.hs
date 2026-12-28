@@ -7,6 +7,8 @@
 
 module Main where
 
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (concurrently_)
 import Control.Exception
 import Control.Monad
 import Data.Aeson
@@ -93,9 +95,17 @@ browser :: Int -> B.ByteString -> IORef Bool -> IO ()
 browser port nonce done = do
   chrome <- getEnv "CHROME"
   dir <- getCurrentDirectory
-  let args = ["--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--disable-extensions", "--user-data-dir=" ++ dir ++ "/chrome", address port ++ base ++ B.unpack nonce]
-  withFile "browser.log" WriteMode $ \out -> withCreateProcess (proc chrome args) {std_in = NoStream, std_out = UseHandle out, std_err = UseHandle out} \_ _ _ _ ->
-    await "browser cookie, batch and socket" (readIORef done)
+  version <- run chrome ["--version"]
+  putStrLn (take 90 (takeWhile (/= '\n') version))
+  let args = ["--headless", "--disable-gpu", "--no-proxy-server", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--disable-extensions", "--user-data-dir=" ++ dir ++ "/chrome", address port ++ base ++ B.unpack nonce]
+  withFile "browser.log" WriteMode $ \out -> withFile "/dev/null" ReadMode $ \input ->
+    withCreateProcess (proc chrome args) {std_in = UseHandle input, std_out = UseHandle out, std_err = UseHandle out} \_ _ _ ph -> do
+      let waitBrowser = do
+            exited <- getProcessExitCode ph
+            check ("browser stopped " ++ show exited) (exited == Nothing)
+            complete <- readIORef done
+            unless complete (threadDelay 100000 >> waitBrowser)
+      timeout 45000000 waitBrowser >>= check "browser cookie, batch and socket" . (== Just ())
 
 hurl :: Int -> Keys -> IO ()
 hurl port keys = do
@@ -186,6 +196,17 @@ interruptWorker manager call approval = do
   putStrLn "worker stopped after accepted decision"
   pure op
 
+auditOutage :: Call -> Value -> IO ()
+auditOutage call pending = do
+  ticket <- call "approver" "commands/preview" (Just (object ["kind" .= String "approve-review", "target" .= ident pending])) 200
+  let body = object ["preview" .= (field ticket "preview" :: String), "confirm" .= True, "reason" .= String "private-reason"]
+      gate = run "psql" ["-XAt", "-v", "ON_ERROR_STOP=1", "-c", "BEGIN; LOCK TABLE shikigami.operator_audit IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(4); ROLLBACK"]
+  concurrently_ gate do
+    await "audit storage" $ (== ["1"]) <$> sql "SELECT count(*) FROM pg_locks WHERE relation='shikigami.operator_audit'::regclass AND mode='AccessExclusiveLock' AND granted"
+    void (call "approver" "commands" (Just body) 503)
+  ["0", "0"] <- sql "SELECT count(*) FROM shikigami.operator_receipts UNION ALL SELECT count(*) FROM shikigami.approval_decisions"
+  putStrLn "unavailable audit rolled back approval and receipt"
+
 scenario :: IO ()
 scenario = do
   putStrLn "migrations"
@@ -247,6 +268,7 @@ scenario = do
       ["7"] <- sql "SELECT count(*) FROM keiro.keiro_workflows WHERE workflow_id LIKE 'private-trace-%' AND status='suspended'"
       ["0"] <- sql "SELECT count(*) FROM shikigami.operator_receipts"
       putStrLn "stale tree refused"
+      auditOutage call pending
       lostInbox port keys call (void (command call "approver" "approve-review" (ident pending)))
       unsetEnv "SHIKIGAMI_INSPECTION"
       void (agent ["--resume", local])
@@ -320,6 +342,7 @@ main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
   [mode, profile, rev, bin] <- getArgs
+  harness <- lookupEnv "OPERATIONS_HARNESS"
   versions <- forM ["shikigami-server", "shikigami-migrate", "shikigami-worker", "shikigami-scheduler", "shikigami"] \program -> do
     path <- findExecutable program
     check "role missing" (path == Just (bin ++ "/" ++ program))
@@ -330,7 +353,7 @@ main = do
     pure label
   check "mode" (mode `elem` ["smoke", "load", "recovery"])
   let report ok = do
-        L.putStr (encode (object ["candidate" .= rev, "profile" .= profile, "mode" .= mode, "versions" .= versions, "passed" .= ok, "productionQualified" .= False]))
+        L.putStr (encode (object ["candidate" .= rev, "harness" .= harness, "profile" .= profile, "mode" .= mode, "versions" .= versions, "passed" .= ok, "productionQualified" .= False]))
         putStrLn ""
   let trial = case mode of
         "load" -> loadTrials (servedFor "shikigami-worker")

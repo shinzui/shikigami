@@ -146,6 +146,7 @@ recovery scenario = do
   snapshot tables >>= check "receipt changed at restart" . (== baseline)
   putStrLn "restored receipts, audit, root, two decision events and two cancellation markers match"
   interruptIntent manager
+  timerTrial
 
 -- Block only the owner marker table in the disposable cluster. Kill the
 -- fixture handle after a durable claim and before the owner can commit.
@@ -200,3 +201,23 @@ interruptIntent manager = do
       ["5"] <- sql "SELECT count(*) FROM shikigami.operator_receipts WHERE outcome='final'"
       ["4"] <- sql "SELECT count(DISTINCT marker_id) FROM keiro.keiro_workflow_cancellation_receipts"
       putStrLn "reclaimed once, duplicate confirmation preserved receipt"
+
+-- Keep the timer trial isolated from scheduler heartbeats and unrelated
+-- due timers. Lose the acknowledgement before taking a logical backup.
+timerTrial :: IO ()
+timerTrial = do
+  void (run "createdb" ["timed"])
+  selectDB "timed"
+  unsetEnv "SHIKIGAMI_INSPECTION"
+  void (run "shikigami-migrate" ["up"])
+  out <- agent ["--set", "trust.local_operator.approval_deadline_seconds=2", "--set", "approval.deadline_seconds=2", "--payload", "{\"topic\":\"PRIVATE_PROBE_timeout\"}"]
+  check "timer not parked" ("waits for approval" `isInfixOf` out)
+  threadDelay 2500000
+  replay <- claimTimeout
+  ["1"] <- sql "SELECT count(*) FROM shikigami.approval_decisions WHERE answer='timeout'"
+  baseline <- snapshot ["shikigami.approval_decisions"]
+  dump "timed.dump"
+  restore "timed.dump" "timer_recovery"
+  replay
+  snapshot ["shikigami.approval_decisions"] >>= check "duplicated timer outcome" . (== baseline)
+  putStrLn "timer retry returned the original event after restore"
