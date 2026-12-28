@@ -8,6 +8,7 @@ module Shikigami.WorkerSession.Observation
     ProgressObservation (..),
     observeProgress,
     observedResult,
+    observeChild,
     observeOpenSessions,
     observeSessionsFor,
     observeSessionsUnderObjectives,
@@ -219,6 +220,19 @@ observationSql =
 
 -- | Match a settled message to a single exact child in the observed epoch.
 -- No result content, command key or protected payload reference is read.
+-- A retained result remains visible during a follow-up. Only link to
+-- current progress and controls from the active child or a proved result
+-- with no other assignment in flight, even within the same owner epoch.
+observeChild :: SessionObservation -> WorkflowId -> Transaction (Maybe SessionObservation, Maybe (ResultDisposition, StateRevision "worker-event"))
+observeChild session child
+  | not session.assignmentObserved = pure (Nothing, Nothing)
+  | Just _ <- session.activeAssignment, session.childWorkflowId == Just child = pure (Just session, Nothing)
+  | otherwise = do
+      result <- observedResult session child
+      pure case (session.activeAssignment, result) of
+        (Nothing, Just _) -> (Just session, result)
+        _ -> (Nothing, result)
+
 observedResult :: SessionObservation -> WorkflowId -> Transaction (Maybe (ResultDisposition, StateRevision "worker-event"))
 observedResult session child = do
   rows <-

@@ -147,7 +147,8 @@ data Work = Work
   deriving stock (Eq, Show)
 
 -- A job alone cannot authorize inspection of an objective. Require its
--- retained assignment, the exact owner and, for a worker, the active child.
+-- retained assignment and the exact owner. A finished child can identify
+-- a quiescent session, never another assignment on the same session.
 readWork :: WorkflowId -> Proof -> Transaction (Coverage, Maybe Work)
 readWork wid proof = do
   (coverage, work, _) <- retainedWork wid proof
@@ -194,14 +195,13 @@ workOwner wid proof = case proof.association of
                           current.assignmentObserved -> do
                             progress <- Sessions.observeProgress current
                             case progress of
-                              Just facts
-                                | facts.owner == proof.identity && current.childWorkflowId == Just wid ->
-                                    pure ((Complete, Just (work (Just (current.phase, facts))), Nothing), Just current)
                               Just facts | facts.owner == proof.identity -> do
-                                result <- Sessions.observedResult current wid
-                                pure case result of
-                                  Just (disposition, cursor) -> ((Complete, Just (work Nothing), Just (disposition, cursor <= current.consumedCursor)), Just current)
-                                  Nothing -> ((Partial, Just (work Nothing), Nothing), Nothing)
+                                (linked, result) <- Sessions.observeChild current wid
+                                let settled = fmap (\(disposition, cursor) -> (disposition, cursor <= current.consumedCursor)) result
+                                pure case (linked, settled) of
+                                  (Just _, _) -> ((Complete, Just (work (Just (current.phase, facts))), settled), linked)
+                                  (_, Just _) -> ((Complete, Just (work Nothing), settled), Nothing)
+                                  _ -> ((Partial, Just (work Nothing), Nothing), Nothing)
                               _ -> pure ((Partial, Just (work Nothing), Nothing), Nothing)
                       _ -> pure ((Partial, Just (work Nothing), Nothing), Nothing)
           _ -> pure unknown

@@ -215,6 +215,14 @@ the specialist remained running.
 
 ## Surprises & Discoveries
 
+2026-12-28. Closing an idle session needs the retained child result.
+A later assignment may share its epoch. Never offer progress or handoff
+authority through the prior result once the next assignment starts.
+Verify the active assignment separately and keep the old settlement.
+Worker and handoff relations now link to the owning run detail, where
+the provider and command grant determine which previews to offer.
+
+
 2026-12-28. A real portable Skill completed its execution driver on
 generation three before parking for output. Requiring generation zero
 for every child incorrectly refused this scope. Keep the agent and

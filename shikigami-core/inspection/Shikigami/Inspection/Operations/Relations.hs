@@ -139,9 +139,9 @@ list (Source refs store cache graph sites) scope ref request
         : case worker of
           Nothing -> []
           Just (phase, Session.ProgressObservation _ pending stage) ->
-            Relation WorkerSession (label phase) "assignment" "worker" Nothing Nothing
+            Relation WorkerSession (label phase) "assignment" "worker" (Just ref) Nothing
               : [Relation Checkpoint "pending" "worker" "checkpoint" Nothing Nothing | pending]
-                <> [Relation Handoff (label value) "worker" "handoff" Nothing Nothing | Just value <- [stage]]
+                <> [Relation Handoff (label value) "worker" "handoff" (Just ref) Nothing | Just value <- [stage]]
     label value = T.toLower (T.pack (show value))
     operation active processes charges remote op =
       let kind = \case

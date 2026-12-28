@@ -171,6 +171,13 @@ tests fixture =
           run env (Store.acceptMessage access (fixtureRevision 0) (fixtureRevision 0) (fixtureOperationId "send-1") (instruction "first")) >>= (@?= Right (AlreadyAccepted, first))
           (_, state) <- current env admission
           state.activeAssignment @?= Just second.assignmentId
+          Right [(_, Right observed)] <- run env (runTransaction (Observation.observeSessionsFor (state.sessionId NE.:| [])))
+          Just previous <- pure started.childWorkflowId
+          Just active <- pure next.childWorkflowId
+          (linked, retained) <- run env (runTransaction (Observation.observeChild observed previous))
+          linked @?= Nothing
+          fmap snd retained @?= Just result.cursor
+          run env (runTransaction (Observation.observeChild observed active)) >>= (@?= (Just observed, Nothing))
           state.nextSequence @?= (fixtureRevision 3)
           events <- expectRight =<< run env (Store.readEvents access (fixtureRevision 0) 100)
           map (.cursor) events @?= map fixtureRevision [1 .. 6],
@@ -309,6 +316,7 @@ tests fixture =
                 Right [(_, Right session)] <- run env (runTransaction (Observation.observeSessionsFor (pending.sessionId NE.:| [])))
                 result <- run env (runTransaction (Observation.observedResult session child))
                 fmap snd result @?= Just (fixtureRevision 3)
+                run env (runTransaction (Observation.observeChild session child)) >>= (@?= (Just session, result))
                 run env (runTransaction (Observation.observedResult session (knownWorkflowId "foreign-child"))) >>= (@?= Nothing)
                 run env (runTransaction (Observation.observeProgress session))
           progress >>= (@?= Just (Observation.ProgressObservation pending.owner True Nothing))

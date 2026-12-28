@@ -105,8 +105,10 @@ same cancellation barrier. Keep its previous completion separate from
 an operator cancellation. Lock the original approval binding before
 checking for a competing decision.
 
-For a worker, require the current session or a retained assignment result
-for the exact run and epoch. The server reacquires the accepted admission,
+For a worker, require the active child or a retained assignment result
+for the exact run and epoch with no other assignment active. An earlier
+result remains visible during follow-up work but grants no access to
+the new assignment. The server reacquires the accepted admission,
 directory and coordination authority through the same path as the CLI.
 An idle close uses the command key. A handoff uses the original transfer,
 revision and epoch. Reconciliation reads the retained close or ownership

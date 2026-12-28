@@ -86,7 +86,10 @@ if the selection changes. A `partial` result cannot establish absence.
 A restricted scope always has partial coverage. Expand one level at a
 time by following a child reference. Preserve the root and merge pages by
 their connection cursors within the selected view. A child requires its own verified admission and scope.
-Only a non-null `run` can open another run. The `source` and `destination`
+Follow `run` on a delegation to open the child. A worker session or handoff
+links back to the owning run. Refresh its detail and check `commands` before
+previewing a control. Never expand that link as a child or infer authority
+from it. The `source` and `destination`
 aliases are local to this selection. A null `blocking` means that waiting
 is unconfirmed. A recorded operation can coexist with foreground work.
 Graph waits require `graph.read` and the corresponding review or evidence
