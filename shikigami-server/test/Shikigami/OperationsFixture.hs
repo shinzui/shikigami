@@ -40,6 +40,7 @@ import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, preparedExecutions, withShikigamiFreshDatabase)
 import Shikigami.OperationsFleetSpec qualified as Fleet
 import Shikigami.OperationsHistorySpec qualified as History
+import Shikigami.OperationsTraceSpec qualified as Trace
 import Shikigami.Runtime (registerRuntimeCatalog)
 import Shikigami.Workflow.Identity (knownWorkflowId)
 import System.Directory (doesFileExist, renameFile)
@@ -66,7 +67,7 @@ tests fixture =
         Client.advance (Just pos) update @?= Just (Client.Position stream 2)
         Client.advance (Just (Client.Position stream 3)) update @?= Nothing
         Client.advance Nothing update @?= Nothing
-        forM_ ["fleet", "overview"] \view -> do
+        forM_ ["fleet", "overview", "relations"] \view -> do
           Just (Success [_, _, sample]) <- pure (fromJSON <$> Keys.lookup (Key.fromText view) examples)
           Just _ <- pure (Client.replacement view sample)
           Client.replacement "unknown" sample @?= Nothing,
@@ -84,6 +85,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
   second <- UUID.toASCIIBytes <$> UUID.nextRandom
   receiptToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   auditor <- UUID.toASCIIBytes <$> UUID.nextRandom
+  traceToken <- UUID.toASCIIBytes <$> UUID.nextRandom
   reviewer <- UUID.toASCIIBytes <$> UUID.nextRandom
   now <- getCurrentTime
   let entry subject token seconds permissions =
@@ -102,7 +104,10 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
       unrestricted subject token permission = case entry subject token 300 [permission] of
         Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= Null, "objective" .= Null, "run" .= Null]) fields)
         _ -> error "expected an operator"
-  publish "test" 1 [alice, bob, unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["graph.read", "reviews.read", "evidence.read"]]
+      traceGrant = case entry "trace" traceToken 300 ["runs.list", "runs.read", "relations.read"] of
+        Object fields -> Object (Keys.insert "restrictions" (object ["agent" .= Null, "repository" .= String "scope", "objective" .= Null, "run" .= Null]) fields)
+        _ -> error "expected an operator"
+  publish "test" 1 [alice, bob, traceGrant, unrestricted "owner" receiptToken "receipts.read", unrestricted "auditor" auditor "audit.read", entry "reviewer" reviewer 300 ["relations.read", "runs.read", "graph.read", "reviews.read", "evidence.read"]]
   atRoot <- doesFileExist "agents/proof/portable-note.dhall"
   let load declaration = loadAgent ((if atRoot then "" else "../") <> declaration) >>= either (assertFailure . show) pure
   note <- load "agents/proof/portable-note.dhall"
@@ -340,22 +345,46 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
                   reviewPoll >>= (@?= visible view)
                   Just position <- pure (Client.advance Nothing initial)
                   pure position
-            connect reviewAuth \observer -> do
-              prior@(Client.Position stream _) <- follow observer
-              assertBool "distinct scoped streams" (prior /= firstPosition)
-              parked.resolve
-              dropped <- readReview observer
-              Just next <- pure (Client.advance (Just prior) dropped)
-              assertBool "review state advanced" (next /= prior)
-              connect reviewAuth \fresh -> do
-                restored@(Client.Position currentStream _) <- follow fresh
-                currentStream @?= stream
-                restored @?= next
-              unchanged <- poll [auth]
-              Just (Object following) <- pure (decode (Http.responseBody unchanged))
-              visible following @?= visible graph
-              WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "ping"]))
-              frameType peer "pong"
+            let relationPage credential = Client.fetch manager port methodGet ("/v1/shikigami/ops/runs/" <> T.unpack raw <> "/relations") [credential]
+            relationPage auth >>= \response -> Http.responseStatus response @?= status404
+            connect reviewAuth \relations -> do
+              let readRelations = do
+                    frame <- readReview relations
+                    Just (_, page@(Object body)) <- pure (Client.replacement "relations" frame)
+                    fresh <- relationPage reviewAuth
+                    Http.responseStatus fresh @?= status200
+                    decode (Http.responseBody fresh) @?= Just page
+                    Just (Success (edges :: [Value])) <- pure (fromJSON <$> Keys.lookup "edges" body)
+                    pure edges
+              WS.sendTextData relations (encode (Client.watchSelection "trace" "relations" (object ["run" .= raw])))
+              frameType relations "ack"
+              edges <- readRelations
+              original <- reviewPoll
+              Just (Success (graphEdges :: [Value])) <- pure (fromJSON <$> Keys.lookup "edges" original)
+              let nodes = [node | Object item <- edges, Just (Object node) <- [Keys.lookup "node" item]]
+                  waits = [node | node <- nodes, Keys.lookup "blocking" node == Just (Bool True)]
+              length waits @?= length graphEdges
+              assertBool "review wait present" (any ((== Just (String "approval")) . Keys.lookup "kind") waits)
+              assertBool "recorded activity is distinct from waiting" (any ((== Just Null) . Keys.lookup "blocking") nodes)
+              forM_ nodes \node -> Keys.lookup "run" node @?= Just Null
+              connect reviewAuth \observer -> do
+                prior@(Client.Position stream _) <- follow observer
+                assertBool "distinct scoped streams" (prior /= firstPosition)
+                parked.resolve
+                dropped <- readReview observer
+                Just next <- pure (Client.advance (Just prior) dropped)
+                assertBool "review state advanced" (next /= prior)
+                connect reviewAuth \fresh -> do
+                  restored@(Client.Position currentStream _) <- follow fresh
+                  currentStream @?= stream
+                  restored @?= next
+                unchanged <- poll [auth]
+                Just (Object following) <- pure (decode (Http.responseBody unchanged))
+                visible following @?= visible graph
+                WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "ping"]))
+                frameType peer "pong"
+              changed <- readRelations
+              assertBool "the review wait changed after resolution" (changed /= edges)
             WS.sendTextData peer (encode (object ["version" .= Number 1, "type" .= String "unsubscribe", "id" .= String "panel"]))
             frameType peer "unsubscribed"
             watchSelection peer "fleet"
@@ -402,6 +431,7 @@ scenario fixture host = withSystemTempDirectory "operator" \dir -> do
             zipWith (-) afterDetach before @?= if host == Loopback then [14, 13, 20] else [0, 0, 0]
             threadDelay 500000
             counts >>= (@?= afterDetach)
+            Trace.traceDelegations store manager port (bearer traceToken)
             socket \heldGraph -> socket \held -> do
               WS.sendTextData heldGraph (encode (Client.subscribe "held" raw))
               frameType heldGraph "ack"

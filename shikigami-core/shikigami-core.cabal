@@ -77,6 +77,7 @@ library internal
     Shikigami.AgentRun.Index
     Shikigami.AgentRun.Ledger
     Shikigami.AgentRun.Outcome
+    Shikigami.AgentRun.Relations
     Shikigami.AgentRun.RequestKey
     Shikigami.AgentRun.Status
     Shikigami.AgentRun.TaskGraph
@@ -902,6 +903,7 @@ library inspection
     Shikigami.Inspection.Operations.Contract
     Shikigami.Inspection.Operations.Fleet
     Shikigami.Inspection.Operations.Live
+    Shikigami.Inspection.Operations.Relations
     Shikigami.Inspection.Operations.Selection
     Shikigami.Inspection.Operations.Views
     Shikigami.Inspection.TaskGraph

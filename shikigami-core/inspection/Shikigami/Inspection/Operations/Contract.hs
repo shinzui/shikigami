@@ -414,12 +414,27 @@ data CommandRoutes mode = CommandRoutes
   }
   deriving stock (Generic)
 
+data RelationKind = Delegation | Execution | Approval | Model | Tool | Summary | Repair | Decision
+  deriving stock (Eq, Generic)
+
+instance A.ToJSON RelationKind where
+  toJSON = A.genericToJSON A.defaultOptions {A.constructorTagModifier = A.camelTo2 '-'}
+
+instance O.ToSchema RelationKind where
+  declareNamedSchema = O.genericDeclareNamedSchema (O.fromAesonOptions A.defaultOptions {A.constructorTagModifier = A.camelTo2 '-'})
+
+data Relation = Relation
+  {kind :: !RelationKind, state :: !Text, source :: !Text, destination :: !Text, run :: !(Maybe RunReference), blocking :: !(Maybe Bool)}
+  deriving stock (Eq, Generic)
+  deriving anyclass (A.ToJSON, O.ToSchema)
+
 data Routes mode = Routes
   { capabilities :: mode :- "capabilities" :> Operator :> MultiVerb 'GET '[JSON] (Responses Capabilities) (Result Capabilities),
     history :: mode :- NamedRoutes CommandRoutes,
     catalog :: mode :- "agents" :> NamedRoutes AgentRoutes,
     overview :: mode :- "overview" :> Operator :> FilterParams (MultiVerb 'GET '[JSON] (FilterResponses (Responses Overview)) (FilterResult (Result Overview))),
     fleet :: mode :- "runs" :> NamedRoutes FleetRoutes,
+    listRelations :: mode :- "runs" :> Capture "run" RunReference :> "relations" :> Operator :> RelayPage 20 99 :> MultiVerb 'GET '[JSON] (PageResponses Relation) (PageResult Relation),
     graph :: mode :- "runs" :> Capture "run" RunReference :> "graph" :> Operator :> Description "Operator-only live observation of one run. Exempt from entity batch lookup because this is a fresh graph snapshot." :> MultiVerb 'GET '[JSON] (Responses RunGraph) (Result RunGraph)
   }
   deriving stock (Generic)
@@ -439,6 +454,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
         & nullable "Overview" ["visibleAgents", "availableAgents"]
         & nullable "AgentDetail" ["recentRuns"]
         & nullable "VisibleNode" ["deadline"]
+        & nullable "Relation" ["run", "blocking"]
         & nullable "RunSummary" ["disposition", "lifecycle", "trigger", "activity"]
         & O.paths %~ Map.mapWithKey assign
     -- The wire codecs emit explicit nulls, including both cursors of an
@@ -470,6 +486,7 @@ renderContract = Pretty.encodePretty' Pretty.defConfig {Pretty.confCompare = com
                 "/v1/shikigami/ops/runs" -> "listRuns"
                 "/v1/shikigami/ops/runs/{run}" -> "getRun"
                 "/v1/shikigami/ops/capabilities" -> "getCapabilities"
+                "/v1/shikigami/ops/runs/{run}/relations" -> "listRelations"
                 "/v1/shikigami/ops/runs/{run}/graph" -> "getRunGraph"
                 _ -> error "missing operations id"
             )

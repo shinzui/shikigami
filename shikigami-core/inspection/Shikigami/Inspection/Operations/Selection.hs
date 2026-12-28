@@ -1,6 +1,6 @@
 -- | Bounded, immutable membership. The only key sent to a caller is a
 -- fresh random handle. It has no reuse across selections or processes.
-module Shikigami.Inspection.Operations.Selection (Cache, newCache, freeze, resume, pageError, interval) where
+module Shikigami.Inspection.Operations.Selection (Cache, newCache, freeze, resume, resumeCurrent, pageError, interval) where
 
 import Control.Concurrent.STM
 import Data.List.NonEmpty (NonEmpty (..))
@@ -61,7 +61,15 @@ freeze (Cache clock cache) scope filters coverage rows request = do
   pure (window request chosen)
 
 resume :: Cache a -> Scope -> Text -> PageRequest -> IO (Maybe (Text, Connection a))
-resume (Cache clock cache) scope filters request = do
+resume = resumeIf (\_ _ -> True)
+
+-- Revalidate every member of a small, fully reconstructed selection.
+resumeCurrent :: (Eq a) => Cache a -> Scope -> Text -> Text -> [a] -> PageRequest -> IO (Maybe (Connection a))
+resumeCurrent cache scope filters coverage rows request =
+  fmap snd <$> resumeIf (\label entries -> coverage == label && rows == entries) cache scope filters request
+
+resumeIf :: (Text -> [a] -> Bool) -> Cache a -> Scope -> Text -> PageRequest -> IO (Maybe (Text, Connection a))
+resumeIf matches (Cache clock cache) scope filters request = do
   now <- clock
   selections <- readTVarIO cache
   pure case [ (coverage, table, rank)
@@ -70,7 +78,8 @@ resume (Cache clock cache) scope filters request = do
               query == filters,
               end > now,
               Just key <- [request.cursor],
-              Just rank <- [Map.lookup key keys]
+              Just rank <- [Map.lookup key keys],
+              matches coverage [row | Entry _ row <- Map.elems table]
             ] of
     [(coverage, table, rank)] ->
       let (older, newer) = Map.split rank table

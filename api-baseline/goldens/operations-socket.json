@@ -151,5 +151,52 @@
         "availableAgents": 0
       }
     }
+  ],
+  "relations": [
+    {
+      "version": 1,
+      "id": "trace",
+      "type": "subscribe",
+      "view": "relations",
+      "filters": {
+        "run": "run_52e32ba0-0d67-48c9-8824-6d44b5758044"
+      }
+    },
+    {
+      "version": 1,
+      "id": "trace",
+      "type": "ack"
+    },
+    {
+      "version": 1,
+      "id": "trace",
+      "type": "replacement",
+      "view": "relations",
+      "stream": "d58f8d5f-df42-4550-89e5-4c93972b8d47",
+      "sequence": 1,
+      "observedAt": "2026-12-27T18:55:01Z",
+      "coverage": "complete",
+      "body": {
+        "edges": [
+          {
+            "cursor": "c1",
+            "node": {
+              "kind": "delegation",
+              "state": "active",
+              "source": "root",
+              "destination": "agent-1",
+              "run": "run_9b750443-4f1d-428a-b932-b119df62fd78",
+              "blocking": true
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "hasPreviousPage": false,
+          "startCursor": "c1",
+          "endCursor": "c1"
+        }
+      }
+    }
   ]
 }

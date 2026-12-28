@@ -58,6 +58,7 @@ import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
 import Shikigami.Inspection.Operations.Live
 import Shikigami.Inspection.Operations.Reference (References, VerifiedRun, ownerTarget)
+import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (GraphHooks (..))
 
@@ -86,11 +87,12 @@ operationsApplication native handle verify hooks providers = do
   live <- newLive
   catalog <- Agents.newCatalog hooks.clock providers.catalog providers.directory
   inventory <- traverse (Fleet.newSource hooks.clock) providers.inventory
+  relations <- traverse (Relations.newSource hooks.clock providers.graphs) providers.inventory
   history <- Commands.newHistory hooks.clock (snd <$> providers.inventory)
-  pure (application live native handle verify hooks providers catalog inventory history)
+  pure (application live native handle verify hooks providers catalog inventory relations history)
 
-application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Commands.History -> Application
-application live native handle verify hooks providers catalog inventory history request respond = do
+application :: Live -> InspectionSettings -> Feed.FeedHandle -> Verifier -> GraphHooks -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Maybe Relations.Source -> Commands.History -> Application
+application live native handle verify hooks providers catalog inventory relations history request respond = do
   requestId <- UUID.toASCIIBytes <$> UUID.nextRandom
   let send = respond . mapResponseHeaders ([("X-Request-Id", requestId), ("Cache-Control", "no-store")] <>)
       reject = send . failure
@@ -116,8 +118,8 @@ application live native handle verify hooks providers catalog inventory history 
                   Left _ -> reject Busy
                   Right (Left fault) -> reject fault
                   Right (Right scope)
-                    | (isJust sample && granted scope ReadGraph) || (isJust inventory && granted scope ListRuns) ->
-                        WaiSocket.websocketsOr socketOptions (upgrade live sample inventory catalog hooks native handle scope (revalidate verify headers scope)) (\_ reply -> reply (failure Invalid)) request send
+                    | (isJust sample && granted scope ReadGraph) || (isJust inventory && (granted scope ListRuns || Relations.enabled scope)) ->
+                        WaiSocket.websocketsOr socketOptions (upgrade live sample inventory relations catalog hooks native handle scope (revalidate verify headers scope)) (\_ reply -> reply (failure Invalid)) request send
                   Right (Right _) -> reject Forbidden
           _ -> reject Invalid
       Right () | WaiSocket.isWebSocketsReq request -> reject Invalid
@@ -128,7 +130,7 @@ application live native handle verify hooks providers catalog inventory history 
           let serveRequest = do
                 authenticate verify (credentials request) >>= \case
                   Left fault -> putMVar ready (failure fault) >> takeMVar delivered
-                  Right scope -> routes native settings providers catalog inventory history scope request \response -> do
+                  Right scope -> routes native settings providers catalog inventory relations history scope request \response -> do
                     bounded <- capture (inspectionLimitInt native.maxResponseBytes) response
                     fresh <- revalidate verify (credentials request) scope
                     putMVar ready (either failure (const bounded) fresh)
@@ -165,6 +167,7 @@ checkRequest native settings request = do
       pages = ["first", "last", "after", "before"]
       allowed = case path of
         ["v1", "shikigami", "ops", name] | name `elem` ["commands", "audit"] -> pages <> ["from", "until"]
+        ["v1", "shikigami", "ops", "runs", _, "relations"] -> pages
         ["v1", "shikigami", "ops", "agents"] -> pages
         ["v1", "shikigami", "ops", "overview"] -> filters
         ["v1", "shikigami", "ops", "runs"] -> pages <> filters
@@ -186,8 +189,8 @@ batchPath :: [T.Text] -> Bool
 batchPath ["v1", "shikigami", "ops", domain, "batch"] = domain `elem` ["agents", "runs", "commands"]
 batchPath _ = False
 
-routes :: InspectionSettings -> OperationsSettings -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Commands.History -> Scope -> Application
-routes native settings providers catalog inventory history scope request =
+routes :: InspectionSettings -> OperationsSettings -> Providers -> Agents.Catalog -> Maybe Fleet.Source -> Maybe Relations.Source -> Commands.History -> Scope -> Application
+routes native settings providers catalog inventory relations history scope request =
   serveWithContext
     (Proxy @API)
     (auth :. formatters :. EmptyContext)
@@ -195,13 +198,16 @@ routes native settings providers catalog inventory history scope request =
       { capabilities = \current -> do
           now <- liftIO getCurrentTime
           let limits = Limits (inspectionLimitInt native.maxRequestBytes) (inspectionLimitInt native.maxResponseBytes) (inspectionLimitInt native.maxViews) (inspectionLimitInt native.maxFrameBytes)
-              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> Commands.enabled current <> [ReadOverview | granted current ListRuns]])
+              enabled = filter (granted current) ([ListAgents, ReadAgent] <> [ReadGraph | isJust providers.graphs] <> [op | isJust inventory, op <- [ListRuns, ReadRun] <> [ReadRelations | Relations.enabled current] <> Commands.enabled current <> [ReadOverview | granted current ListRuns]])
               disabled = [Disabled (operationName op) "unavailable" | op <- [minBound .. maxBound], granted current op, notElem op enabled]
-          pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled]) limits disabled)),
+          pure (Ok (Capabilities current.deployment 1 now ("capabilities" : map operationName enabled) (["graph" | ReadGraph <- enabled] <> ["fleet" | ListRuns <- enabled] <> ["overview" | ReadOverview <- enabled] <> ["relations" | ReadRelations <- enabled]) limits disabled)),
         history = Commands.handlers history,
         catalog = Agents.handlers (isJust inventory) catalog,
         overview = Fleet.overview inventory catalog,
         fleet = Fleet.handlers inventory (isJust providers.graphs) (commandTargets settings providers),
+        listRelations = \ref current page -> case relations of
+          Nothing -> pure (PageFault Missing (snd (problem Missing)))
+          Just provider -> liftIO (Relations.list provider current ref page),
         graph = \ref current -> case providers.graphs of
           Just sample | granted current ReadGraph -> do
             result <- liftIO (sample current ref)

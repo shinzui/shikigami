@@ -23,10 +23,12 @@ import Shikigami.Inspection.Operations.Agents qualified as Agents
 import Shikigami.Inspection.Operations.Authority
 import Shikigami.Inspection.Operations.Contract
 import Shikigami.Inspection.Operations.Fleet qualified as Fleet
+import Shikigami.Inspection.Operations.Reference (RunReference, parseReference)
+import Shikigami.Inspection.Operations.Relations qualified as Relations
 import Shikigami.Inspection.Settings
 import Shikigami.Inspection.TaskGraph (AttachView)
 
-type Key = (Scope, Text, Fleet.Filters)
+type Key = (Scope, Text, Either RunReference Fleet.Filters)
 
 data Viewer = Viewer !(IORef Integer) !(Maybe Value -> IO ())
 
@@ -44,11 +46,17 @@ parseFilters fields = do
   let get name = Keys.lookup name parsed
   Fleet.filtered Just (const Nothing) (get "agent") (get "trigger") (get "objective") (get "lifecycle") (get "activity") (get "from") (get "until")
 
-prepare :: Views -> Maybe Fleet.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
-prepare (Views groups) source catalog settings handle scope valid view fields = do
+prepare :: Views -> Maybe Fleet.Source -> Maybe Relations.Source -> Agents.Catalog -> InspectionSettings -> Feed.FeedHandle -> Scope -> IO Bool -> Text -> Object -> Maybe AttachView
+prepare (Views groups) source relations catalog settings handle scope valid view fields = do
   provider <- source
-  guard (granted scope ListRuns && (view == "fleet" || view == "overview" && granted scope ReadOverview))
-  filters <- parseFilters fields
+  filters <- case view of
+    "relations" -> do
+      guard (Relations.enabled scope && Keys.size fields == 1)
+      String key <- Keys.lookup "run" fields
+      Left <$> parseReference key
+    _ -> do
+      guard (granted scope ListRuns && (view == "fleet" || view == "overview" && granted scope ReadOverview))
+      Right <$> parseFilters fields
   let key = (scope, view, filters)
       release identifier = modifyMVarMasked_ groups \active -> case Map.lookup key active of
         Nothing -> pure active
@@ -78,12 +86,18 @@ prepare (Views groups) source catalog settings handle scope valid view fields = 
         else
           Feed.checkFeedSchema handle >>= \case
             Feed.FeedSchemaMatches
-              | view == "overview" ->
-                  Fleet.totals source catalog scope filters >>= \case
+              | Left key <- filters,
+                Just reader <- relations ->
+                  Relations.list reader scope key (PageRequest 20 Forward Nothing) >>= \case
+                    PageOk (Observed at coverage page) -> pure (Just (String at, coverage, toJSON page))
+                    _ -> pure Nothing
+              | Right query <- filters,
+                view == "overview" ->
+                  Fleet.totals source catalog scope query >>= \case
                     Ok totals -> pure (Just (toJSON totals.observedAt, totals.coverage, toJSON totals))
                     _ -> pure Nothing
-              | otherwise ->
-                  Fleet.list provider scope filters (PageRequest 20 Forward Nothing) >>= \case
+              | Right query <- filters ->
+                  Fleet.list provider scope query (PageRequest 20 Forward Nothing) >>= \case
                     PageOk (Observed at coverage page) -> pure (Just (String at, coverage, toJSON page))
                     _ -> pure Nothing
             _ -> pure Nothing

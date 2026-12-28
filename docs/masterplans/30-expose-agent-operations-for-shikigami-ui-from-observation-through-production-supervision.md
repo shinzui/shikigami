@@ -229,8 +229,9 @@ without relying on either UI repository.
 
 2026-12-28. Observe is In Progress. EP-1 and EP-2 are complete. Both
 hosts passed the fleet checks and the 654-case PostgreSQL suite passed.
-The measured batch read releases EP-3 and EP-4. EP-3 is verifying
-current-generation delegation and wait evidence before display filtering.
+The measured batch read releases EP-3 and EP-4. EP-3 verified direct delegation and parallel wait evidence before display
+filtering and tested live relations on both hosts. Its worker and site links
+and retained timeline remain open. The read alone cannot fence cancellation.
 
 EP-5 serves receipt and audit reads. Its tested root transaction still uses a
 simulated workflow guard. Replace it, prove all admission writers participate,

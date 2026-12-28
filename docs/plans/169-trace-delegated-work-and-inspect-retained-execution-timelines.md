@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Expose verified owner links for cancellation and separate parallel waits from foreground graphs."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:20:08Z
+      mode: "implement"
+      note: "Separate current delegation evidence from the recorded blocking step."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -47,6 +52,8 @@ access can verify a result without opening protected model or tool content.
 
 ## Progress
 
+- [x] 2026-12-28. Verified direct delegation, traced waits and rotation against the
+  owner. Tested the relations page and replacement stream on both hosts.
 - [ ] M1. A live relationship view separates delegated work, assignments and current waits.
 - [ ] M2. A retained timeline survives restart and explains verified outcomes and gaps.
 
@@ -54,7 +61,8 @@ access can verify a result without opening protected model or tool content.
 ## Surprises & Discoveries
 
 The foreground explanation is a path of at most three nodes. Execution observations
-have limited operations and attempts. A missing item can reflect paging or retention.
+have limited operations and attempts. A parked approval can have a recorded
+model operation on the same page. Compare only the confirmed wait edges. A missing item can reflect paging or retention.
 
 
 ## Decision Log
@@ -62,8 +70,22 @@ have limited operations and attempts. A missing item can reflect paging or reten
 2026-12-27. Add a separate relationship view and a retained activity history. Keep the
 small current-wait graph and its wire format intact.
 
+2026-12-28. Use a single-hop projection with at most 99 edges plus the root.
+Recheck the selection on continuation. Reject a changed inventory, and require
+a recorded step for parallel children even if one is still running. Keep the
+unfiltered owner inventory independent of display and command authority.
+Reviewed the compatible HTTP addition and new relations socket example.
+Refreshed both provisional baselines and verified both clean.
+
 
 ## Outcomes & Retrospective
+
+Two proof supervisor scenarios and 14 RunIndex tests passed together. Both
+hosts passed the contract tests, including tied child pagination, a hidden sibling,
+alias refusal, invalidation on trace loss and live approval resolution. M1 remains
+open for worker, resource and site links and qualification of expansion limits.
+The current read checks two journal steps twice per candidate. This is bounded
+but needs measurement. No command provider is mounted.
 
 
 ## Context and Orientation

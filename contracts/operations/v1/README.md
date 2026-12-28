@@ -78,6 +78,19 @@ Refresh discovery if the link is lost. The server verifies the first admission,
 journaled identity and workflow generation on each lookup. It refuses an unproven
 successor. Child aliases only identify nodes within that view.
 
+With `relations.read` and `runs.read`, use
+`GET /v1/shikigami/ops/runs/{run}/relations` for the current relationships.
+Use 1–99 rows. Keep the selected run as `root` even on an empty page.
+The server rechecks membership on every continuation. Restart pagination
+if the selection changes. A `partial` result cannot establish absence.
+The current preview covers immediate delegations, graph waits and recorded
+execution operations. A child requires its own verified admission and scope.
+Only a non-null `run` can open another run. The `source` and `destination`
+aliases are local to this selection. A null `blocking` means that waiting
+is unconfirmed. A recorded operation can coexist with foreground work.
+Graph waits require `graph.read` and the corresponding review or evidence
+grant. Operation metadata requires `evidence.read`.
+
 Open `/v1/shikigami/ops/ws` on the same gateway. Send the first message in the
 [example sequence](socket.json). An ack reserves the local subscription id.
 Wait for a snapshot before rendering. Apply an update only when the stream matches,
@@ -86,6 +99,10 @@ Remove edges and nodes before upserting nodes and edges. Replace the view on a n
 snapshot. On a gap, stale notice, resync, error or disconnect, invalidate the view
 and resubscribe for a fresh snapshot. Unsubscribe when the panel closes. The
 [socket schema](socket.schema.json) defines messages independently of HTTP.
+
+For `relations`, subscribe with exactly one `run` reference in `filters`.
+Use the [relations sequence](socket.json) to replace the first page.
+Fetch subsequent pages over HTTP and discard them on a new replacement.
 
 For `fleet` or `overview`, send a subscription with the view name and
 a `filters` object. Use the same string values as the HTTP query or an

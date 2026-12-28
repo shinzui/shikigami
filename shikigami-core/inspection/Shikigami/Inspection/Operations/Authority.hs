@@ -41,7 +41,7 @@ import System.IO (IOMode (ReadMode), withBinaryFile)
 data Fault = Invalid | Unauthorized | Forbidden | Missing | Conflict | TooLarge | Busy | Internal | Unavailable
   deriving stock (Eq, Show, Enum, Bounded)
 
-data Operation = ListAgents | ReadAgent | ListRuns | ReadOverview | ReadRun | ReadGraph | ReadEvidence | ReadUsage | ReadAttention | ReadReview | DecideReview | Command | ReadReceipt | ReadAudit
+data Operation = ListAgents | ReadAgent | ListRuns | ReadOverview | ReadRun | ReadRelations | ReadGraph | ReadEvidence | ReadUsage | ReadAttention | ReadReview | DecideReview | Command | ReadReceipt | ReadAudit
   deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 operationName :: Operation -> Text
@@ -51,6 +51,7 @@ operationName = \case
   ReadOverview -> "overview.read"
   ListRuns -> "runs.list"
   ReadRun -> "runs.read"
+  ReadRelations -> "relations.read"
   ReadGraph -> "graph.read"
   ReadEvidence -> "evidence.read"
   ReadUsage -> "usage.read"

@@ -42,10 +42,10 @@ import Keiro.Wake qualified as Wake
 import Keiro.Workflow (StepName (..), Workflow, WorkflowInstanceRow (..), WorkflowOutcome (..), completedStepName, defaultWorkflowRunOptions, loadStepIndex, patchSetStepName, runWorkflow, runWorkflowWith, unWorkflowId, unWorkflowName)
 import Keiro.Workflow.Awakeable (AwakeableId (..), signalAwakeable)
 import Keiro.Workflow.Awakeable.Schema (countPendingAwakeables)
-import Keiro.Workflow.Child (runChildWorkflow)
+import Keiro.Workflow.Child (childResultStepName, runChildWorkflow)
 import Keiro.Workflow.Child.Schema (ChildRow (..), ChildStatus (..), lookupChildrenOfParent)
 import Keiro.Workflow.Gc qualified as Gc
-import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, upsertInstanceTx)
+import Keiro.Workflow.Instance (WorkflowStatus (..), lookupInstance, markInstanceSuspendedAwaitingTraced, upsertInstanceTx)
 import Keiro.Workflow.Resume (ResumeSummary (..), defaultWorkflowResumeOptions, resumeWorkflowsOnce)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
@@ -82,6 +82,7 @@ import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (..),
 import Shikigami.Agent.Workflow (AgentRunDeps (..), AgentRunFailure (..), AgentRunHooks (..), SinkIntent (..), agentRunFailureDetail, agentRunRegistry, agentRunWorkflow, agentRunWorkflowName, defaultAgentRunHooks, executionRuntime, noCodingAgents, noDeclaredTools, publishSinkIntent, runAgentRunWorkflow)
 import Shikigami.AgentRun.Explanation qualified as Explain
 import Shikigami.AgentRun.Outcome qualified as Outcome
+import Shikigami.AgentRun.Relations qualified as Relations
 import Shikigami.AgentRun.Status qualified as RunStatus
 import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
@@ -1556,6 +1557,27 @@ tests databaseFixture =
                 case refused of
                   Left err -> assertEqual "the zero budget is exhausted" DelegationBudgetExhausted err
                   Right outcome -> assertFailure ("over-budget delegation should fail before spawning, got " <> show outcome),
+          testCase "proof supervisor rejects a rotating child during observation" do
+            withShikigamiFreshDatabase databaseFixture \connStr ->
+              withStore (defaultConnectionSettings connStr) \kirokuStore -> do
+                tracer <- noopTracer
+                behaviorEnv <- newBehaviorEnv
+                proofAgents <- loadProofAgents
+                let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Just kirokuStore}
+                    deps = testDepsWithAgents appEnv behaviorEnv defaultAgentRunHooks proofAgents
+                    parentWorkflowId = runJobWorkflowId researchSupervisorJob
+                    webWorkflowIdText = unWorkflowId (delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "web-researcher") (declarationCoordinate "delegate-0"))
+                    codeWorkflowId = delegatedWorkflowIdV2 parentWorkflowId (fixtureAgentName "code-researcher") (declarationCoordinate "delegate-1")
+                    observe = Relations.readDelegations kirokuStore parentWorkflowId
+                Right Suspended <- runAgentRunWorkflow deps researchSupervisorJob
+                let rotate = do
+                      Right () <- runAppIO appEnv (runTransaction (upsertInstanceTx webWorkflowIdText (unWorkflowName agentRunWorkflowName) 1 WfRunning Nothing))
+                      pure ()
+                raced <- Relations.readDelegationsWith rotate kirokuStore parentWorkflowId
+                assertEqual "discard a torn selection" (Right (Relations.Inventory Relations.Changed [] Relations.Unknown)) raced
+                Right replacement <- observe
+                assertEqual "successor needs new evidence" Relations.Partial replacement.coverage
+                assertEqual "the old spawn cannot identify a successor" [codeWorkflowId] (map (.child) replacement.links),
           testCase "proof supervisor fans out to specialists and records lineage" do
             (withShikigamiFreshDatabase databaseFixture) \connStr ->
               withStore (defaultConnectionSettings connStr) \kirokuStore -> do
@@ -1582,6 +1604,18 @@ tests databaseFixture =
                   "initial park creates two running child workflow links"
                   (Right expectedRunningChildLinks)
                   (childLinkSummary <$> childLinksAfterPark)
+
+                let observe = Relations.readDelegations kirokuStore parentWorkflowId
+                    parkedOn traced = runAppIO appEnv (markInstanceSuspendedAwaitingTraced traced agentRunWorkflowName parentWorkflowId 0 (childResultStepName webWorkflowId))
+                Right () <- parkedOn False
+                Right untraced <- observe
+                assertEqual "parallel spawns alone do not prove a wait" Relations.Unknown untraced.wait
+                assertEqual "verified parent and child generations" Relations.Complete untraced.coverage
+                assertEqual "two current delegations" (Set.fromList [webWorkflowId, codeWorkflowId]) (Set.fromList (map (.child) untraced.links))
+                Right () <- parkedOn True
+                Right traced <- observe
+                assertEqual "only the awaited child blocks" (Relations.Awaiting webWorkflowId) traced.wait
+                assertEqual "tracing changes no delegations" untraced.links traced.links
 
                 replayedWhileChildrenPending <- runAgentRunWorkflow deps researchSupervisorJob
                 assertEqual "parent replay while children are pending parks again" (Right Suspended) replayedWhileChildrenPending
@@ -1617,6 +1651,9 @@ tests databaseFixture =
                       pure parentSessionId'
                     other -> assertFailure ("research supervisor should complete after children, got " <> show other)
 
+                Right settled <- observe
+                assertEqual "no current wait after completion" Relations.NotWaiting settled.wait
+                assertEqual "both outcomes retained" [False, False] (map (.unresolved) settled.links)
                 children <- runAppIO appEnv (Session.getDelegationChildren shikigamiMemorySpace parentSession)
                 case children of
                   Right (Right rows) ->
