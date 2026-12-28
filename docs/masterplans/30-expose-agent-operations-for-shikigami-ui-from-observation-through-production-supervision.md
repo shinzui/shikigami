@@ -107,7 +107,7 @@ live reads. A stream of runtime events would expose internals and miss retained 
 |---|-------|------|-----------|-----------|--------|
 | 1 | Serve a versioned operator contract and scoped live graphs | [docs/plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) | None for M1. [Plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md) accepted for M2 | None | Complete |
 | 2 | Discover agents and follow authorized runs across the deployment | [docs/plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md](../plans/168-discover-agents-and-follow-authorized-runs-across-the-deployment.md) | EP-1 M1 | None | Complete |
-| 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | In Progress |
+| 3 | Trace delegated work and inspect retained execution timelines | [docs/plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md](../plans/169-trace-delegated-work-and-inspect-retained-execution-timelines.md) | EP-2 M1 | None | Complete |
 | 4 | Report live resource use and surface work needing attention | [docs/plans/170-report-live-resource-use-and-surface-work-needing-attention.md](../plans/170-report-live-resource-use-and-surface-work-needing-attention.md) | EP-2 M1 | EP-3 | In Progress |
 | 5 | Control agent work through attributed commands and durable receipts | [docs/plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md](../plans/171-control-agent-work-through-attributed-commands-and-durable-receipts.md) | EP-1 M1 for M1. EP-3 M1 also required for M2 | EP-2 discovery | In Progress |
 | 6 | List and resolve pending agent approvals under operator authority | [docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md) | EP-5 M1 | EP-4 | Not Started |
@@ -227,14 +227,16 @@ without relying on either UI repository.
 
 ## Progress
 
-2026-12-28. Observe is In Progress. EP-1 and EP-2 are complete. Both
+2026-12-28. Observe is In Progress. EP-1 through EP-3 are complete. Both
 hosts passed the fleet checks and the 654-case PostgreSQL suite passed.
 The measured batch read releases EP-3 and EP-4. EP-3 verified direct
 delegation and parallel wait evidence before display filtering and tested live
 relations on both hosts. Worker and optional machine observations are wired.
 The retained timeline survived restart on both hosts. EP-3 M1 supplies the
 owner inventory for EP-5 M2 once EP-5 M1 is accepted. The read alone cannot
-fence cancellation. EP-3 regression qualification is running.
+fence cancellation. EP-3 passed regression and replay checks. EP-4 proved that
+root and execution capacity polls can read committed balances during admission.
+Scoped usage and attention still need both host trials.
 
 EP-5 serves receipt and audit reads. Its tested root transaction still uses a
 simulated workflow guard. Replace it, prove all admission writers participate,

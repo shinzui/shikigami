@@ -60,7 +60,7 @@ access can verify a result without opening protected model or tool content.
 - [x] 2026-12-28. M1. A live relationship view separates delegated work, assignments and current waits.
 - [x] 2026-12-28. History and evidence routes passed both host fixtures with
   restart, tied records, changing authority and garbage collection.
-- [ ] M2. A retained timeline survives restart and explains verified outcomes and gaps.
+- [x] 2026-12-28. M2. A retained timeline survives restart and explains verified outcomes and gaps.
 
 
 ## Surprises & Discoveries
@@ -123,8 +123,13 @@ to two authorization reads, evidence uses two metadata statements with a
 257-row lookahead bound. History reads 257 action headers, at most 32 operation
 headers, 101 attempts, 101 summaries and one validation decision, with optional
 worker metadata. A truncated source yields a gap. Reuse the evidence and
-current-state reads independently. The full regression and workflow gates
-are pending.
+current-state reads independently. The full suites passed with 655 PostgreSQL, 1,007 core,
+120 server and 150 machine tests. Kernel fitness passed. The scaffold gate
+initially saw unstaged changes to ordinary source files. After commit,
+`just keiro-gate api-baseline-v1` passed with unchanged generated files,
+a replay-neutral diff and passing conformance. No migration was needed.
+The read inventory supplies candidate links for Plan 171. Confirmation still
+needs a fresh locked comparison of workflow and membership evidence.
 
 
 ## Context and Orientation
