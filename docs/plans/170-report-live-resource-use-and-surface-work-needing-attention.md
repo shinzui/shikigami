@@ -58,7 +58,7 @@ an absent source without presenting an empty healthy result.
 - [x] 2026-12-28. Both hosts served the same scoped attention connection over
   HTTP and the socket. The registered watchdog distinguished an overdue
   completion from an unfinished attempt.
-- [ ] M2. A scoped attention feed combines owner findings without granting intervention rights.
+- [x] 2026-12-28. M2. A scoped attention feed combines owner findings without granting intervention rights.
 
 
 ## Surprises & Discoveries
@@ -119,8 +119,11 @@ arithmetic over settled plus reserved units. All 94 focused watchdog and nine Ki
 The mounted and loopback trials verified tied urgency, duplicate provider
 rows, hidden sibling and review filtering, a cross-grant cursor refusal,
 one stalled provider and the absent watchdog report. The socket matched
-the default HTTP page. Notices can be on subsequent pages. Full regression
-and eventual command and review provider integration remain open.
+the default HTTP page. Notices can be on subsequent pages. Full regression passed with
+656 PostgreSQL, 1,007 core, 314 worker, 120 server, 115 watchdog and
+49 Kikan tests. All 11 kernel checks and the updated API comparisons
+passed. Repeat the attention integration when Plans 171 and 172
+register the command and review sources.
 
 
 ## Context and Orientation

@@ -48,6 +48,8 @@ StreamSkip (..)
 TierLabel
 ToolInvoiceCost (..)
 Transaction
+WatchdogReader
+WatchdogReport (..)
 WorkspaceHost (..)
 capabilityIdText
 durableCapabilityRuntime
