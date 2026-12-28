@@ -57,10 +57,19 @@ gateway against packaged roles. State exactly which deployment profile passed.
 
 ## Progress
 
-- [ ] M1. A client built from the published contract can observe and supervise through the gateway.
+- [x] M1. A client built from the published contract can observe and supervise through the gateway.
 - [ ] M2. Measured limits protect normal work during overload, revocation and failure.
 - [ ] M3. A rehearsed upgrade and restore produce a versioned release kit and operating guide.
 
+
+2026-12-28. Packaged M1 passed on arm64 macOS. The
+[smoke transcript](../evidence/operations/smoke.json) was identical
+from the recipe and a kit outside the checkout. The separate
+[Linux probe](../evidence/operations/linux.json) verifies role startup
+and migrations only. The gateway trial qualifies the stock profile.
+It contains no workspace transfer provider. The replacement race
+remains owner-only evidence from Plan 171. Do not enable handoff
+from these results.
 
 2026-12-28. Development checkpoint. The first perimeter trial found
 a Host check missing on the dedicated mount. After the fix both

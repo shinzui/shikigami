@@ -230,8 +230,9 @@ without relying on either UI repository.
 2026-12-28. EP-1 through EP-6 are complete. Both serving compositions
 passed 26 Hurl requests each and the paired review, cancellation,
 authority and receipt checks. Worker mutations have owner evidence.
-EP-7 is in progress. Observe and Supervise still require the combined
-gateway trial and production operating limits. No managed deployment
+EP-7 is in progress. The stock Observe and Supervise gateway trial
+passed twice with the packaged roles, including from the standalone
+kit. Production acceptance still needs packaged load and recovery. No managed deployment
 has been changed.
 
 ## Surprises & Discoveries

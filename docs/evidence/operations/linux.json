@@ -1,0 +1,22 @@
+{
+  "candidate": "d360c9c6cec94721d957fb43cb83623477df6c7f",
+  "platform": "aarch64-linux",
+  "environment": "Apple container",
+  "transcript": [
+    "shikigami v0.1.0.0 (d360c9c)",
+    "shikigami-server v0.1.0.0 (d360c9c)",
+    "shikigami-worker v0.1.0.0 (d360c9c)",
+    "shikigami-scheduler v0.1.0.0 (d360c9c)",
+    "shikigami-migrate v0.1.0.0 (d360c9c)",
+    "initdb (PostgreSQL) 18.6",
+    "PASS native aarch64 Linux role startup and PostgreSQL migration verification"
+  ],
+  "checks": [
+    "role versions",
+    "up",
+    "verify",
+    "verify-schema",
+    "up"
+  ],
+  "gatewayTested": false
+}
