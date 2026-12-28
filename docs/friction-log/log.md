@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+* **Update**: FRIC-166 resolved: The workflow guard is available. Plan 171 still owns membership, authorization and mounted recovery.
+
+
+* **Update**: FRIC-165 resolved: The workflow batch API is available. Plan 168 still owns integration and query counts.
+
+
 * **Update**: FRIC-134 resolved: Kioku 0.16 admits Baikai 0.12, so the scoped allow-newer is removed.
 
 

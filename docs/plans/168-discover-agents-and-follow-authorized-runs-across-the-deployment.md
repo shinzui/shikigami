@@ -32,6 +32,11 @@ provenance:
       at: 2026-12-27T20:04:36Z
       mode: "implement"
       note: "Narrow fleet evidence reads, recheck identities and stabilize post-admission links."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:09:41Z
+      mode: "update"
+      note: "Use the released workflow batch API and verify query counts and lifecycle parity."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -57,96 +62,39 @@ the inventory is incomplete.
 
 ## Progress
 
-- [ ] M1. A scoped caller finds an admitted run and opens its detail across trigger types.
-- [ ] M2. The agent directory and fleet overview show live, permission-filtered changes.
+- [ ] M1. A scoped caller finds and opens admitted runs across triggers with one workflow statement per bounded batch.
+- [ ] M2. Live directory and overview changes remain permission-filtered with measured query counts per shared view under churn.
 
 
-2026-12-27. Both hosts passed `just operations-contract` with six Hurl requests,
-forward and backward Relay walks over tied timestamps, cursor replay across
-subjects, missing and duplicate batch inputs, size rejection, an empty 415,
-and a parked run opened from discovery through detail to its live graph.
-All eleven RunIndex PostgreSQL cases passed, including replacement of a
-pending receipt by one verified workflow without changing its ledger row.
-M1 remains open for fully set-based owner reads, selection expiry and restart
-coverage, and the remaining trigger and membership races.
+2026-12-28. Resume M1 in `Status.gatherAdmittedBatch`. The pinned release
+supplies the missing read. Replace the per-run queries and prove parity and
+statement counts before handing selection to Plans 169 and 170. M2 needs
+shared-view query counts under churn and after the last subscriber detaches.
 
-2026-12-27. M2 directory list, detail and batch pass all nine combined
-Hurl requests on both mounts. The fixture follows a declaration with
-an explicit principal whose handle differs from the agent name through
-unavailable, active and paused directory snapshots. It checks hidden
-membership, withheld detail and duplicate references. Overview,
-filters, navigation and live replacements remain open.
+2026-12-27. Before the upgrade all twelve RunIndex PostgreSQL tests and
+three operations scenarios passed, with 16 Hurl requests on each host.
+The fixtures covered schedule, operator, event, stream and delegation
+triggers, a parked review opened from discovery to graph, hidden and
+duplicate inputs, size limits and bidirectional Relay walks over ties.
+Admission invalidated queued links and both cursor directions without
+changing the original receipt. Eight fresh selections agreed. A 121-second
+advance, restart and changed filters invalidated old cursors.
 
-2026-12-27. All 120 server tests passed for directory discovery. The
-overview and filtered list now pass eleven Hurl requests and the mounted
-and loopback scenarios. Both find an older waiting workflow on a second
-bounded scan after a partial zero, exclude a hidden first admission, reject
-cross-filter cursor reuse and distinguish a malformed interval from a
-pagination error. The newer fixtures are retained admissions without
-instances. Measuring completed-run churn and live delivery remains open.
-
-2026-12-27. Both hosts passed all three operations scenarios after
-adding fleet and overview subscriptions. Matching viewers shared a stream
-and compared each replacement with GET. A directory refresh changed the
-available count. Completing a parked workflow evicted it from a waiting
-selection. Revocation discarded a held graph and a held overview and
-disconnected an idle client within two seconds. Expiring one grant left
-another viewer able to receive a directory change. The independent client
-read both new socket sequences. All four contract comparisons passed.
-
-2026-12-27. All twelve RunIndex PostgreSQL tests passed. Five real
-workflows recorded schedule, operator, event, stream and delegation
-triggers. Discovery and exact lookup agreed on each trigger and successful
-lifecycle. A single ledger query now loads the retained receipts for all
-admitted agent and workflow pairs, including when the HTTP caller differs.
-FRIC-165 remains open for the separate workflow and associated owner calls.
-
-2026-12-27. All three operations scenarios passed with sixteen HTTP
-requests on each host. The shared selection cache rejected an agent cursor
-after a 121-second clock advance and another after restarting the listener
-with identical authority. Both used the same invalid-cursor response as
-an evicted row. The complete core, public API and server suites passed
-1,001, 38 and 120 cases respectively before the clock injection. Pending
-admission between HTTP pages, completed-run load measurements and fully
-batched owner facts are outstanding.
-
-2026-12-27. Both hosts passed the HTTP membership race. Start with
-two retained queue receipts, then install generation zero and its ingest
-step through the workflow owner and append the original admission. The old
-pending detail and graph are inaccessible, both directions of its old
-page sequence reject the cursor, and refreshing yields a new executing
-reference once without changing the receipt. The isolated PostgreSQL test
-also runs the full workflow from queue acceptance to completion.
-Remaining gates include FRIC-165 and measurements under completed-run churn.
-
-2026-12-27. On disposable PostgreSQL, seed one executing workflow
-behind 21 newer completed workflows through the instance and step owners.
-The first scan found 20 successes and correctly reported a partial zero
-for executing work. The second found the executing row. The two executing
-overview requests together took 28 ms on loopback and 27 ms on the
-mounted listener. These are fixture observations only. The scans still
-reread individual owners, including earlier rows when extending coverage.
-The full PostgreSQL run passed 644 cases before the later worker guard,
-which has separate focused coverage. Do not treat this as qualification
-of owner query counts or production refresh capacity.
-
-2026-12-27. All twelve RunIndex tests and all three operations scenarios
-passed. The five-trigger fixture now drops the repository evidence read
-table and verifies no session, evidence or output bodies enter the fleet
-facts. Both listeners repeated the post-admission selection eight times
-with identical handles and cursors. The two overview scans took 13 ms
-and 12 ms respectively on disposable databases. One workflow connection
-now brackets a repeatable-read step snapshot with header checks. Each
-header and label still costs a point query. M1 awaits
-`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`
-and M2 still needs shared-view query counts under churn.
+Directory changes, completion, shared replacements and revocation passed on
+both hosts, including idle disconnect within two seconds. With one executing
+run behind 21 completed runs, a partial zero became a hit on the second
+scan. The last pair of scans took 13 ms on loopback and 12 ms on the mounted listener.
+These disposable fixtures still used point reads. The full pre-upgrade
+checks recorded 1,001 core, 38 API and 120 server tests and four contract
+comparisons. The earlier broad PostgreSQL run passed 644 cases.
 
 ## Surprises & Discoveries
 
 [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
-was promoted to `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`.
-First admissions and retained receipts use set-based reads. The selected
-release and the 0.28.0.0 tag both lack an exact multi-key workflow read.
+led to the completed `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`.
+Keiro 0.29.0.0 fits the fleet's exact eight labels. Adding a ninth would
+break the single-statement read. Keep session bodies, evidence, delivery
+locations and output content outside this view.
 
 When the pending and admitted bindings coexist, selecting one binding
 per workflow by random reference order can discard the current handle.
@@ -218,12 +166,38 @@ deployment, grant revision and permitted resources. Recheck it before returning 
 
 ### M1. A scoped caller finds an admitted run and opens its detail across trigger types.
 
-Create `shikigami-core/src/Shikigami/AgentRun/Fleet.hs` with a bounded authorized selection and exact
-lookup. Resolve durable owning agent, principal, repository and objective associations
-from trusted records. Exclude resources missing a required binding before pagination,
+Continue the bounded selection and exact lookup in
+`shikigami-core/src/Shikigami/AgentRun/Fleet.hs`. Resolve durable
+owning agent, principal, repository and objective associations from trusted
+records. Exclude resources missing a required binding before pagination,
 counts, caching and error classification. Preserve natural workflow keys. Use the host's opaque
 deployment-bound run reference for links. Resolve and reauthorize every direct lookup,
 including descendants. Never reconstruct ownership from a client tag, session or name.
+
+In [Status.hs](../../shikigami-core/src/Shikigami/AgentRun/Status.hs) keep
+the set-based `admittedRequests` read. Replace the two header traversals and
+per-step transaction in `gatherAdmittedBatch` with
+`Keiro.Workflow.Inspection.lookupCurrentWorkflowsSession` from
+`mori://shinzui/keiro/packages/keiro` 0.29.0.0. Pass exact
+`(agentRunWorkflowName, runId)` pairs and `"ingest-job" : lifecycleLabels`.
+Zip ordered results back to the input, preserving misses and duplicates.
+Distinguish an absent step from recorded JSON null. Validate the job, outcome
+and session link before classification. Retain the first-admission checks
+in `Fleet`, including creation time, generation zero, principal and run key.
+
+Use `validateWorkflowBatch` for at most 100 keys, eight shared labels and
+256 KiB of input. Bound larger scans by key chunks and keep all labels
+for each key together. Test the existing selection window beyond 100
+keys, including the refresh of previously selected rows. A result over
+4 MiB refuses the whole batch.
+Treat refusals and pool failures as unavailable, never as missing workflows
+or a complete zero. Keep the host deadlines. In `IndexSpec.hs` compare
+1, 20 and 100 keys against the existing lifecycle fixtures. Count one
+workflow statement per valid nonempty chunk and none for empty or invalid
+input. Count admission and receipt reads separately. Exercise overflow,
+rotation during the read and mismatched ingest. Require coherent facts at
+one generation and no link to a replacement. Repeat both mounted and
+loopback scenarios before accepting M1.
 
 In `shikigami-core/inspection/Shikigami/Inspection/Operations/Fleet.hs` serve `GET /runs` and `GET /runs/{run}`.
 Add the selection read beside the private `indexStatement` in `AgentRun/Index.hs`.
@@ -370,3 +344,6 @@ Revision 2026-12-27. Align fleet pages, partial coverage and batch lookups with 
 
 Revision 2026-12-27. Separate queued receipt access from admitted runs and keep each
 page sequence stable when admission or scan coverage changes.
+
+Revision 2026-12-28. Use the released batch read and measure statement
+counts so the fleet handoff proves bounded work under the new dependency.

@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Separate review eligibility from decision admission and guard all resolution paths."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:09:41Z
+      mode: "update"
+      note: "Bind approval, CLI and timer decisions to one guarded wake and verified receipt."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -56,6 +61,12 @@ cannot list requests, see protected context or submit decisions.
 A retained approval association lacks the parent generation. A sent ask precedes timer
 arming and may outlive resolution. The existing Boolean signal result cannot attribute a
 decision after a lost response or identify a competing winner.
+
+2026-12-28. Keiro 0.29.0.0 completes
+`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-78`.
+It can commit a wake and an application receipt together. Shikigami
+still calls `signalAwakeable` on both resolution paths. Plan 171 M1
+remains a prerequisite for this work.
 
 
 ## Decision Log
@@ -115,7 +126,13 @@ Extend the transaction in `requestBoundApproval` that pairs `recordApprovalAssoc
 with the child's ingest journal entry. Bind the exact parent and child generations,
 permission or output identity and immutable input for new reviews. Verify the stored
 input on `JournalAlreadyPresent`. Roll back a mismatch. The decision wait is created
-later. Bind its private wake identity when committed and require a matching live timer
+later. After the [0.29 rollout](../operations/keiro-0.29-rollout.md)
+through migration `0037`, use `Keiro.Workflow.Awakeable.reviewAwakeable`
+from `mori://shinzui/keiro/packages/keiro` with the approval child's name,
+id, generation, `StepName "decision"` and private awakeable id. Match the
+bound incarnation and save the complete `ReviewedAwakeable` privately.
+Review succeeds only at the matching suspension. Retry an early observation
+after parking. Never refresh a submitted target. Require a matching live timer
 before listing the item. Check the earlier of the permission and decision deadlines
 again before delivery. Pause between notification and timer arming to prove the ask
 alone cannot produce an actionable row. Apply [workflow versioning](../workflow-versioning.md)
@@ -154,19 +171,40 @@ The scheduler in `shikigami-workers/src/Shikigami/Trigger/Scheduler.hs` dispatch
 through the same guard for bound waits. Test the local inbox and administrative CLI.
 Preserve the timer's event id contract. Use a recorded workflow version or patch
 to identify legacy waits. Missing data on a new wait must never select that path.
-First race a remote decision against the real timeout and a local resolver. Require a
-single winner and durable evidence of which request won. Use one guarded owner transition
-for all contenders. Bind the winning decision and attribution to the stored decision
-identity. Recover interrupted publication using the same winning receipt and wake.
-A separate pre-check followed by an unconditional signal cannot establish this.
-Inspect `Keiro.Workflow.Awakeable` in `mori://shinzui/keiro/packages/keiro`. Its Boolean
-return alone cannot prove the winner. Where the public owner API cannot supply the
-required atomic guard, keep M2 open and obtain a supported primitive before enabling
-decisions. Test an interruption after recording the winner but before wake publication
-if those commits are separate. A losing timer or CLI retry must observe the original
-winner. Never fall back to legacy resolution on a failed binding read. Do not
-write framework tables or infer attribution from equal payloads. Protect durable step
-changes under [workflow versioning](../workflow-versioning.md), including retained waits.
+
+Use `prepareGuardedAwakeableSignal` once per call for the saved review and
+answer. Give each operation a stable key and each call a fresh attempt UUID
+outside transaction retries. In a Read Committed transaction on the primary,
+lock the application decision and authority rows and check receipts by
+operation and by target (incarnation, generation, awakeable id). Enforce
+uniqueness on both. For fresh work run the prepared transaction without
+holding a workflow row lock. Keiro checks the exact suspension and wakes
+the workflow. Never write its tables directly.
+
+In `reserve`, match the candidate to the private binding and recheck authority,
+eligibility and time after lock waits using `clock_timestamp()`. Bind actor,
+immutable inputs, answer, attempt and candidate event id to the winning
+receipt. Use `finalCheck` to veto an expired decision before commit. Both
+callbacks use only short, retry-safe SQL. Test rollback after reservation
+and require neither receipt nor wake to survive. In a fresh primary
+transaction recheck read access and confirm the same receipt by both keys
+before reporting success or notifying. Only a matching attempt won this
+call. Another attempt with the same operation and inputs is a replay.
+Changed inputs conflict. A different operation for the same wait lost.
+Equal answers and deterministic event ids alone cannot identify the winner.
+
+Race the remote command, CLI and real timeout. Check the claimed timer's
+id, owner, deadline and private payload. Use a stable timeout key. Admit
+human decisions before the effective deadline and timeouts only once due.
+For bound waits replace the existing signal and journal append with the
+guarded path. Return the confirmed winner's event id even after a lost
+timer acknowledgement, or `Nothing` for early or unconfirmed delivery.
+Test timer cleanup racing acknowledgement and require no duplicate append.
+After uncertain commit, retry delivery only after a successful read finds
+no receipt and the same wait still qualifies. Never use ordinary signaling
+for a failed binding read or an unverified new wait.
+Preserve only explicitly proven legacy behavior under
+[workflow versioning](../workflow-versioning.md).
 
 Test expiry before timer firing, child rotation or cancellation, a lost reply after
 commit, an identical retry, changed input on the same key and two competing approvers.
@@ -265,3 +303,6 @@ Revision 2026-12-27. Require Relay inbox pages and scope-preserving review batch
 
 Revision 2026-12-27. Distinguish notification, committed wait and enabled decision.
 Include local and timer resolvers in the same race and preserve legacy replay.
+
+Revision 2026-12-28. Use Keiro's reviewed suspension and atomic signal
+so every resolver can verify the same committed winner after response loss.

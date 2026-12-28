@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.3-astra"
   at: "2026-12-27T19:06:46Z"
 frictionId: FRIC-165
-status: "promoted"
+status: "resolved"
 impact: blocked
 kind: interface
 origin: "mori://shinzui/shikigami"
@@ -19,6 +19,10 @@ amended:
   - by: "codex-cli/gpt-6.3-astra"
     at: "2026-12-27T20:04:36Z"
     change: "Requested a bounded multi-key owner read for current headers and selected steps."
+  - by: "codex-cli/gpt-6.3-astra"
+    at: "2026-12-28T19:08:51Z"
+    change: "The workflow batch API is available. Plan 168 still owns integration and query counts."
+resolution: "The pinned mori://shinzui/keiro/packages/keiro 0.29.0.0 supplies lookupCurrentWorkflowsSession for up to 100 keys and eight labels in one statement."
 ---
 # Fleet lifecycle reads require one workflow owner query per run
 

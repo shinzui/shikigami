@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.3-astra"
   at: "2026-12-27T20:07:15Z"
 frictionId: FRIC-166
-status: "promoted"
+status: "resolved"
 impact: blocked
 kind: interface
 origin: "mori://shinzui/shikigami"
@@ -19,6 +19,10 @@ amended:
   - by: "codex-cli/gpt-6.3-astra"
     at: "2026-12-27T20:07:22Z"
     change: "Requested an owner generation guard composable with application receipt publication."
+  - by: "codex-cli/gpt-6.3-astra"
+    at: "2026-12-28T19:08:53Z"
+    change: "The workflow guard is available. Plan 171 still owns membership, authorization and mounted recovery."
+resolution: "The pinned mori://shinzui/keiro/packages/keiro 0.29.0.0 supplies Keiro.Workflow.Guard for incarnation and generation checks through application commit."
 ---
 # Reviewed generations cannot be held through a resource transaction
 

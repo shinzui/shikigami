@@ -31,6 +31,11 @@ provenance:
       at: 2026-12-27T20:04:36Z
       mode: "implement"
       note: "Track four upstream workflow requests and the remaining observation and supervision gates."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:09:41Z
+      mode: "update"
+      note: "Map four completed Keiro requests to Shikigami integration and release checks."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -187,11 +192,24 @@ in authorized relations and EP-6 supplies its own review targets. Test navigatio
 a real detail response to preview without guessing identifiers. Recheck the full scope
 on confirmation.
 
-EP-5 and EP-6 must prove the owner can enforce a generation check or single winning
-decision at commit. If an owner primitive is missing, keep the affected control disabled
-and the milestone open. EP-6 owns the decision check for a cancelled approval. Whichever
-of EP-5 M2 and EP-6 M2 lands second races both commands against the same wait and verifies
-the receipts against the owner. The remaining independent work can continue. General retry,
+**Workflow ownership.** The [pinned Keiro 0.29.0.0 release](../dependency-cohort.md)
+provides all four requested operations in `mori://shinzui/keiro/packages/keiro`.
+Use [ADR 155](../adr/0155-one-module-builds-every-workflow-id.md) for workflow identities.
+Each consumer must demonstrate the following behavior on Shikigami's migrated fixtures.
+
+| Completed Keiro request | Consumer | Shikigami acceptance |
+|---|---|---|
+| `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75` | EP-2 M1 uses `lookupCurrentWorkflowsSession` | Read headers and eight selected steps in one statement per bounded batch. Verify admission, visibility, lifecycle and query counts before releasing selection to EP-3 and EP-4. |
+| `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76` | EP-5 M1 uses `lockWorkflowInstancesTx` and `withExpectedWorkflowsTx` | Hold every reviewed incarnation and generation through the root stop, audit and receipt commit. Serialize grants and membership changes locally. |
+| `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-77` | EP-5 M2 uses `previewWorkflowCancellation` and `cancelReviewedWorkflow` | Fence new children, authorize every affected target and recover each exact owner receipt without touching a successor. |
+| `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-78` | EP-6 uses `reviewAwakeable` in M1 and `prepareGuardedAwakeableSignal` in M2 | Bind a suspended review privately. Race remote, local and timer decisions and confirm one committed winner before reporting success. |
+
+Follow the [0.29 rollout](../operations/keiro-0.29-rollout.md) before enabling writes.
+EP-7 verifies the upgrade through migration `0037` with matching writers and collectors
+and restores the receipts with their owners. Keep unqualified controls disabled.
+EP-6 owns the decision check for a cancelled approval.
+Whichever of EP-5 M2 and EP-6 M2 lands second races cancellation and resolution
+against the same wait and verifies both receipts against the owner. General retry,
 pause and resume are outside the initial command set.
 
 **Release evidence.** EP-7 owns the operating guide, compatibility matrix and integrated
@@ -204,56 +222,47 @@ without relying on either UI repository.
 
 ## Progress
 
-2026-12-27. Observe is In Progress.
-[Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md)
-supplies verified scopes, admission-bound references, and a tested client on
-both hosts. The mounted regression and compatibility checks passed. EP-2
-serves agent and run discovery, filtered overviews and live first-page
-replacements on both hosts. Trigger and subscriber isolation checks pass.
-Fleet reads skip session and evidence content and recheck workflow
-identity. The remaining set-based read gate is tracked by
-`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-75`
-from [FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md).
-EP-5 has a tested root and receipt transaction, including claim recovery.
-Both hosts expose independently authorized receipt and audit reads.
-EP-5 now checks an exact revocable grant and reviews ordinary enrolled
-delegations under the root lock. The PostgreSQL fixture supplies the
-generation guard. A real guard and a trusted grant publisher are still
-required for submission. Worker recovery checks the reviewed transfer
-through the existing authority path. No command submission is mounted.
-EP-3 and EP-4 require the verified batch owner read in EP-2 M1. EP-6
-requires the mounted command and recovery path from EP-5 M1. EP-7
-requires all six children, including proof of generation-safe cancellation,
-handoff recovery and one winning approval decision. Neither release is ready.
+2026-12-28. Observe is In Progress. EP-1 is complete. EP-2 and EP-5 can resume
+independently against Keiro 0.29.0.0. All four upstream requests are complete.
+The [client contract](../../contracts/operations/v1/README.md) covers mounted reads.
+The last recorded pre-upgrade checks passed on both hosts, across 27 compatibility
+surfaces and against the `api-baseline-v1` workflow gate.
 
-The current [client contract](../../contracts/operations/v1/README.md)
-covers the mounted reads. The full compatibility check passed across
-27 surfaces, and the workflow gate passed against `api-baseline-v1`.
-No live gateway or production deployment was exercised.
+Start with EP-2 M1. Fleet discovery and live replacements work, but lifecycle
+reads still issue point queries. Prove the batch read before starting EP-3 and
+EP-4. EP-2 M2 still needs shared-view query counts under completed-run churn.
+
+EP-5 serves receipt and audit reads. Its tested root transaction still uses a
+simulated workflow guard. Replace it, prove all admission writers participate,
+connect the trusted grant publisher and required kernel decisions, then test
+mounted submission and lost-reply recovery. That M1 acceptance releases EP-6.
+EP-5 M2 additionally needs EP-3 M1. Worker transfer checks have owner coverage
+only. No command submission is mounted. EP-7 awaits all six children. Neither
+release is ready and no gateway or production trial has run.
 
 ## Surprises & Discoveries
 
-The workflow owner needs distinct guarantees for three decisions. A
-resource transaction needs to hold reviewed generations through commit
-(`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76`).
-Cancellation must stop at a generation change
-(`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-77`).
-Approvals need an attributable winner while the wait is still eligible
-(`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-78`).
-All four requests are proposals. No release gate has changed.
+[FRIC-165](../friction-log/165-fleet-lifecycle-reads-require-one-workflow-owner-query-per-run.md)
+and [FRIC-166](../friction-log/166-reviewed-generations-cannot-be-held-through-a-resource-transaction.md)
+both exposed missing workflow operations in the previous release. The new fleet
+read gives a consistent observation. A stop needs a separate guard that also
+detects deletion and recreation at generation zero. Neither operation proves
+that Shikigami found every affected child.
+
+Keiro can recover a cancellation receipt by resubmitting the exact request.
+That call can also execute a first cancellation. EP-5 must keep recovery after
+a lost dispatch claim separate from permission to issue a new effect.
 
 The [HTTP history](../capabilities/http-agent-run-lifecycle.md) lists request acceptances.
 It omits non-HTTP work and some status reads can reconcile dead letters. The fleet therefore
 needs an explicitly read-only admission path. The [watchdog](../capabilities/active-work-watchdog.md)
 ships with a distribution. Its absence must remain distinguishable from an empty inbox.
 
-The locked resource root records its revision and reservations. Its
-origin identifies the first workflow. A reservation alone cannot prove
-every admitted descendant and current generation. EP-5 therefore needs
-an owner-supplied membership proof synchronized with new admissions. A
-file grant checked at request entry also cannot establish authorization
-inside an independently committing database transaction. Keep the
-receipt reader independent while these checks are missing.
+The locked resource root records its revision and reservations. Its origin
+identifies the first workflow. A reservation alone cannot prove admission.
+A file grant checked at request entry also cannot establish authorization
+inside an independently committing database transaction. Keep the receipt
+reader independent of submission.
 
 ## Decision Log
 
@@ -268,6 +277,10 @@ to decide it. Only advertise recovery operations their owners can fence and reco
 The command owner must account for hidden and newly admitted children even when the
 operator can see only one page. Keep root stop and approvals independent of that gate.
 
+2026-12-28. Retain the milestone order. Keiro supplies the workflow checks.
+Shikigami still owns membership, authorization, attribution and recovery.
+Require the first mounted consumer proof at each handoff.
+
 
 ## Outcomes & Retrospective
 
@@ -275,3 +288,6 @@ Revision 2026-12-27. Apply the shared HTTP standards across the operations contr
 
 Revision 2026-12-27. Move shared fixtures to the first consumer and make delegation proof
 an explicit cancellation prerequisite so each milestone has a runnable acceptance path.
+
+Revision 2026-12-28. Replace four upstream waits with consumer checks and
+update the production rehearsal for the pinned Keiro release.

@@ -81,6 +81,21 @@ Leave submission unmounted until a trusted publisher coordinates those
 grants with policy changes and the workflow owner can hold the reviewed
 instances through commit.
 
+## Owner evidence
+
+The [Keiro 0.29 cohort](../dependency-cohort.md) supports these checks via
+`mori://shinzui/keiro/packages/keiro`. A fleet snapshot proves a read at
+one generation. Root confirmation also checks the instance UUID because
+a recreated workflow can reuse generation zero. The application still
+owns membership and permission checks while the workflow locks are held.
+
+Reviewed cancellation covers one target and can replay its original
+receipt. A call without an existing receipt can initiate cancellation,
+so a lost dispatch claim alone never authorizes that call. For a bound
+approval the application can reserve the winner in the wake transaction.
+Confirm the committed receipt by operation and wait before attributing
+the decision. An event id can identify the same wake for two contenders.
+
 ## Alternatives rejected
 
 Adding application logic to a generic console would couple the release and permission models

@@ -32,6 +32,11 @@ provenance:
       at: 2026-12-27T20:07:14Z
       mode: "implement"
       note: "Lock exact revocable root grants and check the delegation inventory before stop confirmation."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:09:41Z
+      mode: "update"
+      note: "Apply the released workflow guard and reviewed cancellation with safe recovery."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -137,18 +142,24 @@ listeners passed all 16 Hurl requests. All three operations scenarios,
 11 kernel boundary checks passed. The workflow gate passed against
 `api-baseline-v1`. The API comparison found all 27 surfaces clean.
 
+2026-12-28. Resume M1 with the real guard. The trusted grant publisher,
+admission and authority checks across writers, mounted confirmation and
+recovery tests remain open. M2 still requires Plan 169 M1.
+
 ## Surprises & Discoveries
 
 [FRIC-166](../friction-log/166-reviewed-generations-cannot-be-held-through-a-resource-transaction.md)
-records why the maximum retained step generation cannot prove a workflow
-instance is still present. It can return zero for missing history. The
-transaction guard is proposed in
-`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76`.
+led to the completed `mori://shinzui/keiro/okf/improvement-requests/concepts/IR-76`.
+The maximum retained step generation can be zero even for missing history.
+Keiro 0.29.0.0 guards the incarnation UUID as well as the generation.
+The current `RootImpact.Guard` only returns creation time and generation.
 
-`setRootControl` refuses a transition back from `StopWork`. The pinned workflow
-cancellation operation takes a name and id and can follow a generation change.
-A preview followed by an unchecked call cannot fence the target. The worker owner
-also distinguishes `CancelWorker`, which carries a revision and ownership epoch, from
+`setRootControl` refuses a transition back from `StopWork`. Ordinary
+`cancelWorkflow` can follow rotation. The completed
+`mori://shinzui/keiro/okf/improvement-requests/concepts/IR-77` supplies
+per-target reviewed cancellation. Its recovery call can execute the
+request if no receipt exists. The worker owner also distinguishes
+`CancelWorker`, which carries a revision and ownership epoch, from
 `ReconcileWorker`, which names only a session.
 
 
@@ -213,7 +224,8 @@ deployment, grant revision and permitted resources. Recheck it before returning 
 
 ### M1. One confirmed root stop has a recoverable, attributed outcome even after response loss.
 
-Create `shikigami-core/src/Shikigami/Inspection/Command.hs` and `shikigami-core/inspection/Shikigami/Inspection/Operations/Commands.hs`.
+Extend [Command.hs](../../shikigami-core/src/Shikigami/Inspection/Command.hs)
+and the handlers under `shikigami-core/inspection/Shikigami/Inspection/Operations/`.
 Default writes off. Supply the host's target provider with authorized root and run
 references from admitted run detail, adding worker targets for relations at M3.
 Exercise the provider directly until those views land. Follow a real link to preview
@@ -252,13 +264,39 @@ denials safely without exposing target existence. Keep request, actor, time, pol
 redacted target, owner operation key and outcome. Give audit data an independent read grant,
 retention policy and cursor. Exclude credentials, protected inputs and unbounded reason text.
 
-First support `stop-root`. Factor the existing locked `setRootControl` transition into
-an owner transaction reusable by the current wrapper. Commit its receipt and root change
-together while preserving the active limit. Require root-wide control. Recompute the
-reviewed impact under the lock and refuse a changed revision or membership. Test a
-shared root with one unauthorized member. A refusal must leave the root unchanged.
-Use bounded mutation capacity separate from
-inspection reads and worker dispatch. After a simulated lost reply, retry the same request
+For `stop-root`, extend `previewStopTx`, `confirmStopTx` and
+[RootImpact.reviewTx](../../shikigami-core/src/Shikigami/Inspection/RootImpact.hs).
+Use `Keiro.Workflow.Guard` from `mori://shinzui/keiro/packages/keiro` 0.29.0.0
+after migration `0036` and the [writer and collector upgrade](../operations/keiro-0.29-rollout.md).
+Run preview and confirmation in separate read-write Read Committed
+transactions on the primary. Take contended application locks first,
+including the exact grant and root, then enumerate the complete membership.
+Verify that every reservation and admission writer takes the same root lock.
+Refuse unsupported owners, missing admissions and sets outside 1–100 distinct
+members. Never split one stop across guards.
+
+At preview call `lockWorkflowInstancesTx` once. Read each ingest through
+`lookupReviewedStepTx` and retain the generation-zero, creation-time,
+delegation and permission checks. Persist each `WorkflowExpectation`
+(name, id, generation and incarnation UUID) with the private impact digest.
+Version the preview encoding and expire old previews lacking that proof.
+Preserve lookup of committed receipts. At confirmation compare the locked
+member set and root revision, then pass the saved expectations to
+`withExpectedWorkflowsTx` once. Recheck ingest, impact, permissions and
+expiry under the guard. Publish the receipt, audit and `setRootControlTx`
+together, preserving the active limit. Keep the callback free of external
+effects, workflow mutations and further contended locks.
+
+A guard refusal skips its callback but leaves earlier writes in the
+transaction. Roll back provisional work and retain only intended denial
+evidence. Verify commit from a fresh receipt read after a lost response.
+Race rotation, same-generation recreation, collection, a busy member,
+revocation and a hidden child on a shared root. Prove a refused stop
+leaves the root unchanged and publishes no success receipt. With two
+connections show that a writer cannot replace a guarded member before commit.
+
+Use bounded mutation capacity separate from inspection reads and worker
+dispatch. After a simulated lost reply, retry the same request
 and observe a single revision increase. Prove accepted work can still settle and fresh
 admission fails. No command is allowed through the WebSocket.
 
@@ -278,12 +316,30 @@ after preview. In both cases refuse the changed or unauthorized set before any e
 without returning hidden identities, counts or reasons.
 Reject unsupported owners, stale or partial evidence and missing
 descendant grants before issuing cancellation. Never stop a shared root implicitly.
-Use `Keiro.Workflow.Instance` from `mori://shinzui/keiro/packages/keiro`. Prove an
-expected-generation guard with a real rotation between preview and confirmation.
-The pinned `cancelWorkflow` alone cannot provide this guard. Require a supported guarded
-owner operation or a Shikigami-owned cooperative cancellation checked by the exact
-generation at its durable transition. If a framework primitive is missing, record the
-upstream prerequisite and keep this milestone open. No direct framework table updates.
+
+Use `Keiro.Workflow.previewWorkflowCancellation` for each eligible target.
+Check the reviewed target and any parent and result step against verified
+delegation evidence. Bind both incarnation and generation. Persist the full
+`CancellationRequest` with a distinct stable UUID per target, safe
+attribution and the enclosing command reference before dispatch. Call
+`cancelReviewedWorkflow` only under authorized dispatch. It cancels one
+workflow. Shikigami owns descendant enumeration and orchestration.
+Never substitute `cancelWorkflow` or update framework tables directly.
+
+Require a matching `CancellationAccepted` or `CancellationReplayed` receipt
+before attributing a stop. Store the original marker and parent delivery
+outcome, including withheld delivery. Test parent and target rotation,
+collection and reuse, already-terminal targets and conflicting UUIDs.
+Stale reviews require a fresh preview and confirmation. Never retarget.
+
+Test response loss both before and after owner commit. Exact request
+replay can recover the original receipt, but can also perform the first
+dispatch. Keep `mayDispatchTx` closed on expired claims. Treat any retry
+as a potential write. Require a separate dispatch fence, fresh authority
+and the identical saved request. Settle only from the matching owner
+receipt. Revoke authority before recovery with no receipt and verify
+the operation stays unresolved without cancelling work. Keep M2 open
+until safe recovery is demonstrated.
 
 Serialize cancellation against new child admission. In
 `shikigami-core/src/Shikigami/Agent/Delegate.hs` test the gap between reserving a slot,
@@ -330,12 +386,10 @@ git submodule update --init
 nix develop
 ```
 
-Scaffold the additive migration once.
-Check `shikigami-migrations/sql-migrations/manifest` first and reuse the entry on resume.
-
-```bash
-just new-migration operator-command-receipts
-```
+Migrations `0062` and `0063` already provide receipts and root grants.
+Check `shikigami-migrations/sql-migrations/manifest` and reuse the existing
+reviewed JSON where possible. If new storage is needed, scaffold a separate
+additive migration with a new name and leave published SQL unchanged.
 
 Qualify objects with `shikigami`. Append the final SQL file's SHA-256 checksum, two spaces
 and basename to `shikigami-migrations/sql-migrations/migrations.lock`. Review the regenerated
@@ -409,3 +463,6 @@ Revision 2026-12-27. Add receipt recovery after reload, batch receipt reads and 
 
 Revision 2026-12-27. Bind confirmation to one preview and require owner checks for
 delegation and handoff changes. The existing session-only recovery can select a successor.
+
+Revision 2026-12-28. Bind root stops and cancellations to Keiro 0.29
+incarnations and test recovery without granting a lost claim fresh authority.

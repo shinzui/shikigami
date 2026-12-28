@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Reuse early contract cases and separate legacy upgrade from populated candidate recovery."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:09:41Z
+      mode: "update"
+      note: "Rehearse Keiro 0.29 migration, gateway checks and recovery of owner receipts."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -78,7 +83,7 @@ trial on their merged candidate with all advertised registrations enabled.
 
 `flake.module.nix` exports role packages using [ADR 39](../adr/0039-deployment-roles-share-a-frozen-cabal-source-closure.md). Compare
 [Plan 31](31-deployable-service-stack-process-compose-packaging-and-configuration.md)
-for packaging and the [upgrade runbook](../operations/keiro-0.26-rollout.md) for database
+for packaging and the [Keiro 0.29 rollout](../operations/keiro-0.29-rollout.md) for database
 rehearsal. `shikigami-server/src/Shikigami/Server/Boot.hs` owns server lifetime.
 `shikigami-server/src/Shikigami/Server/Telemetry.hs` and
 `shikigami-server/src/Shikigami/Server/RequestLog.hs` cover the application listener.
@@ -118,10 +123,15 @@ sensitive boundary. Exclude bodies, credentials, queries and probe noise. Apply
 `mori://shinzui/haskell-jitsurei/docs/api-health-endpoints` to service probes.
 Reuse the established host wiring and servant-health test kit for any added mount.
 Keep liveness dependency-free and readiness bounded to required local dependencies.
-Never proxy infrastructure probes into the operator API.
+Test the native inspection listener separately with the inspection read
+credential. Require `/keiro/ready` to detect schema drift even while
+`/keiro/health` reports liveness. Never proxy these probes into the operator API.
 
 Start a dedicated test gateway mapping a browser session to the verified operator for
-both HTTP and upgrade requests. Expose only the operations prefix. Prove rejection of
+both HTTP and upgrade requests. Expose only the operations prefix. Send a
+loopback `Host` upstream on both paths while validating the browser's real
+Origin at the gateway. Verify a direct non-loopback Host receives 421
+and `host_not_allowed`. Prove rejection of
 unauthenticated, foreign-origin, forged identity and cross-deployment requests. Use the
 independent client from `shikigami-server/test/OperationsClient.hs`. Test a viewer, approver
 and controller with overlapping and disjoint scopes. Revoke one session with buffered
@@ -176,17 +186,30 @@ verifier, missing pack, expired grant and unavailable audit storage must fail sa
 Record the exact prior and candidate revisions, role binaries, settings and migration
 heads. For the first release use a pre-operations build for the upgrade. Seed active
 workflows, a parked legacy review, public admission receipts and an uncertain charge.
-Quiesce writers, take a restorable backup with baseline counts and upgrade an isolated
-copy. Apply migrations twice. Verify ownership, journal replay and counts. Complete the
-legacy wait through its existing resolver. A missing generation must never become a
-new remote approval grant.
+Follow [ADR 155](../adr/0155-one-module-builds-every-workflow-id.md).
+Include a finished legacy composite id and verify it remains readable.
+Finish or cancel any running or suspended id containing `:` or `#` with
+the old binaries before taking the backup. Use a valid id for the parked review.
+
+Quiesce all writers and collectors, back up with baseline counts and
+upgrade an isolated copy. Run status, up, verify, verify-schema and up
+again. Verify Keiro migrations `0034`–`0037` and a no-op second application.
+Start matching roles only. Check readiness, journal replay and counts.
+Migration `0036` supplies workflow incarnations and cancellation receipts.
+Migration `0037` records suspension evidence for new waits. Resolve the
+proven legacy wait through its existing resolver. Never offer it as a
+new remote decision or fall back to that path for an unverified new wait.
 
 A pre-operations build has no command receipts or operations client. On the upgraded
 copy use the frozen Plan 167 capabilities client and test the older public and native
-clients separately. Create a new review, a settled command and an interrupted intent.
-Back up this populated candidate and restore it under matching binaries. Verify one
-outcome per operation, retained audit and safe reconciliation after restart. For later
-releases seed operations receipts before upgrade too and replay the prior supported
+clients separately. Resolve a new bound review, commit a root stop and
+a reviewed cancellation, and interrupt a separate intent. Back up this populated
+candidate and restore it under matching binaries. Compare Shikigami's
+receipts and audit with the original stop revision, Keiro cancellation
+marker and winning decision event. Require one outcome per operation
+after restart, including a timer retry and a lost cancellation reply.
+Verify that a revoked operator cannot initiate an effect during recovery.
+For later releases seed operations receipts before upgrade too and replay the prior supported
 client. Reject incompatible protocol versions and recover lost selections by polling.
 
 Close command admission, drain workers and sockets within configured deadlines, and rehearse
@@ -286,3 +309,6 @@ Revision 2026-12-27. Gate release on HTTP conformance, Hurl, telemetry and probe
 
 Revision 2026-12-27. Reuse the feature suites and separate the first legacy upgrade
 from recovery of commands created only after the new schema exists.
+
+Revision 2026-12-28. Rehearse the Keiro 0.29 migration, gateway and
+restored owner receipts so the trial exercises the upgraded roles.
