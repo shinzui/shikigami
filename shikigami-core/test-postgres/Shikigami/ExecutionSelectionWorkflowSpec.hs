@@ -38,10 +38,12 @@ import Data.Vector qualified as Vector
 import Effectful (Eff)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
+import Hasql.Pool qualified as Pool
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
+import Hasql.Transaction.Sessions qualified as Sessions
 import Keiro.Outbox (listOutbox)
-import Keiro.Workflow (StepName (..), WorkflowOutcome (..), loadStepIndex, unWorkflowId)
+import Keiro.Workflow (StepName (..), WorkflowId, WorkflowOutcome (..), loadStepIndex, unWorkflowId)
 import Keiro.Workflow.Awakeable (AwakeableId (..))
 import Keiro.Workflow.Awakeable.Schema (AwakeableRow (..), lookupAwakeable, registerAwakeableTx)
 import Keiro.Workflow.Awakeable.Schema qualified as Awakeable
@@ -65,6 +67,7 @@ import Shikigami.Agent.Principal (compatibilityIdentity)
 import Shikigami.Agent.RunJob (runJobWorkflowId)
 import Shikigami.Agent.Workflow qualified as Agent
 import Shikigami.AgentRun.Explanation qualified as Explain
+import Shikigami.AgentRun.Index qualified as Index
 import Shikigami.AgentRun.TaskGraph qualified as Graph
 import Shikigami.AgentRun.Usage qualified as Usage
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
@@ -453,7 +456,7 @@ tests fixture =
               actions db = do
                 view <- inspect db
                 pure [a | n <- view.nodes, Just a <- [n.action]]
-              usage db = expectRight =<< Usage.readRunUsage db wid 0
+              usage db = compareUsage db wid
           bracket_ (createDirectory inbox) (removeDirectoryRecursive inbox) do
             child >>= (@?= Suspended)
             actions store >>= (@?= [Explain.InspectReview review])
@@ -490,7 +493,7 @@ tests fixture =
               dependencies = workflowDeps app store base (mustRight (modelCatalog bindings)) workerDecl
               execution = Replay.executionIdFor (assignmentIdFor (unWorkflowId (runJobWorkflowId request)))
           Agent.runAgentRunWorkflow dependencies request >>= (@?= Right Suspended)
-          let readUsage = expectRight =<< Usage.readRunUsage store (runJobWorkflowId request) 0
+          let readUsage = compareUsage store (runJobWorkflowId request)
           before <- readUsage
           before.summary.sent @?= Just 0
           before.summary.total @?= Usage.Measurement Nothing 0 0
@@ -866,3 +869,15 @@ malformedSelectionRow fixture row = withRuntime fixture \app _ _ -> do
 
 fixtureModelAlias :: AliasText.Text -> Alias.ModelAlias
 fixtureModelAlias = either (error . show) id . Alias.parseModelAlias
+
+compareUsage :: KirokuStore -> WorkflowId -> IO Usage.Report
+compareUsage db wid = do
+  report <- expectRight =<< Usage.readRunUsage db wid 0
+  Just first <- expectRight =<< Index.lookupFirstAdmission db wid
+  let readSelected grants = expectRight =<< Pool.use db.pool (Sessions.transaction Sessions.RepeatableRead Sessions.Read (Usage.readOperationsTx grants))
+      grant = Usage.OperationsGrant wid first
+  selected <- expectRight =<< readSelected [grant]
+  selected.totals @?= report.summary
+  readSelected [grant, grant] >>= (@?= Left Usage.Invalid)
+  readSelected [Usage.OperationsGrant wid (first {Index.sequenceNumber = first.sequenceNumber + 1})] >>= (@?= Left Usage.Missing)
+  pure report

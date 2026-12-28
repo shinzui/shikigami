@@ -22,6 +22,9 @@ module Shikigami.Execution.ResourcesStore
     setRootControlTx,
     inspectRoot,
     inspectRootTx,
+    observeBalanceTx,
+    observeOriginTx,
+    observeUnknownTx,
     inspectAttempt,
     reserveOperations,
     enrollRootTx,
@@ -29,12 +32,14 @@ module Shikigami.Execution.ResourcesStore
 where
 
 import Contravariant.Extras (contrazip2, contrazip3)
+import Control.Monad (foldM)
 import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Types qualified as Aeson
 import Data.Functor.Contravariant ((>$<))
 import Data.Generics.Labels ()
 import Data.Map.Strict qualified as Map
+import Data.Maybe (catMaybes)
 import Data.Text qualified as Text
 import Effectful (Eff, IOE, liftIO, (:>))
 import Hasql.Decoders qualified as D
@@ -46,7 +51,7 @@ import Keiro.Workflow.Types (WorkflowId, unWorkflowId)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Name (AgentName)
-import Shikigami.Agent.Principal (ResolvedAgentIdentity, resolvedIdentity)
+import Shikigami.Agent.Principal (AgentIdentity, ResolvedAgentIdentity, resolvedIdentity)
 import Shikigami.Execution.Counter
 import Shikigami.Execution.Identity
 import Shikigami.Execution.Quantity
@@ -399,8 +404,53 @@ inspectAttempt :: (Store :> es) => ExecutionRootId -> AttemptId -> Eff es (Eithe
 inspectAttempt root attempt = runTransaction (withRoot root (\_ -> readAttempt root attempt))
 
 withRoot :: ExecutionRootId -> (Root -> Transaction (Either ResourceError a)) -> Transaction (Either ResourceError a)
-withRoot identifier action =
-  readChecked (executionRootIdText identifier) lockRoot >>= \case
+withRoot = withSelectedRoot lockRoot
+
+-- | Observe the last committed balance without contending with admission.
+-- Use a read-only repeatable-read snapshot when composing with capacity.
+observeBalanceTx :: ExecutionRootId -> Transaction (Either ResourceError Root)
+observeBalanceTx identifier = withSelectedRoot selectBalance identifier (pure . Right)
+  where
+    selectBalance = preparable "SELECT state FROM shikigami.execution_roots WHERE root_id=$1" textParam (D.rowMaybe jsonRow)
+
+-- | The run link is valid only for its exact native origin. A delegated
+-- job carrying the same root does not establish the creator binding.
+observeOriginTx :: WorkflowId -> AgentIdentity -> AgentName -> ExecutionRootId -> Transaction (Either ResourceError Root)
+observeOriginTx workflow creator agent identifier = do
+  origin <- Tx.statement (unWorkflowId workflow) selectOrigin
+  case origin of
+    Just (raw, binding) | raw == executionRootIdText identifier -> do
+      observed <- observeBalanceTx identifier
+      pure do
+        balance <- observed
+        unless (binding == Aeson.object ["format" .= (1 :: Int), "creator" .= creator, "agent" .= agent, "envelope" .= balance.envelope]) (Left IdentityConflict)
+        pure balance
+    _ -> pure (Left RootMissing)
+
+-- | The root count proves when the bounded scan found every uncertain
+-- attempt. Never report zero for an unexamined or corrupt hold.
+observeUnknownTx :: ExecutionRootId -> Root -> Transaction (Either ResourceError (Maybe Quantities))
+observeUnknownTx identifier balance
+  | balance.unknown == noAttempts = pure (Right (Just Map.empty))
+  | otherwise = do
+      rows <- Tx.statement (executionRootIdText identifier) (preparable "SELECT attempt_id,state FROM shikigami.execution_attempts WHERE root_id=$1 ORDER BY attempt_id LIMIT 200" textParam (D.rowList ((,) <$> D.column (D.nonNullable D.text) <*> jsonRow)))
+      pure do
+        checked <- traverse checkedAttempt rows
+        let holds = catMaybes checked
+        if toInteger (length holds) == attemptNumber balance.unknown
+          then Just <$> foldM add Map.empty holds
+          else if length rows == 200 && toInteger (length holds) < attemptNumber balance.unknown then Right Nothing else Left ResourceStateCorrupt
+  where
+    checkedAttempt (key, Right (Attempt request outcome)) | key == attemptIdText request.attemptId =
+      Right case outcome of
+        Just (UnknownUsage _) -> Just request.quantities
+        Just (PartialUsage _ missing _) -> Just (Map.filterWithKey (\dimension _ -> dimension `elem` missing) request.quantities)
+        _ -> Nothing
+    checkedAttempt _ = Left ResourceStateCorrupt
+
+withSelectedRoot :: Statement Text (Maybe (Either () Root)) -> ExecutionRootId -> (Root -> Transaction (Either ResourceError a)) -> Transaction (Either ResourceError a)
+withSelectedRoot statement identifier action =
+  readChecked (executionRootIdText identifier) statement >>= \case
     Left err -> pure (Left err)
     Right Nothing -> pure (Left RootMissing)
     Right (Just state) -> action state

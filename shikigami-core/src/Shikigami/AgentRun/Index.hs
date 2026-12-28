@@ -22,6 +22,7 @@ module Shikigami.AgentRun.Index
     FirstAdmission (..),
     lookupFirstAdmission,
     lookupFirstAdmissions,
+    lookupFirstAdmissionsTx,
     scanFirstAdmissions,
   )
 where
@@ -42,6 +43,7 @@ import Hasql.Encoders qualified as Encoders
 import Hasql.Pool qualified as Pool
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement, preparable)
+import Hasql.Transaction qualified as Tx
 import Keiro.Workflow (WorkflowId, WorkflowInstanceRow (..), unWorkflowId)
 import Keiro.Workflow.Instance (WorkflowStatus (..))
 import Keiro.Workflow.Types (unWorkflowId)
@@ -348,22 +350,29 @@ lookupFirstAdmission store runId = do
 -- later admission or interpret an invalid owner as a pending HTTP request.
 lookupFirstAdmissions :: KirokuStore -> [WorkflowId] -> IO (Either RunIndexFailure (Map.Map WorkflowId (Either RunIndexFailure FirstAdmission)))
 lookupFirstAdmissions store ids = do
-  result <- Pool.use store.pool (Session.statement (map unWorkflowId ids) statement)
-  pure (Map.fromList . map (\(_, wid, row) -> (wid, row)) <$> first (const RunIndexStoreUnavailable) result)
-  where
-    statement =
-      preparable
-        """
-        SELECT a.seq, a.at, a.run_id, a.agent, a.principal, a.payload->'idempotencyKey'
-          FROM (SELECT DISTINCT unnest($1::text[]) AS run_id) AS wanted
-          CROSS JOIN LATERAL (
-            SELECT seq, at, run_id, agent, principal, payload
-              FROM shikigami.action_record
-             WHERE kind='run.admitted' AND run_id=wanted.run_id ORDER BY seq LIMIT 1
-          ) AS a
-        """
-        (Encoders.param (Encoders.nonNullable (Encoders.foldableArray (Encoders.nonNullable Encoders.text))))
-        (Decoders.rowList firstRow)
+  result <- Pool.use store.pool (Session.statement (map unWorkflowId ids) firstAdmissions)
+  pure (admissionsById <$> first (const RunIndexStoreUnavailable) result)
+
+lookupFirstAdmissionsTx :: [WorkflowId] -> Tx.Transaction (Map.Map WorkflowId (Either RunIndexFailure FirstAdmission))
+lookupFirstAdmissionsTx ids = admissionsById <$> Tx.statement (map unWorkflowId ids) firstAdmissions
+
+admissionsById :: [(RunCursor, WorkflowId, Either RunIndexFailure FirstAdmission)] -> Map.Map WorkflowId (Either RunIndexFailure FirstAdmission)
+admissionsById = Map.fromList . map (\(_, wid, row) -> (wid, row))
+
+firstAdmissions :: Statement [Text] [(RunCursor, WorkflowId, Either RunIndexFailure FirstAdmission)]
+firstAdmissions =
+  preparable
+    """
+    SELECT a.seq, a.at, a.run_id, a.agent, a.principal, a.payload->'idempotencyKey'
+      FROM (SELECT DISTINCT unnest($1::text[]) AS run_id) AS wanted
+      CROSS JOIN LATERAL (
+        SELECT seq, at, run_id, agent, principal, payload
+          FROM shikigami.action_record
+         WHERE kind='run.admitted' AND run_id=wanted.run_id ORDER BY seq LIMIT 1
+      ) AS a
+    """
+    (Encoders.param (Encoders.nonNullable (Encoders.foldableArray (Encoders.nonNullable Encoders.text))))
+    (Decoders.rowList firstRow)
 
 -- | Scan in descending sequence order without reading any reports or decisions.
 -- The exclusive boundary is the last examined sequence, even for an invalid

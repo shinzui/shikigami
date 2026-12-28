@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-27T17:18:44Z
       mode: "update"
       note: "Replace locking observations with read-only snapshots and intersect attention and review permissions."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-28T19:58:06Z
+      mode: "implement"
+      note: "Verify scoped attempt totals and nonlocking resource observations."
   reviews:
     - model: "gpt-6.3-astra"
       harness: "codex-cli"
@@ -47,6 +52,8 @@ an absent source without presenting an empty healthy result.
 
 ## Progress
 
+- [x] 2026-12-28. Verified nonlocking ledger observations and bounded,
+  assignment-specific usage reads in PostgreSQL.
 - [ ] M1. Authorized usage and resource views account for late and uncertain attempts.
 - [ ] M2. A scoped attention feed combines owner findings without granting intervention rights.
 
@@ -61,13 +68,33 @@ Both select rows for update. They compete with admission and cannot run in the r
 transaction used by `AgentRun/Usage.hs`.
 
 
+The selection ordinal counts the whole assignment. Only additional dispatches
+under the same workflow and operation provide evidence of retries. Root holds
+include exclusive allocations. An uncertain charge is part of the reservation,
+so adding the two would double count it.
+
 ## Decision Log
 
 2026-12-27. Give spending and attention their own refresh schedules and evidence checks.
 A terminal foreground graph must not end accounting updates or confer control rights.
 
 
+2026-12-28. Select up to 20 individually authorized generation-zero assignments.
+Recheck original admissions in the same read-only repeatable-read transaction
+as membership and attempts. Never follow a parent or a session as a grant.
+Stop at 20 pages of 100 attempts across the request. Keep the public caller
+and local inventory paths separate. Bound uncertain hold attribution at 200
+attempts and require agreement with the root count before reporting amounts.
+
 ## Outcomes & Retrospective
+
+All 59 ExecutionResources and ExecutionSelectionWorkflow tests passed.
+With both control rows updated in an uncommitted transaction, a separate
+read-only poll returned both prior values within two seconds. After commit
+both matched the locking reads. A partially billed attempt held only cost
+until reconciliation. The operations summary matched native usage before
+and after execution, across a parked approval, restart and replay. Duplicate
+and stale grants failed closed. Transport and attention checks remain open.
 
 
 ## Context and Orientation

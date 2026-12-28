@@ -7,6 +7,9 @@ module Shikigami.AgentRun.Usage
     Measurement (..),
     CostGroup (..),
     Detail (..),
+    OperationsGrant (..),
+    Breakdown (..),
+    readOperationsTx,
     aggregate,
     readRunUsage,
     readConversationUsage,
@@ -180,6 +183,62 @@ readAuthorizedUsage store grants caller agent wid
         Left failure -> pure (Left failure)
         Right report -> pure (Right (Just report.summary))
 
+-- | Each selection is an independently authorized, generation-zero run.
+-- A grant never expands through a parent id, message id or conversation id.
+data OperationsGrant = OperationsGrant !WorkflowId !Index.FirstAdmission
+
+data Breakdown = Breakdown
+  { totals :: !Summary,
+    retries :: !Integer,
+    groups :: ![((Text, Text), Summary)]
+  }
+  deriving stock (Eq, Show)
+
+-- Bound work across the whole request, including members with no calls.
+-- A full final page without a lookahead always reports partial coverage.
+readOperationsTx :: [OperationsGrant] -> Tx.Transaction (Either Failure Breakdown)
+readOperationsTx grants = runExceptT do
+  let ids = [wid | OperationsGrant wid _ <- grants]
+  unless (length grants <= 20 && Set.size (Set.fromList ids) == length ids) (throwE Invalid)
+  admissions <- ExceptT (Right <$> Index.lookupFirstAdmissionsTx ids)
+  members <- forM grants \(OperationsGrant wid owner) -> do
+    unless (Map.lookup wid admissions == Just (Right owner)) (throwE Missing)
+    let key = unWorkflowId wid
+    rows <- fetch (object ["mode" .= ("run" :: Text), "key" .= key, "after" .= ("" :: Text)]) memberSql
+    case rows of
+      [] -> pure Nothing
+      [m]
+        | m.assignment == assignmentIdFor key,
+          m.workflow == key,
+          m.generation == 0,
+          m.agent == agentNameText owner.agent,
+          m.principal == owner.principal,
+          m.runKey == owner.idempotencyKey,
+          m.conversation == Nothing,
+          m.message == Nothing,
+          m.epoch == Nothing ->
+            pure (Just m)
+      _ -> throwE Invalid
+  let selected = mapMaybe id members
+  (complete, attempts) <- collect (20 :: Int) selected ""
+  let covered = complete && length selected == length members && all (.covered) selected
+      rows = map snd attempts
+      models = Map.fromListWith (<>) [((provider, row.selectedModel), [row]) | (provider, row) <- attempts]
+      operations = Map.fromListWith (+) [((row.workflow, row.operation), 1 :: Integer) | row <- rows, row.phase /= "refused"]
+      retries = sum (subtract 1 <$> operations)
+  pure (Breakdown (aggregate covered rows) retries (Map.toAscList (aggregate covered <$> models)))
+  where
+    collect _ [] _ = pure (True, [])
+    collect 0 _ _ = pure (False, [])
+    collect remaining (m : ms) after = do
+      batch <- providerCalls m after
+      let keys = map (\(_, row) -> row.attempt) batch
+      unless (and (zipWith (<) (after : keys) keys)) (throwE Invalid)
+      (complete, more) <- case reverse keys of
+        lastKey : _ | length keys == 100 -> collect (remaining - 1) (m : ms) lastKey
+        _ -> collect (remaining - 1) ms ""
+      pure (complete, batch <> more)
+
 readScope :: KirokuStore -> Scope -> Int -> IO (Either Failure Report)
 readScope store scope offset = do
   result <-
@@ -297,21 +356,23 @@ membersFor :: Text -> Text -> UsageRead [Member]
 membersFor mode key = collect ""
   where
     collect after = do
-      rows <- fetch (object ["mode" .= mode, "key" .= key, "after" .= (after :: Text)]) sql
+      rows <- fetch (object ["mode" .= mode, "key" .= key, "after" .= (after :: Text)]) memberSql
       case reverse rows of
         lastMember : _ | length rows == 100 -> (rows <>) <$> collect (assignmentKeyText lastMember.assignment)
         _ -> pure rows
-    sql =
-      """
-      SELECT jsonb_build_object('assignment',assignment_id,'workflow',workflow_id,'agent',agent,'principal',principal,
-          'runKey',run_key,'parent',parent_id,'conversation',conversation_id,'epoch',epoch,'generation',generation,
-          'message',message_id,'session',session_id,'covered',covered)
-      FROM shikigami.usage_members
-      WHERE assignment_id COLLATE "C" > $1->>'after' AND (($1->>'mode'='run' AND workflow_id=$1->>'key' AND conversation_id IS NULL)
-         OR ($1->>'mode'='conversation' AND conversation_id=$1->>'key')
-         OR ($1->>'mode'='children' AND parent_id=$1->>'key'))
-      ORDER BY assignment_id COLLATE "C" LIMIT 100
-      """
+
+memberSql :: Text
+memberSql =
+  """
+  SELECT jsonb_build_object('assignment',assignment_id,'workflow',workflow_id,'agent',agent,'principal',principal,
+      'runKey',run_key,'parent',parent_id,'conversation',conversation_id,'epoch',epoch,'generation',generation,
+      'message',message_id,'session',session_id,'covered',covered)
+  FROM shikigami.usage_members
+  WHERE assignment_id COLLATE "C" > $1->>'after' AND (($1->>'mode'='run' AND workflow_id=$1->>'key' AND conversation_id IS NULL)
+     OR ($1->>'mode'='conversation' AND conversation_id=$1->>'key')
+     OR ($1->>'mode'='children' AND parent_id=$1->>'key'))
+  ORDER BY assignment_id COLLATE "C" LIMIT 100
+  """
 
 fetch :: (FromJSON a) => Value -> Text -> UsageRead [a]
 fetch parameters sql = ExceptT do
@@ -321,7 +382,10 @@ fetch parameters sql = ExceptT do
     A.Success values -> pure (Right values)
 
 callsFor :: Member -> Text -> UsageRead [Detail]
-callsFor member after = do
+callsFor member after = map snd <$> providerCalls member after
+
+providerCalls :: Member -> Text -> UsageRead [(Text, Detail)]
+providerCalls member after = do
   let parameters = case toJSON member of
         A.Object fields -> A.Object (Keys.insert "after" (A.String after) fields)
         value -> value
@@ -341,10 +405,12 @@ callsFor member after = do
         Just raw | A.Success (_ :: Calls.SelectionCall) <- A.fromJSON raw -> pure ()
         _ -> throwE Invalid
       case A.fromJSON value of
-        A.Success row -> pure row
+        A.Success row -> case Keys.lookup "provider" fields of
+          Just (A.String provider) | not (Text.null provider) -> pure (provider, row)
+          _ -> throwE Invalid
         _ -> throwE Invalid
     _ -> throwE Invalid
-  unless (all valid rows) (throwE Invalid)
+  unless (all (valid . snd) rows) (throwE Invalid)
   pure rows
   where
     validObservation (o :: Observation) =
@@ -383,11 +449,11 @@ usageSql =
   SELECT CASE WHEN valid THEN jsonb_build_object('workflow',$1->>'workflow','session',$1->>'session',
     'assignment',assignment,'operation',operation,'ordinal',ordinal,'receipt',receipt,'selection',selection,'binding',binding,
     'epoch',$1->'epoch','generation',$1->'generation','message',$1->'message','attempt',attempt,'purpose',purpose,'selectedModel',selected,
-    'observedModel',observed,'phase',phase,'observation',facts) ELSE 'null'::jsonb END
+    'provider',provider,'observedModel',observed,'phase',phase,'observation',facts) ELSE 'null'::jsonb END
   FROM (
     SELECT c.assignment_id AS assignment,c.operation_id AS operation,'selection:'||c.attempt_id AS attempt,
       CASE WHEN r.call_id IS NOT NULL THEN 'decision' WHEN bg.operation_id IS NOT NULL THEN 'ModelSummary' ELSE COALESCE(op.state#>>'{specification,kind}','ModelTurn') END AS purpose,
-      s.state#>>'{selection,descriptor,modelId}' AS selected,c.state#>>'{outcome,reportedModel}' AS observed,
+      s.state#>>'{selection,descriptor,provider}' AS provider,s.state#>>'{selection,descriptor,modelId}' AS selected,c.state#>>'{outcome,reportedModel}' AS observed,
       CASE c.state#>>'{outcome,phase}' WHEN 'CallTerminal' THEN 'sent' WHEN 'CallRefused' THEN 'refused'
         WHEN 'CallTransportUnknown' THEN 'uncertain'
         ELSE CASE WHEN c.state->'outcome'='null'::jsonb THEN 'uncertain' ELSE 'invalid' END END AS phase,
@@ -411,7 +477,7 @@ usageSql =
     JOIN owned ON owned.attempt_id=c.attempt_id
     UNION ALL
     SELECT NULL,d.invocation_id,CASE WHEN r.call_id IS NULL THEN 'decision:'||d.call_id ELSE 'root:'||(r.receipt->>'attempt') END,
-      'decision',d.effective_model->>'modelId',o.facts->>'observedModel',
+      'decision',d.effective_model->>'provider',d.effective_model->>'modelId',o.facts->>'observedModel',
       CASE WHEN d.terminal IS NULL OR d.terminal->>'terminal'='CallUnknown' THEN 'uncertain'
         WHEN d.terminal->>'terminal' IN ('CallSucceeded','CallFailed') THEN 'sent' ELSE 'invalid' END,o.facts,d.ordinal,NULL,NULL,i.binding,
       i.run_id=d.run_id AND i.binding->>'identity'=d.invocation_id AND i.binding->>'runId'=d.run_id AND i.binding->'model'=d.effective_model

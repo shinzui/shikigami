@@ -3,6 +3,7 @@ module Shikigami.ExecutionResourcesSpec (tests) where
 import Contravariant.Extras (contrazip2)
 import Control.Concurrent.Async (concurrently, replicateConcurrently)
 import Control.Lens ((&), (.~))
+import Control.Monad.IO.Class (liftIO)
 import Data.Aeson qualified as Aeson
 import Data.Generics.Labels ()
 import Data.Int (Int64)
@@ -13,8 +14,11 @@ import Data.Time (UTCTime (..), addUTCTime, diffUTCTime, fromGregorian, getCurre
 import Effectful (Eff)
 import Hasql.Decoders qualified as D
 import Hasql.Encoders qualified as E
+import Hasql.Pool qualified as Pool
+import Hasql.Session qualified as Session
 import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
+import Hasql.Transaction.Sessions qualified as Sessions
 import Keiro.Workflow.Instance (WorkflowStatus (..), upsertInstanceTx)
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Keiro.Workflow.Types (unWorkflowId, unWorkflowName)
@@ -30,6 +34,7 @@ import Shikigami.Agent.Workflow.Name (agentRunWorkflowName)
 import Shikigami.AgentWorkflowSpec qualified as Workflow
 import Shikigami.App (AppEffects, AppEnv (..), noopTracer, runAppIO)
 import Shikigami.Delegation.BudgetStore
+import Shikigami.Execution.Capacity qualified as Capacity
 import Shikigami.Execution.Coordinate (executionCoordinate)
 import Shikigami.Execution.Counter (AttemptCount, noAttempts, parseAttemptCount)
 import Shikigami.Execution.Identity
@@ -46,6 +51,7 @@ import Shikigami.Output (ResolvedOutputs (JournalOnly))
 import Shikigami.Record qualified as Record
 import Shikigami.StateRevision (StateRevision, parseRevision)
 import Shikigami.Workflow.Identity (knownWorkflowId)
+import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -53,7 +59,27 @@ tests :: DatabaseFixture -> TestTree
 tests fixture =
   testGroup
     "ExecutionResources"
-    [ testGroup
+    [ testCase "observation sees committed balances while admission holds both locks" $ withFixture fixture \env -> do
+        seed env []
+        withStore env.connectionSettings \writer -> withStore env.connectionSettings \reader -> do
+          let observe = Pool.use reader.pool (Sessions.transaction Sessions.RepeatableRead Sessions.Read ((,) <$> observeBalanceTx rid <*> Capacity.observeCapacityTx))
+          Right before@(Right balance, Right capacity) <- observe
+          Right during <- Pool.use writer.pool do
+            Session.script "BEGIN; UPDATE shikigami.execution_roots SET state=jsonb_set(state,'{cancelled}','true'); UPDATE shikigami.execution_capacity SET maximum=2,revision=revision+1 WHERE singleton"
+            result <- liftIO (timeout 2000000 observe)
+            Session.script "COMMIT"
+            pure result
+          case during of
+            Just (Right snapshot) -> snapshot @?= before
+            _ -> assertFailure "read-only poll waited on admission or failed"
+          Right (Right changed, Right latest) <- observe
+          balance.cancelled @?= ContinueWork
+          changed.cancelled @?= StopWork
+          Capacity.capacityLimit capacity.maximum @?= 1
+          Capacity.capacityLimit latest.maximum @?= 2
+          run env (inspectRoot rid) >>= (@?= Right changed)
+          run env (runTransaction Capacity.inspectTx) >>= (@?= Right latest),
+      testGroup
         "owned resource row decoding"
         [ testCase "malformed root is a data refusal and rolls back coupled tentative publication" $ withFixture fixture \env -> do
             seed env []
@@ -215,6 +241,7 @@ tests fixture =
         run env (reconcileAttempt rid (fixtureAttemptId "a") (measure 3)) >>= (@?= Right Accepted)
         final <- root env
         final.unknown @?= (fixtureCount 0)
+        run env (runTransaction (observeUnknownTx rid final)) >>= (@?= Right (Just Map.empty))
         final.active @?= (fixtureCount 0)
         Map.lookup Tokens final.known @?= Just (fixtureAmount 3),
       testCase "racing identical settlements commit only once" $ withFixture fixture \env -> do
@@ -548,6 +575,7 @@ tests fixture =
         snapshot.active @?= (fixtureCount 0)
         snapshot.unknown @?= (fixtureCount 1)
         Map.lookup CostMicroUsd snapshot.usage.held @?= Just (fixtureAmount 10)
+        run env (runTransaction (observeUnknownTx rid snapshot)) >>= (@?= Right (Just (Map.singleton CostMicroUsd (fixtureAmount 10))))
         Map.lookup Tokens snapshot.known @?= Just (fixtureAmount 3)
         run env (beginAttempt rid (fixtureRevision 0) (AttemptRequest (fixtureAttemptId "b") (fixtureOperationId "one") (Map.fromList [(ActiveWork, (fixtureAmount 1)), (ModelAttempts, (fixtureAmount 1)), (Tokens, (fixtureAmount 10)), (CostMicroUsd, (fixtureAmount 1))]) EnforcedCeiling) now) >>= (@?= Left (ResourceExhausted CostMicroUsd))
         run env (reconcileAttempt rid (fixtureAttemptId "a") (Map.fromList [(Tokens, (fixtureAmount 4)), (CostMicroUsd, (fixtureAmount 3))])) >>= (@?= Left SettlementConflict)
@@ -555,6 +583,7 @@ tests fixture =
         final <- root env
         final.active @?= (fixtureCount 0)
         final.unknown @?= (fixtureCount 0)
+        run env (runTransaction (observeUnknownTx rid final)) >>= (@?= Right (Just Map.empty))
         Map.lookup ModelAttempts final.known @?= Just (fixtureAmount 1)
         Map.lookup Tokens final.known @?= Just (fixtureAmount 3)
         Map.lookup CostMicroUsd final.known @?= Just (fixtureAmount 3)

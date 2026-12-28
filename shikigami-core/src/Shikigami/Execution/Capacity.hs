@@ -20,6 +20,7 @@ module Shikigami.Execution.Capacity
     stoppedTicketsTx,
     reclaimTx,
     inspectTx,
+    observeCapacityTx,
     reconfigureTx,
     configureTx,
   )
@@ -90,8 +91,11 @@ data CapacityError = CapacityConflict | CapacityUnavailable | CapacityCorrupt
 -- Always acquire the operation's root lock before this global lock when the
 -- caller also owns root accounting. All other operations take only this lock.
 control :: Transaction (Either CapacityError (CapacityLimit, Int64, Int64))
-control = do
-  row <- Tx.statement () (preparable "SELECT maximum,revision,turn FROM shikigami.execution_capacity WHERE singleton FOR UPDATE" E.noParams (D.rowMaybe ((,,) <$> D.column (D.nonNullable D.int4) <*> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.int8))))
+control = readControl " FOR UPDATE"
+
+readControl :: Text -> Transaction (Either CapacityError (CapacityLimit, Int64, Int64))
+readControl suffix = do
+  row <- Tx.statement () (preparable ("SELECT maximum,revision,turn FROM shikigami.execution_capacity WHERE singleton" <> suffix) E.noParams (D.rowMaybe ((,,) <$> D.column (D.nonNullable D.int4) <*> D.column (D.nonNullable D.int8) <*> D.column (D.nonNullable D.int8))))
   pure case row of
     Just (bound, revision, turn) | revision >= 0 && turn >= 0 -> case parseCapacityLimit (fromIntegral bound) of
       Right maximum -> Right (maximum, revision, turn)
@@ -191,8 +195,15 @@ releaseTx ticket owner =
         _ -> pure (Left CapacityConflict)
 
 inspectTx :: Transaction (Either CapacityError CapacitySnapshot)
-inspectTx =
-  control >>= \case
+inspectTx = readSnapshot control
+
+-- | Caller owns the repeatable-read snapshot. Mutations keep their lock.
+observeCapacityTx :: Transaction (Either CapacityError CapacitySnapshot)
+observeCapacityTx = readSnapshot (readControl "")
+
+readSnapshot :: Transaction (Either CapacityError (CapacityLimit, Int64, Int64)) -> Transaction (Either CapacityError CapacitySnapshot)
+readSnapshot readRow =
+  readRow >>= \case
     Left err -> pure (Left err)
     Right (maximum, revision, _) -> do
       active <- Tx.statement () activeCount

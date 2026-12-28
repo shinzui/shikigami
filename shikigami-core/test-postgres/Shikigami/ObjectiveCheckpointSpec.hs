@@ -504,7 +504,7 @@ retainCoordinatorSource env objective actor worker = do
       workflow = runJobWorkflowId job
       coordinator = Worker.CoordinatorRun workflow actor memory worker.context.executionRootId worker.context.executionPermissions
   right =<< run env (runTransaction (Association.admitRunTx Association.NewRun (defaultObjectiveSettings & #enabled .~ ObjectivesEnabled) (VerifiedCaller (checked parseCallerId "owner")) actor workflow reference))
-  let proof = Fleet.Proof now 0 Nothing (Just (objectiveIdText objective)) (Just reference) actor
+  let proof = Fleet.Proof now 0 Nothing (Just (objectiveIdText objective)) (Just reference) actor Nothing
   run env (runTransaction (Relations.readWork workflow proof)) >>= (@?= (Relations.Complete, Just (Relations.Work Pending Nothing)))
   let wrong = proof {Fleet.association = Just (ObjectiveAssociation objective (assignment "foreign"))}
   run env (runTransaction (Relations.readWork workflow wrong)) >>= (@?= (Relations.Partial, Nothing))
