@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-6"
     harness: "claude-code"
     at: 2026-12-30T17:05:51Z
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-30T17:27:01Z
+      mode: "update"
+      note: "Architecture review before implementation: thread context, round rule, fewer Danwa calls, EP-2 mention limit, isolated live topic"
 ---
 
 # Run a Danwa agent without Kikan
@@ -46,7 +52,13 @@ These come from reading the code of both projects. M1 checks the first one live.
 - A current Danwa server probably refuses Shikigami's replies. The adapter sends the agent's
   identity text as the author (`agent_…` or `shikigami.agent.v2.<uuid>`). Danwa accepts only a
   `part_<typeid>` that is an active member of the conversation. Existing tests use a stub
-  server that accepts any author.
+  server that accepts any author. Danwa at commit `1cffc55` decodes `author` as a typed
+  participant id before it looks at membership, so expect HTTP 400 for the identity text and
+  422 `participant_not_active` for a valid id that has not joined.
+- Nothing ties an agent to a participant. Every loaded agent that declares the event runs for
+  every mention on the topic, and after M2 it signs the reply as whichever participant was
+  mentioned. With one agent and a topic that carries only its mentions this is correct.
+  Otherwise the agent answers for participants that are not its own.
 - The default of `sinks.danwa.agent_participant` is `part_shikigami`, which is not a valid
   Danwa id. Opening a new thread with the default would fail for the same reason.
 - The `local-operator` authority cannot authorize these replies. It refuses every output
@@ -70,6 +82,16 @@ These come from reading the code of both projects. M1 checks the first one live.
   Date: 2026-12-30
 - Decision: Keep `part_shikigami` as the default, and explain it when it is used.
   Rationale: Refusing it at startup would stop deployments that never open a Danwa thread.
+  Date: 2026-12-30
+- Decision: Do not tie agents to participants in this plan. State the limit in the guide.
+  Rationale: Choosing the agent by the participant that was mentioned needs a change to how
+  the kernel matches events, which the first milestone of
+  [plan 178](178-let-agents-hold-bounded-peer-conversations-through-danwa.md) makes. One
+  agent on its own topic works without it, and that is the shortest path to a real reply.
+  Date: 2026-12-30
+- Decision: Run the live check on a Kafka topic made for it.
+  Rationale: The broker is shared. A consumer elsewhere that reads the default topic would
+  run its own agents on this run's mentions, and this one would run on theirs.
   Date: 2026-12-30
 
 
@@ -153,9 +175,10 @@ text as an author.
 When Danwa refuses a post that used the placeholder `part_shikigami`, make the recorded
 failure say that `sinks.danwa.agent_participant` must be set.
 
-Replace the stub in `danwa-pack:test-support` with one that applies Danwa's rules: a valid
-`part_` id, and 422 with `participant_not_active` for an author that has not joined. The old
-stub accepted anything, which is how the wrong author went unnoticed.
+Replace the stub in `danwa-pack:test-support` with one that applies Danwa's rules: 400 for an
+author that is not a valid `part_` id, and 422 with `participant_not_active` for an author
+that has not joined. The old stub accepted anything, which is how the wrong author went
+unnoticed.
 
 
 ### Milestone 3: make it usable by someone else
@@ -164,7 +187,10 @@ At the end of this milestone, a person who has not read this plan can set it up.
 
 Write `docs/user/danwa-agents.md`, from an empty database to a reply in a thread, and link it
 from the user guide index. State that anyone who can mention an agent in Danwa can make it
-run. State that this distribution is for one operator and must not be used with
+run. State the limit on mentions: load one Danwa agent, and read a topic that carries
+mentions of that agent only, because every loaded agent answers every mention it receives
+and signs as the participant that was mentioned. Plan 178 removes the limit and rewrites that
+part of the guide. State that this distribution is for one operator and must not be used with
 `trust.tier=multi-tenant`, because `danwa-grants` does not separate tenants. Update
 `docs/architecture/packages.md` and `docs/operations/configuration.md`. Write an ADR on the
 `danwa-grants` authority with the next free number in `docs/adr/`.
@@ -185,10 +211,14 @@ M2 adds a field to the provisional surface `kikan-output-helpers`. Review it, th
 `just api-baseline-pin kikan-output-helpers`.
 
 For the live run, confirm the shared broker. It is managed globally, so do not start another
-on its port:
+on its port. Other consumers may read `danwa.message-addressed.v1` on it, and they would run
+their own agents on this run's mentions. Create a topic for this run and set `TOPIC` in every
+terminal:
 
 ```bash
 rpk cluster info --brokers 127.0.0.1:9092
+export TOPIC=shikigami-plan-180.message-addressed
+rpk topic create "$TOPIC" --brokers 127.0.0.1:9092
 ```
 
 Start Danwa from its own checkout (`mori path mori://shinzui/danwa`) in standalone mode. Follow
@@ -198,11 +228,19 @@ the Quick start in its `README.md` for a disposable database, then use two termi
 DANWA_HTTP_PORT=8080 cabal run danwa-server
 ```
 
+The `danwa-integration.dhall` checked into Danwa names the default topic, so write one for
+this run outside the checkout:
+
 ```bash
+printf '{ brokers = "127.0.0.1:9092", topic = "%s", batchSize = 100 }\n' "$TOPIC" \
+  > "$TMPDIR/danwa-integration-plan-180.dhall"
 export DANWA_INTEGRATION_EVENTS_ENABLED=true
-export DANWA_INTEGRATION_CONFIG=./danwa-integration.dhall
+export DANWA_INTEGRATION_CONFIG="$TMPDIR/danwa-integration-plan-180.dhall"
 cabal run danwa-workers:danwa-worker -fkafka
 ```
+
+If the worker refuses that file, set `DANWA_INTEGRATION_BROKERS` and
+`DANWA_INTEGRATION_TOPIC` in its place, as Danwa's `docs/configuration.md` describes.
 
 Back in Shikigami, set these in every terminal, using a disposable database that
 `shikigami db` has migrated:
@@ -215,7 +253,7 @@ export SHIKIGAMI_SINKS_DANWA_BASE_URL=http://localhost:8080
 ```bash
 cabal run shikigami-danwa -- admin grants grant greeter danwa.conversation --by operator
 cabal run shikigami-danwa-consume-events -- --agents packs/danwa-distribution/agents \
-  --broker 127.0.0.1:9092 --topic danwa.message-addressed.v1 --group shikigami-danwa-demo
+  --broker 127.0.0.1:9092 --topic "$TOPIC" --group shikigami-danwa-demo
 ```
 
 ```bash
@@ -262,6 +300,13 @@ is a valid id, and fails with a message naming that key when it is the placehold
 stored without `author` still decodes. The new stub makes the old behavior fail. The Kikan
 distribution's output tests pass with the same author rule.
 
+The same run measures the path. The example agent calls no model, so the time from adding
+the mention to the reply's `postedAt` is the cost of the transport alone: Danwa's worker and
+publisher, the broker, Shikigami's consumer, run queue and outbox publisher. Three of those
+poll once a second, so expect two to four seconds. Write the number in the transcript. If it
+is more than ten, find the slow part before accepting the milestone, because every hop
+between two agents in plan 178 pays the same cost.
+
 M3 is accepted when following `docs/user/danwa-agents.md` alone, from an empty database,
 reaches a reply. Save that transcript in `docs/evidence/plan-180/`. `just user-docs-validate`
 passes.
@@ -275,9 +320,10 @@ replies that address a peer.
 ## Idempotence and Recovery
 
 There is no migration and no workflow step change. Repeated mentions of the same agent on the
-same message produce one event. Use disposable databases and a consumer group name of your
-own, and remove both afterwards. Stop only the processes you started, by their saved process
-ids. Reverting M2 restores the old author; outputs already stored with `author` still decode,
+same message produce one event. Use disposable databases, a topic and a consumer group name
+of your own, and remove them afterwards; delete the topic with
+`rpk topic delete "$TOPIC" --brokers 127.0.0.1:9092`. Stop only the processes you started, by
+their saved process ids. Reverting M2 restores the old author; outputs already stored with `author` still decode,
 because the older decoder ignores unknown fields. Confirm that with a test before relying on it.
 
 
@@ -312,3 +358,9 @@ MasterPlan: docs/masterplans/32-let-agents-hold-peer-conversations-through-danwa
 ExecPlan: docs/plans/180-run-a-danwa-agent-without-kikan.md
 Intention: intention_01mb3y4ymheeva8fwnq3r6k1fc
 ```
+
+
+Revision, 2026-12-30: reviewed against Shikigami and Danwa's source before implementation.
+The plan now states which mentions a deployment answers until plan 178 ties agents to
+participants, runs its live check on a topic of its own, measures the transport, and gives
+the stub Danwa's two refusals.

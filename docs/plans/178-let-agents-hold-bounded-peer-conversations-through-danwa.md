@@ -17,6 +17,11 @@ provenance:
       at: 2026-12-30T17:08:18Z
       mode: "update"
       note: "Adopted into MasterPlan 32; Danwa code moves to its own pack and the author fix to plan 180"
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-30T17:27:01Z
+      mode: "update"
+      note: "Architecture review before implementation: thread context, round rule, fewer Danwa calls, EP-2 mention limit, isolated live topic"
 ---
 
 # Let agents hold bounded peer conversations through Danwa
@@ -33,8 +38,9 @@ After this change, two or more Shikigami agents can talk to each other in a Danw
 that a person can read and join. Danwa is the conversation service in
 `mori://shinzui/danwa`. A person asks `planner` a question. `planner` answers with a line
 that starts `@researcher`, `researcher` wakes up and replies under it, and the two go back
-and forth. Each agent posts under its own name. The exchange stops by itself after a
-configured number of wake-ups, and any message from a person starts a fresh allowance.
+and forth. Each agent posts under its own name and reads the recent thread before it
+answers. The exchange stops by itself after a configured number of wake-ups, and any message
+from a person starts a fresh allowance.
 
 The operator writes two ordinary agent declarations and one setting that names each agent's
 Danwa participant and whom it may address. To see it working, post one message in Danwa,
@@ -49,7 +55,7 @@ workers (one owner drives the others). Neither is a conversation between peers.
 
 - [ ] M1. With two agents loaded, only the one that was addressed runs and replies.
 - [ ] M2. Two agents addressed in the same conversation each keep their own session, turns and reply.
-- [ ] M3. An agent's reply can address a permitted peer, the peer answers, and the exchange stops at the wake limit.
+- [ ] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit.
 - [ ] M4. An agent can open a thread to a peer, an operator can inspect the exchange, and the live walkthrough and guides are published.
 
 
@@ -65,6 +71,22 @@ These were found by reading both code bases while the plan was written.
   would share a journal, and two replies to one message could be treated as one.
 - An addressed message is matched on event type alone, so every agent that declares the
   event runs, whichever participant was addressed.
+
+A review on 2026-12-30 added these, from Shikigami's source and Danwa at commit `1cffc55`.
+
+- An agent's turn sees only the messages addressed to that agent and its own replies
+  (`behaviorPayload` and `loadTurns` in `Conversation.hs`). Woken by `@researcher`, a peer
+  would see that one message and nothing the person asked.
+- An output adapter is given the agent, the output's configuration and a receipt store, but
+  not the outbox message id (`OutboxDelivery` in `shikigami-core/src/Shikigami/Sink/Types.hs`).
+- Danwa drops a mention without an error when its recipient had not joined as type `agent`
+  before the mention was recorded (`danwa-workers/src/Danwa/Integration/AddressedMessageWorker.hs`
+  in `mori://shinzui/danwa`). The response cannot show that a join was missing.
+- The path between two agents polls three times, each once a second: Shikigami's outbox
+  publisher, Danwa's outbox publisher and Shikigami's run queue. Danwa waits 5 seconds when
+  a mention arrives before its view of the message. Shikigami waits 60 seconds
+  (`defaultRetryDelay` in `shikigami-core/src/Shikigami/RunJobs/Generated/QueuePolicy.hs`)
+  when a message reaches an agent that already has one waiting.
 
 
 ## Decision Log
@@ -108,6 +130,27 @@ These were found by reading both code bases while the plan was written.
 - Decision: Build on plans 179 and 180 and leave the reply's author to plan 180.
   Rationale: The user asked for peer conversations that do not depend on Kikan, and a single
   agent needs the author fix before peers matter.
+  Date: 2026-12-30
+- Decision: When peers are configured, every turn receives the recent thread, read from
+  Danwa.
+  Rationale: A peer that cannot see the person's question guesses or spends one of six wakes
+  asking. One bounded read a turn costs less than either. It also covers a person who joins
+  late and addresses the other agent.
+  Date: 2026-12-30
+- Decision: A round belongs to the person's message that opened it. Only a newer message
+  from a person opens the next one.
+  Rationale: When a person mentions two agents at once, both replies answer a person. Under
+  the earlier rule the second reply started another round and cleared the first one's count.
+  Date: 2026-12-30
+- Decision: Build Danwa's operation key from the conversation, the message answered and the
+  author.
+  Rationale: The adapter is not told the outbox message id. An agent answers a message once,
+  so these three values name one post, and a retry sends the same key.
+  Date: 2026-12-30
+- Decision: Join a participant only when it may not be a member yet.
+  Rationale: Joining the author and every peer before each post would add two round trips to
+  every hop. The author was addressed and a peer that wrote the message being answered has
+  posted, so both are members.
   Date: 2026-12-30
 
 
@@ -220,10 +263,16 @@ key, an id that is not a valid `part_` TypeID, and a limit outside 1 to 100. An 
 name an agent that runs in another deployment, so an entry without a local declaration is a
 startup log line and not an error.
 
+A deployment with one agent should set this too, with an empty `mayAddress`. Until it does,
+that agent answers every mention on the topic, including mentions of participants that
+belong to someone else, and signs each reply as the participant that was mentioned. Say so
+in the guide.
+
 In `prepareEventHits`, when the channel has a directory, keep only the agent whose
 participant is the message's `agentParticipantId`, and drop a message an agent addressed to
-itself. Log each drop as `events.addressee.unmatched` with ids only. Without the setting,
-matching stays as it is.
+itself. Log each drop as `events.addressee.unmatched` with ids only, at debug level, because
+several deployments may read one topic and most of what each sees is for another. Without
+the setting, matching stays as it is.
 
 A post that is not a reply uses the delivering agent's participant from the directory as its
 author, and joins it to the new thread. Without an entry it uses
@@ -275,31 +324,71 @@ Give the behavior what it needs to take part. When a directory is present, exten
 `{"kind":"person"}`, and `mayAddress`, a list of names. Omit both otherwise. Anyone not in
 the directory counts as a person, so agents from other deployments must be listed.
 
+Give it the thread as well. An agent's own turns hold only what was addressed to it, so a
+peer that has just been woken knows nothing of what the person asked. When a directory is
+present, read the conversation's latest 20 messages through the channel's `ThreadReader`
+and add them to the payload as `thread`, oldest first, without the message being answered.
+Each entry has `messageId`, `from` in the same form as above, `content` cut to 2,000
+characters, and `postedAt`. The Danwa pack implements the reader with one call to
+`GET /conversations/{conversationId}/messages`, which pages from 20 to 100 messages and
+includes replies; read Danwa's `Relay.Pagination` for the parameter that asks for the
+latest page. Give the call a five-second timeout.
+
+Make the read inside the steps that already build the payload: `run-behavior-v2` for an
+inline behavior, and the `input` action of `runConversationSkillStep` for a skill. Both
+already read the agent's turns there, so no step is added. A read that fails raises
+`TransientBehaviorFailure`, and the queue delivers the message again; an answer written
+without the thread would be worse than a late one. Thread text is evidence, like the message
+itself, and gives no authority (ADR-112). The worker builds the reader once at startup, next
+to the directory. The event consumer does not need one.
+
 Parse the reply with `addressedPeers`. Only a line that begins with `@` and an exact agent
 name counts, and lines inside fenced code blocks are ignored. Names outside `mayAddress`
 are left as plain text and logged.
 
-Add a migration for two tables. `shikigami.conversation_rounds` holds the current round
-number and wakes used, one row per conversation. `shikigami.conversation_round_replies` is
-keyed by `(conversation_id, message_id, agent_name)` and holds the round, the wakes and the
-decision. Inside `record-assistant-and-reply`, before preparing the outbox row, reserve the
-wakes: lock the round row, start a new round if the message came from a person, and grant
-all of the reply's wakes or none. A repeated attempt finds its stored decision and returns
-it. A granted reply carries the peers' participants in a new optional `mentions` field of
-`DanwaConversationOutput`; stored outputs without it decode as before. A refused reply is posted
-without them, and `conversation.peer_limit_reached` is logged.
+Add a migration for two tables. `shikigami.conversation_rounds` has one row per
+conversation. It holds the current round number, the wakes used, and the id and time of the
+person's message that opened the round. `shikigami.conversation_round_replies` is keyed by
+`(conversation_id, message_id, agent_name)` and holds the round, the wakes and the decision.
+Inside `record-assistant-and-reply`, before preparing the outbox row, reserve the wakes.
+Lock the round row. If the reply answers a person's message that is not the round's opener
+and whose `occurredAt` is later than the opener's, open the next round with no wakes used
+and record that message as its opener. A reply to the opener, to an older message from a
+person or to an agent's message counts in the current round. This matters when a person
+mentions two agents at once: both replies answer a person, and only the first may open the
+round. Then grant all of the reply's wakes or none. A repeated attempt finds its stored
+decision and returns it. A granted reply carries the peers' participants in a new optional
+`mentions` field of `DanwaConversationOutput`; stored outputs without it decode as before. A
+refused reply is posted without them, and `conversation.peer_limit_reached` is logged.
 
-Extend the Danwa adapter for a post with mentions. Join the author and each peer as type
-`agent`, and treat 409 and 422 as "already has a membership record". Post with an operation
-key, a client-chosen value Danwa uses to return the original message on a retry. Derive it
-from the outbox message id. Then add one mention per peer to the returned message. A crash
-at any point is safe to retry, because the post returns the same message and Danwa publishes
-one event per message and participant. Danwa updates its membership view asynchronously, so
-a 422 on a post straight after a successful join is a retryable failure. Posts without
-mentions keep today's unkeyed route.
+Extend the Danwa adapter for a post with mentions. In a steady exchange it makes two calls.
+First it posts with an operation key, a client-chosen value Danwa uses to return the
+original message on a retry. The adapter is not given the outbox message id, so build the
+key from the post: the SHA-256, in hexadecimal, of the conversation id, the id of the message
+answered and the author's participant id. An agent answers a message once, so the key names
+one post, and its 64 characters are within Danwa's limit of 128. Then it adds one mention
+per peer to the returned message. A crash at any point is safe to retry, because the post
+returns the same message and Danwa publishes one event per message and participant.
+
+Join a participant only when it may not be a member, because each join is a round trip. The
+author was addressed in this conversation, so it is a member. A peer that wrote the message
+being answered has posted, so it is a member too. Any other peer must be joined as type
+`agent` before its mention is added: Danwa drops a mention without an error when the
+recipient had not joined first, so a missing join cannot be seen afterwards. Treat 409 and
+422 from a join as "already has a membership record". If the post itself is refused with
+`participant_not_active`, join the author and post once more. Danwa updates its membership
+view asynchronously, so a 422 on a post straight after a successful join is a retryable
+failure, and the outbox tries again after two seconds. Posts without mentions keep today's
+unkeyed route.
 
 Add a counter `shikigami.conversation.peer_wakes` with a `decision` label to
-`shikigami-core/src/Shikigami/Telemetry/Metrics.hs`. Do not label it with ids.
+`shikigami-core/src/Shikigami/Telemetry/Metrics.hs`. Add a histogram
+`shikigami.conversation.wake_delay_seconds`, recorded when a turn starts as the time since
+the message's `occurredAt`, with one label, `speaker`, whose values are `person` and
+`agent`. It shows how long Danwa, the broker and the run queue took. Do not label either
+with ids. The other half of a hop runs from the reply being stored to Danwa accepting it.
+Store the time of each decision in `conversation_round_replies`, so that it can be compared
+with the reply's `postedAt` in the thread.
 
 
 ### Milestone 4: start a thread, inspect it, document it
@@ -308,14 +397,16 @@ At the end of this milestone, a scheduled or directly requested agent can open a
 peer, and an operator can explain why an exchange stopped.
 
 When an agent with a `danwa.conversation` output opens a fresh thread, apply
-`addressedPeers` to the post in the adapter and use the keyed route from M3. The opening
-post is outside the round limit, but it can wake only the peers in `mayAddress`. The peers'
-replies are counted.
+`addressedPeers` to the post in the adapter and use the keyed route from M3. There is no
+message to answer, so build the key from the new conversation's id, which the adapter
+already remembers in its receipts, and the author. Every peer is new to the thread, so join
+each one. The opening post is outside the round limit, but it can wake only the peers in
+`mayAddress`. The peers' replies are counted.
 
 Add the administration command `conversations show <conversation-id> [--json]` under
 `shikigami-server/src/Shikigami/Server/Command/`. Print the lanes with their workflow ids
-and epochs, the round, the wakes used and the latest 20 decisions. Read with a statement
-timeout, take no locks and print no message text.
+and epochs, the round, the wakes used and the latest 20 decisions with their times. Read
+with a statement timeout, take no locks and print no message text.
 
 Add two example agents and their skills under `packs/danwa-distribution/agents/peers/`. Extend
 `docs/user/danwa-agents.md`, which plan 180 wrote, and update
@@ -354,10 +445,14 @@ just api-baseline
 ```
 
 For the live check, confirm the shared broker first. It is managed globally; do not start
-another on the same port.
+another on the same port. Other consumers may read `danwa.message-addressed.v1` on it, and
+they would run their own agents on this run's messages. Create a topic for this run and set
+`TOPIC` in every terminal:
 
 ```bash
 rpk cluster info --brokers 127.0.0.1:9092
+export TOPIC=shikigami-plan-178.message-addressed
+rpk topic create "$TOPIC" --brokers 127.0.0.1:9092
 ```
 
 Then start Danwa from its own checkout (`mori path mori://shinzui/danwa`), following the
@@ -368,11 +463,19 @@ and the worker in separate terminals:
 DANWA_HTTP_PORT=8080 cabal run danwa-server
 ```
 
+The `danwa-integration.dhall` checked into Danwa names the default topic, so write one for
+this run outside the checkout:
+
 ```bash
+printf '{ brokers = "127.0.0.1:9092", topic = "%s", batchSize = 100 }\n' "$TOPIC" \
+  > "$TMPDIR/danwa-integration-plan-178.dhall"
 export DANWA_INTEGRATION_EVENTS_ENABLED=true
-export DANWA_INTEGRATION_CONFIG=./danwa-integration.dhall
+export DANWA_INTEGRATION_CONFIG="$TMPDIR/danwa-integration-plan-178.dhall"
 cabal run danwa-workers:danwa-worker -fkafka
 ```
+
+If the worker refuses that file, set `DANWA_INTEGRATION_BROKERS` and
+`DANWA_INTEGRATION_TOPIC` in its place, as Danwa's `docs/configuration.md` describes.
 
 In Shikigami, use a disposable migrated database and save the setting from M1 as `peers.json`.
 Set these in every terminal:
@@ -389,7 +492,7 @@ Allow both agents to post, then start the consumer and the worker:
 cabal run shikigami-danwa -- admin grants grant planner danwa.conversation --by operator
 cabal run shikigami-danwa -- admin grants grant researcher danwa.conversation --by operator
 cabal run shikigami-danwa-consume-events -- --agents packs/danwa-distribution/agents/peers \
-  --broker 127.0.0.1:9092 --topic danwa.message-addressed.v1 --group shikigami-peers-demo
+  --broker 127.0.0.1:9092 --topic "$TOPIC" --group shikigami-peers-demo
 ```
 
 ```bash
@@ -449,11 +552,22 @@ milestone. `just keiro-gate` reports no breaking change.
 
 M3 is accepted when a deterministic test, using two fixture agents that always address each
 other, stops after exactly `wakeLimit` wakes and posts the last reply without a mention. A
-person's message then allows a new round. Running the step again after a crash between the
-reservation and the outbox write uses no second wake. Adapter tests stop after the join,
-after the post and after the mention, and each retry leaves one message. An unlisted name
-wakes nobody. Repeat the live run and expect the alternating thread, with both participants
-as authors.
+person's message then allows a new round. When one message from a person addresses both
+agents, their two replies share one round and both wakes are counted. Running the step
+again after a crash between the reservation and the outbox write uses no second wake.
+A peer's first turn receives the person's earlier message in `thread`, and a failed thread
+read leaves the message queued and posts nothing. Adapter tests stop after the join, after
+the post and after the mention, and each retry leaves one message. A reply that answers a
+peer's own message makes exactly two calls, the post and the mention, and a reply that
+addresses a peer new to the conversation joins it first. An unlisted name wakes nobody.
+Repeat the live run and expect the alternating thread, with both participants as authors.
+
+The live run also measures the path. For each hop, take the time from one reply's decision
+in `conversations show` to the next reply's decision, and subtract the model's time from the
+run's log. Expect two to four seconds. If a hop takes more than ten, find which part was
+slow before accepting the milestone: the `wake_delay_seconds` histogram covers Danwa, the
+broker and the queue, and the difference between a decision's time and the reply's
+`postedAt` covers the outbox and the adapter. Write the numbers in the transcript.
 
 M4 is accepted when one directly enqueued run opens a thread and the peer answers in it,
 `conversations show` matches the thread, the same declarations and setting complete one
@@ -461,6 +575,10 @@ exchange in the Kikan distribution under its own authority, and `just api-baseli
 `just user-docs-validate` and `just capabilities-validate` pass. The example agents call a
 model, so the live runs need a provider key. Record the live transcript in
 `docs/evidence/plan-178/`, without message text from private conversations.
+
+The Kikan run needs the user's Kikan stack: a reachable Kikan-En that knows both agents, and
+a Danwa server in standalone mode. If it is not reachable, finish the rest of M4, leave this
+one check open in Progress and in the MasterPlan, and ask for the stack.
 
 High-volume load, broker failover, Danwa's verified mode and peers across Shikigami
 deployments are not part of acceptance.
@@ -478,7 +596,9 @@ leave waiting `agent` lanes unread, so let them reach their idle timeout or canc
 `shikigami-danwa admin wf cancel shikigami.conversation <workflow-id> --force` first.
 
 To stop a live exchange at once, stop the worker or archive the Danwa conversation.
-Stop only the processes you started, by their saved process ids.
+Stop only the processes you started, by their saved process ids. After the live run, drop
+the disposable databases and delete the topic with
+`rpk topic delete "$TOPIC" --brokers 127.0.0.1:9092`.
 
 
 ## Interfaces and Dependencies
@@ -507,9 +627,25 @@ peerForAgent :: PeerDirectory -> AgentName -> Maybe Peer
 
 data Speaker = SpeakerAgent !AgentName | SpeakerPerson
 speakerOf :: PeerDirectory -> InboundMessage -> Speaker
+speakerOfParticipant :: PeerDirectory -> DeclarationCoordinate "conversation-participant" -> Speaker
 
 data ProposedAddress = Permitted !Peer | NotPermitted !AgentName
 addressedPeers :: PeerDirectory -> AgentName -> Text -> [ProposedAddress]
+
+data ThreadMessage = ThreadMessage
+  { messageId :: !(DeclarationCoordinate "conversation-message"),
+    author :: !(DeclarationCoordinate "conversation-participant"),
+    content :: !Text,
+    postedAt :: !UTCTime
+  }
+
+-- | The latest messages of a conversation, oldest first, at most the count asked for.
+newtype ThreadReader = ThreadReader
+  { latest :: DeclarationCoordinate "conversation" -> Int -> IO (Either Text [ThreadMessage])
+  }
+
+threadMessageLimit :: Int   -- 20
+threadContentLimit :: Int   -- 2,000 characters
 ```
 
 In `Shikigami.Agent.Conversation.Channel`, the first constructor keeps its exact fields:
@@ -520,14 +656,16 @@ data ConversationChannel
   | ConversationChannelWithPeers
       { name, eventType, decodeMessage, replyOutput,                    -- same types
         peerDirectory :: !(PackSettings -> Either Text (Maybe PeerDirectory)),
-        peerReplyOutput :: !(InboundMessage -> NonEmpty Peer -> OutputDecl)
+        peerReplyOutput :: !(InboundMessage -> NonEmpty Peer -> OutputDecl),
+        threadReader :: !(PackSettings -> IO (Either Text ThreadReader))
       }
 
 channelPeers :: PackSettings -> ConversationChannel -> Either Text (Maybe PeerDirectory)
+channelThreadReader :: PackSettings -> ConversationChannel -> IO (Either Text (Maybe ThreadReader))
 ```
 
-`channelPeers` returns `Right Nothing` for the first constructor. Callers use it and not the
-partial field.
+`channelPeers` and `channelThreadReader` return nothing for the first constructor. Callers
+use them and not the partial fields.
 
 In `Shikigami.Agent.Conversation.Lane`:
 
@@ -551,12 +689,19 @@ data WakeDecision = WakesGranted | WakeLimitReached | NoWakes
 reserveWakes :: WakeLimit -> Lane -> InboundMessage -> Speaker -> [Peer] -> UTCTime -> Tx.Transaction WakeDecision
 ```
 
-In the Danwa pack, `DanwaPack.Output.Wire` owns the join, keyed post and
-mention requests. Their JSON must match Danwa's `JoinConversationRequest`,
-`PostMessageRequest` (`author`, `content`, `operationKey`) and
-`AddMessageEmbellishmentRequest`. The mention route is
+`reserveWakes` decides whether the reply opens a round from the `Speaker`, the message's id
+and its `occurredAt`, as M3 describes. Its last argument is the time stored with the decision.
+
+In the Danwa pack, `DanwaPack.Output.Wire` owns the join, keyed post and mention requests
+and the read of a conversation's messages. Their JSON must match Danwa's
+`JoinConversationRequest`, `PostMessageRequest` (`author`, `content`, `operationKey`),
+`AddMessageEmbellishmentRequest` and the page of `MessageView` that
+`GET /conversations/{conversationId}/messages` returns. The mention route is
 `/conversations/{conversationId}/messages/{messageId}/embellishments`; the pinned client
-still calls an older route. An operation key is at most 128 characters.
+still calls an older route. An operation key is at most 128 characters. Leave
+`mentionTargets` out of the post: it makes Danwa record a different kind of mention, which
+does not produce the addressed event. `DanwaPack.Conversation` exports the `ThreadReader`
+built on that read.
 
 Commits follow Conventional Commits and end with:
 
@@ -570,3 +715,9 @@ Intention: intention_01mb3y4ymheeva8fwnq3r6k1fc
 Revision, 2026-12-30: adopted into MasterPlan 32 so that peer conversations do not depend on
 Kikan. Danwa code now lives in the packages plans 179 and 180 create, and the reply-author fix
 moved to plan 180.
+
+Revision, 2026-12-30: reviewed against Shikigami and Danwa's source before implementation.
+M3 now gives every turn the recent thread, identifies a round by the message that opened
+it, builds the operation key from the post, and joins a participant only when needed. M1
+says why a single agent needs the setting. The live run uses its own topic, measures each
+hop, and names the Kikan stack as the one thing that may need the user.

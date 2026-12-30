@@ -10,6 +10,12 @@ provenance:
     model: "claude-opus-5-6"
     harness: "claude-code"
     at: 2026-12-30T17:05:51Z
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-30T17:27:01Z
+      mode: "update"
+      note: "Architecture review before implementation: thread context, round rule, fewer Danwa calls, EP-2 mention limit, isolated live topic"
 ---
 
 # Let agents hold peer conversations through Danwa without Kikan
@@ -32,6 +38,11 @@ and read its reply under the agent's own name. With one more setting, that agent
 a permitted peer, the peer answers, and the exchange stops at a limit. The Kikan distribution
 includes the same Danwa package and keeps its commands, settings, output kinds and
 authorization.
+
+The exchange must also be efficient, which here means three things. A message from one agent
+to another crosses Danwa once and starts exactly one agent. The agent that wakes reads the
+recent thread, so it does not spend part of its limited allowance asking what was said.
+The path between two agents adds a few seconds, which the live runs measure.
 
 Out of scope: a conversation channel with no outside service, Danwa's verified (Meibo) mode
 with several agents, messaging between different agent runtimes, objectives shared between
@@ -87,6 +98,16 @@ authored by a real Danwa participant, and a distribution to run its live checks 
 EP-3's second milestone, separate turns for each agent in one conversation, is kernel work
 that touches nothing in EP-1 or EP-2. It may be done early if the other plans are blocked.
 
+Start EP-3's first milestone as soon as EP-2 is complete. It binds each agent to its Danwa
+participant, which removes the limit EP-2 leaves (see Participant binding below).
+
+One thing outside this repository would simplify EP-3 but does not block it. Shikigami pins
+Danwa's client 166 commits back, because current Danwa needs an older Keiro. Danwa's working
+tree holds a draft plan to move to Keiro 0.29,
+`mori://shinzui/danwa/plans/45-upgrade-danwa-to-the-keiro-0-29-cohort`, which was empty and
+uncommitted on 2026-12-30. If it lands first, EP-3 may raise the pin and use Danwa's own
+request types in place of the ones it would write. Do not wait for it.
+
 
 ## Integration Points
 
@@ -107,6 +128,48 @@ kernel's `Shikigami.Trigger.Intake`, and passes the resolved peer directory thro
 authority is registered only by the standalone distribution, so a Kikan deployment cannot
 select it.
 
+**Participant binding**, the record of which Danwa participant an agent is. EP-2 does not
+have one. It runs every loaded agent that declares the event and signs the reply as
+whichever participant was mentioned. A deployment on EP-2 alone must therefore load one
+Danwa agent and read a topic that carries mentions of that agent only. Otherwise it answers
+mentions meant for others, under their names. EP-2 states this limit in its guide. EP-3's
+first milestone adds the binding in `sinks.danwa.peers` and removes the limit, and a
+deployment with a single agent should set it too.
+
+**Danwa's wire contract.** These facts were checked in Danwa's source at commit `1cffc55`,
+and both plans rely on them:
+
+- A post's `author` is decoded as a `part_` TypeID. Anything else gets HTTP 400. A valid id
+  that is not an active member gets 422 `participant_not_active`.
+- Only a `mention` embellishment on a message, with `agentParticipantId` in its payload,
+  leads to `danwa.message-addressed-to-agent`. The newer `mentionTargets` field and
+  `/mentions` route lead to a different event that carries no message text.
+- Danwa publishes one such event per message and participant. It drops the mention without
+  an error if the recipient had not joined as type `agent` before the mention was recorded.
+- A post with an `operationKey` returns the first message when it is repeated.
+
+EP-2 owns the test stub that applies the first rule. EP-3 owns `DanwaPack.Output.Wire`, the
+request types for the calls the pinned client cannot make.
+
+**Thread context**, the recent messages of a conversation as an agent's turn sees them.
+EP-3 owns it: the kernel defines `ThreadReader` beside the peer directory, the Danwa pack
+implements it with one bounded read, and the conversation workflow calls it inside steps
+that already exist. EP-2 does not read the thread.
+
+**The path between two agents.** One hop runs from the moment a reply is stored to the
+moment the addressed peer's turn starts. The reply waits for Shikigami's outbox publisher,
+which polls every second. The adapter posts and adds the mention. Danwa's worker turns the
+mention into an event, and its publisher sends it within a second. Shikigami's consumer
+queues a job, and the worker's queue polls every second. Expect two to four seconds in all.
+Two delays are much longer: Danwa waits 5 seconds when the mention arrives before its view
+of the message, and Shikigami waits 60 seconds when a message reaches an agent that already
+has one waiting. EP-2 records the delay for one agent, and EP-3 adds a metric and records
+each hop.
+
+**Live runs.** EP-2 and EP-3 both use the shared broker on `127.0.0.1:9092`. Other consumers
+may read `danwa.message-addressed.v1` there, so each plan creates a topic of its own, points
+its disposable Danwa at it and deletes it afterwards.
+
 **ADRs.** EP-1 records that Danwa is a pack which Kikan composes. EP-2 records how a
 standalone deployment authorizes a post. EP-3 records per-agent turns and the wake limit.
 
@@ -117,10 +180,33 @@ No child plan has started. The final gate for the whole initiative is one two-ag
 run live from the standalone distribution, then the same declarations and peer setting
 running in the Kikan distribution. EP-3 owns both runs.
 
+The Kikan run is the one step that may need the user. It needs a reachable Kikan-En that
+knows both agents, and a Danwa server in standalone mode, because verified mode is out of
+scope. If that stack is not reachable when EP-3 gets there, finish everything else, record
+the gate as open here and ask for it.
+
 
 ## Surprises & Discoveries
 
-(None yet.)
+These were found on 2026-12-30 by reading Shikigami and Danwa at commit `1cffc55`, before
+any child plan started. None has been checked against a running system yet.
+
+- Danwa refuses today's replies before it looks at membership. It decodes `author` as a
+  typed participant id, and Shikigami sends the agent's identity text. The default
+  `part_shikigami` fails the same way. EP-2's first milestone confirms this live.
+- An agent's turn sees only the messages addressed to that agent and its own replies
+  (`behaviorPayload` and `loadTurns` in `shikigami-core/src/Shikigami/Agent/Conversation.hs`).
+  With one set of turns per agent, a peer woken by `@researcher` would see that single
+  message and nothing the person asked. EP-3 now gives each turn the recent thread.
+- An output adapter is not told the outbox message id (`OutboxDelivery` in
+  `shikigami-core/src/Shikigami/Sink/Types.hs`). EP-3 planned to derive Danwa's
+  de-duplication key from it, and now derives the key from the post itself.
+- Two agents answering the same person's message would each have started a new round and
+  reset the wake count. EP-3 now identifies a round by the message that opened it.
+- EP-3 planned to join the author and every peer before each post. Only a peer that has not
+  yet spoken in the conversation needs it, so a steady exchange makes two calls a hop.
+- Danwa's checked-in `danwa-integration.dhall` publishes to `danwa.message-addressed.v1` on
+  the local broker, which is the shared one. The run steps in EP-2 and EP-3 used it as written.
 
 
 ## Decision Log
@@ -138,8 +224,36 @@ running in the Kikan distribution. EP-3 owns both runs.
   Rationale: A single agent needs that fix before peers matter, and it is the first thing a
   live run will show.
   Date: 2026-12-30
+- Decision: Keep Danwa as the only path between two agents. Do not hand a message to a peer
+  inside Shikigami.
+  Rationale: A turn is identified by Danwa's message id, which exists only after the post.
+  A local hand-off would need a second identity and its own de-duplication against the event
+  that still arrives. The path through Danwa costs a few seconds, which is small beside a
+  model call, and every message stays visible to people.
+  Date: 2026-12-30
+- Decision: Give each turn the recent thread, read from Danwa by the pack. This widens EP-3.
+  Rationale: The allowance is six wakes by default. A peer that cannot see the person's
+  question either guesses or spends a wake asking. One bounded read a turn is cheaper than
+  either, and it also serves a person who joins late and addresses the other agent.
+  Date: 2026-12-30
+- Decision: Leave the participant binding in EP-3, and state EP-2's limit in its guide.
+  Rationale: EP-2 is the shortest path to a real reply. The binding needs the kernel changes
+  that EP-3's first milestone makes anyway, and moving them forward would put peer types in
+  the single-agent plan.
+  Date: 2026-12-30
+- Decision: Live runs use a Kafka topic of their own on the shared broker.
+  Rationale: A consumer in another deployment that reads the default topic would run its own
+  agents on the demonstration's messages, and this one would run on theirs.
+  Date: 2026-12-30
 
 
 ## Outcomes & Retrospective
 
 (To be filled during and after implementation.)
+
+
+Revision, 2026-12-30: reviewed the architecture against Shikigami and Danwa's source before
+implementation. The three-plan split and its order stand. EP-3 gained thread context for each
+turn, a corrected round rule, a de-duplication key the adapter can compute and fewer Danwa
+calls a hop. EP-2 gained a stated limit on which mentions it answers. Both now run their live
+checks on a topic of their own.
