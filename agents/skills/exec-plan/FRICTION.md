@@ -182,6 +182,12 @@ Leave an entry `logged` when triage cannot yet decide. That is an ordinary state
 deficiency. Each update appends an `amended` record, so `generated` keeps who observed the
 friction, and appends to the bundle's `log.md`.
 
+Triage does not pause the work. Decide each entry from the evidence you have, without
+asking the user. Filing an issue in another project's tracker, and accepting friction on
+the house's behalf, are decisions for the repository's owners: when no one has made them,
+leave the entry `logged`, say what you would recommend in the retrospective, and carry on
+with the plan or with the next child plan.
+
 Then cite the entries in Outcomes & Retrospective by handle with their triage outcome, in
 one sentence each. Friction that recurred across several plans is a lesson worth a
 sentence in the retrospective and, when it changed durable project context, an ADR per
