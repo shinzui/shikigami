@@ -69,7 +69,7 @@ workers (one owner drives the others). Neither is a conversation between peers.
 
 ## Progress
 
-- [ ] M1. With two agents loaded, only the one that was addressed runs and replies.
+- [x] M1. With two agents loaded, only the one that was addressed runs and replies. (2026-12-30) Live, planner alone answered, as its own participant, and a mention of a participant nobody here holds woke no agent. Without the setting one agent answers as before. The model in this run was a script on localhost; see Surprises.
 - [ ] M2. Two agents addressed in the same conversation each keep their own session, turns and reply.
 - [ ] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit.
 - [ ] M4. An agent can open a thread to a peer, an operator can inspect the exchange, and the live walkthrough and guides are published.
@@ -87,6 +87,15 @@ These were found by reading both code bases while the plan was written.
   would share a journal, and two replies to one message could be treated as one.
 - An addressed message is matched on event type alone, so every agent that declares the
   event runs, whichever participant was addressed.
+
+Found while implementing, on 2026-12-30:
+
+- `OPENAI_API_KEY` is set on this machine, but OpenAI rejects it with 401 `invalid_api_key`,
+  and no other provider key is set. Live runs use a scripted model on localhost through
+  `behavior.base_url`. It exercises everything except a model's judgment about when to hand
+  over. The runs with a real model stay open until there is a working key.
+- A failed model call ends the turn with no reply and no log line
+  ([FRIC-171](../friction-log/171-a-conversation-turn-whose-model-call-fails-ends-with-no-reply-and-no-log-line.md)).
 
 A review on 2026-12-30 added these, from Shikigami's source and Danwa at commit `1cffc55`.
 

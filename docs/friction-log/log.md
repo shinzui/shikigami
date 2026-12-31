@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-31
+
+* **Addition**: FRIC-171 records slowdown interface friction with mori://shinzui/shikigami: A conversation turn whose model call fails ends with no reply and no log line
+
 * **Addition**: FRIC-170 records slowdown interface friction with mori://shinzui/danwa: Danwa's typed client refuses Danwa's own 204 answers
 
 ## 2026-12-28

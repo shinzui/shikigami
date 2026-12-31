@@ -100,9 +100,9 @@ These decisions shape the split:
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Move Danwa and the Kafka intake out of the Kikan binding | docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md | None | None | In Progress |
-| 2 | Run a Danwa agent without Kikan | docs/plans/180-run-a-danwa-agent-without-kikan.md | EP-1 | None | Not Started |
-| 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1 and EP-2 for M1, M3 and M4; none for M2 | None | Not Started |
+| 1 | Move Danwa and the Kafka intake out of the Kikan binding | docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md | None | None | Complete |
+| 2 | Run a Danwa agent without Kikan | docs/plans/180-run-a-danwa-agent-without-kikan.md | EP-1 | None | Complete |
+| 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1 and EP-2 for M1, M3 and M4; none for M2 | None | In Progress |
 
 
 ## Dependency Graph
@@ -233,21 +233,31 @@ standalone deployment authorizes a post. EP-3 records per-agent turns and the wa
 
 ## Progress
 
-EP-1 is in progress: the Danwa pack and the Kafka intake have moved. The final gate for the whole initiative is one two-agent exchange
-run live from the standalone distribution, then the same declarations and peer setting
-running in the Kikan distribution. EP-3 owns both runs.
+EP-1 and EP-2 are complete. EP-3 is in progress: only the agent that was addressed runs. The
+final gate for the whole initiative is one two-agent exchange run live from the standalone
+distribution, then the same declarations and peer setting running in the Kikan distribution.
+EP-3 owns both runs.
 
 The Kikan run is the one step that may need the user. It needs a reachable Kikan-En that
 knows both agents, and a Danwa server in standalone mode, because verified mode is out of
 scope. If that stack is not reachable when EP-3 gets there, finish everything else, record
 the gate as open here and ask for it.
 
-EP-3's live runs also need a model provider key. `OPENAI_API_KEY` was set in this machine's
-environment on 2026-12-30. If no key is configured when EP-3 gets there, treat it the same
-way: finish what does not need it, record the open runs here and ask.
+EP-3's live runs also need a model provider key. `OPENAI_API_KEY` is set on this machine, but
+OpenAI rejected it with 401 on 2026-12-30, and no other provider key is set. Until there is a
+working key, live runs use a scripted model on localhost and the run with a real model is
+open.
 
 
 ## Surprises & Discoveries
+
+Found while implementing:
+
+- Danwa's client refuses the empty answer Danwa's server gives to a join
+  ([FRIC-170](../friction-log/170-danwa-s-typed-client-refuses-danwa-s-own-204-answers.md)).
+  EP-2 handles it in the Danwa pack, and EP-3's joins go through the same function.
+- The package boundary test missed dependencies declared in a shared Cabal stanza. EP-1
+  fixed it, so its rules now hold for the packages EP-2 added.
 
 These were found on 2026-12-30 by reading Shikigami and Danwa at commit `1cffc55`, before
 any child plan started. None has been checked against a running system yet.

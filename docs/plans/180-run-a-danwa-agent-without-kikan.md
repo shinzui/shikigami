@@ -179,7 +179,23 @@ Found while implementing M1, on 2026-12-30:
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Complete on 2026-12-30. A person mentions an agent in Danwa and the agent answers under its
+own participant, with no Kikan package or service. Five live mentions were answered in 3.4 to
+3.9 seconds each ([transcript](../evidence/plan-180/first-answer.md)), and the
+[guide's](../user/danwa-agents.md) own commands reach an answer from an empty database.
+[ADR-157](../adr/0157-a-danwa-distribution-authorizes-its-own-posts-and-nothing-else.md) records
+the distribution.
+
+The pin raise worked, with one more Danwa package in `subdir`. The Kikan worker's Nix package
+builds for Linux with it, at `f073ffd7`. Three things were not foreseen:
+
+- Danwa's client refuses the empty answer Danwa's server gives to a join, after the join has
+  happened ([FRIC-170](../friction-log/170-danwa-s-typed-client-refuses-danwa-s-own-204-answers.md)).
+  The pack treats that one answer as success. Danwa should fix it.
+- The client reads only Danwa's own error format, so a proxy's 502 became a permanent
+  failure. The kernel now classifies such an answer by its status.
+- `sinks.danwa.agent_participant` no longer accepts its placeholder for a new thread. A
+  deployment that never set it sees its deliveries fail with a message naming the key.
 
 
 ## Context and Orientation
