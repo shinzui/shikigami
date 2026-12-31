@@ -2,6 +2,9 @@
 
 ## 2026-12-31
 
+* **Update**: FRIC-171 logged: Seen again on 2026-12-30: an endpoint answered 400 to two agents' second turns, and both exchanges stopped with worker.conversation.accepted as the last line.
+
+
 * **Addition**: FRIC-173 records slowdown interface friction with mori://shinzui/shikigami/packages/shikigami-core: A skill turn spends five one-second resume passes besides its model call
 
 

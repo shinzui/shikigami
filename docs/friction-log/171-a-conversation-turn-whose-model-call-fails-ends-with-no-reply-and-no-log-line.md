@@ -6,13 +6,17 @@ generated:
   by: "claude-code/claude-opus-5-6"
   at: "2026-12-31T02:42:36Z"
 frictionId: FRIC-171
-status: logged
+status: "logged"
 impact: slowdown
 kind: interface
 origin: "mori://shinzui/shikigami"
 affects: "mori://shinzui/shikigami"
 plan: "docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md"
 workaround: "Read shikigami.execution_attempts, or call the provider directly."
+amended:
+  - by: "claude-code/claude-opus-5-6"
+    at: "2026-12-31T04:23:27Z"
+    change: "Seen again on 2026-12-30: an endpoint answered 400 to two agents' second turns, and both exchanges stopped with worker.conversation.accepted as the last line."
 ---
 # A conversation turn whose model call fails ends with no reply and no log line
 

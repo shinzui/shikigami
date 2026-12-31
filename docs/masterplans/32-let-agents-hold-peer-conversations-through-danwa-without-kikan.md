@@ -235,11 +235,9 @@ standalone deployment authorizes a post. EP-3 records per-agent turns and the wa
 
 EP-1 and EP-2 are complete. EP-3 is implemented, and two agents hold a bounded exchange live
 from the standalone distribution
-([transcript](../evidence/plan-178/two-agents.md)). EP-3 stays In Progress for two runs that
-need something this machine does not have:
+([transcript](../evidence/plan-178/two-agents.md)). EP-3 stays In Progress for one run that
+needs something this machine does not have:
 
-- **An exchange with a real model.** `OPENAI_API_KEY` is set, but OpenAI rejected it with 401 on
-  2026-12-30, and no other provider key is set. The live runs used a scripted model on localhost.
 - **The same exchange in the Kikan distribution.** It needs a reachable Kikan-En that knows both
   agents, the Shomei client Kikan-En trusts, and a Danwa server in standalone mode. Verified mode
   is out of scope. The Kikan worker already accepts the same peer setting.
@@ -259,6 +257,9 @@ Found while implementing:
   ([FRIC-173](../friction-log/173-a-skill-turn-spends-five-one-second-resume-passes-besides-its-model-call.md)).
 - Two mistakes passed review and tests and showed up only in live runs: turn ids that collided
   between agents, and an example topic with a space.
+- One worker makes its model calls one after another, so a slow call delays every conversation
+  it serves. With three exchanges at once, and two calls that hung for 30 seconds, a hop took
+  12 to 67 seconds.
 
 These were found on 2026-12-30 by reading Shikigami and Danwa at commit `1cffc55`, before
 any child plan started. None has been checked against a running system yet.
@@ -367,10 +368,10 @@ are also unchecked against a running system.
 
 ## Outcomes & Retrospective
 
-As of 2026-12-30 the vision holds on the standalone distribution, with a scripted model. A
+As of 2026-12-30 the vision holds on the standalone distribution, with a real model. A
 person mentions one agent in Danwa, that agent asks another in the same thread, and the
 exchange ends by itself or at a limit the operator set. No Kikan package or service is involved.
-The Kikan distribution composes the same packages. Two runs remain open under Progress.
+The Kikan distribution composes the same packages. One run remains open under Progress.
 
 The three-plan split held. EP-1 moved code without changing behavior, EP-2 made a first real
 reply possible and exposed Danwa's rules, and EP-3 could then build on a known wire contract.

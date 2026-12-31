@@ -7,12 +7,43 @@ runs and disposable databases. The agents are
 [`planner` and `researcher`](../../../packs/danwa-distribution/agents/peers), with a wake limit
 of 6.
 
-**No real model was used.** The only provider key on this machine, `OPENAI_API_KEY`, is refused
-by OpenAI with 401. A scripted model on localhost answered at once, by fixed rules. The runs
-therefore say nothing about when a model chooses to hand over, or how good an answer is.
-Everything else is the shipped code.
+The first section used a real model. The sections after it used a scripted one, which answers at
+once by fixed rules: they show the limit and the timing. Everything else is the shipped code.
 
 In the tables, `…02q` is `planner`, `…02r` is `researcher` and `…02s` is the person.
+
+## With a real model
+
+At `cbcf67cb`, `claude-sonnet-5-6` answered under a Claude Code login, with no API key. The
+worker refuses a command-line provider
+([ADR 0140](../../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)),
+so it called an endpoint on localhost, which passed each request to `claudeCliProvider` of
+`baikai-claude` 0.8.0.0. The command line ran in an empty directory with its tools, settings and
+MCP servers off. The endpoint gave each call 30 seconds and one retry.
+
+| Started by | Wakes | How it ended |
+| --- | --- | --- |
+| A person asks `planner` for a plan that depends on a GHC version nobody knows | 2 | `planner` asked `researcher`, who said it could not confirm the version and how to check. `planner` put that check into the final plan. |
+| A person asks both to debate tabs and spaces, and not to stop until one is convinced | 4 | `researcher` was convinced, and `planner` summed up. |
+| Nobody: a run of `planner` | 1 | `planner` opened a thread and asked `researcher`, who knew of no such change. `planner` revised the plan. |
+| A person asks `planner` how to boil an egg | 0 | `planner` answered. |
+| A person asks `researcher` for a year | 0 | `researcher` answered. |
+
+The last two rows are from a run a few minutes earlier. In all five the last reply addressed
+nobody, and none reached the limit of 6. No reply addressed a name that is not permitted.
+
+Eleven model calls answered in 3.8 to 14.2 seconds each. Two of them had first hung: the
+endpoint ended the `claude` process after 30 seconds, and the second attempt answered. A hop took
+12 to 67 seconds while three exchanges ran at once, because of those hangs and because one worker
+makes these calls one after another.
+
+Two earlier attempts stalled, both because of the endpoint and not of Shikigami. It first
+refused requests that carried earlier turns. Then, before it had a deadline, one `claude` call
+had not returned after almost two minutes, and every other turn waited behind it. Why the calls
+hang is not known. The two requests of that run, sent three times each directly through Baikai,
+all answered in 3 to 6 seconds.
+When the endpoint refused a request, the worker logged nothing
+([FRIC-171](../../friction-log/171-a-conversation-turn-whose-model-call-fails-ends-with-no-reply-and-no-log-line.md)).
 
 ## An exchange that ends by itself
 
@@ -89,6 +120,6 @@ It is under the 10 seconds at which the plan asks for a fix.
 
 ## Not run
 
-- An exchange with a real model.
+- An exchange that a real model carries to the limit.
 - The same declarations and setting in the Kikan distribution under Kikan-En's authority. The
   Kikan worker accepts the setting: its `--check-config` passes with it.

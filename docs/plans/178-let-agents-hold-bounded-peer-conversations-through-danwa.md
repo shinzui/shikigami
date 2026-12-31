@@ -72,8 +72,8 @@ workers (one owner drives the others). Neither is a conversation between peers.
 - [x] M1. With two agents loaded, only the one that was addressed runs and replies. (2026-12-30) Live, planner alone answered, as its own participant, and a mention of a participant nobody here holds woke no agent. Without the setting one agent answers as before. The model in this run was a script on localhost; see Surprises.
 - [x] M2. Two agents addressed in the same conversation each keep their own session, turns and reply. (2026-12-30) Seven lane tests pass in `shikigami-core-postgres-test` (669 in all), and all seven fail when every agent is given the conversation's lane, which is what the code did before.
 - [x] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit. (2026-12-30) Live, two agents that always hand over stopped after 6 wakes, and the last reply woke nobody. 11 database tests and 12 adapter tests cover the acceptance list. Removing the join of a new peer fails 4 of the adapter tests.
-- [x] M4, all but the two runs below. An agent can open a thread to a peer, an operator can inspect the exchange, and the walkthrough and guides are published. (2026-12-30) One directly enqueued run opened a thread, and `admin conversations show` matched it ([transcript](../evidence/plan-178/two-agents.md)).
-- [ ] An exchange between the example agents with a real model. Needs a working provider key.
+- [x] M4, all but the Kikan run below. An agent can open a thread to a peer, an operator can inspect the exchange, and the walkthrough and guides are published. (2026-12-30) One directly enqueued run opened a thread, and `admin conversations show` matched it ([transcript](../evidence/plan-178/two-agents.md)).
+- [x] An exchange between the example agents with a real model. (2026-12-30) Five conversations with `claude-sonnet-5-6` through Baikai's Claude command-line provider: three used 1, 2 and 4 wakes and ended by themselves, and two needed none ([transcript](../evidence/plan-178/two-agents.md#with-a-real-model)).
 - [ ] The same declarations and setting complete one exchange in the Kikan distribution under Kikan-En's authority. Needs the user's Kikan stack. The Kikan worker's `--check-config` passes with the setting.
 
 
@@ -95,7 +95,9 @@ Found while implementing, on 2026-12-30:
 - `OPENAI_API_KEY` is set on this machine, but OpenAI rejects it with 401 `invalid_api_key`,
   and no other provider key is set. Live runs use a scripted model on localhost through
   `behavior.base_url`. It exercises everything except a model's judgment about when to hand
-  over. The runs with a real model stay open until there is a working key.
+  over. The runs with a real model
+  used a Claude Code login instead, through Baikai's command-line provider behind an endpoint
+  on localhost, because the worker refuses that provider.
 - Kioku keeps turn ids unique across sessions, and Shikigami built them from the message
   alone (`conversation:user:<message>`). Separate sessions were not enough: the second
   agent's first turn was refused. An `agent` lane's turn ids now name the agent as well.
@@ -278,7 +280,7 @@ A second review on 2026-12-30 added these, from Shikigami at `a3f619f2` and Danw
 
 ## Outcomes & Retrospective
 
-Implemented on 2026-12-30, with two live runs still open. Two agents talk in a Danwa thread
+Implemented on 2026-12-30, with one live run still open. Two agents talk in a Danwa thread
 that a person started or that one of them opened, each as its own participant and with its own
 memory of the thread, and they stop at the wake limit. The operator writes two declarations and
 one setting. Nothing needs Kikan.
@@ -286,8 +288,8 @@ one setting. Nothing needs Kikan.
 records the lanes and the limit, and the [guide](../user/danwa-agents.md#let-agents-ask-each-other)
 shows how to run it.
 
-What is not shown yet: how a real model behaves with these skills, because the runs used a
-scripted one, and an exchange in the Kikan distribution. The metrics are recorded in code, and
+With a real model the example skills hand over when a fact is missing and stop by themselves.
+What is not shown yet: an exchange in the Kikan distribution. The metrics are recorded in code, and
 no run exported them.
 
 Live runs found what tests had not. A database constraint refused the second agent's first turn
