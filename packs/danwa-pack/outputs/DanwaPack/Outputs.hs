@@ -7,7 +7,7 @@
 -- A declaration names a Danwa output as an 'OutputDecl': a kind and a JSON
 -- configuration. This module is the typed form of that configuration and the
 -- one place that converts between the two. The configuration also /directs/ the
--- post, by naming the @thread@ it replies in. The kernel never reads it; the
+-- post, by naming the @thread@ it replies in and its @author@. The kernel never reads it; the
 -- adapter does.
 module DanwaPack.Outputs
   ( danwaConversationKind,
@@ -52,15 +52,20 @@ data DanwaTarget = DanwaTarget
 -- thread whose opening line is the topic.
 data DanwaConversationOutput = DanwaConversationOutput
   { topic :: !Text,
-    thread :: !(Maybe DanwaTarget)
+    thread :: !(Maybe DanwaTarget),
+    -- | The Danwa participant who speaks. Absent means the participant this
+    -- deployment is configured with, @sinks.danwa.agent_participant@.
+    author :: !(Maybe (DeclarationCoordinate "danwa-participant"))
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON DanwaConversationOutput where
-  toJSON DanwaConversationOutput {topic, thread} = object (["topic" .= topic] <> ["thread" .= value | Just value <- [thread]])
+  toJSON DanwaConversationOutput {topic, thread, author} =
+    object (["topic" .= topic] <> ["thread" .= value | Just value <- [thread]] <> ["author" .= value | Just value <- [author]])
 
 instance FromJSON DanwaConversationOutput where
-  parseJSON = withObject "danwa.conversation" \fields -> DanwaConversationOutput <$> (fromMaybe "" <$> fields .:? "topic") <*> fields .:? "thread"
+  parseJSON = withObject "danwa.conversation" \fields ->
+    DanwaConversationOutput <$> (fromMaybe "" <$> fields .:? "topic") <*> fields .:? "thread" <*> fields .:? "author"
 
 danwaConversationOutput :: DanwaConversationOutput -> OutputDecl
 danwaConversationOutput = OutputDecl danwaConversationKind . Aeson.toJSON

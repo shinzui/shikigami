@@ -8,8 +8,10 @@ module DanwaPack.ConversationSpec (tests) where
 import DanwaPack (danwaPack)
 import DanwaPack.Conversation (AddressedMessage (..), addressedMessageEventType, danwaChannel)
 import DanwaPack.Output (danwaOutputRegistrations)
-import Data.Aeson (Value, eitherDecode, object, (.=))
+import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaTarget)
+import Data.Aeson (Value, eitherDecode, object, withObject, (.:?), (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.Types (parseEither)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), InboundMessage (..), channelForEventType)
@@ -85,11 +87,19 @@ tests =
         reply.config
           @?= object
             [ "topic" .= ("danwa-conversation" :: Text),
-              "thread" .= object ["conversationId" .= ("conv_public_1" :: Text), "parentMessageId" .= ("msg_public_1" :: Text)]
+              "thread" .= object ["conversationId" .= ("conv_public_1" :: Text), "parentMessageId" .= ("msg_public_1" :: Text)],
+              "author" .= ("part_agent_test" :: Text)
             ]
         case [registration | registration <- danwaOutputRegistrations, registration.kind == reply.kind] of
           [registration] -> registration.validate reply.config @?= Right ()
-          other -> assertFailure ("expected one danwa.conversation registration, found " <> show (length other))
+          other -> assertFailure ("expected one danwa.conversation registration, found " <> show (length other)),
+      -- Outputs are journaled, and a worker of the release before may deliver
+      -- one written by this release.
+      testCase "an output without an author is written as before, and the previous reader ignores one" do
+        Aeson.toJSON DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing} @?= object ["topic" .= ("support" :: Text)]
+        let written = Aeson.toJSON DanwaConversationOutput {topic = "support", thread = Nothing, author = Just (declarationCoordinate "part_agent_test")}
+            previousReader = withObject "danwa.conversation" \fields -> (,) <$> fields .:? "topic" <*> fields .:? "thread"
+        parseEither previousReader written @?= Right (Just ("support" :: Text), Nothing :: Maybe DanwaTarget)
     ]
 
 payload :: Value

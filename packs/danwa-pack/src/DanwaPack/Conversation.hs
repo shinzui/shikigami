@@ -91,7 +91,10 @@ danwaChannel =
                   DanwaTarget
                     { conversationId = declarationCoordinate (declarationCoordinateText message.conversationId),
                       parentMessageId = Just (declarationCoordinate (declarationCoordinateText message.messageId))
-                    }
+                    },
+              -- Whoever was addressed answers: the mention made that
+              -- participant a member of the conversation.
+              author = Just (declarationCoordinate (declarationCoordinateText message.agentParticipantId))
             }
     }
 

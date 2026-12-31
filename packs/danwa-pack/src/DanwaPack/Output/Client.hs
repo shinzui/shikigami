@@ -102,7 +102,8 @@ checkedPlace DanwaTarget {conversationId, parentMessageId} =
     <*> traverse (checked "the output's thread.parentMessageId" parseMessageId) parentMessageId
 
 -- | Post the behavior output into danwa, with dispatch-scoped propagation
--- headers.
+-- headers. The output's own author speaks; without one, the configured
+-- participant does.
 --
 -- The declared @topic@ is honored only when this opens a /fresh/ thread, and
 -- then as the first line of the opening message rather than as a conversation
@@ -115,8 +116,8 @@ checkedPlace DanwaTarget {conversationId, parentMessageId} =
 -- — and because rejecting it would invalidate manifests that are otherwise
 -- correct. What was not an option was continuing to accept it and do nothing.
 runDanwaWithHeaders :: ClientEnv -> [Header] -> DanwaConfig -> Maybe DeliveryGuard -> DanwaConversationOutput -> Value -> IO (Either DanwaError (DeclarationCoordinate "danwa-message"))
-runDanwaWithHeaders clientEnv headers config receipts DanwaConversationOutput {topic, thread} output =
-  withChecked ((,) <$> configuredAuthor config <*> traverse checkedPlace thread) \(author, place) -> case place of
+runDanwaWithHeaders clientEnv headers config receipts DanwaConversationOutput {topic, thread, author = declared} output =
+  withChecked ((,) <$> maybe (configuredAuthor config) (checked "the output's author" parseParticipantId) declared <*> traverse checkedPlace thread) \(author, place) -> case place of
     Just existing -> post clientEnv headers author existing (renderDanwaContent output)
     Nothing -> postToFreshConversation clientEnv headers author receipts (withTopicLine topic (renderDanwaContent output))
 

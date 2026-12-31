@@ -44,7 +44,7 @@ tests =
       -- service is unreachable, so a post would fail as a delivery.
       testCase "an agent with no output grant posts nothing" do
         service <- testDanwaService unreachableDanwa
-        result <- dispatchDanwa (danwaDispatch service) {grants = StaticGrants Map.empty} (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing}) (object ["summary" .= ("hello" :: Text)])
+        result <- dispatchDanwa (danwaDispatch service) {grants = StaticGrants Map.empty} (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing}) (object ["summary" .= ("hello" :: Text)])
         case result.outcome of
           DeniedOutcome _ -> pure ()
           other -> assertFailure ("expected a refusal before delivery, got " <> show other)

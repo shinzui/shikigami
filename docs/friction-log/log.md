@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-31
+* **Addition**: FRIC-170 records slowdown interface friction with mori://shinzui/danwa: Danwa's typed client refuses Danwa's own 204 answers
+
 ## 2026-12-28
 
 * **Update**: FRIC-169 accepted: Two consecutive probes completed using the same profile isolation and network checks.

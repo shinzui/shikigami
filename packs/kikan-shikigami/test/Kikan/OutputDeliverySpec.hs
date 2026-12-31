@@ -473,7 +473,7 @@ danwaReuse databaseFixture = do
   server <- newDanwaServer
   posts <- newIORef (0 :: Int)
   testWithApplication (pure (flakyDanwaApp server posts)) \port ->
-    (withFixture databaseFixture) "danwa-reuse" [(danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing})] unreachableKizashi (danwaAt port) \deps appEnv pool runJob -> do
+    (withFixture databaseFixture) "danwa-reuse" [(danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing})] unreachableKizashi (danwaAt port) \deps appEnv pool runJob -> do
       [row] <- runWorkflowAndRows deps appEnv runJob
       firstOutcome <- runEff (AgentWorkflow.publishSinkIntent deps row)
       firstError <- case firstOutcome of

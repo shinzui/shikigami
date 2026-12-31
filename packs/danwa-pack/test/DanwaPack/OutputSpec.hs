@@ -40,11 +40,15 @@ danwaTests =
         outcome @?= Delivered (declarationCoordinate postedMessage)
         postedMessages server >>= (@?= [PostedMessage {conversation = freshConversation, parent = Nothing, author = agentParticipant, content = "[support]\nfresh thread text"}]),
       testCase "a declaration with no topic is denied before opening an unaddressable thread" do
-        (outcome, server) <- deliver nobody id (danwaConversationOutput DanwaConversationOutput {topic = "", thread = Nothing}) (object ["summary" .= ("fresh thread text" :: Text)])
+        (outcome, server) <- deliver nobody id (danwaConversationOutput DanwaConversationOutput {topic = "", thread = Nothing, author = Nothing}) (object ["summary" .= ("fresh thread text" :: Text)])
         case outcome of
           AuthorizationFailed reason -> assertBool "the missing exact target is explicit" ("invalid coordinates" `Text.isInfixOf` reason)
           other -> assertFailure ("expected fail-closed authorization, got " <> show other)
         startedConversations server >>= (@?= 0),
+      testCase "the output's author speaks instead of the configured participant" do
+        (outcome, server) <- deliver (`openThread` [mentionedParticipant]) id (inThread thread (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing, author = Just (declarationCoordinate mentionedParticipant)})) sampleOutput
+        outcome @?= Delivered (declarationCoordinate postedMessage)
+        fmap (.author) <$> postedMessages server >>= (@?= [mentionedParticipant]),
       testCase "an author who has not joined is refused for good, with Danwa's reason" do
         (outcome, server) <- deliver (`openThread` [personParticipant]) id (inThread thread support) sampleOutput
         outcome @?= PermanentFailure "danwa answered 422 participant_not_active"
@@ -64,7 +68,11 @@ danwaTests =
     ]
 
 support :: OutputDecl
-support = danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing}
+support = danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing}
+
+-- | A second agent, which this deployment is not configured with.
+mentionedParticipant :: Text
+mentionedParticipant = "part_01h455vb4pex5vsknk084sn03a"
 
 thread :: DanwaTarget
 thread = DanwaTarget {conversationId = declarationCoordinate threadConversation, parentMessageId = Just (declarationCoordinate threadMessage)}
