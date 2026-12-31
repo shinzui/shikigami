@@ -8,12 +8,11 @@ module DanwaPack.Approval
 where
 
 import DanwaPack.Output (DanwaService (..), loadDanwaService)
-import DanwaPack.Output.Client (DanwaError (..), postText, renderDanwaError)
+import DanwaPack.Output.Client (DanwaError, danwaErrorIsPermanent, postText, renderDanwaError)
 import DanwaPack.Outputs (danwaApprovalChannel)
 import Data.Bifunctor (bimap)
 import Shikigami.Agent.Approval.Workflow (ApprovalNotificationError (..))
 import Shikigami.Approval.Channel (ApprovalChannelAdapter (..), ApprovalChannelRegistration (..), renderApprovalMessage)
-import Shikigami.Sink.Http (httpFailureIsPermanent)
 
 -- | Danwa is the preferred channel: a composition that sets no
 -- @approval.channel@ asks through it. The opaque awakeable token is sent only
@@ -28,9 +27,6 @@ danwaAsk service = ApprovalChannelAdapter \reviewId awakeableId deadline request
   bimap classifyDanwa (const ()) <$> postText service.client service.config (renderApprovalMessage reviewId awakeableId deadline request)
 
 classifyDanwa :: DanwaError -> ApprovalNotificationError
-classifyDanwa failure = case failure of
-  DanwaHttpError httpFailure
-    | httpFailureIsPermanent httpFailure -> PermanentNotification (renderDanwaError failure)
-    | otherwise -> TransientNotification (renderDanwaError failure)
-  DanwaReceiptFailure _ -> PermanentNotification "danwa receipt failure"
-  DanwaUsageError _ -> PermanentNotification "danwa usage failure"
+classifyDanwa failure
+  | danwaErrorIsPermanent failure = PermanentNotification (renderDanwaError failure)
+  | otherwise = TransientNotification (renderDanwaError failure)

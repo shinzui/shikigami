@@ -398,8 +398,8 @@ constraints:
 source-repository-package
   type: git
   location: https://github.com/shinzui/danwa.git
-  tag: 301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9
-  subdir: danwa-core danwa-api danwa-client
+  tag: b71cc776fece82883366e02de4c3bdf01630d024
+  subdir: danwa-core danwa-api danwa-client danwa-migrations
 
 -- en has no released package or source tag. kikan-en-client verifies decision
 -- proofs against this exact generic engine revision.

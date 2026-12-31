@@ -65,8 +65,10 @@ library
     base,
     danwa-api,
     danwa-client,
+    danwa-core,
     danwa-pack:outputs,
     http-types,
+    mtl,
     servant-client,
     shikigami-core:flow-sdk,
     shikigami-core:pack-sdk,
@@ -78,15 +80,23 @@ library test-support
   import: common
   visibility: public
   hs-source-dirs: test-support
-  exposed-modules: DanwaPack.Fixture.Dispatch
+  exposed-modules:
+    DanwaPack.Fixture.Dispatch
+    DanwaPack.Fixture.Server
+
   build-depends:
     aeson,
     base,
+    containers,
+    danwa-api,
+    danwa-core,
     danwa-pack,
     http-types,
     servant-client,
     shikigami-core,
     text,
+    time,
+    wai,
 
 test-suite danwa-pack-test
   import: common
@@ -112,6 +122,7 @@ test-suite danwa-pack-test
     containers,
     danwa-api,
     danwa-client,
+    danwa-core,
     danwa-pack,
     danwa-pack:outputs,
     danwa-pack:test-support,

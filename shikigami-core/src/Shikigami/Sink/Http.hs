@@ -242,10 +242,18 @@ classifyStatus code
 classifyTypedClientError :: ClientError -> HttpFailure
 classifyTypedClientError = \case
   FailureResponse _ response -> classifyStatus (statusCode (responseStatusCode response))
-  DecodeFailure {} -> PermanentHttpFailure InvalidResponse
-  UnsupportedContentType {} -> PermanentHttpFailure InvalidResponse
-  InvalidContentTypeHeader {} -> PermanentHttpFailure InvalidResponse
+  DecodeFailure _ response -> unreadable response
+  UnsupportedContentType _ response -> unreadable response
+  InvalidContentTypeHeader response -> unreadable response
   ConnectionError wrapped -> classifyTypedClientException wrapped
+  where
+    -- An API that declares its error bodies makes the client read them. A proxy
+    -- in front of it answers 503 in its own format, which must stay a 503.
+    unreadable response
+      | code >= 400 = classifyStatus code
+      | otherwise = PermanentHttpFailure InvalidResponse
+      where
+        code = statusCode (responseStatusCode response)
 
 -- | Run one generated servant-client action (a service binding's typed
 -- client, Danwa's for one) while catching both servant errors and the

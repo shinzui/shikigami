@@ -14,6 +14,7 @@ module DanwaPack.Fixture.Dispatch
   )
 where
 
+import DanwaPack.Fixture.Server qualified as Server
 import DanwaPack.Output (DanwaService (..), danwaConversationAdapter)
 import DanwaPack.Settings (DanwaConfig (..))
 import Data.Aeson (Value)
@@ -47,7 +48,7 @@ testDanwaService config = do
 -- | Port 1 is not listening; a case that accidentally reaches Danwa fails
 -- loudly rather than quietly succeeding against a real one.
 unreachableDanwa :: DanwaConfig
-unreachableDanwa = DanwaConfig {baseUrl = "http://localhost:1", agentParticipant = declarationCoordinate "part_agent_test"}
+unreachableDanwa = DanwaConfig {baseUrl = "http://localhost:1", agentParticipant = declarationCoordinate Server.agentParticipant}
 
 data DanwaDispatch = DanwaDispatch
   { service :: !DanwaService,

@@ -6,6 +6,7 @@
 -- displayed, read only here.
 module DanwaPack.Settings
   ( danwaSettings,
+    participantKey,
     DanwaConfig (..),
     DanwaEndpoint (..),
     loadDanwaEndpoint,
@@ -26,7 +27,7 @@ tokenKey = "credentials.sinks.danwa.token"
 danwaSettings :: [PackSetting]
 danwaSettings =
   [ text baseUrlKey "SHIKIGAMI_SINKS_DANWA_BASE_URL" "Base URL of the danwa conversation server" "a base URL" "local-danwa" "The local danwa server" "http://localhost:8080",
-    text participantKey "SHIKIGAMI_SINKS_DANWA_AGENT_PARTICIPANT" "danwa participant id Shikigami authors messages as" "a non-empty participant id" "danwa-agent" "Participant id Shikigami authors messages as" "part_shikigami",
+    text participantKey "SHIKIGAMI_SINKS_DANWA_AGENT_PARTICIPANT" "danwa participant id Shikigami authors messages as" "a Danwa participant id (part_…)" "danwa-agent" "Participant id Shikigami authors messages as" "part_shikigami",
     PackSetting
       { key = tokenKey,
         environment = "SHIKIGAMI_DANWA_TOKEN",

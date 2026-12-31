@@ -1209,7 +1209,7 @@
       ],
       "flags": {},
       "source": {
-        "repository": "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+        "repository": "shinzui/danwa/b71cc776fece82883366e02de4c3bdf01630d024",
         "subdir": "danwa-api",
         "type": "github"
       },
@@ -1221,7 +1221,7 @@
       ],
       "flags": {},
       "source": {
-        "repository": "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+        "repository": "shinzui/danwa/b71cc776fece82883366e02de4c3bdf01630d024",
         "subdir": "danwa-client",
         "type": "github"
       },
@@ -1233,8 +1233,20 @@
       ],
       "flags": {},
       "source": {
-        "repository": "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+        "repository": "shinzui/danwa/b71cc776fece82883366e02de4c3bdf01630d024",
         "subdir": "danwa-core",
+        "type": "github"
+      },
+      "version": "0.1.0.0"
+    },
+    "danwa-migrations": {
+      "components": [
+        "lib:configuration"
+      ],
+      "flags": {},
+      "source": {
+        "repository": "shinzui/danwa/b71cc776fece82883366e02de4c3bdf01630d024",
+        "subdir": "danwa-migrations",
         "type": "github"
       },
       "version": "0.1.0.0"
@@ -5353,11 +5365,11 @@
       "rev": "469eaedc66be6e7629954bfd631b1842a968a33a",
       "type": "github"
     },
-    "shinzui/danwa/301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9": {
-      "narHash": "sha256-ndNRlaco18W5JLeLIKkHKt4U2dRoC/bV/CdFjViXS4I=",
+    "shinzui/danwa/b71cc776fece82883366e02de4c3bdf01630d024": {
+      "narHash": "sha256-kMoFY7T6UKWZek/9VDgFvImQgk9RIL/Phno5sOM44+8=",
       "owner": "shinzui",
       "repo": "danwa",
-      "rev": "301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9",
+      "rev": "b71cc776fece82883366e02de4c3bdf01630d024",
       "type": "github"
     },
     "shinzui/en/51edaab17473f7b9310f8802ccffd23bac5e4a9e": {

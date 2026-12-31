@@ -7,12 +7,15 @@ module DanwaPack.TypedClientSpec (tests) where
 
 import Danwa.Client qualified as Danwa
 import Danwa.Conversation.Api qualified as Conversation
+import Danwa.Id (ParticipantId, parseConversationId, parseParticipantId)
+import DanwaPack.Fixture.Server (agentParticipant, freshConversation)
+import Data.Aeson (encode)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Network.HTTP.Types (Header, hAuthorization, hContentType, status200)
+import Network.HTTP.Types (Header, hAuthorization, hContentType, status200, status503)
 import Network.Wai (Application, requestHeaders, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (testWithApplication)
 import Servant.Client (ClientEnv, mkClientEnv, parseBaseUrl)
@@ -52,13 +55,22 @@ danwaTests =
             Left (PermanentHttpFailure (ResponseTooLarge limit)) -> byteLimit limit @?= 1_024
             Left other -> assertFailure ("expected an oversized danwa response, got " <> show other)
             Right _ -> assertFailure "an oversized danwa response succeeded",
+      -- The typed client reads the errors Danwa declares, so an answer in
+      -- another format is unreadable to it. The status still decides.
+      testCase "a proxy's 503 is a transient failure, not an unreadable response" do
+        testWithApplication (pure \_ respond -> respond (responseLBS status503 [(hContentType, "text/html")] "<p>busy</p>")) \port -> do
+          clientEnv <- danwaClientEnv port defaultLimits Nothing
+          runTypedClient clientEnv (Danwa.startConversation startConversation) >>= \case
+            Left (TransientHttpFailure (UnexpectedStatus 503)) -> pure ()
+            Left other -> assertFailure ("expected a transient 503, got " <> show other)
+            Right _ -> assertFailure "a 503 succeeded",
       testCase "danwa rejects an oversized generated request before the stub sees it" do
         calls <- newIORef (0 :: Int)
         let limits = limitsAt 1_024 1_024
             oversized =
               Conversation.StartConversationRequest
-                { Conversation.startedBy = Text.replicate 2_000 "a",
-                  Conversation.kind = "thread",
+                { Conversation.startedBy = participant,
+                  Conversation.kind = Text.replicate 2_000 "a",
                   Conversation.parentConversationId = Nothing
                 }
         testWithApplication (pure (countRequests calls)) \port -> do
@@ -114,14 +126,24 @@ danwaClientEnv port httpLimits source = do
 startConversation :: Conversation.StartConversationRequest
 startConversation =
   Conversation.StartConversationRequest
-    { Conversation.startedBy = "part_agent_test",
+    { Conversation.startedBy = participant,
       Conversation.kind = "thread",
       Conversation.parentConversationId = Nothing
     }
 
+participant :: ParticipantId
+participant = either (error . Text.unpack) id (parseParticipantId agentParticipant)
+
 danwaResponse :: LBS.ByteString
 danwaResponse =
-  "{\"conversationId\":\"conv_stub\",\"status\":\"active\",\"kind\":\"thread\",\"startedBy\":\"part_agent_test\",\"parentConversationId\":\"\"}"
+  encode
+    Conversation.ConversationResponse
+      { Conversation.conversationId = either (error . Text.unpack) id (parseConversationId freshConversation),
+        Conversation.status = "active",
+        Conversation.kind = "thread",
+        Conversation.startedBy = participant,
+        Conversation.parentConversationId = Nothing
+      }
 
 padJson :: Int -> LBS.ByteString -> LBS.ByteString
 padJson size bytes

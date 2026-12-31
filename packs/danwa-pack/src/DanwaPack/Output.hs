@@ -11,7 +11,7 @@ module DanwaPack.Output
 where
 
 import Control.Monad (void)
-import DanwaPack.Output.Client (DanwaError (..), renderDanwaError, runDanwaWithHeaders)
+import DanwaPack.Output.Client (DanwaError, danwaErrorIsPermanent, renderDanwaError, runDanwaWithHeaders)
 import DanwaPack.Outputs
 import DanwaPack.Settings (DanwaConfig (..), DanwaEndpoint (..), loadDanwaEndpoint)
 import Data.Aeson (Value (Null))
@@ -23,7 +23,7 @@ import Shikigami.Agent.DeclarationValue
 import Shikigami.Output
 import Shikigami.Output.Registration (AdapterContext (..), OutputRegistration (..))
 import Shikigami.Sink.Auth (packSecretToken, staticTokenSource)
-import Shikigami.Sink.Http (httpFailureIsPermanent, newTypedClientManager, renderHttpFailure)
+import Shikigami.Sink.Http (newTypedClientManager)
 import Shikigami.Sink.Types
 
 -- | The endpoint and the client the output and the approval channel share. The
@@ -72,12 +72,9 @@ danwaConversationAdapter service =
     target DanwaConversationOutput {topic, thread} = maybe topic (\DanwaTarget {conversationId} -> declarationCoordinateText conversationId) thread :| []
     dispatch delivery config =
       either danwaFailure (Delivered . declarationCoordinate . declarationCoordinateText)
-        <$> runDanwaWithHeaders service.client delivery.traceHeaders service.config delivery.identity delivery.receipts config delivery.result
+        <$> runDanwaWithHeaders service.client delivery.traceHeaders service.config delivery.receipts config delivery.result
 
 danwaFailure :: DanwaError -> SinkOutcome
-danwaFailure failure = case failure of
-  DanwaHttpError httpFailure
-    | httpFailureIsPermanent httpFailure -> PermanentFailure (renderHttpFailure httpFailure)
-    | otherwise -> Failed (renderHttpFailure httpFailure)
-  DanwaReceiptFailure _ -> Failed (renderDanwaError failure)
-  DanwaUsageError _ -> PermanentFailure (renderDanwaError failure)
+danwaFailure failure
+  | danwaErrorIsPermanent failure = PermanentFailure (renderDanwaError failure)
+  | otherwise = Failed (renderDanwaError failure)

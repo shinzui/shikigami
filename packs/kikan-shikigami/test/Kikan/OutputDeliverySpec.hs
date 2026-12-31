@@ -4,6 +4,7 @@ import Control.Exception (bracket)
 import Control.Lens ((&), (.~))
 import Control.Monad (filterM, void)
 import DanwaPack.Fixture.Dispatch (unreachableDanwa)
+import DanwaPack.Fixture.Server (DanwaServer, agentParticipant, danwaApplication, freshConversation, newDanwaServer, startedConversations)
 import DanwaPack.Settings (DanwaConfig (..))
 import Data.Aeson (Result (..), eitherDecode, encode, fromJSON, object, (.=))
 import Data.Aeson qualified as Aeson
@@ -469,16 +470,16 @@ terminalReconciliation databaseFixture =
 
 danwaReuse :: DatabaseFixture -> IO ()
 danwaReuse databaseFixture = do
-  starts <- newIORef (0 :: Int)
+  server <- newDanwaServer
   posts <- newIORef (0 :: Int)
-  testWithApplication (pure (flakyDanwaApp starts posts)) \port ->
+  testWithApplication (pure (flakyDanwaApp server posts)) \port ->
     (withFixture databaseFixture) "danwa-reuse" [(danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing})] unreachableKizashi (danwaAt port) \deps appEnv pool runJob -> do
       [row] <- runWorkflowAndRows deps appEnv runJob
       firstOutcome <- runEff (AgentWorkflow.publishSinkIntent deps row)
       firstError <- case firstOutcome of
         Outbox.PublishFailed err -> pure err
         other -> assertFailure ("first message post should be retryable, got " <> show other)
-      startCount <- readIORef starts
+      startCount <- startedConversations server
       postCount <- readIORef posts
       assertEqual ("first attempt should start once; publish error: " <> Text.unpack firstError) 1 startCount
       assertEqual ("first attempt should reach the message post; publish error: " <> Text.unpack firstError) 1 postCount
@@ -486,20 +487,20 @@ danwaReuse databaseFixture = do
         expectRight "lookup conversation receipt"
           =<< Delivery.lookupDelivery pool (Delivery.subReceiptKey (Integration.messageId (rowEvent row)) "conv")
       case subReceipt of
-        Just Delivery.DeliveryReceipt {Delivery.status = Delivery.ConversationStarted, Delivery.detail = Just (Delivery.DownstreamReference recorded)} -> declarationCoordinateText recorded @?= "conv_stub"
+        Just Delivery.DeliveryReceipt {Delivery.status = Delivery.ConversationStarted, Delivery.detail = Just (Delivery.DownstreamReference recorded)} -> declarationCoordinateText recorded @?= freshConversation
         other -> assertFailure ("expected the started conversation receipt after " <> Text.unpack firstError <> ", got " <> show other)
       let sql query = expectRight "conversation receipt SQL" =<< Pool.use pool (Session.statement () (preparable query Encoders.noParams Decoders.noResult))
       sql "UPDATE shikigami.sink_deliveries SET detail=NULL WHERE status='conversation-started'"
       runEff (AgentWorkflow.publishSinkIntent deps row) >>= \case
         Outbox.PublishFailed _ -> pure ()
         other -> assertFailure ("missing conversation locator authorized another effect: " <> show other)
-      assertEqual "unreadable receipt cannot create a replacement conversation" 1 =<< readIORef starts
+      assertEqual "unreadable receipt cannot create a replacement conversation" 1 =<< startedConversations server
       assertEqual "unreadable receipt cannot post another message" 1 =<< readIORef posts
-      sql "UPDATE shikigami.sink_deliveries SET detail='conv_stub' WHERE status='conversation-started'"
+      sql ("UPDATE shikigami.sink_deliveries SET detail='" <> freshConversation <> "' WHERE status='conversation-started'")
       Delivery.lookupDelivery pool (Delivery.subReceiptKey (Integration.messageId (rowEvent row)) "conv") >>= (@?= Right subReceipt)
       secondOutcome <- runEff (AgentWorkflow.publishSinkIntent deps row)
       assertEqual "retry posts successfully" Outbox.PublishSucceeded secondOutcome
-      assertEqual "retry reuses the first conversation" 1 =<< readIORef starts
+      assertEqual "retry reuses the first conversation" 1 =<< startedConversations server
       assertEqual "one failed and one successful post" 2 =<< readIORef posts
 
 orderingIsolation :: DatabaseFixture -> IO ()
@@ -751,56 +752,20 @@ rejectingKanmonApp requests _ respond = do
   modifyIORef' requests (+ 1)
   respond (responseLBS status403 [] "forbidden")
 
-flakyDanwaApp :: IORef Int -> IORef Int -> Application
-flakyDanwaApp starts posts request respond =
-  case (requestMethod request, pathInfo request) of
-    ("POST", ["conversations"]) -> do
-      modifyIORef' starts (+ 1)
-      respond
-        ( responseLBS
-            status200
-            [(hContentType, "application/json")]
-            ( encode
-                ( object
-                    [ "conversationId" .= ("conv_stub" :: Text),
-                      "status" .= ("active" :: Text),
-                      "kind" .= ("thread" :: Text),
-                      "startedBy" .= ("part_agent_test" :: Text),
-                      "parentConversationId" .= ("" :: Text)
-                    ]
-                )
-            )
-        )
-    ("POST", ["conversations", "conv_stub", "participants"]) ->
-      respond (responseLBS status204 [] "")
-    ("POST", ["conversations", "conv_stub", "messages"]) -> do
-      modifyIORef' posts (+ 1)
-      attempt <- readIORef posts
-      if attempt == 1
-        then respond (responseLBS status500 [] "retry")
-        else
-          respond
-            ( responseLBS
-                status200
-                [(hContentType, "application/json")]
-                ( encode
-                    ( object
-                        [ "messageId" .= ("msg_stub" :: Text),
-                          "conversationId" .= ("conv_stub" :: Text),
-                          "author" .= ("part_agent_test" :: Text),
-                          "content" .= ("reply" :: Text),
-                          "postedAt" .= ("2026-08-21T00:00:00Z" :: Text)
-                        ]
-                    )
-                )
-            )
-    _ -> respond (responseLBS status404 [] "not found")
+-- | Danwa behind a proxy that answers the first message post itself.
+flakyDanwaApp :: DanwaServer -> IORef Int -> Application
+flakyDanwaApp server posts request respond = case pathInfo request of
+  ["conversations", _, "messages"] -> do
+    modifyIORef' posts (+ 1)
+    attempt <- readIORef posts
+    if attempt == 1 then respond (responseLBS status500 [] "retry") else danwaApplication server request respond
+  _ -> danwaApplication server request respond
 
 kizashiAt :: Int -> KizashiConfig
 kizashiAt port = KizashiConfig {baseUrl = localBaseUrl port, defaultRecipient = (declarationCoordinate "recipient")}
 
 danwaAt :: Int -> DanwaConfig
-danwaAt port = DanwaConfig {baseUrl = localBaseUrl port, agentParticipant = (declarationCoordinate "part_agent_test")}
+danwaAt port = DanwaConfig {baseUrl = localBaseUrl port, agentParticipant = (declarationCoordinate agentParticipant)}
 
 unreachableKizashi :: KizashiConfig
 unreachableKizashi = KizashiConfig {baseUrl = "http://localhost:1", defaultRecipient = (declarationCoordinate "recipient")}

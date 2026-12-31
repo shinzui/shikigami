@@ -56,7 +56,7 @@ author fix applies in the Kikan distribution.
 
 ## Progress
 
-- [ ] M1. A standalone distribution takes a mention from a live Danwa server, runs the agent and is authorized to send the reply. What Danwa answers is recorded.
+- [x] M1. A standalone distribution takes a mention from a live Danwa server, runs the agent and is authorized to send the reply. What Danwa answers is recorded. (2026-12-30)
 - [ ] M2. The reply appears in the live thread under the addressed agent's participant, and new threads work too.
 - [ ] M3. The setup guide, ADR and live transcript are published.
 
@@ -100,6 +100,26 @@ A second review on 2026-12-30 added these, from Shikigami's source and Danwa at 
 - The worker builds the configured authority in every trust tier, and `trust.tier`
   defaults to `contained`. Nothing in the kernel stops `danwa-grants` under `multi-tenant`,
   because an authority is built from the logger and the pack settings only.
+
+Found while implementing M1, on 2026-12-30:
+
+- The first finding above is confirmed live. With Danwa at `b71cc77` and the old client pin, a
+  mention led to one conversation turn, two `authority.decided` rows (`allowed`,
+  `reference: danwa-grants`, one at enqueue and one at delivery), and one delivery. Danwa
+  answered 400, and the receipt is `dead` with "permanent HTTP failure: unexpected status 400":
+
+  ```text
+  {"code":"invalid_request_body","detail":"Invalid JSON request body","status":400,…}
+  ```
+
+  A valid participant id that has not joined gets 422 `participant_not_active`.
+- The package boundary check did not see a dependency that a stanza inherits from a `common`
+  stanza, or one written on the `build-depends:` line itself. The planted Kikan dependency
+  this milestone asks for passed the check. The parser now reads both, which tightened every
+  package rule and exposed one old case: `shikigami-core:postgres-fixtures`, a library of test
+  fixtures, uses the migrations test support. The rule now names it as a fixture library that
+  only test suites may depend on.
+- Port 8080 was in use on this machine, so the live runs put Danwa on 8097.
 
 
 ## Decision Log

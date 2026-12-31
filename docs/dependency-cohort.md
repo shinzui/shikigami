@@ -783,3 +783,15 @@ dependencies (`process`, `Win32`) are not in this solve, so ADR 0125's rule that
 library does not link `process` still holds. The regenerated
 `nix/qualification/cohort.json` adds only this package; every other version and immutable
 repository selection is unchanged.
+
+## Danwa client — 2026-12-30
+
+[Plan 180](plans/180-run-a-danwa-agent-without-kikan.md) moves the Danwa pin from
+`301bc1b381fb1baa253b9ba5fce5735e6d0a8ca9` to `b71cc776fece82883366e02de4c3bdf01630d024`,
+the first pin whose client carries Danwa's checked ids and declared error bodies. Danwa
+servers since then refuse a post whose author is not a participant id.
+
+`danwa-core` now needs the `configuration` library of `danwa-migrations`, so that package
+joins `danwa-core`, `danwa-api` and `danwa-client` in `cabal.project` and in
+`nix/qualification/cohort.json`. Every other package version and immutable repository
+selection is unchanged.
