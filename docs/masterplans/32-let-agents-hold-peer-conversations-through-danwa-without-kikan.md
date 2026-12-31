@@ -26,6 +26,11 @@ provenance:
       at: 2026-12-31T01:25:53Z
       mode: "implement"
       note: "Coordinate EP-1 to EP-3"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T05:26:21Z
+      mode: "update"
+      note: "Closed; the Kikan run moved to its own plan"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -102,7 +107,7 @@ These decisions shape the split:
 |---|-------|------|-----------|-----------|--------|
 | 1 | Move Danwa and the Kafka intake out of the Kikan binding | docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md | None | None | Complete |
 | 2 | Run a Danwa agent without Kikan | docs/plans/180-run-a-danwa-agent-without-kikan.md | EP-1 | None | Complete |
-| 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1 and EP-2 for M1, M3 and M4; none for M2 | None | In Progress |
+| 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1 and EP-2 for M1, M3 and M4; none for M2 | None | Complete |
 
 
 ## Dependency Graph
@@ -233,14 +238,11 @@ standalone deployment authorizes a post. EP-3 records per-agent turns and the wa
 
 ## Progress
 
-EP-1 and EP-2 are complete. EP-3 is implemented, and two agents hold a bounded exchange live
-from the standalone distribution
-([transcript](../evidence/plan-178/two-agents.md)). EP-3 stays In Progress for one run that
-needs something this machine does not have:
+Complete on 2026-12-30. All three plans are done, and two agents hold a bounded exchange live
+from the standalone distribution ([transcript](../evidence/plan-178/two-agents.md)).
 
-- **The same exchange in the Kikan distribution.** It needs a reachable Kikan-En that knows both
-  agents, the Shomei client Kikan-En trusts, and a Danwa server in standalone mode. Verified mode
-  is out of scope. The Kikan worker already accepts the same peer setting.
+One check was moved out and has not been run: the same exchange in the Kikan distribution. It is
+[plan 184](../plans/184-run-the-peer-agents-in-the-kikan-distribution.md), outside this MasterPlan.
 
 
 ## Surprises & Discoveries
@@ -364,6 +366,11 @@ are also unchecked against a running system.
   one wherever a scheduler role already runs, which is the Kikan distribution. A standalone
   scheduler is one more executable to operate and can follow real use.
   Date: 2026-12-30
+- Decision: Close this MasterPlan without a run in the Kikan distribution, and give that run its
+  own [plan 184](../plans/184-run-the-peer-agents-in-the-kikan-distribution.md).
+  Rationale: The user decided this on 2026-12-30. The vision is peer conversations without Kikan,
+  and that is shown. The run needs services that only the user can provide.
+  Date: 2026-12-30
 
 
 ## Outcomes & Retrospective
@@ -371,7 +378,13 @@ are also unchecked against a running system.
 As of 2026-12-30 the vision holds on the standalone distribution, with a real model. A
 person mentions one agent in Danwa, that agent asks another in the same thread, and the
 exchange ends by itself or at a limit the operator set. No Kikan package or service is involved.
-The Kikan distribution composes the same packages. One run remains open under Progress.
+The Kikan distribution composes the same packages and accepts the same setting, but no
+conversation has run there. That is [plan 184](../plans/184-run-the-peer-agents-in-the-kikan-distribution.md).
+
+Moving that run showed a gap in the planning. EP-3 assumed that the same declarations would work
+under Kikan-En. They would not: Kikan-En refuses agents without an `agent_` identity, and needs a
+grant for each agent on each thread, which none of its routes writes. Reading Kikan-En's source
+when EP-3 was written, as was done for Danwa, would have found this.
 
 The three-plan split held. EP-1 moved code without changing behavior, EP-2 made a first real
 reply possible and exposed Danwa's rules, and EP-3 could then build on a known wire contract.

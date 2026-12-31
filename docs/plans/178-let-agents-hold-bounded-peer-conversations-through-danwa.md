@@ -32,6 +32,11 @@ provenance:
       at: 2026-12-31T02:16:35Z
       mode: "implement"
       note: "Implementation started: addressee matching"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T05:26:21Z
+      mode: "update"
+      note: "Closed; the Kikan run moved to its own plan"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -72,9 +77,9 @@ workers (one owner drives the others). Neither is a conversation between peers.
 - [x] M1. With two agents loaded, only the one that was addressed runs and replies. (2026-12-30) Live, planner alone answered, as its own participant, and a mention of a participant nobody here holds woke no agent. Without the setting one agent answers as before. The model in this run was a script on localhost; see Surprises.
 - [x] M2. Two agents addressed in the same conversation each keep their own session, turns and reply. (2026-12-30) Seven lane tests pass in `shikigami-core-postgres-test` (669 in all), and all seven fail when every agent is given the conversation's lane, which is what the code did before.
 - [x] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit. (2026-12-30) Live, two agents that always hand over stopped after 6 wakes, and the last reply woke nobody. 11 database tests and 12 adapter tests cover the acceptance list. Removing the join of a new peer fails 4 of the adapter tests.
-- [x] M4, all but the Kikan run below. An agent can open a thread to a peer, an operator can inspect the exchange, and the walkthrough and guides are published. (2026-12-30) One directly enqueued run opened a thread, and `admin conversations show` matched it ([transcript](../evidence/plan-178/two-agents.md)).
+- [x] M4. An agent can open a thread to a peer, an operator can inspect the exchange, and the walkthrough and guides are published. (2026-12-30) One directly enqueued run opened a thread, and `admin conversations show` matched it ([transcript](../evidence/plan-178/two-agents.md)).
 - [x] An exchange between the example agents with a real model. (2026-12-30) Five conversations with `claude-sonnet-5-6` through Baikai's Claude command-line provider: three used 1, 2 and 4 wakes and ended by themselves, and two needed none ([transcript](../evidence/plan-178/two-agents.md#with-a-real-model)).
-- [ ] The same declarations and setting complete one exchange in the Kikan distribution under Kikan-En's authority. Needs the user's Kikan stack. The Kikan worker's `--check-config` passes with the setting.
+- Moved: one exchange in the Kikan distribution is now [plan 184](184-run-the-peer-agents-in-the-kikan-distribution.md). It was not run here. The Kikan worker's `--check-config` passes with the setting.
 
 
 ## Surprises & Discoveries
@@ -276,11 +281,18 @@ A second review on 2026-12-30 added these, from Shikigami at `a3f619f2` and Danw
   Rationale: It is under the ten seconds at which this plan asks for a fix. The cause is the
   execution every skill turn uses, so a change there reaches far beyond conversations.
   Date: 2026-12-30
+- Decision: Move the run in the Kikan distribution to [plan 184](184-run-the-peer-agents-in-the-kikan-distribution.md), and drop it from M4's
+  acceptance.
+  Rationale: The user decided this on 2026-12-30. The run needs their Kikan stack, and this
+  plan's purpose does not need Kikan. Preparing the move also showed that the check could not
+  have passed as written: Kikan-En refuses an agent without an `agent_` identity, and it needs
+  a grant for each thread.
+  Date: 2026-12-30
 
 
 ## Outcomes & Retrospective
 
-Implemented on 2026-12-30, with one live run still open. Two agents talk in a Danwa thread
+Completed on 2026-12-30. Two agents talk in a Danwa thread
 that a person started or that one of them opened, each as its own participant and with its own
 memory of the thread, and they stop at the wake limit. The operator writes two declarations and
 one setting. Nothing needs Kikan.
@@ -289,7 +301,7 @@ records the lanes and the limit, and the [guide](../user/danwa-agents.md#let-age
 shows how to run it.
 
 With a real model the example skills hand over when a fact is missing and stop by themselves.
-What is not shown yet: an exchange in the Kikan distribution. The metrics are recorded in code, and
+What is not shown: an exchange in the Kikan distribution, which is now [plan 184](184-run-the-peer-agents-in-the-kikan-distribution.md). The metrics are recorded in code, and
 no run exported them.
 
 Live runs found what tests had not. A database constraint refused the second agent's first turn
@@ -816,16 +828,13 @@ broker and the queue, and the difference between a decision's time and the reply
 `postedAt` covers the outbox and the adapter. Write the numbers in the transcript.
 
 M4 is accepted when one directly enqueued run opens a thread and the peer answers in it,
-`conversations show` matches the thread, the same declarations and setting complete one
-exchange in the Kikan distribution under its own authority, and `just api-baseline`,
+`conversations show` matches the thread, and `just api-baseline`,
 `just user-docs-validate` and `just capabilities-validate` pass. Record the live transcript
 in `docs/evidence/plan-178/`, without message text from private conversations.
 
-Two things may need the user. The example agents call a model, so every live run needs a
-provider key; `OPENAI_API_KEY` was set in this machine's environment on 2026-12-30. The
-Kikan run needs the user's Kikan stack: a reachable Kikan-En that knows both agents, and a
-Danwa server in standalone mode. If either is missing, finish everything that does not need
-it, leave those checks open in Progress and in the MasterPlan, and ask for what is missing.
+The example agents call a model, so every live run needs one: a provider key or the operator's
+command-line login. The run in the Kikan distribution moved to
+[plan 184](184-run-the-peer-agents-in-the-kikan-distribution.md).
 
 High-volume load, broker failover, Danwa's verified mode and peers across Shikigami
 deployments are not part of acceptance.
