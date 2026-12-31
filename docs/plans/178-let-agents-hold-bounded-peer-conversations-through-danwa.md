@@ -22,6 +22,17 @@ provenance:
       at: 2026-12-30T17:27:01Z
       mode: "update"
       note: "Architecture review before implementation: thread context, round rule, fewer Danwa calls, EP-2 mention limit, isolated live topic"
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T01:13:03Z
+      mode: "update"
+      note: "Use Danwa's client, keep conversationWorkflowId, find an older owner from session scope, Danwa's actual join, view and key answers, example agents in M1"
+  reviews:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T01:13:03Z
+      verdict: "changes-requested"
+      note: "Lane claim reads a column that does not exist, renames a function the workflow spec declares, and early live runs load agents a later milestone creates; applied in the same day's update"
 ---
 
 # Let agents hold bounded peer conversations through Danwa
@@ -63,9 +74,9 @@ workers (one owner drives the others). Neither is a conversation between peers.
 
 These were found by reading both code bases while the plan was written.
 
-- Shikigami pins Danwa's client at `301bc1b` (2026-06-24), 166 commits behind. The current
-  `danwa-core` requires `keiro ^>=0.26`, and Shikigami uses 0.29, so the pin cannot simply
-  be raised.
+- Shikigami pinned Danwa's client at `301bc1b` (2026-06-24). When this plan was written,
+  Danwa's `danwa-core` required `keiro ^>=0.26` and Shikigami used 0.29, so the pin could
+  not be raised. Danwa moved to Keiro 0.29 on 2026-12-30, and plan 180 now raises the pin.
 - The conversation workflow id, the session index and the reply's delivery id are built
   from the conversation (and message) but not the agent. Two agents in one conversation
   would share a journal, and two replies to one message could be treated as one.
@@ -87,6 +98,38 @@ A review on 2026-12-30 added these, from Shikigami's source and Danwa at commit 
   a mention arrives before its view of the message. Shikigami waits 60 seconds
   (`defaultRetryDelay` in `shikigami-core/src/Shikigami/RunJobs/Generated/QueuePolicy.hs`)
   when a message reaches an agent that already has one waiting.
+
+A second review on 2026-12-30 added these, from Shikigami at `a3f619f2` and Danwa at
+`b71cc77`.
+
+- The current `Danwa.Client` exports `joinConversation`, `postMessage` and `replyToMessage`
+  with an `operationKey`, `addMessageEmbellishment` and `listMessages`. With plan 180's pin
+  raise, none of this plan's requests has to be written by hand.
+- `shikigami.conversation_sessions` holds a conversation id, a session id, an epoch and a
+  time. It has no agent column. The Kioku session it points to records its owner as a scope
+  (`scopeKind` and `scopeRef` of `SessionRow`), which `agentScope` in
+  `shikigami-core/src/Shikigami/Memory/Scope.hs` builds from the agent's identity. Sessions
+  from before durable identities use `legacyAgentScope`, which is the agent's name.
+- `domain/shikigami/conversation.keiro` declares `id from input via conversationWorkflowId`.
+  The generated `WorkflowFacts` and the conformance expectations repeat that name, so
+  renaming the function is a change to the checked specification.
+- Danwa answers a repeated join with 422 `command_rejected`, never 409. A participant that
+  has left cannot join again, and a mention of it is dropped without an error.
+- A post waits up to 5 seconds for Danwa's membership view, so a post straight after a join
+  is not refused as stale. Danwa answers 503 `projection_timeout` when its worker is behind.
+- A keyed post repeated with different content gets 409 `operation_key_conflict`. The key
+  is scoped to the author across all conversations. Danwa accepts a keyed post only in an
+  ordinary root conversation.
+- The addressed event's `occurredAt` is the time the mention was added. Danwa's payload has
+  no time for the message itself.
+- `GET /conversations/{id}/messages?last=N` returns the latest N, oldest first, under
+  `edges[].node`. Deleted messages are included, and a node does not say that it is one.
+- A `conversations` command already exists in the local front door, with one subcommand,
+  `usage` (`shikigami-agent/src/Shikigami/Agent/Command.hs`). The administration plane has
+  none.
+- The standalone distribution from plan 180 has no scheduler role.
+- The first and third milestones' live runs loaded example agents that the fourth
+  milestone created.
 
 
 ## Decision Log
@@ -120,7 +163,7 @@ A review on 2026-12-30 added these, from Shikigami's source and Danwa at commit 
   joining, keyed posting and mentions.
   Rationale: The current client would force Shikigami's Keiro version back. The Kikan binding
   already does this for other services.
-  Date: 2026-12-30
+  Date: 2026-12-30. Superseded the same day by the decision below to use Danwa's client.
 - Decision: Support Danwa's standalone mode only. Verified (Meibo) mode is out of scope.
   Rationale: In that mode Danwa binds a participant to the authenticated caller, so each
   agent needs its own credential. Shikigami holds one Danwa token. Per-agent credentials
@@ -152,6 +195,29 @@ A review on 2026-12-30 added these, from Shikigami's source and Danwa at commit 
   every hop. The author was addressed and a peer that wrote the message being answered has
   posted, so both are members.
   Date: 2026-12-30
+- Decision: Make this plan's Danwa requests through Danwa's own client. Write them by hand
+  in `DanwaPack.Output.Wire` only if plan 180 gave up its pin raise.
+  Rationale: Danwa moved to Shikigami's Keiro on 2026-12-30, and plan 180 raises the pin.
+  Danwa's request types cannot drift from its server, and its ids are typed.
+  Date: 2026-12-30
+- Decision: Keep the name `conversationWorkflowId` and change its argument to the lane.
+  Rationale: The checked workflow specification, its generated facts and the conformance
+  test name that function. A new name is a specification change that `just keiro-gate`
+  must then be argued past, for no gain.
+  Date: 2026-12-30
+- Decision: Decide who owns a conversation that predates lanes from the scope of its Kioku
+  session.
+  Rationale: The session table has no agent column. The session's scope is the owner's
+  identity, it is written before the first reply, and it survives an idle timeout.
+  Date: 2026-12-30
+- Decision: Create the two example agents in the first milestone.
+  Rationale: The live runs of the first and third milestones load them.
+  Date: 2026-12-30
+- Decision: Show an agent opening a thread with a direct run. Do not add a scheduler to
+  the standalone distribution.
+  Rationale: The MasterPlan settled this. A scheduled agent opens a thread the same way
+  wherever a scheduler role runs, which today is the Kikan distribution.
+  Date: 2026-12-30
 
 
 ## Outcomes & Retrospective
@@ -166,7 +232,10 @@ Two plans must be complete first.
 `packs/danwa-pack`, which holds everything that knows Danwa's API, and `packs/kafka-intake`,
 which holds the Kafka consumers. [Plan 180](180-run-a-danwa-agent-without-kikan.md) creates
 `packs/danwa-distribution`, the executables that run Danwa agents without Kikan, and makes each
-reply's author the participant that was addressed.
+reply's author the participant that was addressed. It also raises the Danwa client in
+`cabal.project` to Danwa's current revision, unless its Decision Log says the raise was
+given up. Read that entry first: it decides whether this plan calls `Danwa.Client` or writes
+its own requests.
 
 Shikigami runs declared agents as durable workflows. A durable workflow records each
 finished step in a PostgreSQL journal, so a restart continues instead of repeating work.
@@ -179,7 +248,8 @@ of type `agent`, Danwa publishes `danwa.message-addressed-to-agent` to the Kafka
 `danwa.message-addressed.v1`. It publishes at most one such event per message and
 participant. The contract is `docs/integration-events.md` in `mori://shinzui/danwa`
 (artifact-level URI pending). Danwa's newer `mentionTargets` request field does not produce
-this event, so this plan adds the mention annotation explicitly.
+this event, so this plan adds the mention annotation explicitly. The event's `occurredAt`
+is the time the mention was added, which for a person can be later than the message.
 
 A message flows through these places today:
 
@@ -206,6 +276,11 @@ A *lane* in this plan means one agent's own thread of turns inside one conversat
 A *round* means everything after one message from a person until the next one.
 A *wake* means one peer addressed by one reply.
 
+The *peer directory* is this plan's checked list of agents, their Danwa participants and
+whom each may address. Where this plan says "the directory", it means that list. The kernel
+already has an unrelated *identity directory* (`Shikigami.Directory`), and the `directory`
+argument of `prepareEventHits` is that one. Name the new values `peers` in code.
+
 These local decisions constrain the work:
 
 - [ADR-18](../adr/0018-a-workflow-that-ends-is-re-keyed-by-epoch.md) and
@@ -227,7 +302,11 @@ These local decisions constrain the work:
   breaks packs that build it, so new abilities go in a second constructor.
 
 The Kikan binding re-exports `DanwaConversationOutput` in its provisional surface
-`kikan-output-helpers`. A new field needs a Decision Log entry here and a re-pin.
+`kikan-output-helpers`, and plan 179 registered the Danwa pack's own copy as
+`danwa-output-helpers`. A new field needs a Decision Log entry here and a re-pin of both.
+ADR-133 also has this plan register what it ships: the new peer module joins
+`pack-service-ports`, and the new administration command joins the verbs of `cli-shikigami`.
+Both lists are in `api-baseline/surfaces.dhall`.
 
 
 ## Plan of Work
@@ -278,6 +357,14 @@ A post that is not a reply uses the delivering agent's participant from the dire
 author, and joins it to the new thread. Without an entry it uses
 `sinks.danwa.agent_participant`, as today.
 
+Add the two example agents that this plan's live runs load, `planner` and `researcher`,
+under `packs/danwa-distribution/agents/peers/`. Each declares `Trigger.Event` with Danwa's
+event type, a `danwa.conversation` output and a `Skill` behavior. Each skill says when to
+hand a question to the other agent, and that doing so means starting a line of the reply
+with `@` and the other's name. Until M3 such a line is only text. The skills call a model,
+so every live run in this plan needs a provider key. Choose a provider whose key is
+configured; `docs/user/behaviors.md` describes the setting.
+
 
 ### Milestone 2: one lane per agent
 
@@ -290,15 +377,31 @@ is `conversation` or `agent`, and a partial unique index allows one `conversatio
 conversation. It also holds `session_id` and `epoch` for `agent` lanes. A `conversation`
 lane keeps using its row in `conversation_sessions`.
 
-Claim a lane in one transaction before the workflow id is computed. An existing lane is
-returned as it is. If the conversation has a session row but no lane, it predates this
-change: read the owning agent from that session, give it the `conversation` lane, and give
-anyone else an `agent` lane. With neither, the first claimant gets the `conversation` lane.
-If a workflow instance exists but its session row does not yet, return `ConversationBusy`
-so the queue delivers the message again.
+Claim a lane before the workflow id is computed. An existing lane for this agent is
+returned as it is. Otherwise the claim decides who holds the conversation's one
+`conversation` lane:
 
-Replace `conversationWorkflowId :: Int -> InboundMessage -> WorkflowId` with a function of
-the lane. An `agent` lane's id is
+- If another agent holds it, the claimant gets an `agent` lane.
+- If nobody holds it and the conversation's session row names a session, the conversation
+  predates this change. The session table has no agent column, so compare scopes. Load the
+  Kioku session that the row names and compare its `scopeKind` and `scopeRef` with the
+  claimant's: `agentScope` of its identity, and `legacyAgentScope` of its name for sessions
+  older than durable identities. On a match the claimant gets the `conversation` lane.
+  Otherwise it gets an `agent` lane, and the owner takes the `conversation` lane when its
+  own next message arrives.
+- If nobody holds it and no session is named, look for a workflow instance under the old id
+  for epoch 0. If one is running or suspended, its session is not recorded yet: return
+  `ConversationBusy` so the queue delivers the message again. If there is none, the
+  claimant gets the `conversation` lane.
+
+Read the session before the transaction that inserts the lane. The partial unique index
+settles a race between two claimants, and the loser reads again.
+
+Change `conversationWorkflowId :: Int -> InboundMessage -> WorkflowId` to take the lane, and
+keep its name. `domain/shikigami/conversation.keiro` declares
+`id from input via conversationWorkflowId`, and the generated
+`Shikigami.Conversation.Generated.WorkflowFacts` and the conformance expectations repeat
+that name, so a new name would change the checked specification. An `agent` lane's id is
 `scopedWorkflowId ("conversation-agent" :| [conversation, agent]) "e<n>"`, with the epoch
 always present. Teach `conversationEpochOfWorkflowId` that shape. Pass the lane to every
 reader in `Conversation.hs` that takes a conversation id today: epoch lookup and advance,
@@ -311,7 +414,9 @@ Objective links look up one session per conversation
 never credited to the other agent; add a test for this.
 
 The workflow's declared steps do not change, so no `patch` is expected. `just keiro-gate`
-decides. If it reports a breaking change, stop and follow `docs/workflow-versioning.md`.
+decides. If it reports a breaking change, do not work around the gate. Follow
+`docs/workflow-versioning.md`, which says when a `patch` is required and how to declare
+one, and record what the gate reported in Surprises & Discoveries.
 
 
 ### Milestone 3: agents address each other, within a limit
@@ -330,9 +435,11 @@ present, read the conversation's latest 20 messages through the channel's `Threa
 and add them to the payload as `thread`, oldest first, without the message being answered.
 Each entry has `messageId`, `from` in the same form as above, `content` cut to 2,000
 characters, and `postedAt`. The Danwa pack implements the reader with one call to
-`GET /conversations/{conversationId}/messages`, which pages from 20 to 100 messages and
-includes replies; read Danwa's `Relay.Pagination` for the parameter that asks for the
-latest page. Give the call a five-second timeout.
+`GET /conversations/{conversationId}/messages?last=21`, which is `listMessages` in Danwa's
+client. `last` asks for the latest messages and may be at most 100. They come back oldest
+first under `edges[].node`, with replies among them. The reader drops the message being
+answered and keeps 20. Danwa also returns deleted messages and does not mark them, so the
+thread can hold one. Give the call a five-second timeout.
 
 Make the read inside the steps that already build the payload: `run-behavior-v2` for an
 inline behavior, and the `input` action of `runConversationSkillStep` for a skill. Both
@@ -349,15 +456,21 @@ are left as plain text and logged.
 Add a migration for two tables. `shikigami.conversation_rounds` has one row per
 conversation. It holds the current round number, the wakes used, and the id and time of the
 person's message that opened the round. `shikigami.conversation_round_replies` is keyed by
-`(conversation_id, message_id, agent_name)` and holds the round, the wakes and the decision.
+`(conversation_id, message_id, agent_name)` and holds the round, the wakes, the decision
+and the names it granted.
 Inside `record-assistant-and-reply`, before preparing the outbox row, reserve the wakes.
 Lock the round row. If the reply answers a person's message that is not the round's opener
 and whose `occurredAt` is later than the opener's, open the next round with no wakes used
 and record that message as its opener. A reply to the opener, to an older message from a
 person or to an agent's message counts in the current round. This matters when a person
 mentions two agents at once: both replies answer a person, and only the first may open the
-round. Then grant all of the reply's wakes or none. A repeated attempt finds its stored
-decision and returns it. A granted reply carries the peers' participants in a new optional
+round. `occurredAt` is the time the mention was added. A person who mentions an agent on an
+older message therefore opens a round too, which is intended, because a person acted. A
+conversation whose first counted reply answers an agent, as when an agent opened the
+thread, starts round 1 with no opener, and the first message from a person opens round 2.
+Then grant all of the reply's wakes or none. The stored row holds the names it granted. A
+repeated attempt finds the row and uses its decision and its names, so a setting changed
+between two attempts cannot make the mentions differ from what was counted. A granted reply carries the peers' participants in a new optional
 `mentions` field of `DanwaConversationOutput`; stored outputs without it decode as before. A
 refused reply is posted without them, and `conversation.peer_limit_reached` is logged.
 
@@ -368,24 +481,45 @@ key from the post: the SHA-256, in hexadecimal, of the conversation id, the id o
 answered and the author's participant id. An agent answers a message once, so the key names
 one post, and its 64 characters are within Danwa's limit of 128. Then it adds one mention
 per peer to the returned message. A crash at any point is safe to retry, because the post
-returns the same message and Danwa publishes one event per message and participant.
+returns the same message and Danwa publishes one event per message and participant. A
+retry can leave a second mention annotation on the message, which is harmless. Danwa
+answers 409 `operation_key_conflict` when a key comes back with other content. The outbox
+row fixes the content, so treat that answer as a permanent failure. Danwa accepts a keyed
+post only in an ordinary root conversation, which every thread that Shikigami opens is.
 
 Join a participant only when it may not be a member, because each join is a round trip. The
 author was addressed in this conversation, so it is a member. A peer that wrote the message
 being answered has posted, so it is a member too. Any other peer must be joined as type
-`agent` before its mention is added: Danwa drops a mention without an error when the
-recipient had not joined first, so a missing join cannot be seen afterwards. Treat 409 and
-422 from a join as "already has a membership record". If the post itself is refused with
-`participant_not_active`, join the author and post once more. Danwa updates its membership
-view asynchronously, so a 422 on a post straight after a successful join is a retryable
-failure, and the outbox tries again after two seconds. Posts without mentions keep today's
-unkeyed route.
+`agent` before its mention is added. Danwa decides from the membership recorded before the
+mention and drops the mention without an error otherwise, so a missing join cannot be seen
+afterwards. Danwa answers 422 `command_rejected` when the participant already has a
+membership record. Treat that one code as success and any other refusal of a join as a
+failure. A participant that has left the conversation gets the same answer and cannot join
+again, so its mention is dropped and the wake is spent. That is also how a person stops one
+agent: remove it from the conversation.
+
+If the post itself is refused with `participant_not_active`, join the author and post once
+more. A post waits for Danwa's membership view, so it is not refused as stale after a join.
+When Danwa's worker is behind, the post gets 503 `projection_timeout`, which is retryable:
+the outbox tries again after two seconds, up to ten times. Posts without mentions keep
+today's unkeyed route.
+
+Make these calls through `Danwa.Client`: `joinConversation`, `postMessage` and
+`replyToMessage` with `operationKey` set, and `addMessageEmbellishment`. Only if plan 180
+gave up its pin raise, write them in `DanwaPack.Output.Wire` as Interfaces describes.
+
+Extend the stub that plan 180 put in `danwa-pack:test-support`. It keeps who joined each
+conversation and as which type. It returns the first message for a repeated operation key,
+and 409 when the content differs. It records a mention only if the recipient had joined as
+an agent, answers 422 `command_rejected` to a repeated join, and serves the message list
+with `last`. A test that forgets a join then sees no mention, as a live run would.
 
 Add a counter `shikigami.conversation.peer_wakes` with a `decision` label to
 `shikigami-core/src/Shikigami/Telemetry/Metrics.hs`. Add a histogram
 `shikigami.conversation.wake_delay_seconds`, recorded when a turn starts as the time since
 the message's `occurredAt`, with one label, `speaker`, whose values are `person` and
-`agent`. It shows how long Danwa, the broker and the run queue took. Do not label either
+`agent`. `occurredAt` is when the mention was added, so the histogram shows how long Danwa,
+the broker and the run queue took, and nothing a person did before mentioning. Do not label either
 with ids. The other half of a hop runs from the reply being stored to Danwa accepting it.
 Store the time of each decision in `conversation_round_replies`, so that it can be compared
 with the reply's `postedAt` in the thread.
@@ -393,8 +527,11 @@ with the reply's `postedAt` in the thread.
 
 ### Milestone 4: start a thread, inspect it, document it
 
-At the end of this milestone, a scheduled or directly requested agent can open a thread to a
-peer, and an operator can explain why an exchange stopped.
+At the end of this milestone, an agent that nobody addressed can open a thread to a peer,
+and an operator can explain why an exchange stopped. The standalone distribution has no
+scheduler role, so its demonstration starts that agent with
+`shikigami-danwa admin enqueue-run`. A scheduled agent opens a thread the same way wherever
+a scheduler role runs, which today is the Kikan distribution.
 
 When an agent with a `danwa.conversation` output opens a fresh thread, apply
 `addressedPeers` to the post in the adapter and use the keyed route from M3. There is no
@@ -406,10 +543,12 @@ each one. The opening post is outside the round limit, but it can wake only the 
 Add the administration command `conversations show <conversation-id> [--json]` under
 `shikigami-server/src/Shikigami/Server/Command/`. Print the lanes with their workflow ids
 and epochs, the round, the wakes used and the latest 20 decisions with their times. Read
-with a statement timeout, take no locks and print no message text.
+with a statement timeout, take no locks and print no message text. Register the command in
+`adminSubcommandsWith` in `shikigami-server/src/Shikigami/Server/Command.hs`, and add
+`conversations` and `conversations show` to `adminVerbs` in `api-baseline/surfaces.dhall`.
+The local front door already has an unrelated `conversations usage`; leave it as it is.
 
-Add two example agents and their skills under `packs/danwa-distribution/agents/peers/`. Extend
-`docs/user/danwa-agents.md`, which plan 180 wrote, and update
+Extend `docs/user/danwa-agents.md`, which plan 180 wrote, and update
 `docs/user/triggers.md`, `docs/user/sinks.md`, `docs/user/living-loop.md`,
 `docs/operations/configuration.md` and `docs/capabilities/addressed-conversations.md`. Write
 an ADR on lanes and the wake limit, using the next free number in `docs/adr/`.
@@ -441,8 +580,14 @@ Review additive public changes, then re-pin each one:
 just api-baseline
 just api-baseline-pin pack-service-ports
 just api-baseline-pin kikan-output-helpers
+just api-baseline-pin danwa-output-helpers
+just api-baseline-pin cli-shikigami
 just api-baseline
 ```
+
+The first pin follows M1, which adds a constructor to `ConversationChannel` and the peer
+module to that surface's module list. The two output pins follow M3's `mentions` field. The
+last follows M4's administration command.
 
 For the live check, confirm the shared broker first. It is managed globally; do not start
 another on the same port. Other consumers may read `danwa.message-addressed.v1` on it, and
@@ -455,33 +600,47 @@ export TOPIC=shikigami-plan-178.message-addressed
 rpk topic create "$TOPIC" --brokers 127.0.0.1:9092
 ```
 
-Then start Danwa from its own checkout (`mori path mori://shinzui/danwa`), following the
-Quick start in its `README.md` for the database. Use a disposable database. Run the server
-and the worker in separate terminals:
+Then start Danwa from its own checkout, at the revision `cabal.project` pins. Follow the
+Quick start in its `README.md` to start PostgreSQL and create a database, and export
+`DATABASE_URL` as the README gives it in both Danwa terminals. Use a database that has
+never served Danwa's verified mode.
+
+Start the worker first. Danwa's server waits on views that only the worker maintains, and
+answers 503 `projection_timeout` without it.
 
 ```bash
+cd "$(mori path mori://shinzui/danwa | tail -1)"
+unset DANWA_MEIBO_ENABLED DANWA_DOCUMENT_OPERATOR_TOKEN DANWA_INTEGRATION_CONFIG
+export DANWA_INTEGRATION_EVENTS_ENABLED=true
+export DANWA_INTEGRATION_BROKERS=127.0.0.1:9092
+export DANWA_INTEGRATION_TOPIC="$TOPIC"
+cabal run -fkafka danwa-workers:danwa-worker
+```
+
+The worker loads `./danwa-integration.dhall` from the checkout, and that file names the
+shared default topic. The two variables above take precedence over it. A startup notice
+that the file's shape is deprecated is expected.
+
+```bash
+cd "$(mori path mori://shinzui/danwa | tail -1)"
+unset DANWA_MEIBO_ENABLED DANWA_DOCUMENT_OPERATOR_TOKEN
 DANWA_HTTP_PORT=8080 cabal run danwa-server
 ```
 
-The `danwa-integration.dhall` checked into Danwa names the default topic, so write one for
-this run outside the checkout:
+In Shikigami, with its development PostgreSQL running, create and migrate a disposable
+database once. The migration tool reads `DATABASE_URL`. Do not reuse a Danwa terminal,
+where that variable is Danwa's.
 
 ```bash
-printf '{ brokers = "127.0.0.1:9092", topic = "%s", batchSize = 100 }\n' "$TOPIC" \
-  > "$TMPDIR/danwa-integration-plan-178.dhall"
-export DANWA_INTEGRATION_EVENTS_ENABLED=true
-export DANWA_INTEGRATION_CONFIG="$TMPDIR/danwa-integration-plan-178.dhall"
-cabal run danwa-workers:danwa-worker -fkafka
+createdb -h "$PGHOST" shikigami_peers_demo
+DATABASE_URL="host=$PGHOST dbname=shikigami_peers_demo user=$(id -un)" \
+  cabal run shikigami-migrate -- up
 ```
 
-If the worker refuses that file, set `DANWA_INTEGRATION_BROKERS` and
-`DANWA_INTEGRATION_TOPIC` in its place, as Danwa's `docs/configuration.md` describes.
-
-In Shikigami, use a disposable migrated database and save the setting from M1 as `peers.json`.
-Set these in every terminal:
+Save the setting from M1 as `peers.json`, and set these in every Shikigami terminal:
 
 ```bash
-export PG_CONNECTION_STRING="postgresql://localhost/shikigami_peers_demo"
+export PG_CONNECTION_STRING="host=$PGHOST dbname=shikigami_peers_demo user=$(id -un)"
 export SHIKIGAMI_SINKS_DANWA_BASE_URL=http://localhost:8080
 export SHIKIGAMI_SINKS_DANWA_PEERS="$(cat peers.json)"
 ```
@@ -515,10 +674,17 @@ curl -s $D/conversations/$C/messages/$M/embellishments -H "$J" \
   -d "{\"kind\":\"mention\",\"addedBy\":\"$ME\",\"payload\":{\"agentParticipantId\":\"$PLANNER\"}}"
 ```
 
-Read the thread and the exchange:
+Before posting anything else, confirm that the event went to this run's topic. If this
+waits and prints nothing, stop Danwa's worker, because the events are going elsewhere:
 
 ```bash
-curl -s "$D/conversations/$C/messages" | jq
+rpk topic consume "$TOPIC" --brokers 127.0.0.1:9092 --offset start --num 1
+```
+
+Read the thread and the exchange. The second command exists from M4:
+
+```bash
+curl -s "$D/conversations/$C/messages?last=50" | jq '.edges[].node | {author, content}'
 cabal run shikigami-danwa -- admin conversations show "$C"
 ```
 
@@ -546,8 +712,10 @@ M2 is accepted by tests in
 `shikigami-core/test-postgres/Shikigami/AgentWorkflowSpec.hs`. One message that addresses
 two agents produces two sessions, two workflow instances and two outbox rows. A
 conversation created before the migration, both mid-epoch and after an idle timeout,
-continues under its old workflow id for its original agent. An idle timeout in one lane
-leaves the other running. Check that the two-agent test fails on the code before this
+continues under its old workflow id for its original agent. That holds when the other
+agent's message arrives first, and when the original session was scoped by the agent's
+name. An idle timeout in one lane leaves the other running. `git diff` shows no change to
+`domain/shikigami/conversation.keiro` or to the generated `WorkflowFacts`. Check that the two-agent test fails on the code before this
 milestone. `just keiro-gate` reports no breaking change.
 
 M3 is accepted when a deterministic test, using two fixture agents that always address each
@@ -559,7 +727,11 @@ A peer's first turn receives the person's earlier message in `thread`, and a fai
 read leaves the message queued and posts nothing. Adapter tests stop after the join, after
 the post and after the mention, and each retry leaves one message. A reply that answers a
 peer's own message makes exactly two calls, the post and the mention, and a reply that
-addresses a peer new to the conversation joins it first. An unlisted name wakes nobody.
+addresses a peer new to the conversation joins it first. With that join removed, the stub
+records no mention and the test fails. A join answered with 422 `command_rejected` counts
+as done, a post answered with 503 is retried, and a post answered with 409
+`operation_key_conflict` is not. A wake reserved before a change to `mayAddress` sends the
+names that were stored. An unlisted name wakes nobody.
 Repeat the live run and expect the alternating thread, with both participants as authors.
 
 The live run also measures the path. For each hop, take the time from one reply's decision
@@ -572,13 +744,14 @@ broker and the queue, and the difference between a decision's time and the reply
 M4 is accepted when one directly enqueued run opens a thread and the peer answers in it,
 `conversations show` matches the thread, the same declarations and setting complete one
 exchange in the Kikan distribution under its own authority, and `just api-baseline`,
-`just user-docs-validate` and `just capabilities-validate` pass. The example agents call a
-model, so the live runs need a provider key. Record the live transcript in
-`docs/evidence/plan-178/`, without message text from private conversations.
+`just user-docs-validate` and `just capabilities-validate` pass. Record the live transcript
+in `docs/evidence/plan-178/`, without message text from private conversations.
 
-The Kikan run needs the user's Kikan stack: a reachable Kikan-En that knows both agents, and
-a Danwa server in standalone mode. If it is not reachable, finish the rest of M4, leave this
-one check open in Progress and in the MasterPlan, and ask for the stack.
+Two things may need the user. The example agents call a model, so every live run needs a
+provider key; `OPENAI_API_KEY` was set in this machine's environment on 2026-12-30. The
+Kikan run needs the user's Kikan stack: a reachable Kikan-En that knows both agents, and a
+Danwa server in standalone mode. If either is missing, finish everything that does not need
+it, leave those checks open in Progress and in the MasterPlan, and ask for what is missing.
 
 High-volume load, broker failover, Danwa's verified mode and peers across Shikigami
 deployments are not part of acceptance.
@@ -604,8 +777,8 @@ the disposable databases and delete the topic with
 ## Interfaces and Dependencies
 
 Requires plans 179 and 180 complete, except M2, which is kernel work that depends on neither.
-No new library is needed. The work uses the pinned Danwa client for its existing calls and
-`servant-client` for the new ones.
+No new library is needed. The work calls Danwa through `Danwa.Client` at the revision plan
+180 pins. `servant-client` is needed only for the fallback at the end of this section.
 
 In `shikigami-core/src/Shikigami/Agent/Conversation/Peer.hs`, with no exported constructor
 for the checked types:
@@ -678,21 +851,35 @@ data Lane = Lane
     epoch :: !Int
   }
 
+-- | The identity decides who owns a conversation that predates lanes: its scope is
+-- compared with the scope of the conversation's Kioku session.
 claimLane :: (Store :> es, IOE :> es) => DeclarationCoordinate "conversation" -> AgentName -> ResolvedAgentIdentity -> Eff es (Either LaneBusy Lane)
-laneWorkflowId :: Lane -> WorkflowId
+```
+
+`Shikigami.Agent.Conversation` keeps the name the workflow specification declares, with a
+new argument:
+
+```haskell
+conversationWorkflowId :: Lane -> WorkflowId
 ```
 
 In `Shikigami.Agent.Conversation.Round`:
 
 ```haskell
-data WakeDecision = WakesGranted | WakeLimitReached | NoWakes
+data WakeDecision = WakesGranted !(NonEmpty AgentName) | WakeLimitReached | NoWakes
 reserveWakes :: WakeLimit -> Lane -> InboundMessage -> Speaker -> [Peer] -> UTCTime -> Tx.Transaction WakeDecision
 ```
 
 `reserveWakes` decides whether the reply opens a round from the `Speaker`, the message's id
-and its `occurredAt`, as M3 describes. Its last argument is the time stored with the decision.
+and its `occurredAt`, as M3 describes. Its last argument is the time stored with the
+decision. `WakesGranted` carries the names stored with the decision, which on a repeated
+attempt are the names of the first one.
 
-In the Danwa pack, `DanwaPack.Output.Wire` owns the join, keyed post and mention requests
+In the Danwa pack, the adapter and the `ThreadReader` call `Danwa.Client`:
+`joinConversation`, `postMessage` and `replyToMessage` with `operationKey` set,
+`addMessageEmbellishment` with kind `mention` and `agentParticipantId` in the payload, and
+`listMessages` with `last`. The rest of this paragraph applies only if plan 180 gave up its
+pin raise. Then `DanwaPack.Output.Wire` owns the join, keyed post and mention requests
 and the read of a conversation's messages. Their JSON must match Danwa's
 `JoinConversationRequest`, `PostMessageRequest` (`author`, `content`, `operationKey`),
 `AddMessageEmbellishmentRequest` and the page of `MessageView` that
@@ -721,3 +908,13 @@ M3 now gives every turn the recent thread, identifies a round by the message tha
 it, builds the operation key from the post, and joins a participant only when needed. M1
 says why a single agent needs the setting. The live run uses its own topic, measures each
 hop, and names the Kikan stack as the one thing that may need the user.
+
+Revision, 2026-12-30: reviewed again, against Shikigami at `a3f619f2` and Danwa at
+`b71cc77`. The plan now calls Danwa's client, which plan 180 raises, and keeps hand-written
+requests as a fallback. M1 creates the example agents its live run loads. M2 keeps the
+workflow id function's name and finds an older conversation's owner from its session's
+scope. M3 has Danwa's actual answers for a repeated join, a stale view and a reused key,
+reads the thread with `last`, stores the names a wake was granted for, and extends the test
+stub so that a missing join fails. M4 no longer promises a scheduled agent in the standalone
+distribution and registers its command in the API baseline. The run steps configure Danwa's
+worker through its environment and create the database with exact commands.

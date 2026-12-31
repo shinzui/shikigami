@@ -16,6 +16,17 @@ provenance:
       at: 2026-12-30T17:27:01Z
       mode: "update"
       note: "Architecture review before implementation: thread context, round rule, fewer Danwa calls, EP-2 mention limit, isolated live topic"
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T01:13:03Z
+      mode: "update"
+      note: "Second source review: EP-2 raises the Danwa pin, wire contract corrected, baseline ownership named, no standalone scheduler"
+  reviews:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T01:13:03Z
+      verdict: "changes-requested"
+      note: "Split and order sound; Danwa pin premise outdated, wire contract wrong in three places, no owner for new baseline surfaces; applied in the same day's update"
 ---
 
 # Let agents hold peer conversations through Danwa without Kikan
@@ -86,7 +97,7 @@ These decisions shape the split:
 |---|-------|------|-----------|-----------|--------|
 | 1 | Move Danwa and the Kafka intake out of the Kikan binding | docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md | None | None | Not Started |
 | 2 | Run a Danwa agent without Kikan | docs/plans/180-run-a-danwa-agent-without-kikan.md | EP-1 | None | Not Started |
-| 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1, EP-2 | None | Not Started |
+| 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1 and EP-2 for M1, M3 and M4; none for M2 | None | Not Started |
 
 
 ## Dependency Graph
@@ -97,23 +108,37 @@ authored by a real Danwa participant, and a distribution to run its live checks 
 
 EP-3's second milestone, separate turns for each agent in one conversation, is kernel work
 that touches nothing in EP-1 or EP-2. It may be done early if the other plans are blocked.
+The registry records this by milestone: EP-3's M1, M3 and M4 need EP-1 and EP-2 complete,
+and its M2 needs neither.
 
 Start EP-3's first milestone as soon as EP-2 is complete. It binds each agent to its Danwa
 participant, which removes the limit EP-2 leaves (see Participant binding below).
 
-One thing outside this repository would simplify EP-3 but does not block it. Shikigami pins
-Danwa's client 166 commits back, because current Danwa needs an older Keiro. Danwa's working
-tree holds a draft plan to move to Keiro 0.29,
-`mori://shinzui/danwa/plans/45-upgrade-danwa-to-the-keiro-0-29-cohort`, which was empty and
-uncommitted on 2026-12-30. If it lands first, EP-3 may raise the pin and use Danwa's own
-request types in place of the ones it would write. Do not wait for it.
+Shikigami pins Danwa's client at commit `301bc1b`, 174 commits behind Danwa's `b71cc77`. The
+plans were first written when current Danwa needed an older Keiro than Shikigami uses. That
+ended on 2026-12-30: `mori://shinzui/danwa/plans/45-upgrade-danwa-to-the-keiro-0-29-cohort`
+is complete (Danwa commit `85a725a`), and Danwa now requires the Keiro, Keiki, Kiroku and
+relay-pagination versions that Shikigami's `cabal.project` already constrains.
+
+EP-2 therefore raises the pin in its second milestone, in the same change as the author
+fix. The two belong together: the current client types a post's author as a participant
+id, so it cannot send today's wrong author at all. EP-3 then calls Danwa's own client to
+join a participant, post with an operation key, add a mention and read a thread. EP-2 says
+when to give the raise up. If it does, EP-3 writes those four requests by hand in
+`DanwaPack.Output.Wire`, as first planned.
 
 
 ## Integration Points
 
 **The Danwa pack** (`packs/danwa-pack`). EP-1 creates it and owns its module layout, setting
-keys and `danwaPack` value. EP-2 adds an authority and changes who authors a post. EP-3 adds
-the peer setting, the second channel constructor and posts with mentions.
+keys and `danwaPack` value. EP-2 adds an authority, raises the Danwa client pin and changes
+who authors a post. EP-3 adds the peer setting, the second channel constructor and posts
+with mentions.
+
+**The Danwa client pin**, the `danwa` `source-repository-package` in `cabal.project` and the
+three `danwa-*` entries in `nix/qualification/cohort.json`. EP-1 leaves it alone, because a
+newer client changes types and EP-1 must change only imports. EP-2 owns the raise. EP-3
+builds on whichever client EP-2 leaves.
 
 **`DanwaConversationOutput`**, the typed configuration of the `danwa.conversation` output.
 EP-1 moves it unchanged. EP-2 adds an optional `author`. EP-3 adds an optional `mentions`.
@@ -124,9 +149,16 @@ new field also changes the provisional surface `kikan-output-helpers`.
 by the caller. EP-2 uses the event role. EP-3 changes which agents an event selects, in the
 kernel's `Shikigami.Trigger.Intake`, and passes the resolved peer directory through the role.
 
+**The API baseline** (`api-baseline/surfaces.dhall`). ADR-133 has the plan that ships a
+public surface register it, in report mode, in the same commit. EP-1 registers the Danwa
+pack's typed outputs and its Dhall helpers, and re-pins `kernel-ports` for the one export it
+adds to the kernel. EP-2 and EP-3 re-pin `kikan-output-helpers` and the Danwa pack's surface
+for each field they add. EP-3 also adds its peer module to `pack-service-ports` and its
+administration command to the verbs of `cli-shikigami`.
+
 **Authority.** Kikan keeps its Kikan-En mapping for `danwa.conversation` throughout. EP-2's
 authority is registered only by the standalone distribution, so a Kikan deployment cannot
-select it.
+select it. EP-2 adds a test to the Kikan distribution's suite that says so.
 
 **Participant binding**, the record of which Danwa participant an agent is. EP-2 does not
 have one. It runs every loaded agent that declares the event and signs the reply as
@@ -136,20 +168,38 @@ mentions meant for others, under their names. EP-2 states this limit in its guid
 first milestone adds the binding in `sinks.danwa.peers` and removes the limit, and a
 deployment with a single agent should set it too.
 
-**Danwa's wire contract.** These facts were checked in Danwa's source at commit `1cffc55`,
+**Danwa's wire contract.** These facts were checked in Danwa's source at commit `b71cc77`,
 and both plans rely on them:
 
-- A post's `author` is decoded as a `part_` TypeID. Anything else gets HTTP 400. A valid id
-  that is not an active member gets 422 `participant_not_active`.
+- A post's `author` is decoded as a `part_` TypeID. Anything else gets HTTP 400
+  `invalid_request_body`, which does not say which field was wrong. A valid id that is not
+  an active member gets 422 `participant_not_active`.
 - Only a `mention` embellishment on a message, with `agentParticipantId` in its payload,
   leads to `danwa.message-addressed-to-agent`. The newer `mentionTargets` field and
   `/mentions` route lead to a different event that carries no message text.
-- Danwa publishes one such event per message and participant. It drops the mention without
-  an error if the recipient had not joined as type `agent` before the mention was recorded.
-- A post with an `operationKey` returns the first message when it is repeated.
+- Danwa publishes one such event per message and participant. It decides whether the
+  recipient qualifies from the membership recorded before the mention, and drops the mention
+  without an error if the recipient had not joined as type `agent` by then.
+- Joining a participant that is already a member gets 422 `command_rejected`, never 409. A
+  participant that has left cannot join again under the same id.
+- A post with an `operationKey` returns the first message when it is repeated with the same
+  content, and 409 `operation_key_conflict` when the content differs. The key is scoped to
+  the author, not the conversation. Danwa accepts a keyed post only in an ordinary root
+  conversation, which a thread that Shikigami opens is.
+- A post waits up to 5 seconds for Danwa's view of membership to catch up, so a post
+  straight after a join is not refused as stale. If Danwa's worker is down or behind, the
+  post gets 503 `projection_timeout`.
+- `GET /conversations/{id}/messages?last=N` returns the latest N messages, at most 100,
+  oldest first, as `edges[].node`. Replies and deleted messages are included.
+- The event's `occurredAt` is the time the mention was added, not the time of the message.
+- Danwa's worker loads `./danwa-integration.dhall` from its working directory when
+  `DANWA_INTEGRATION_CONFIG` is not set. The checked-in file names the default topic.
+  `DANWA_INTEGRATION_BROKERS` and `DANWA_INTEGRATION_TOPIC` override it.
 
-EP-2 owns the test stub that applies the first rule. EP-3 owns `DanwaPack.Output.Wire`, the
-request types for the calls the pinned client cannot make.
+EP-2 owns the test stub that applies the first rule. EP-3 extends the stub with membership,
+operation keys, mentions and the message list, and makes it drop a mention as Danwa does, so
+that a missing join fails a test. EP-3 owns `DanwaPack.Output.Wire` only if EP-2 gives up
+the pin raise.
 
 **Thread context**, the recent messages of a conversation as an agent's turn sees them.
 EP-3 owns it: the kernel defines `ThreadReader` beside the peer directory, the Danwa pack
@@ -168,7 +218,9 @@ each hop.
 
 **Live runs.** EP-2 and EP-3 both use the shared broker on `127.0.0.1:9092`. Other consumers
 may read `danwa.message-addressed.v1` there, so each plan creates a topic of its own, points
-its disposable Danwa at it and deletes it afterwards.
+its disposable Danwa at it through the two environment variables above and deletes it
+afterwards. Each plan confirms that its first event arrived on its own topic before it posts
+more. EP-3's example agents call a model, so its live runs need a provider key.
 
 **ADRs.** EP-1 records that Danwa is a pack which Kikan composes. EP-2 records how a
 standalone deployment authorizes a post. EP-3 records per-agent turns and the wake limit.
@@ -184,6 +236,10 @@ The Kikan run is the one step that may need the user. It needs a reachable Kikan
 knows both agents, and a Danwa server in standalone mode, because verified mode is out of
 scope. If that stack is not reachable when EP-3 gets there, finish everything else, record
 the gate as open here and ask for it.
+
+EP-3's live runs also need a model provider key. `OPENAI_API_KEY` was set in this machine's
+environment on 2026-12-30. If no key is configured when EP-3 gets there, treat it the same
+way: finish what does not need it, record the open runs here and ask.
 
 
 ## Surprises & Discoveries
@@ -207,6 +263,33 @@ any child plan started. None has been checked against a running system yet.
   yet spoken in the conversation needs it, so a steady exchange makes two calls a hop.
 - Danwa's checked-in `danwa-integration.dhall` publishes to `danwa.message-addressed.v1` on
   the local broker, which is the shared one. The run steps in EP-2 and EP-3 used it as written.
+
+A second review on 2026-12-30 read Shikigami at `a3f619f2` and Danwa at `b71cc77`. These
+are also unchecked against a running system.
+
+- Danwa moved to Keiro 0.29 that day (`85a725a`), eight commits after the revision the first
+  review read. The reason all three plans gave for keeping the old client pin is gone, and
+  Danwa's bounds now match Shikigami's `cabal.project` exactly.
+- `shikigami.conversation_sessions` has no agent column. EP-3 planned to read the owner of
+  an older conversation from that row. The owner can be read from the scope of the Kioku
+  session the row points to.
+- The checked workflow specification names the function that builds a conversation's
+  workflow id (`id from input via conversationWorkflowId` in
+  `domain/shikigami/conversation.keiro`). EP-3 planned to replace it with a function of
+  another name, which the workflow gate would have seen as a changed specification.
+- `renderApprovalMessage` moves into `Shikigami.Approval.Channel`, which belongs to the
+  surface `kernel-ports`. EP-1 named `pack-service-ports`.
+- Danwa answers a repeated join with 422 `command_rejected`, and EP-3 expected 409. A post
+  after a join waits for Danwa's membership view, so the 422 EP-3 planned to retry there
+  does not occur. The signal to retry is 503 `projection_timeout`.
+- Danwa's worker loads the checked-in `danwa-integration.dhall` from its working directory
+  by itself. The run steps avoided the shared topic only because they set
+  `DANWA_INTEGRATION_CONFIG`. Their stated fallback, two environment variables, is the
+  simpler way and takes precedence over that file.
+- EP-3's live runs for its first and third milestones loaded example agents that its fourth
+  milestone created.
+- The standalone distribution has no scheduler role, and EP-3 promised that a scheduled
+  agent could open a thread.
 
 
 ## Decision Log
@@ -245,6 +328,25 @@ any child plan started. None has been checked against a running system yet.
   Rationale: A consumer in another deployment that reads the default topic would run its own
   agents on the demonstration's messages, and this one would run on theirs.
   Date: 2026-12-30
+- Decision: Raise the Danwa client pin in EP-2's second milestone, and have EP-3 call
+  Danwa's client for the requests it adds.
+  Rationale: Danwa now builds on Shikigami's Keiro, so nothing blocks the raise. EP-1 must
+  change only imports, and the newer client changes types. EP-2 is the first plan to send
+  a request to a current server, and the typed author makes its fix a compile-time matter.
+  Doing it there also spares EP-3 four hand-written request types that could drift from
+  Danwa's. EP-2 reverts the raise if it would change a version `cabal.project` already
+  constrains.
+  Date: 2026-12-30
+- Decision: The plan that ships a public surface registers it in the API baseline.
+  Rationale: ADR-133 requires it. Without an owner named here, each plan could assume
+  another had done it.
+  Date: 2026-12-30
+- Decision: Do not add a scheduler role to the standalone distribution in this initiative.
+  Rationale: The vision needs an agent that answers a mention and an agent that addresses a
+  peer. EP-3 shows an agent opening a thread with a direct run. A scheduled agent can open
+  one wherever a scheduler role already runs, which is the Kikan distribution. A standalone
+  scheduler is one more executable to operate and can follow real use.
+  Date: 2026-12-30
 
 
 ## Outcomes & Retrospective
@@ -257,3 +359,13 @@ implementation. The three-plan split and its order stand. EP-3 gained thread con
 turn, a corrected round rule, a de-duplication key the adapter can compute and fewer Danwa
 calls a hop. EP-2 gained a stated limit on which mentions it answers. Both now run their live
 checks on a topic of their own.
+
+Revision, 2026-12-30: reviewed all three child plans against Shikigami at `a3f619f2` and
+Danwa at `b71cc77`. The split and its order stand. Danwa moved to Keiro 0.29 between the two
+reviews, so EP-2 now raises the client pin and EP-3 uses Danwa's client. The wire contract
+above was corrected and extended. EP-1 names the right baseline surface and registers the
+new ones. EP-3 keeps the workflow id function's name, finds an older conversation's owner
+from its session, creates its example agents before the first live run that loads them,
+and no longer promises a scheduled agent in the standalone distribution. The run steps in
+EP-2 and EP-3 configure Danwa's worker through its environment and create Shikigami's
+database with exact commands.

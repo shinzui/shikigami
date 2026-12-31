@@ -11,6 +11,18 @@ provenance:
     model: "claude-opus-5-6"
     harness: "claude-code"
     at: 2026-12-30T17:05:51Z
+  reviews:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T01:13:03Z
+      verdict: "changes-requested"
+      note: "Names the wrong baseline surface for the new kernel export and leaves the pack's public surfaces unregistered; applied in the same day's update"
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T01:13:03Z
+      mode: "update"
+      note: "Pin kernel-ports, register the Danwa pack's output surfaces, name the cohort exporter, restate why the client pin stays"
 ---
 
 # Move Danwa and the Kafka intake out of the Kikan binding
@@ -43,7 +55,16 @@ boundary test that fails if either new package gains a Kikan dependency.
 
 ## Surprises & Discoveries
 
-(None yet.)
+A review on 2026-12-30 found these by reading the source, before any work started.
+
+- `Shikigami.Approval.Channel` belongs to the baseline surface `kernel-ports`
+  (`api-baseline/surfaces.dhall`). This plan first said that `renderApprovalMessage` would
+  appear in `pack-service-ports`, which holds the conversation channel and tracker provider.
+- The baseline pins `packs/kikan-shikigami-binding/dhall/Outputs.dhall` by its semantic
+  hash (`semanticHash` in `tools/api-baseline/src/ApiBaseline/Run.hs`). Replacing a
+  definition with an import of an equal expression leaves that hash unchanged.
+- Danwa moved to Keiro 0.29 on 2026-12-30, so the old client pin is no longer forced. The
+  newer client types every id, which is a change of types and belongs to plan 180.
 
 
 ## Decision Log
@@ -59,6 +80,16 @@ boundary test that fails if either new package gains a Kikan dependency.
 - Decision: Keep the binding's typed Danwa exports as re-exports.
   Rationale: `flow-pack-watchdog` and existing Dhall declarations import them from the
   binding, and the baseline surface `kikan-output-helpers` pins them.
+  Date: 2026-12-30
+- Decision: Leave the Danwa client pin where it is.
+  Rationale: Current Danwa would build here, but its client types every id, so adopting it
+  means editing the adapter and its tests. This plan's proof is that only imports change.
+  [Plan 180](180-run-a-danwa-agent-without-kikan.md) raises the pin with the author fix.
+  Date: 2026-12-30
+- Decision: Register the Danwa pack's two public output surfaces in the API baseline.
+  Rationale: ADR-133 has the plan that ships a surface register it in report mode. After
+  this plan a standalone user imports `DanwaPack.Outputs` and the pack's Dhall helpers
+  directly, and nothing else would pin them.
   Date: 2026-12-30
 
 
@@ -109,7 +140,9 @@ Relevant decisions:
   put Danwa in the Kikan binding. This plan amends that part. Service code still stays out of
   the kernel, and only consumer executables link Kafka.
 - [ADR-133](../adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)
-  pins public surfaces. `pack-service-ports` is stable, so it may only gain exports.
+  pins public surfaces in `api-baseline/surfaces.dhall`. `kernel-ports`, which holds
+  `Shikigami.Approval.Channel`, is stable, so it may only gain exports. The plan that ships
+  a new public surface registers it there in report mode, in the same commit.
 - [ADR-39](../adr/0039-deployment-roles-share-a-frozen-cabal-source-closure.md) builds Nix
   packages from the frozen list in `nix/qualification/cohort.json`.
 
@@ -172,7 +205,19 @@ message that tells authors to put every service client in the Kikan binding.
 
 Add `danwa-pack` to `nix/qualification/cohort.json` with the libraries the binding and
 `kikan-shikigami` now need. The cohort already includes both of those, so their Nix build
-fails without it. Add `kafka-intake` only if a cohort component links it.
+fails without it. Add `kafka-intake` only if a cohort component links it. The file is
+written by `tools/qualification/export-cohort.py`, which records a package inside this
+repository by its path; `tools/qualification/README.md` gives the command. Regenerate the
+file with it, or add the entry by hand in the form the exporter writes for
+`flow-pack-watchdog`.
+
+Register two surfaces in `api-baseline/surfaces.dhall`, both provisional and in report
+mode, beside the two Kikan ones they mirror: `danwa-output-helpers` checks the export list
+of `DanwaPack.Outputs` in `danwa-pack:outputs`, and `danwa-output-dhall` checks
+`packs/danwa-pack/dhall/Outputs.dhall` against one declaration in a new
+`api-baseline/corpus/danwa/`. Copy the shape of
+`kikan-output-helpers` and `kikan-output-dhall`, and read `api-baseline/Surface.dhall` for
+the enforcement values.
 
 Update `docs/architecture/packages.md`, `docs/user/sinks.md`, `docs/operations/configuration.md`
 and `docs/capabilities/addressed-conversations.md` where they say the binding owns Danwa.
@@ -202,9 +247,11 @@ just kernel-fitness
 just api-baseline
 ```
 
-`just api-baseline` reports the new `renderApprovalMessage` export. Review it, then run
-`just api-baseline-pin pack-service-ports`. It must report no change for
-`kikan-output-helpers` or `kikan-output-dhall`.
+`just api-baseline` reports the new `renderApprovalMessage` export in the surface
+`kernel-ports`. Review it, then run `just api-baseline-pin kernel-ports`. It must report no
+change for `kikan-output-helpers` or `kikan-output-dhall`. The second is pinned by a
+semantic hash, so the import that M1 puts in the binding's Dhall file does not change it.
+After M3, pin the two new Danwa surfaces the same way.
 
 At the end:
 
@@ -232,8 +279,9 @@ tests pass, and `packs/kikan-shikigami-binding/kikan-shikigami-binding.cabal` na
 library.
 
 M3 is accepted when adding `kikan-en-client` to `danwa-pack` makes `just kernel-fitness` fail
-with a message naming that dependency, and removing it makes the check pass. The Nix build
-and documentation checks above pass.
+with a message naming that dependency, and removing it makes the check pass. `just
+api-baseline` lists `danwa-output-helpers` and `danwa-output-dhall` with no finding. The Nix
+build and documentation checks above pass.
 
 No live Danwa server is needed. This plan does not show that current Danwa accepts replies.
 
@@ -248,7 +296,8 @@ their history.
 ## Interfaces and Dependencies
 
 This plan depends on no other plan and adds no outside library. Keep the Danwa source pin in
-`cabal.project` as it is: the newer client requires an older Keiro than Shikigami uses.
+`cabal.project` as it is. The newer client would build, but it changes the adapter's types,
+and [plan 180](180-run-a-danwa-agent-without-kikan.md) owns that change.
 
 `packs/danwa-pack` exposes:
 
@@ -294,3 +343,9 @@ MasterPlan: docs/masterplans/32-let-agents-hold-peer-conversations-through-danwa
 ExecPlan: docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md
 Intention: intention_01mb3y4ymheeva8fwnq3r6k1fc
 ```
+
+
+Revision, 2026-12-30: reviewed against the source before implementation. The new kernel
+export is pinned in `kernel-ports`, not `pack-service-ports`. M3 registers the Danwa pack's
+two output surfaces in the API baseline and names the tool that writes the Nix cohort. The
+Danwa client pin stays here for a new reason, and plan 180 raises it.
