@@ -122,7 +122,9 @@ Opens or attaches a `shinzui/danwa` conversation on the given topic. An addresse
 conversation reply posts into its existing thread; an ordinary run starts a thread, joins the
 configured agent participant, and posts the behavior output. Delivery receipts retain a
 started conversation across retries. A fresh conversation requires a non-empty topic because
-that stable value is the authorization target available before any Danwa IO.
+that stable value is the authorization target available before any Danwa IO. The topic cannot
+contain spaces: a thread with such a topic is refused when the agent tries to open it, while
+replies in existing threads still work.
 
 With `sinks.danwa.peers` set, an agent it lists speaks as its own participant, and a line of its
 message that begins with `@name` wakes that agent if the operator allows it. See

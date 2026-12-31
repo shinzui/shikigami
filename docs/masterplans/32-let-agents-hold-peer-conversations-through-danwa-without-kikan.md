@@ -233,20 +233,16 @@ standalone deployment authorizes a post. EP-3 records per-agent turns and the wa
 
 ## Progress
 
-EP-1 and EP-2 are complete. EP-3 is in progress: only the agent that was addressed runs. The
-final gate for the whole initiative is one two-agent exchange run live from the standalone
-distribution, then the same declarations and peer setting running in the Kikan distribution.
-EP-3 owns both runs.
+EP-1 and EP-2 are complete. EP-3 is implemented, and two agents hold a bounded exchange live
+from the standalone distribution
+([transcript](../evidence/plan-178/two-agents.md)). EP-3 stays In Progress for two runs that
+need something this machine does not have:
 
-The Kikan run is the one step that may need the user. It needs a reachable Kikan-En that
-knows both agents, and a Danwa server in standalone mode, because verified mode is out of
-scope. If that stack is not reachable when EP-3 gets there, finish everything else, record
-the gate as open here and ask for it.
-
-EP-3's live runs also need a model provider key. `OPENAI_API_KEY` is set on this machine, but
-OpenAI rejected it with 401 on 2026-12-30, and no other provider key is set. Until there is a
-working key, live runs use a scripted model on localhost and the run with a real model is
-open.
+- **An exchange with a real model.** `OPENAI_API_KEY` is set, but OpenAI rejected it with 401 on
+  2026-12-30, and no other provider key is set. The live runs used a scripted model on localhost.
+- **The same exchange in the Kikan distribution.** It needs a reachable Kikan-En that knows both
+  agents, the Shomei client Kikan-En trusts, and a Danwa server in standalone mode. Verified mode
+  is out of scope. The Kikan worker already accepts the same peer setting.
 
 
 ## Surprises & Discoveries
@@ -258,6 +254,11 @@ Found while implementing:
   EP-2 handles it in the Danwa pack, and EP-3's joins go through the same function.
 - The package boundary test missed dependencies declared in a shared Cabal stanza. EP-1
   fixed it, so its rules now hold for the packages EP-2 added.
+- A hop between two agents takes about seven seconds besides the model, not the two to four
+  EP-3 expected. Five are the durable execution of a skill, which every skill turn uses
+  ([FRIC-173](../friction-log/173-a-skill-turn-spends-five-one-second-resume-passes-besides-its-model-call.md)).
+- Two mistakes passed review and tests and showed up only in live runs: turn ids that collided
+  between agents, and an example topic with a space.
 
 These were found on 2026-12-30 by reading Shikigami and Danwa at commit `1cffc55`, before
 any child plan started. None has been checked against a running system yet.
@@ -366,7 +367,18 @@ are also unchecked against a running system.
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+As of 2026-12-30 the vision holds on the standalone distribution, with a scripted model. A
+person mentions one agent in Danwa, that agent asks another in the same thread, and the
+exchange ends by itself or at a limit the operator set. No Kikan package or service is involved.
+The Kikan distribution composes the same packages. Two runs remain open under Progress.
+
+The three-plan split held. EP-1 moved code without changing behavior, EP-2 made a first real
+reply possible and exposed Danwa's rules, and EP-3 could then build on a known wire contract.
+Reading Danwa's source first paid off: every rule EP-3 relied on matched the running server.
+The remaining surprises were on Shikigami's side.
+
+Durable decisions are in ADR-156 (packages), ADR-157 (the standalone authority) and ADR-158
+(lanes and the wake limit). FRIC-170 to FRIC-173 stay `logged`; FRIC-170 is for Danwa to fix.
 
 
 Revision, 2026-12-30: reviewed the architecture against Shikigami and Danwa's source before

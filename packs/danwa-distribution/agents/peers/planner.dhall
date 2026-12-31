@@ -10,5 +10,5 @@ in  A.Agent::{
     , behavior =
         A.Behavior.Skill
           { path = "packs/danwa-distribution/agents/peers/skills/planner" }
-    , outputs = [ D.danwaConversation { topic = "release planning" } ]
+    , outputs = [ D.danwaConversation { topic = "release-planning" } ]
     }

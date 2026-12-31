@@ -71,8 +71,10 @@ workers (one owner drives the others). Neither is a conversation between peers.
 
 - [x] M1. With two agents loaded, only the one that was addressed runs and replies. (2026-12-30) Live, planner alone answered, as its own participant, and a mention of a participant nobody here holds woke no agent. Without the setting one agent answers as before. The model in this run was a script on localhost; see Surprises.
 - [x] M2. Two agents addressed in the same conversation each keep their own session, turns and reply. (2026-12-30) Seven lane tests pass in `shikigami-core-postgres-test` (669 in all), and all seven fail when every agent is given the conversation's lane, which is what the code did before.
-- [ ] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit.
-- [ ] M4. An agent can open a thread to a peer, an operator can inspect the exchange, and the live walkthrough and guides are published.
+- [x] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit. (2026-12-30) Live, two agents that always hand over stopped after 6 wakes, and the last reply woke nobody. 11 database tests and 12 adapter tests cover the acceptance list. Removing the join of a new peer fails 4 of the adapter tests.
+- [x] M4, all but the two runs below. An agent can open a thread to a peer, an operator can inspect the exchange, and the walkthrough and guides are published. (2026-12-30) One directly enqueued run opened a thread, and `admin conversations show` matched it ([transcript](../evidence/plan-178/two-agents.md)).
+- [ ] An exchange between the example agents with a real model. Needs a working provider key.
+- [ ] The same declarations and setting complete one exchange in the Kikan distribution under Kikan-En's authority. Needs the user's Kikan stack. The Kikan worker's `--check-config` passes with the setting.
 
 
 ## Surprises & Discoveries
@@ -99,6 +101,19 @@ Found while implementing, on 2026-12-30:
   agent's first turn was refused. An `agent` lane's turn ids now name the agent as well.
 - A failed model call ends the turn with no reply and no log line
   ([FRIC-171](../friction-log/171-a-conversation-turn-whose-model-call-fails-ends-with-no-reply-and-no-log-line.md)).
+- When a thread cannot be read, the message stays queued, and the resume worker finishes the
+  turn once the read works. A redelivery before then is answered as busy. Every transient
+  failure of a turn already works this way.
+- One hop takes 7.1 seconds with a model that answers at once, not the 2 to 4 this plan
+  expected. The path through Danwa and the queue takes 2 of them. A skill's execution advances
+  one phase for each one-second pass of the resume worker and needs five
+  ([FRIC-173](../friction-log/173-a-skill-turn-spends-five-one-second-resume-passes-besides-its-model-call.md)).
+- The first run that opened a thread was refused, because the example agents' topic had a
+  space. Replies in existing threads had hidden it
+  ([FRIC-172](../friction-log/172-a-danwa-topic-with-a-space-loads-and-validates-and-is-refused-only-when-the-agent-opens-a-thread.md)).
+- `shikigami conversations show` does not exist, only `shikigami admin conversations show`: the
+  front door keeps its older top-level spellings and adds none. The baseline lists the `admin`
+  spelling.
 
 A review on 2026-12-30 added these, from Shikigami's source and Danwa at commit `1cffc55`.
 
@@ -247,11 +262,39 @@ A second review on 2026-12-30 added these, from Shikigami at `a3f619f2` and Danw
   Rationale: The MasterPlan settled this. A scheduled agent opens a thread the same way
   wherever a scheduler role runs, which today is the Kikan distribution.
   Date: 2026-12-30
+- Decision: Open the thread reader once at worker start-up and keep it with the channel.
+  Rationale: Only a process that runs turns needs one. The event consumer and the
+  administration commands never open it.
+  Date: 2026-12-30
+- Decision: Report turn events through one callback in `ConversationEnv`.
+  Rationale: The kernel decides what happened, and the worker decides what is counted and
+  logged. Tests read the same events.
+  Date: 2026-12-30
+- Decision: Leave the seven-second hop as it is.
+  Rationale: It is under the ten seconds at which this plan asks for a fix. The cause is the
+  execution every skill turn uses, so a change there reaches far beyond conversations.
+  Date: 2026-12-30
 
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Implemented on 2026-12-30, with two live runs still open. Two agents talk in a Danwa thread
+that a person started or that one of them opened, each as its own participant and with its own
+memory of the thread, and they stop at the wake limit. The operator writes two declarations and
+one setting. Nothing needs Kikan.
+[ADR-158](../adr/0158-each-agent-has-its-own-lane-in-a-conversation-and-a-person-bounds-how-often-agents-wake-each-other.md)
+records the lanes and the limit, and the [guide](../user/danwa-agents.md#let-agents-ask-each-other)
+shows how to run it.
+
+What is not shown yet: how a real model behaves with these skills, because the runs used a
+scripted one, and an exchange in the Kikan distribution. The metrics are recorded in code, and
+no run exported them.
+
+Live runs found what tests had not. A database constraint refused the second agent's first turn
+in M2, and the example topic could not open a thread in M4. Both looked right in review.
+
+Friction: FRIC-171 (a failed model call ends a turn silently), FRIC-172 and FRIC-173 stay
+`logged`. Each needs a change outside this plan's scope.
 
 
 ## Context and Orientation

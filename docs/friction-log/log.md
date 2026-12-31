@@ -2,6 +2,12 @@
 
 ## 2026-12-31
 
+* **Addition**: FRIC-173 records slowdown interface friction with mori://shinzui/shikigami/packages/shikigami-core: A skill turn spends five one-second resume passes besides its model call
+
+
+* **Addition**: FRIC-172 records detour interface friction with mori://shinzui/shikigami/packages/danwa-pack: A Danwa topic with a space loads and validates, and is refused only when the agent opens a thread
+
+
 * **Addition**: FRIC-171 records slowdown interface friction with mori://shinzui/shikigami: A conversation turn whose model call fails ends with no reply and no log line
 
 * **Addition**: FRIC-170 records slowdown interface friction with mori://shinzui/danwa: Danwa's typed client refuses Danwa's own 204 answers
