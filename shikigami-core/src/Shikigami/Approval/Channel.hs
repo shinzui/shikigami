@@ -1,7 +1,8 @@
 -- | Approval channels a pack registers (plan 135, M3).
 --
 -- The kernel owns the approval workflow and its one channel, the local
--- inbox. A pack that can reach people (the Kikan binding's Danwa and Kizashi)
+-- inbox. A pack that can reach people (the Danwa pack, or Kizashi in the Kikan
+-- binding)
 -- registers a channel by name. A composition builds the registered channels
 -- at start and asks through the one an ask names; an ask that names
 -- 'configuredApprovalChannel' goes to the composition's configured channel.
@@ -11,13 +12,18 @@ module Shikigami.Approval.Channel
     chooseApprovalChannel,
     composeApprovalNotifier,
     buildApprovalChannels,
+    renderApprovalMessage,
   )
 where
 
 import Data.Aeson ((.=))
+import Data.Aeson.Text (encodeToLazyText)
 import Data.List (find)
 import Data.Text (Text)
-import Keiro.Workflow.Awakeable (AwakeableId)
+import Data.Text qualified as Text
+import Data.Text.Lazy qualified as LazyText
+import Data.Time (nominalDiffTimeToSeconds)
+import Keiro.Workflow.Awakeable (AwakeableId, awakeableIdText)
 import Kioku.Id (idText)
 import Shikigami.Agent.Approval
   ( ApprovalChannel,
@@ -26,10 +32,11 @@ import Shikigami.Agent.Approval
     approvalChannelText,
     configuredApprovalChannel,
     localInboxChannel,
+    reviewDetailPath,
     reviewRequestIdText,
   )
 import Shikigami.Agent.Approval.Workflow (ApprovalNotificationError (..), ApprovalNotifier (..))
-import Shikigami.Duration (Duration)
+import Shikigami.Duration (Duration, durationTime)
 import Shikigami.Log qualified as Log
 import Shikigami.Output.Registration (AdapterContext)
 
@@ -94,3 +101,27 @@ composeApprovalNotifier logger configured localInbox channels =
     adapterFor named
       | named == localInboxChannel = localInbox
       | otherwise = snd <$> find ((== named) . fst) channels
+
+-- | Render one bounded ask. Context is compact JSON and both caller-controlled
+-- text fields are truncated so the transport request remains predictable even
+-- when a behavior returns a very large value.
+renderApprovalMessage :: ReviewRequestId -> AwakeableId -> Duration "approval" -> ApprovalRequest -> Text
+renderApprovalMessage reviewId awakeableId deadline ApprovalRequest {prompt, context} =
+  Text.intercalate
+    "\n"
+    [ "Approval required",
+      "Review: " <> reviewRequestIdText reviewId,
+      "Operator review " <> reviewDetailPath reviewId,
+      "Prompt: " <> bounded 1_000 prompt,
+      "Context: " <> bounded 2_000 (LazyText.toStrict (encodeToLazyText context)),
+      "Deadline: " <> Text.pack (show (floor (nominalDiffTimeToSeconds (durationTime deadline)) :: Integer)) <> " seconds",
+      "Approve: shikigami resolve-approval " <> token <> " --approve",
+      "Reject: shikigami resolve-approval " <> token <> " --reject \"reason\""
+    ]
+  where
+    token = awakeableIdText awakeableId
+
+bounded :: Int -> Text -> Text
+bounded limit value
+  | Text.length value <= limit = value
+  | otherwise = Text.take limit value <> "…"

@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-31T01:13:03Z
       mode: "update"
       note: "Pin kernel-ports, register the Danwa pack's output surfaces, name the cohort exporter, restate why the client pin stays"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T01:25:53Z
+      mode: "implement"
+      note: "Implement the Danwa pack, the Kafka intake and their boundary"
 ---
 
 # Move Danwa and the Kafka intake out of the Kikan binding
@@ -48,7 +53,7 @@ boundary test that fails if either new package gains a Kikan dependency.
 
 ## Progress
 
-- [ ] M1. `packs/danwa-pack` provides Danwa's output, conversation channel, approval channel and settings, and the Kikan distribution composes it.
+- [x] M1. `packs/danwa-pack` provides Danwa's output, conversation channel, approval channel and settings, and the Kikan distribution composes it. (2026-12-30) The moved cases pass in `danwa-pack-test` (15), with the binding's 77, the distribution's 49, the watchdog's 115 and the initiative's 120. In `kikan-shikigami admin flows` only the Danwa contributions moved, from `kikan-binding` to `danwa`.
 - [ ] M2. `packs/kafka-intake` provides both Kafka consumer roles, and the Kikan binding no longer has an `intake` library.
 - [ ] M3. The boundary rules, Nix cohort, API baseline, guides and a new ADR describe the split, and all Kikan suites pass.
 
@@ -65,6 +70,18 @@ A review on 2026-12-30 found these by reading the source, before any work starte
   definition with an import of an equal expression leaves that hash unchanged.
 - Danwa moved to Keiro 0.29 on 2026-12-30, so the old client pin is no longer forced. The
   newer client types every id, which is a change of types and belongs to plan 180.
+
+Found while implementing M1:
+
+- The baseline was not green. At default parallelism the shared PostgreSQL fixture ran out of
+  connections, a limit the friction log already records (FRIC-145, FRIC-148). With
+  `TASTY_NUM_THREADS=8` one case still failed before any change: `IR-19 case 2` in
+  `WatchdogQualificationSpec`. Plans 171 and 172 had tightened two rules it relied on. Child
+  admission now needs a parent that has journaled a step, and a bound approval deadline now
+  checks the wall clock. The test was repaired; no product code changed for it.
+- The watchdog fixtures deliver to a Danwa output but took their registry from the binding
+  alone, so three cases lost their delivery. The distribution's tests now build one registry
+  from both packs in `Kikan.Fixture.Outputs`.
 
 
 ## Decision Log

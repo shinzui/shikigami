@@ -1,14 +1,14 @@
 {-# LANGUAGE DataKinds #-}
 
--- | The Danwa conversation channel (plan 135, M5): Danwa's public
+-- | The Danwa conversation channel: Danwa's public
 -- addressed-message events start and continue the kernel's conversation loop,
 -- and each reply is a @danwa.conversation@ output under the message it answers.
 --
 -- An agent converses through Danwa by declaring
--- @Trigger.Event { eventType = "danwa.message-addressed-to-agent" }@; the
--- distribution's @kikan-shikigami-consume-events@ reads the topic Danwa
--- publishes them on (@danwa.message-addressed.v1@).
-module Kikan.Shikigami.Binding.Conversation
+-- @Trigger.Event { eventType = "danwa.message-addressed-to-agent" }@; a
+-- distribution's event consumer reads the topic Danwa publishes them on
+-- (@danwa.message-addressed.v1@).
+module DanwaPack.Conversation
   ( AddressedMessage (..),
     addressedMessageEventType,
     danwaChannel,
@@ -16,10 +16,10 @@ module Kikan.Shikigami.Binding.Conversation
   )
 where
 
+import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaTarget (..), danwaConversationOutput)
 import Data.Aeson (withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Text qualified as Text
-import Kikan.Shikigami.Binding.Outputs (DanwaConversationOutput (..), DanwaTarget (..), danwaConversationOutput)
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), InboundMessage (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Prelude hiding ((.=))
@@ -73,7 +73,7 @@ instance FromJSON AddressedMessage where
 addressedMessageEventType :: Text
 addressedMessageEventType = "danwa.message-addressed-to-agent"
 
--- | The channel the binding registers.
+-- | The channel the pack registers.
 danwaChannel :: ConversationChannel
 danwaChannel =
   ConversationChannel

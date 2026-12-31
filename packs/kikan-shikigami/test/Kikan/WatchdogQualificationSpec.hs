@@ -101,7 +101,9 @@ tests fixture = withResource (newMVar Map.empty) (const (pure ())) $ \resource -
         session <- genSessionId
         duration <- right (parseDuration 900)
         let review = Approval.reviewRequestIdFor Agent.agentRunWorkflowName parent 0 "qualification-permission"
-            body = Approval.requestBoundApproval review session (Approval.ApprovalRequest "PRIVATE_REPLAY_MARKER" (object []) Approval.configuredApprovalChannel) duration
+            -- Child admission locks the parent's instance, which exists once the
+            -- parent has journaled a step, as every real agent run has.
+            body = step (StepName "watchdog-fixture-ingest") (pure ()) >> Approval.requestBoundApproval review session (Approval.ApprovalRequest "PRIVATE_REPLAY_MARKER" (object []) Approval.configuredApprovalChannel) duration
             notifier = Approval.ApprovalWorkflowEnv (Approval.ApprovalNotifier (\_ _ _ _ -> pure ()) (\_ _ _ _ -> pure (Right ())))
         owned w.base (runWorkflow Agent.agentRunWorkflowName parent body) >>= (@?= Suspended)
         owned w.base (runChildWorkflow defaultWorkflowRunOptions Approval.approvalWorkflowName (Approval.approvalWorkflowId review) (Approval.approvalWorkflow notifier Nothing)) >>= (@?= Suspended)
@@ -116,9 +118,11 @@ tests fixture = withResource (newMVar Map.empty) (const (pure ())) $ \resource -
         now <- getCurrentTime
         _ <- tick w w.deps now (const (pure ()))
         findings w >>= (@?= [])
-        -- Expire the accepted permission metadata and fire the exact
-        -- approval timer. No host clock change or synthetic wait is supplied.
+        -- Expire the accepted permission metadata and the exact approval
+        -- timer, which fires only once the wall clock has passed it. No host
+        -- clock change or synthetic wait is supplied.
         _ <- P.runTx w.base (Tx.sql "UPDATE shikigami.execution_transcript_operations SET state=jsonb_set(state,'{permission,expiresAt}',to_jsonb(clock_timestamp()-interval '1 second')) WHERE state->'permission' IS NOT NULL")
+        _ <- P.runTx w.base (Tx.sql "UPDATE keiro.keiro_timers SET fire_at=clock_timestamp()-interval '1 second' WHERE payload->>'kind'='shikigami.approval-timeout' AND status='scheduled'")
         cron <- right (parseCron "* * * * *")
         let expiredAt = addUTCTime 901 now
             pausedAdmission = SchedulerEnv w.base.pool (Map.singleton w.declaration.name cron) [w.declaration] (watchdogAllowances (Just (w.settings & #allowance .~ Nothing))) (Map.singleton w.declaration.name (Just (declarationCoordinate "agent_watchdog"))) w.directory SkipMissed Log.silentLogger

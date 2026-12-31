@@ -2,8 +2,8 @@
 
 -- | The Kikan output adapters (EP-8 M3 and plan 135 M3 of MasterPlan 22).
 --
--- Five kinds, each delivered through the kernel's outbox: @kawa.digest@,
--- @kizashi.signal@, @rei.action@, @danwa.conversation@ and @channel.egress@.
+-- Four kinds, each delivered through the kernel's outbox: @kawa.digest@,
+-- @kizashi.signal@, @rei.action@ and @channel.egress@.
 -- Each adapter validates its configuration ("Kikan.Shikigami.Binding.Outputs") when a
 -- declaration loads, addresses an output when it is enqueued (the only time
 -- the trigger activity is in scope), names the target the authority decides,
@@ -19,7 +19,6 @@ module Kikan.Shikigami.Binding.Output
     kawaDigestAdapter,
     kizashiSignalAdapter,
     reiActionAdapter,
-    danwaConversationAdapter,
     channelEgressAdapter,
     kawaDigestKind,
     defaultKawaDigest,
@@ -35,8 +34,7 @@ import Data.Foldable (traverse_)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Kikan.Shikigami.Binding.Output.Config (DanwaConfig, KanmonConfig, KawaConfig, KizashiConfig, ReiConfig)
-import Kikan.Shikigami.Binding.Output.Danwa (DanwaError (..), renderDanwaError, runDanwaWithHeaders)
+import Kikan.Shikigami.Binding.Output.Config (KanmonConfig, KawaConfig, KizashiConfig, ReiConfig)
 import Kikan.Shikigami.Binding.Output.Http (KikanHttp (..), newKikanHttp)
 import Kikan.Shikigami.Binding.Output.Kanmon (KanmonError (..), buildEgressRequest, postEgressWithHeaders, renderKanmonError, resolveConversationKey)
 import Kikan.Shikigami.Binding.Output.Kawa (KawaError (..), buildEnvelope, postEnvelopeWithHeaders, renderKawaError)
@@ -62,7 +60,6 @@ data KikanServices = KikanServices
     kizashi :: !KizashiConfig,
     kawa :: !KawaConfig,
     kanmon :: !KanmonConfig,
-    danwa :: !DanwaConfig,
     rei :: !ReiConfig
   }
 
@@ -70,9 +67,9 @@ data KikanServices = KikanServices
 loadKikanServices :: AdapterContext -> IO (Either Text KikanServices)
 loadKikanServices AdapterContext {settings, httpLimits} = case loadServiceEndpoints settings of
   Left problem -> pure (Left problem)
-  Right endpoints -> fmap (\http -> KikanServices {http, kizashi = endpoints.kizashi, kawa = endpoints.kawa, kanmon = endpoints.kanmon, danwa = endpoints.danwa, rei = endpoints.rei}) <$> newKikanHttp httpLimits endpoints
+  Right endpoints -> (\http -> Right KikanServices {http, kizashi = endpoints.kizashi, kawa = endpoints.kawa, kanmon = endpoints.kanmon, rei = endpoints.rei}) <$> newKikanHttp httpLimits endpoints
 
--- | The five kinds the binding registers. @kawa.digest@ is the composition
+-- | The four kinds the binding registers. @kawa.digest@ is the composition
 -- default of the Kikan distribution: a declaration with no outputs leaves one
 -- digest in the organization's stream.
 kikanOutputRegistrations :: [OutputRegistration]
@@ -80,7 +77,6 @@ kikanOutputRegistrations =
   [ registration kawaDigestKind (Just defaultKawaDigest.config) True kawaDigestAdapter,
     registration kizashiSignalKind Nothing False kizashiSignalAdapter,
     registration reiActionKind Nothing False reiActionAdapter,
-    registration danwaConversationKind Nothing False danwaConversationAdapter,
     registration channelEgressKind Nothing False channelEgressAdapter
   ]
   where
@@ -100,9 +96,9 @@ staticValidate kind config = case outputConfigErrors (OutputDecl kind config) of
   problem : _ -> Left problem
 
 kikanOutputAdapters :: KikanServices -> [OutputAdapter]
-kikanOutputAdapters services = ($ services) <$> [kawaDigestAdapter, kizashiSignalAdapter, reiActionAdapter, danwaConversationAdapter, channelEgressAdapter]
+kikanOutputAdapters services = ($ services) <$> [kawaDigestAdapter, kizashiSignalAdapter, reiActionAdapter, channelEgressAdapter]
 
--- | The five adapters with no default output.
+-- | The four adapters with no default output.
 kikanOutputs :: KikanServices -> OutputRegistry
 kikanOutputs services = either (error . Text.unpack) id (mkOutputRegistry (kikanOutputAdapters services) NoDefaultOutput)
 
@@ -185,16 +181,6 @@ reiActionAdapter services =
     (\ReiActionOutput {intentionId} _ -> Right (declarationCoordinateText intentionId :| []))
     \config delivery -> either Failed (Delivered . declarationCoordinate) <$> runReiAction (Http.unauthenticatedHttpEnv services.http.kawa) services.rei delivery config
 
-danwaConversationAdapter :: KikanServices -> OutputAdapter
-danwaConversationAdapter services =
-  outboxAdapter
-    danwaConversationKind
-    noAddress
-    (\DanwaConversationOutput {topic, thread} _ -> Right (maybe topic (\DanwaTarget {conversationId} -> declarationCoordinateText conversationId) thread :| []))
-    \config delivery ->
-      either danwaFailure (Delivered . declarationCoordinate . declarationCoordinateText)
-        <$> runDanwaWithHeaders services.http.danwa delivery.traceHeaders services.danwa delivery.identity delivery.receipts config delivery.result
-
 channelEgressAdapter :: KikanServices -> OutputAdapter
 channelEgressAdapter services =
   outboxAdapter
@@ -231,12 +217,6 @@ kizashiFailure :: KizashiError -> SinkOutcome
 kizashiFailure failure = case failure of
   KizashiHttpError httpFailure -> classifiedFailure httpFailure
   KizashiDecodeError _ -> PermanentFailure (renderKizashiError failure)
-
-danwaFailure :: DanwaError -> SinkOutcome
-danwaFailure failure = case failure of
-  DanwaHttpError httpFailure -> classifiedFailure httpFailure
-  DanwaReceiptFailure _ -> Failed (renderDanwaError failure)
-  DanwaUsageError _ -> PermanentFailure (renderDanwaError failure)
 
 kanmonFailure :: KanmonError -> SinkOutcome
 kanmonFailure failure = case failure of

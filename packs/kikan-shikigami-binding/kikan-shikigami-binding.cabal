@@ -4,11 +4,11 @@ version: 0.1.0.0
 synopsis: The Kikan service bindings of Shikigami
 description:
   Every piece of Shikigami that knows a Kikan service: the Kikan-En
-  authority, the Meibo directory source, the Kawa, Kizashi, Rei, Danwa and
-  channel outputs, the Danwa and Kizashi approval channels, the Rei tracker
-  provider, the Danwa conversation loop and the Kawa stream and event intake. It is one flow pack value. The
-  Kikan distribution (kikan-shikigami) composes it with the kernel; the stock
-  executables never do. See docs/plans/135 and docs/architecture/packages.md.
+  authority, the Meibo directory source, the Kawa, Kizashi, Rei and channel
+  outputs, the Kizashi approval channel and the Rei tracker provider. It is one
+  flow pack value. The Kikan distribution (kikan-shikigami) composes it with
+  the kernel and the Danwa pack; the stock executables never do. See
+  docs/architecture/packages.md.
 
 license: BSD-3-Clause
 build-type: Simple
@@ -40,8 +40,9 @@ common common
     -Wpartial-fields
     -Wredundant-constraints
 
--- The typed configurations of the Kikan output kinds. It depends on the flow
--- SDK only, so a pack's flow bodies can build a Kikan output.
+-- The typed configurations of the Kikan output kinds, with the Danwa pack's
+-- re-exported. It depends on the flow SDK only, so a pack's flow bodies can
+-- build a Kikan output.
 library outputs
   import: common
   visibility: public
@@ -52,6 +53,7 @@ library outputs
   build-depends:
     aeson,
     base,
+    danwa-pack:outputs,
     shikigami-core:flow-sdk,
     text,
 
@@ -65,11 +67,9 @@ library
     Kikan.Shikigami.Binding
     Kikan.Shikigami.Binding.Approval
     Kikan.Shikigami.Binding.Authority
-    Kikan.Shikigami.Binding.Conversation
     Kikan.Shikigami.Binding.Directory
     Kikan.Shikigami.Binding.Output
     Kikan.Shikigami.Binding.Output.Config
-    Kikan.Shikigami.Binding.Output.Danwa
     Kikan.Shikigami.Binding.Output.Http
     Kikan.Shikigami.Binding.Output.Kanmon
     Kikan.Shikigami.Binding.Output.Kawa
@@ -85,8 +85,6 @@ library
     base,
     bytestring,
     containers,
-    danwa-api,
-    danwa-client,
     en-biscuit,
     generic-lens,
     http-client,
@@ -187,14 +185,12 @@ test-suite kikan-shikigami-binding-test
   other-modules:
     Kikan.Shikigami.Binding.ApprovalNotificationSpec
     Kikan.Shikigami.Binding.AuthoritySpec
-    Kikan.Shikigami.Binding.ConversationSpec
     Kikan.Shikigami.Binding.DirectorySpec
     Kikan.Shikigami.Binding.Fixture.ExecutionIdentity
     Kikan.Shikigami.Binding.IntakeSpec
     Kikan.Shikigami.Binding.KanmonClientSpec
     Kikan.Shikigami.Binding.OutputDispatchSpec
     Kikan.Shikigami.Binding.SinkHonestySpec
-    Kikan.Shikigami.Binding.TypedClientSpec
     Kikan.Shikigami.Binding.WorkspaceActionProofSpec
 
   build-depends:
@@ -203,8 +199,6 @@ test-suite kikan-shikigami-binding-test
     biscuit-haskell,
     bytestring,
     containers,
-    danwa-api,
-    danwa-client,
     directory,
     en-biscuit,
     en-core,

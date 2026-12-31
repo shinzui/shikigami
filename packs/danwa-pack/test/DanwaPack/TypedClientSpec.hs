@@ -1,9 +1,9 @@
 -- | The Danwa client through the kernel's typed-client runner
 -- ("Shikigami.Sink.Http"): the dedicated manager injects the token and holds
 -- requests and responses to their byte limits. These cases moved from the
--- kernel's sink authentication suite with the Danwa client (plan 135, M6), so
--- no stock suite links a Kikan client.
-module Kikan.Shikigami.Binding.TypedClientSpec (tests) where
+-- kernel's sink authentication suite with the Danwa client, so no stock suite
+-- links Danwa's client.
+module DanwaPack.TypedClientSpec (tests) where
 
 import Danwa.Client qualified as Danwa
 import Danwa.Conversation.Api qualified as Conversation

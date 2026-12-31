@@ -3,7 +3,7 @@
 -- | The @danwa.conversation@ output client. It posts the rendered behavior output into
 -- an existing danwa conversation when a target is present, or starts a fresh thread for
 -- ordinary one-shot runs.
-module Kikan.Shikigami.Binding.Output.Danwa
+module DanwaPack.Output.Client
   ( DanwaError (..),
     runDanwa,
     runDanwaWithHeaders,
@@ -17,13 +17,13 @@ import Control.Exception (IOException, try)
 import Danwa.Client qualified as Danwa
 import Danwa.Conversation.Api qualified as Conv
 import Danwa.Message.Api qualified as Msg
+import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaTarget (..))
+import DanwaPack.Settings (DanwaConfig (..))
 import Data.Aeson (Value (..))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Text (encodeToLazyText)
 import Data.Text qualified as Text
 import Data.Text.Lazy qualified as TL
-import Kikan.Shikigami.Binding.Output.Config (DanwaConfig (..))
-import Kikan.Shikigami.Binding.Outputs (DanwaConversationOutput (..), DanwaTarget (..))
 import Network.HTTP.Types.Header (Header)
 import Servant.Client (ClientEnv)
 import Shikigami.Agent.DeclarationValue

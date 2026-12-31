@@ -9,6 +9,7 @@ import Baikai.Provider.Registry (ApiProvider (..))
 import Baikai.Response (Response (..))
 import Baikai.Stream (liftCompleteToStream)
 import Control.Lens ((&), (.~))
+import DanwaPack.Fixture.Dispatch (unreachableDanwa)
 import Data.Aeson (encode, object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as Lazy
@@ -31,7 +32,9 @@ import FlowPack.Watchdog.Types
 import Keiro.PGMQ (runJobEff, runJobOnce, withJobRuntime)
 import Keiro.Workflow (WorkflowOutcome (..))
 import Kikan.Fixture.ExecutionIdentity (fixtureOperationId, fixtureRootId)
+import Kikan.Fixture.Outputs (distributionOutputs)
 import Kikan.Fixture.Watchdog (kikanFlows, watchdogAllowances, watchdogPackSettings)
+import Kikan.Shikigami.Binding.Fixture.OutboxDispatch (unreachableServices)
 import Kikan.Shikigami.Binding.Outputs (danwaConversationKind)
 import Kioku.Id (genSessionId)
 import Shikigami.Agent.Decl (AgentDecl (..), defaultDelegationBudget)
@@ -130,6 +133,7 @@ tests fixture =
                   [Directory.PrincipalRecord (declarationCoordinate "agent_watchdog") (declarationCoordinate "watchdog") Directory.Active]
               )
           _ <- right =<< Directory.refreshDirectory directory
+          outputs <- distributionOutputs unreachableServices unreachableDanwa
           calls <- newIORef (0 :: Int)
           let answer = object ["assessments" .= [object ["subject" .= subjectKeyText (subjectKey (ObjectiveCoordinator objective.objectiveId)), "category" .= ("within-scope" :: Text), "rationale" .= ("The retained objective remains within scope." :: Text), "evidenceIndexes" .= ([] :: [Int])]]]
               completing model input options = do
@@ -146,6 +150,7 @@ tests fixture =
                   & #grants .~ DbGrants h.pool
                   & #packSettings .~ watchdogPackSettings (Just configured)
                   & #flows .~ kikanFlows
+                  & #outputs .~ outputs
                   & #decisions .~ (decisionServices kikanFlows (checked (modelCatalog [binding])) & #providers .~ [provider])
           cron <- right (parseCron "* * * * *")
           due <- maybe (assertFailure "no due tick") pure (nextDue cron now)

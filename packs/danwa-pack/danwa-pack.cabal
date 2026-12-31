@@ -1,0 +1,127 @@
+cabal-version: 3.4
+name: danwa-pack
+version: 0.1.0.0
+synopsis: Danwa conversations for Shikigami, as a pack
+description:
+  Everything Shikigami knows about Danwa, the conversation service
+  (mori://shinzui/danwa): the danwa.conversation output, the conversation
+  channel that turns an addressed message into an agent's turn, the approval
+  channel, and their settings. It is one flow pack value and holds no Kikan
+  code, so a distribution can compose it with or without the Kikan binding.
+  See docs/architecture/packages.md.
+
+license: BSD-3-Clause
+build-type: Simple
+
+common common
+  default-language: GHC2024
+  default-extensions:
+    BlockArguments
+    DeriveAnyClass
+    DuplicateRecordFields
+    MultilineStrings
+    NoFieldSelectors
+    OverloadedLabels
+    OverloadedRecordDot
+    OverloadedStrings
+
+  ghc-options:
+    -Wall
+    -Werror=missing-fields
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+-- The typed configuration of the danwa.conversation output. It depends on the
+-- flow SDK only, so a pack's flow bodies can build a Danwa output.
+library outputs
+  import: common
+  visibility: public
+  hs-source-dirs: outputs
+  exposed-modules: DanwaPack.Outputs
+  build-depends:
+    aeson,
+    base,
+    shikigami-core:flow-sdk,
+    text,
+
+library
+  import: common
+  hs-source-dirs: src
+  exposed-modules:
+    DanwaPack
+    DanwaPack.Approval
+    DanwaPack.Conversation
+    DanwaPack.Output
+    DanwaPack.Output.Client
+    DanwaPack.Settings
+
+  build-depends:
+    aeson,
+    base,
+    danwa-api,
+    danwa-client,
+    danwa-pack:outputs,
+    http-types,
+    servant-client,
+    shikigami-core:flow-sdk,
+    shikigami-core:pack-sdk,
+    text,
+
+-- Fixtures for this pack's suite and a distribution's: token-less clients and
+-- one-output dispatch.
+library test-support
+  import: common
+  visibility: public
+  hs-source-dirs: test-support
+  exposed-modules: DanwaPack.Fixture.Dispatch
+  build-depends:
+    aeson,
+    base,
+    danwa-pack,
+    http-types,
+    servant-client,
+    shikigami-core,
+    text,
+
+test-suite danwa-pack-test
+  import: common
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  other-modules:
+    DanwaPack.ApprovalSpec
+    DanwaPack.ConversationSpec
+    DanwaPack.OutputSpec
+    DanwaPack.TypedClientSpec
+
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    danwa-api,
+    danwa-client,
+    danwa-pack,
+    danwa-pack:outputs,
+    danwa-pack:test-support,
+    http-types,
+    keiro,
+    servant-client,
+    settei,
+    settei-env,
+    shikigami-core,
+    tasty,
+    tasty-hunit,
+    text,
+    time,
+    uuid,
+    wai,
+    warp,

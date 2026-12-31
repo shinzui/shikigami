@@ -136,13 +136,8 @@ let reiAction =
           }
         : A.Output
 
--- A post into a fresh Danwa thread whose opening line is the topic.
-let danwaConversation =
-      \(o : { topic : Text }) ->
-        { kind = "danwa.conversation"
-        , config = "{\"topic\":" ++ string o.topic ++ "}"
-        }
-        : A.Output
+-- The Danwa pack owns its helper; a Kikan declaration reaches it here too.
+let danwaConversation = (../../danwa-pack/dhall/Outputs.dhall).danwaConversation
 
 -- One guarded channel action through Kanmon.
 let ChannelEgress =

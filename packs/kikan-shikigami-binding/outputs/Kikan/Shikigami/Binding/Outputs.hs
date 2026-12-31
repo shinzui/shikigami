@@ -6,7 +6,8 @@
 --
 -- A declaration names a Kikan output as an 'OutputDecl': a kind and a JSON
 -- configuration. This module is the typed form of each configuration and the
--- one place that converts between the two, so an adapter, a flow and a
+-- one place that converts between the two (for Danwa it re-exports the Danwa
+-- pack's), so an adapter, a flow and a
 -- declaration helper all agree on the shape. A configuration is also where an
 -- output is /directed/: a signal names an exact @recipient@, and a Danwa post
 -- names the @thread@ it replies in. The kernel never reads either; the
@@ -53,6 +54,7 @@ module Kikan.Shikigami.Binding.Outputs
   )
 where
 
+import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaTarget (..), danwaApprovalChannel, danwaConversationKind, danwaConversationOutput, danwaOutputErrors, inThread)
 import Data.Aeson (Value (..), object, withObject, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -63,11 +65,10 @@ import Shikigami.Agent.DeclarationValue
 import Shikigami.Flow.Sdk (ApprovalChannel, OutputDecl (..), OutputKind, mkApprovalChannel, mkOutputKind, outputKindText)
 import Shikigami.Prelude hiding ((.=))
 
-kawaDigestKind, kizashiSignalKind, reiActionKind, danwaConversationKind, channelEgressKind :: OutputKind
+kawaDigestKind, kizashiSignalKind, reiActionKind, channelEgressKind :: OutputKind
 kawaDigestKind = known "kawa.digest"
 kizashiSignalKind = known "kizashi.signal"
 reiActionKind = known "rei.action"
-danwaConversationKind = known "danwa.conversation"
 channelEgressKind = known "channel.egress"
 
 kikanOutputKinds :: [OutputKind]
@@ -129,24 +130,6 @@ data ReiActionOutput = ReiActionOutput
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
--- | A concrete Danwa thread target. A parent message id means "reply under
--- that message"; absent parent means "post a top-level message in the
--- conversation".
-data DanwaTarget = DanwaTarget
-  { conversationId :: !(DeclarationCoordinate "danwa-conversation"),
-    parentMessageId :: !(Maybe (DeclarationCoordinate "danwa-message"))
-  }
-  deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
-
--- | A Danwa post: into @thread@ when it is set, otherwise into a fresh
--- thread whose opening line is the topic.
-data DanwaConversationOutput = DanwaConversationOutput
-  { topic :: !Text,
-    thread :: !(Maybe DanwaTarget)
-  }
-  deriving stock (Eq, Show, Generic)
-
 -- | One guarded channel action through Kanmon.
 data ChannelEgressOutput = ChannelEgressOutput
   { channel :: !(DeclarationCoordinate "channel"),
@@ -183,12 +166,6 @@ instance FromJSON KizashiSignalOutput where
       <*> (fromMaybe [] <$> fields .:? "extraContextTags")
       <*> fields .:? "recipient"
 
-instance ToJSON DanwaConversationOutput where
-  toJSON DanwaConversationOutput {topic, thread} = object (["topic" .= topic] <> ["thread" .= value | Just value <- [thread]])
-
-instance FromJSON DanwaConversationOutput where
-  parseJSON = withObject "danwa.conversation" \fields -> DanwaConversationOutput <$> (fromMaybe "" <$> fields .:? "topic") <*> fields .:? "thread"
-
 instance ToJSON ChannelEgressOutput where
   toJSON ChannelEgressOutput {channel, action, conversationKey} =
     object ["channel" .= channel, "action" .= action, "conversationKey" .= conversationKey]
@@ -196,10 +173,9 @@ instance ToJSON ChannelEgressOutput where
 instance FromJSON ChannelEgressOutput where
   parseJSON = withObject "channel.egress" \fields -> ChannelEgressOutput <$> fields .: "channel" <*> fields .: "action" <*> fields .:? "conversationKey"
 
--- | The binding's approval channels, by name: a body that must ask through
+-- | The binding's approval channel, by name: a body that must ask through
 -- one names it; any other ask names the composition's configured channel.
-danwaApprovalChannel, kizashiApprovalChannel :: ApprovalChannel
-danwaApprovalChannel = either (error . Text.unpack) id (mkApprovalChannel "danwa")
+kizashiApprovalChannel :: ApprovalChannel
 kizashiApprovalChannel = either (error . Text.unpack) id (mkApprovalChannel "kizashi")
 
 kawaDigestOutput :: KawaDigestOutput -> OutputDecl
@@ -210,9 +186,6 @@ kizashiSignalOutput = OutputDecl kizashiSignalKind . Aeson.toJSON
 
 reiActionOutput :: ReiActionOutput -> OutputDecl
 reiActionOutput = OutputDecl reiActionKind . Aeson.toJSON
-
-danwaConversationOutput :: DanwaConversationOutput -> OutputDecl
-danwaConversationOutput = OutputDecl danwaConversationKind . Aeson.toJSON
 
 channelEgressOutput :: ChannelEgressOutput -> OutputDecl
 channelEgressOutput = OutputDecl channelEgressKind . Aeson.toJSON
@@ -228,11 +201,6 @@ decodeOutputConfig kind config = case parseEither Aeson.parseJSON config of
 toRecipient :: DeclarationCoordinate "recipient" -> OutputDecl -> OutputDecl
 toRecipient recipient = setField kizashiSignalKind "recipient" (Aeson.toJSON recipient)
 
--- | Post a Danwa output into this thread. Any other output is returned
--- unchanged.
-inThread :: DanwaTarget -> OutputDecl -> OutputDecl
-inThread target = setField danwaConversationKind "thread" (Aeson.toJSON target)
-
 setField :: OutputKind -> Aeson.Key -> Value -> OutputDecl -> OutputDecl
 setField kind key value decl@OutputDecl {kind = declared, config}
   | declared /= kind = decl
@@ -244,7 +212,7 @@ setField kind key value decl@OutputDecl {kind = declared, config}
 -- nobody to fall back to, or a channel route segment is malformed. A kind
 -- this module does not know has no errors here; its adapter validates it.
 outputConfigErrors :: OutputDecl -> [Text]
-outputConfigErrors OutputDecl {kind, config}
+outputConfigErrors output@OutputDecl {kind, config}
   | kind == kawaDigestKind = decoded \KawaDigestOutput {subjectType, verb} ->
       [ field <> " must be a non-empty string of at most 128 characters"
       | (field, value) <- [("subjectType", activityCoordinateText subjectType), ("verb", activityCoordinateText verb)],
@@ -257,12 +225,11 @@ outputConfigErrors OutputDecl {kind, config}
         isNothing recipient
       ]
   | kind == reiActionKind = decoded (const [] :: ReiActionOutput -> [Text])
-  | kind == danwaConversationKind = decoded (const [] :: DanwaConversationOutput -> [Text])
   | kind == channelEgressKind = decoded \ChannelEgressOutput {channel, action, conversationKey} ->
       routeErrors "channel" (declarationCoordinateText channel)
         <> routeErrors "action" (declarationCoordinateText action)
         <> ["conversationKey must be non-empty when declared" | maybe False (Text.null . Text.strip . declarationCoordinateText) conversationKey]
-  | otherwise = []
+  | otherwise = danwaOutputErrors output
   where
     decoded :: (FromJSON a) => (a -> [Text]) -> [Text]
     decoded check = either pure check (decodeOutputConfig kind config)

@@ -9,6 +9,7 @@ import Baikai.Provider.Registry (ApiProvider (..))
 import Baikai.Response (Response (..))
 import Baikai.Stream (liftCompleteToStream)
 import Control.Lens ((&), (.~))
+import DanwaPack.Fixture.Dispatch (unreachableDanwa)
 import Data.Aeson (encode, object, toJSON, (.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as Lazy
@@ -37,6 +38,8 @@ import Keiro.PGMQ (runJobEff, runJobOnce, withJobRuntime)
 import Keiro.Workflow (WorkflowOutcome (..))
 import Keiro.Workflow.Resume (defaultWorkflowResumeOptions, resumeWorkflowsOnce)
 import Kikan.Fixture.ExecutionIdentity (fixtureOperationId, fixtureRootId)
+import Kikan.Fixture.Outputs (distributionOutputs)
+import Kikan.Shikigami.Binding.Fixture.OutboxDispatch (unreachableServices)
 import Kikan.Shikigami.Binding.Outputs (danwaConversationKind)
 import Kioku.Id (genSessionId)
 import Kiroku.Store.Error (StoreError)
@@ -144,6 +147,7 @@ withWatchdog fixture use = P.withProposing fixture P.defaultOptions \h -> do
           [Directory.PrincipalRecord (declarationCoordinate "agent_watchdog") (declarationCoordinate "watchdog") Directory.Active]
       )
   _ <- right =<< Directory.refreshDirectory directory
+  outputs <- distributionOutputs unreachableServices unreachableDanwa
   calls <- newIORef (0 :: Int)
   prompts <- newIORef []
   answerRef <- newIORef Nothing
@@ -165,6 +169,7 @@ withWatchdog fixture use = P.withProposing fixture P.defaultOptions \h -> do
           & #grants .~ DbGrants h.pool
           & #packSettings .~ watchdogPackSettings (Just configured)
           & #flows .~ kikanFlows
+          & #outputs .~ outputs
           & #decisions .~ (decisionServices kikanFlows (checked (modelCatalog [binding])) & #providers .~ [provider])
   use (Watchdog h identity declaration configured directory dependencies objective.objectiveId targetRoot admission started (readIORef calls) (readIORef prompts) (writeIORef answerRef . Just))
 

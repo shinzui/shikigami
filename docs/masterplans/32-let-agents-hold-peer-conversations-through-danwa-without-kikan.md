@@ -21,6 +21,11 @@ provenance:
       at: 2026-12-31T01:13:03Z
       mode: "update"
       note: "Second source review: EP-2 raises the Danwa pin, wire contract corrected, baseline ownership named, no standalone scheduler"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T01:25:53Z
+      mode: "implement"
+      note: "Coordinate EP-1 to EP-3"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -95,7 +100,7 @@ These decisions shape the split:
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 1 | Move Danwa and the Kafka intake out of the Kikan binding | docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md | None | None | Not Started |
+| 1 | Move Danwa and the Kafka intake out of the Kikan binding | docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md | None | None | In Progress |
 | 2 | Run a Danwa agent without Kikan | docs/plans/180-run-a-danwa-agent-without-kikan.md | EP-1 | None | Not Started |
 | 3 | Let agents hold bounded peer conversations through Danwa | docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md | EP-1 and EP-2 for M1, M3 and M4; none for M2 | None | Not Started |
 
@@ -228,7 +233,7 @@ standalone deployment authorizes a post. EP-3 records per-agent turns and the wa
 
 ## Progress
 
-No child plan has started. The final gate for the whole initiative is one two-agent exchange
+EP-1 is in progress: its Danwa pack is done. The final gate for the whole initiative is one two-agent exchange
 run live from the standalone distribution, then the same declarations and peer setting
 running in the Kikan distribution. EP-3 owns both runs.
 

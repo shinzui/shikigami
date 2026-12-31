@@ -1,10 +1,9 @@
 -- | Dispatch of the Kikan outputs against local HTTP stubs: Kizashi signals,
--- Kawa digests, Danwa conversations and their trace headers (moved from the
+-- Kawa digests and their trace headers (moved from the
 -- kernel's suite with the adapters, plan 135 M3).
 module Kikan.Shikigami.Binding.OutputDispatchSpec (tests) where
 
 import Data.Aeson (Value (..), eitherDecode, encode, object, (.=))
-import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Generics.Labels ()
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
@@ -15,15 +14,14 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Kikan.Shikigami.Binding.Fixture.KawaStub (kawaDoorwayApplication)
 import Kikan.Shikigami.Binding.Fixture.OutboxDispatch (DispatchContext, deliveryFor, dispatchContext, dispatchOutput, withIdentity, withServices, withTraceHeaders)
-import Kikan.Shikigami.Binding.Fixture.SinkHttp (testSinkHttpFor)
 import Kikan.Shikigami.Binding.Output (KikanServices (..))
-import Kikan.Shikigami.Binding.Output.Config (DanwaConfig (..), KawaConfig (..), KizashiConfig (..), ReiConfig (..))
+import Kikan.Shikigami.Binding.Output.Config (KawaConfig (..), KizashiConfig (..), ReiConfig (..))
 import Kikan.Shikigami.Binding.Output.Kawa (buildEnvelope)
 import Kikan.Shikigami.Binding.Output.Wire (CreateSignalReq (..), SignalResponse (..))
 import Kikan.Shikigami.Binding.Outputs
 import Network.HTTP.Types (hContentType, status200, status204, status400, status404)
 import Network.HTTP.Types.Header (Header)
-import Network.Wai (Application, Request, Response, ResponseReceived, pathInfo, requestHeaders, requestMethod, responseLBS, strictRequestBody)
+import Network.Wai (Application, pathInfo, requestHeaders, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (testWithApplication)
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), ContextRef (..), Subject (..))
 import Shikigami.Activity.Coordinate
@@ -37,7 +35,7 @@ import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 tests :: TestTree
-tests = testGroup "Output dispatch" [kizashiTests, kawaTests, danwaTests, traceHeaderTests]
+tests = testGroup "Output dispatch" [kizashiTests, kawaTests, traceHeaderTests]
 
 -- | A stub kizashi server: records each CreateSignalReq and returns a fixed response.
 stubKizashiApp :: IORef [CreateSignalReq] -> Application
@@ -79,15 +77,6 @@ dummyKawa = KawaConfig {baseUrl = "http://localhost:1", sourceSegment = (activit
 
 dummyKizashi :: KizashiConfig
 dummyKizashi = KizashiConfig {baseUrl = "http://localhost:1", defaultRecipient = (declarationCoordinate "recipient_default")}
-
-ctxForDanwa :: AgentIdentity -> DanwaConfig -> IO DispatchContext
-ctxForDanwa ident danwa = do
-  sinkHttp <- testSinkHttpFor danwa
-  pure (withServices (\services -> services {danwa, http = sinkHttp}) (ctxFor ident dummyKizashi dummyKawa))
-
--- | A Danwa sink, posted into @target@ when there is one.
-danwaDispatch :: DispatchContext -> Maybe DanwaTarget -> OutputDecl -> Value -> IO SinkResult
-danwaDispatch ctx target sink = dispatchOutput ctx (maybe id inThread target (sink))
 
 kizashiTests :: TestTree
 kizashiTests =
@@ -171,104 +160,6 @@ kawaTests =
           assertEqual "malformed refs made an HTTP request" 0 (Map.size stored)
     ]
 
--- | A small danwa-compatible HTTP stub for the sink client. It records message request
--- bodies and returns fixed TypeID-shaped ids.
-stubDanwaApp :: IORef [Value] -> Application
-stubDanwaApp ref req respond =
-  case (requestMethod req, pathInfo req) of
-    ("POST", ["conversations"]) ->
-      respond
-        ( responseLBS
-            status200
-            [(hContentType, "application/json")]
-            ( encode
-                ( object
-                    [ "conversationId" .= ("conv_stub" :: Text),
-                      "status" .= ("active" :: Text),
-                      "kind" .= ("thread" :: Text),
-                      "startedBy" .= ("part_agent_test" :: Text),
-                      "parentConversationId" .= ("" :: Text)
-                    ]
-                )
-            )
-        )
-    ("POST", ["conversations", "conv_stub", "participants"]) ->
-      respond (responseLBS status204 [] "")
-    ("POST", ["conversations", "conv_stub", "messages"]) ->
-      respondMessage ref req "conv_stub" "msg_stub" respond
-    ("POST", ["conversations", "conv_target", "messages", "msg_parent", "replies"]) ->
-      respondMessage ref req "conv_target" "msg_reply" respond
-    _ -> respond (responseLBS status404 [] "not found")
-
-respondMessage :: IORef [Value] -> Request -> Text -> Text -> (Response -> IO ResponseReceived) -> IO ResponseReceived
-respondMessage ref req cid mid respond = do
-  body <- strictRequestBody req
-  case eitherDecode body of
-    Right value -> do
-      modifyIORef' ref (value :)
-      respond
-        ( responseLBS
-            status200
-            [(hContentType, "application/json")]
-            ( encode
-                ( object
-                    [ "messageId" .= mid,
-                      "conversationId" .= cid,
-                      "author" .= ("part_agent_test" :: Text),
-                      "content" .= ("reply text" :: Text),
-                      "postedAt" .= ("2026-06-27T00:00:00Z" :: Text)
-                    ]
-                )
-            )
-        )
-    Left err -> respond (responseLBS status400 [] (LBS8.pack err))
-
-danwaTests :: TestTree
-danwaTests =
-  testGroup
-    "DanwaConversation"
-    [ -- A reply ignores the declared topic on purpose: the thread already has
-      -- its context, and re-announcing it on every message would be noise.
-      testCase "targeted reply posts through danwa and returns Delivered msg id" do
-        ref <- newIORef []
-        testWithApplication (pure (stubDanwaApp ref)) \port -> do
-          let cfg = DanwaConfig {baseUrl = testBaseUrl port, agentParticipant = (declarationCoordinate "part_agent_test")}
-              target = Just DanwaTarget {conversationId = (declarationCoordinate "conv_target"), parentMessageId = Just (declarationCoordinate "msg_parent")}
-              sink = (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing})
-          ctx <- ctxForDanwa (compatibilityIdentity (fixtureAgentName "heartbeat")) cfg
-          r <- danwaDispatch ctx target sink (object ["reply" .= ("reply text" :: Text)])
-          (.outcome) r @?= Delivered (declarationCoordinate "msg_reply")
-          reqs <- readIORef ref
-          assertEqual "one danwa message recorded" 1 (length reqs)
-          postedContent reqs @?= Just "reply text",
-      -- danwa has no conversation topic to set, so a declared topic becomes the
-      -- first line of the opening message. Before this, it was accepted and
-      -- discarded.
-      testCase "untargeted sink starts a conversation and opens with the declared topic" do
-        ref <- newIORef []
-        testWithApplication (pure (stubDanwaApp ref)) \port -> do
-          let cfg = DanwaConfig {baseUrl = testBaseUrl port, agentParticipant = (declarationCoordinate "part_agent_test")}
-              sink = (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing})
-          ctx <- ctxForDanwa (compatibilityIdentity (fixtureAgentName "heartbeat")) cfg
-          r <- danwaDispatch ctx Nothing sink (object ["summary" .= ("fresh thread text" :: Text)])
-          (.outcome) r @?= Delivered (declarationCoordinate "msg_stub")
-          reqs <- readIORef ref
-          assertEqual "one danwa message recorded" 1 (length reqs)
-          postedContent reqs @?= Just "[support]\nfresh thread text",
-      testCase "a declaration with no topic is denied before opening an unaddressable thread" do
-        ref <- newIORef []
-        testWithApplication (pure (stubDanwaApp ref)) \port -> do
-          let cfg = DanwaConfig {baseUrl = testBaseUrl port, agentParticipant = (declarationCoordinate "part_agent_test")}
-              sink = (danwaConversationOutput DanwaConversationOutput {topic = "", thread = Nothing})
-          ctx <- ctxForDanwa (compatibilityIdentity (fixtureAgentName "heartbeat")) cfg
-          result <- danwaDispatch ctx Nothing sink (object ["summary" .= ("fresh thread text" :: Text)])
-          case (.outcome) result of
-            AuthorizationFailed reason -> assertBool "the missing exact target is explicit" ("invalid coordinates" `Text.isInfixOf` reason)
-            other -> assertFailure ("expected fail-closed authorization, got " <> show other)
-          reqs <- readIORef ref
-          reqs @?= []
-    ]
-
 traceHeaderTests :: TestTree
 traceHeaderTests =
   testGroup
@@ -297,16 +188,6 @@ traceHeaderTests =
                 withTraceHeaders sampleTraceHeaders (withServices (\services -> services {rei = ReiConfig {baseUrl = Just (testBaseUrl port)}}) (ctxFor (compatibilityIdentity (fixtureAgentName "heartbeat")) dummyKizashi dummyKawa))
               sink = (reiActionOutput ReiActionOutput {intentionId = declarationCoordinate ("int_trace"), note = "trace this action"})
           _ <- dispatchSink ctx sink sampleOutput
-          assertCapturedTraceHeaders headers,
-      testCase "danwa receives only the generated W3C trace headers" do
-        headers <- newIORef []
-        messages <- newIORef []
-        testWithApplication (pure (captureHeaders headers (stubDanwaApp messages))) \port -> do
-          let cfg = DanwaConfig {baseUrl = testBaseUrl port, agentParticipant = (declarationCoordinate "part_agent_test")}
-              target = Just DanwaTarget {conversationId = (declarationCoordinate "conv_target"), parentMessageId = Just (declarationCoordinate "msg_parent")}
-              sink = (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing})
-          baseCtx <- ctxForDanwa (compatibilityIdentity (fixtureAgentName "heartbeat")) cfg
-          _ <- danwaDispatch (withTraceHeaders sampleTraceHeaders baseCtx) target sink sampleOutput
           assertCapturedTraceHeaders headers
     ]
 
@@ -336,14 +217,6 @@ acceptingReiApp request respond =
   case (requestMethod request, pathInfo request) of
     ("POST", ["v1", "agent-actions"]) -> respond (responseLBS status204 [] "")
     _ -> respond (responseLBS status404 [] "not found")
-
--- | The @content@ of the single message the danwa stub recorded.
-postedContent :: [Value] -> Maybe Text
-postedContent = \case
-  [Object o] -> case KeyMap.lookup "content" o of
-    Just (String s) -> Just s
-    _ -> Nothing
-  _ -> Nothing
 
 sampleOutput :: Data.Aeson.Value
 sampleOutput = object ["summary" .= ("heartbeat ok" :: Text), "activity_ref" .= ("activity://act_seed" :: Text)]

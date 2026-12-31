@@ -3,15 +3,15 @@
 -- | The Danwa conversation channel (plan 135, M5): Danwa's public
 -- addressed-message payload becomes the kernel's message, and the reply is a
 -- @danwa.conversation@ output under the message it answers.
-module Kikan.Shikigami.Binding.ConversationSpec (tests) where
+module DanwaPack.ConversationSpec (tests) where
 
+import DanwaPack (danwaPack)
+import DanwaPack.Conversation (AddressedMessage (..), addressedMessageEventType, danwaChannel)
+import DanwaPack.Output (danwaOutputRegistrations)
 import Data.Aeson (Value, eitherDecode, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
-import Kikan.Shikigami.Binding (kikanBinding)
-import Kikan.Shikigami.Binding.Conversation (AddressedMessage (..), addressedMessageEventType, danwaChannel)
-import Kikan.Shikigami.Binding.Output (kikanOutputRegistrations)
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), InboundMessage (..), channelForEventType)
 import Shikigami.Agent.DeclarationValue (declarationCoordinate)
 import Shikigami.Authority (outputKindText)
@@ -42,12 +42,12 @@ tests =
                   mentionedBy = declarationCoordinate "part_human_test",
                   occurredAt = UTCTime (fromGregorian 2026 6 27) 0
                 },
-      testCase "the channel serves Danwa's public event type and the binding registers it" do
+      testCase "the channel serves Danwa's public event type and the pack registers it" do
         addressedMessageEventType @?= "danwa.message-addressed-to-agent"
         danwaChannel.eventType @?= addressedMessageEventType
-        fmap (.name) kikanBinding.conversationChannels @?= ["danwa"]
-        case composeFlowRegistry [builtinPack, kikanBinding] of
-          Left _ -> assertFailure "the binding refused to compose"
+        fmap (.name) danwaPack.conversationChannels @?= ["danwa"]
+        case composeFlowRegistry [builtinPack, danwaPack] of
+          Left _ -> assertFailure "the pack refused to compose"
           Right registry -> fmap (.name) (channelForEventType (registeredConversationChannels registry) addressedMessageEventType) @?= Just "danwa",
       testCase "an addressed message becomes the kernel's message, without Danwa's own ids" do
         case danwaChannel.decodeMessage payload of
@@ -87,7 +87,7 @@ tests =
             [ "topic" .= ("danwa-conversation" :: Text),
               "thread" .= object ["conversationId" .= ("conv_public_1" :: Text), "parentMessageId" .= ("msg_public_1" :: Text)]
             ]
-        case [registration | registration <- kikanOutputRegistrations, registration.kind == reply.kind] of
+        case [registration | registration <- danwaOutputRegistrations, registration.kind == reply.kind] of
           [registration] -> registration.validate reply.config @?= Right ()
           other -> assertFailure ("expected one danwa.conversation registration, found " <> show (length other))
     ]

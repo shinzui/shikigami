@@ -3,6 +3,8 @@ module Kikan.OutputDeliverySpec (tests, withEvidenceRunBase) where
 import Control.Exception (bracket)
 import Control.Lens ((&), (.~))
 import Control.Monad (filterM, void)
+import DanwaPack.Fixture.Dispatch (unreachableDanwa)
+import DanwaPack.Settings (DanwaConfig (..))
 import Data.Aeson (Result (..), eitherDecode, encode, fromJSON, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -26,11 +28,12 @@ import Hasql.Transaction.Sessions qualified as Transactions
 import Keiro.Integration.Event qualified as Integration
 import Keiro.Outbox qualified as Outbox
 import Keiro.Workflow (WorkflowOutcome (..), loadStepIndex)
+import Kikan.Fixture.Outputs (distributionOutputs)
 import Kikan.Shikigami.Binding.Fixture.KawaStub (kawaDoorwayApplication)
 import Kikan.Shikigami.Binding.Fixture.Settings (endpointsFromEnvironment)
-import Kikan.Shikigami.Binding.Fixture.SinkHttp (testHttpLimits, testSinkHttp, testSinkHttpFor)
+import Kikan.Shikigami.Binding.Fixture.SinkHttp (testHttpLimits, testSinkHttp)
 import Kikan.Shikigami.Binding.Output (KikanServices (..), kikanOutputs)
-import Kikan.Shikigami.Binding.Output.Config (DanwaConfig (..), KanmonConfig (..), KawaConfig (..), KizashiConfig (..), ReiConfig (..))
+import Kikan.Shikigami.Binding.Output.Config (KanmonConfig (..), KawaConfig (..), KizashiConfig (..), ReiConfig (..))
 import Kikan.Shikigami.Binding.Output.Http (newKikanHttp)
 import Kikan.Shikigami.Binding.Output.Wire qualified as Wire
 import Kikan.Shikigami.Binding.Outputs
@@ -299,7 +302,7 @@ egressReceiptRecording databaseFixture = do
   testWithApplication (pure (kanmonApp requests)) \port ->
     (withFixture databaseFixture) "egress-receipt" [(channelEgressOutput ChannelEgressOutput {channel = declarationCoordinate ("intercom"), action = declarationCoordinate ("reply_to_conversation"), conversationKey = fmap declarationCoordinate (Nothing)})] unreachableKizashi unreachableDanwa \deps appEnv pool runJob -> do
       _ <- expectRight "grant ChannelEgress" =<< GrantStore.upsertGrant pool "heartbeat" (compatibilityIdentity (fixtureAgentName "heartbeat")) channelEgressKind (Just "test")
-      authenticatedHttp <- expectRight "construct authenticated sink HTTP" =<< newKikanHttp testHttpLimits (endpointsFromEnvironment [("SHIKIGAMI_KANMON_TOKEN", "kanmon-e2e-token")])
+      authenticatedHttp <- newKikanHttp testHttpLimits (endpointsFromEnvironment [("SHIKIGAMI_KANMON_TOKEN", "kanmon-e2e-token")])
       let configuredDeps =
             (withOutputServices (\services -> services {kanmon = KanmonConfig {baseUrl = localBaseUrl port}, http = authenticatedHttp}) deps)
       [row] <- runWorkflowAndRows configuredDeps appEnv ((runJob & #triggerPayload .~ (Aeson.toJSON triggeringActivity)))
@@ -536,7 +539,6 @@ fixtureServices =
       kizashi = unreachableKizashi,
       kawa = KawaConfig {baseUrl = "http://localhost:1", sourceSegment = (activityCoordinate "shinzui/shikigami")},
       kanmon = KanmonConfig {baseUrl = "http://localhost:1"},
-      danwa = unreachableDanwa,
       rei = ReiConfig {baseUrl = Nothing}
     }
 
@@ -554,7 +556,7 @@ withFixtureUsingTracer databaseFixture tracer label sinks kizashi danwa use =
   (withShikigamiFreshDatabase databaseFixture) \connectionString ->
     withStore (defaultConnectionSettings connectionString) \kirokuStore -> do
       behaviorEnv <- newBehaviorEnv
-      sinkHttp <- testSinkHttpFor danwa
+      outputRegistry <- distributionOutputs KikanServices {http = testSinkHttp, kizashi = kizashi, kawa = KawaConfig {baseUrl = "http://localhost:1", sourceSegment = (activityCoordinate "shinzui/shikigami")}, kanmon = KanmonConfig {baseUrl = "http://localhost:1"}, rei = ReiConfig {baseUrl = Nothing}} danwa
       let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connectionString, tracer, metrics = Nothing, store = Nothing}
           pool = Kiroku.Store.Connection.pool kirokuStore
           declaration = agentDeclaration sinks
@@ -575,7 +577,7 @@ withFixtureUsingTracer databaseFixture tracer label sinks kizashi danwa use =
                 AgentWorkflow.agents = [declaration],
                 AgentWorkflow.hooks = AgentWorkflow.defaultAgentRunHooks,
                 AgentWorkflow.codingAgents = AgentWorkflow.noCodingAgents,
-                AgentWorkflow.outputs = kikanOutputs (KikanServices {http = sinkHttp, kizashi = kizashi, kawa = KawaConfig {baseUrl = "http://localhost:1", sourceSegment = (activityCoordinate "shinzui/shikigami")}, kanmon = KanmonConfig {baseUrl = "http://localhost:1"}, danwa = danwa, rei = ReiConfig {baseUrl = Nothing}}),
+                AgentWorkflow.outputs = outputRegistry,
                 AgentWorkflow.declaredTools = AgentWorkflow.noDeclaredTools,
                 AgentWorkflow.approvalPolicy = autoApprovePolicy (((either (error . show) id . parseDuration) (secondsToNominalDiffTime 900))),
                 AgentWorkflow.approvalWorkflow = ApprovalWorkflow.defaultApprovalWorkflowEnv,
@@ -802,9 +804,6 @@ danwaAt port = DanwaConfig {baseUrl = localBaseUrl port, agentParticipant = (dec
 
 unreachableKizashi :: KizashiConfig
 unreachableKizashi = KizashiConfig {baseUrl = "http://localhost:1", defaultRecipient = (declarationCoordinate "recipient")}
-
-unreachableDanwa :: DanwaConfig
-unreachableDanwa = DanwaConfig {baseUrl = "http://localhost:1", agentParticipant = (declarationCoordinate "part_agent_test")}
 
 localBaseUrl :: Int -> Text
 localBaseUrl port = "http://localhost:" <> Text.pack (show port)

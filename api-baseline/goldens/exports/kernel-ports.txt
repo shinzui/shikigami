@@ -7,6 +7,7 @@ Shikigami.Approval.Channel ApprovalChannelRegistration.preferred
 Shikigami.Approval.Channel buildApprovalChannels
 Shikigami.Approval.Channel chooseApprovalChannel
 Shikigami.Approval.Channel composeApprovalNotifier
+Shikigami.Approval.Channel renderApprovalMessage
 Shikigami.Authority Action
 Shikigami.Authority Action.EmitOutput
 Shikigami.Authority Action.LaunchCodingAgent

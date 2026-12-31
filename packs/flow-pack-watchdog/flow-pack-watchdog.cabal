@@ -173,8 +173,6 @@ test-suite flow-pack-watchdog-test
     bytestring,
     containers,
     contravariant-extras ^>=0.3,
-    danwa-api,
-    danwa-client,
     directory,
     effectful,
     effectful-core,

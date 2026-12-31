@@ -24,6 +24,7 @@ common common
 
   build-depends:
     base,
+    danwa-pack,
     flow-pack-examples,
     flow-pack-initiative,
     flow-pack-practice-review,
@@ -146,6 +147,7 @@ test-suite kikan-shikigami-test
   main-is: Main.hs
   other-modules:
     Kikan.Fixture.ExecutionIdentity
+    Kikan.Fixture.Outputs
     Kikan.Fixture.Watchdog
     Kikan.Fixture.WatchdogExecution
     Kikan.FrontDoorSpec
@@ -179,8 +181,8 @@ test-suite kikan-shikigami-test
     biscuit-haskell,
     bytestring,
     containers,
-    danwa-api,
-    danwa-client,
+    danwa-pack,
+    danwa-pack:test-support,
     directory,
     effectful,
     effectful-core,

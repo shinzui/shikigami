@@ -28,7 +28,7 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import Kikan.Shikigami.Binding.Fixture.SinkHttp (testSinkHttp)
 import Kikan.Shikigami.Binding.Output (KikanServices (..), kikanOutputAdapters)
-import Kikan.Shikigami.Binding.Output.Config (DanwaConfig (..), KanmonConfig (..), KawaConfig (..), KizashiConfig (..), ReiConfig (..))
+import Kikan.Shikigami.Binding.Output.Config (KanmonConfig (..), KawaConfig (..), KizashiConfig (..), ReiConfig (..))
 import Kioku.Id (SessionId)
 import Network.HTTP.Types.Header (Header)
 import Shikigami.Activity (ActivityEnvelope)
@@ -89,7 +89,6 @@ unreachableServices =
       kizashi = KizashiConfig {baseUrl = unreachable, defaultRecipient = declarationCoordinate "recipient_default"},
       kawa = KawaConfig {baseUrl = unreachable, sourceSegment = activityCoordinate "shinzui/shikigami"},
       kanmon = KanmonConfig {baseUrl = unreachable},
-      danwa = DanwaConfig {baseUrl = unreachable, agentParticipant = declarationCoordinate "part_agent_test"},
       rei = ReiConfig {baseUrl = Nothing}
     }
   where

@@ -4,7 +4,6 @@
 module Kikan.Shikigami.Binding.Output.Config
   ( KizashiConfig (..),
     KawaConfig (..),
-    DanwaConfig (..),
     KanmonConfig (..),
     ReiConfig (..),
   )
@@ -27,14 +26,6 @@ data KawaConfig = KawaConfig
     sourceSegment :: !(ActivityCoordinate "source") -- the {source} segment, e.g. "shinzui/shikigami"
   }
   deriving stock (Eq, Show)
-
--- | Where to POST danwa messages, plus the agent participant id used as author.
-data DanwaConfig = DanwaConfig
-  { baseUrl :: !Text, -- e.g. "http://localhost:8080"
-    agentParticipant :: !(DeclarationCoordinate "danwa-participant") -- e.g. "part_..."
-  }
-  deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
 
 -- | Where to POST guarded channel actions. Provider credentials remain owned
 -- by Kanmon; this process carries only its own opaque bearer credential in
