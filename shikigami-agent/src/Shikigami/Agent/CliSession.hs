@@ -59,14 +59,14 @@ openRunProvider logger tier note = \case
             let emit event = do
                   logSessionEvent logger event
                   case event of
-                    SessionStarted session vendor version model -> note "cli-session.started" (object ["session" .= session, "vendor" .= cliVendorText vendor, "version" .= version, "model" .= model])
-                    SessionRestarted session reason -> note "cli-session.restarted" (object ["session" .= session, "reason" .= reason])
+                    SessionStarted ref vendor version model -> note "cli-session.started" (object ["session" .= ref.session, "vendor" .= cliVendorText vendor, "version" .= version, "model" .= model])
+                    SessionRestarted ref reason -> note "cli-session.restarted" (object ["session" .= ref.session, "reason" .= reason])
                     TurnYielded _ count -> atomicModifyIORef' counts (\(turns, seen) -> ((turns + 1, seen + count), ()))
-                    SessionEnded session end bytes -> do
+                    SessionEnded ref end bytes _ -> do
                       case end of
                         Finished -> atomicModifyIORef' counts (\(turns, seen) -> ((turns + 1, seen), ()))
                         _ -> pure ()
-                      note "cli-session.ended" (object ["session" .= session, "reason" .= renderSessionEnd end, "bytes" .= bytes])
+                      note "cli-session.ended" (object ["session" .= ref.session, "reason" .= renderSessionEnd end, "bytes" .= bytes])
             opened <- openCliSessionBridge (defaultBridgeSettings runtime Relay {program = relay, arguments = ["mcp-bridge"]}) {emit} spec
             case opened of
               Left refusal -> pure (Left (renderBridgeRefusal refusal))

@@ -52,7 +52,9 @@ data CliSessionSpec = CliSessionSpec
   { vendor :: !CliVendor,
     -- | The vendor's default model when 'Nothing'.
     model :: !(Maybe Text),
-    executable :: !FilePath
+    executable :: !FilePath,
+    -- | The longest one model turn may take, in milliseconds.
+    turnDeadline :: !(Maybe Int)
   }
   deriving stock (Eq, Show)
 
@@ -64,7 +66,8 @@ cliSessionSpec vendor model =
       model,
       executable = case vendor of
         ClaudeCode -> "claude"
-        Codex -> "codex"
+        Codex -> "codex",
+      turnDeadline = Nothing
     }
 
 -- | The API tag the bridge's provider answers for.

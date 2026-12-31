@@ -10,6 +10,12 @@ provenance:
     model: "claude-opus-5-6"
     harness: "claude-code"
     at: 2026-12-31T04:30:39Z
+  revisions:
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T04:34:38Z
+      mode: "implement"
+      note: "Implementation of all milestones"
 ---
 
 # Run queued agents on the operator's Claude Code or Codex login
@@ -53,7 +59,7 @@ command-line processes has a limit.
 
 ## Progress
 
-- [ ] M1. The bridge that turns a vendor command line into a model is safe to share among many
+- [x] (2026-12-30) M1. The bridge that turns a vendor command line into a model is safe to share among many
   runs in one long-lived process. Accepted when the new `cli session` cases pass in
   `shikigami-core-test`, and each fails without its change.
 - [ ] M2. A `local-operator` worker answers a queued skill through a vendor command line, and
@@ -66,7 +72,11 @@ command-line processes has a limit.
 
 ## Surprises & Discoveries
 
-(None yet.)
+- The five gaps read from the bridge were real. Each new case in `CliSessionSpec` was checked by
+  undoing its change once: the case then failed, and passed again with the change restored.
+- The reaper decided that a session was idle and ended it in two steps, so a tool result arriving
+  between them could be delivered to a session about to be killed. Deciding and claiming are now
+  one transaction.
 
 
 ## Decision Log

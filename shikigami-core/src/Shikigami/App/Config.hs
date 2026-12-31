@@ -596,9 +596,10 @@ behaviorProviderConfig =
       whenEq
         selection
         (ChooseCli vendor)
-        ( (\model executable -> UseCliSession ((cliSessionSpec vendor model) {executable = fromMaybe (cliSessionSpec vendor model).executable executable}))
+        ( (\model executable turnDeadline -> UseCliSession ((cliSessionSpec vendor model) {executable = fromMaybe (cliSessionSpec vendor model).executable executable, turnDeadline}))
             <$> optional cliModelSetting
             <*> optional cliExecutableSetting
+            <*> optional timeoutSetting
         )
     selection = withDefault behaviorProviderSetting (constant "stub-provider" "No model is called until an operator asks for one" ChooseStub)
     branch choice apiTag vendor credential =
@@ -733,7 +734,7 @@ responseOptionsConfig =
     <$> optional (option "thinking" "Reasoning effort" thinkingDecoder renderThinkingLevel)
     <*> optional (option "max_tokens" "Positive output-token cap" positiveIntDecoder (Text.pack . show))
     <*> optional (option "temperature" "Sampling temperature (0-2)" (rangeDecoder 0 2) (Text.pack . show))
-    <*> optional (option "timeout_ms" "Whole-call deadline in milliseconds (1-86400000)" positiveIntDecoder (Text.pack . show))
+    <*> optional timeoutSetting
     <*> optional (option "top_p" "Nucleus sampling (0-1)" (rangeDecoder 0 1) (Text.pack . show))
     <*> optional (option "stop_sequences" "Stop strings, as an array" jsonDecoder renderJson)
     <*> optional (option "seed" "OpenAI Chat Completions seed" (boundedIntegralDecoder @Int) (Text.pack . show))
@@ -749,6 +750,10 @@ responseOptionsConfig =
     option suffix description decode render = publicSettingWithRenderer (optionKey suffix) description decode render
     assemble thinking maxTokens temperature timeoutMs topP stopSequences seed frequencyPenalty presencePenalty cacheRetention speed responseFormat toolChoice headers metadata =
       (Options.emptyOptions & #thinking .~ (thinking) & #maxTokens .~ (fromIntegral <$> maxTokens) & #temperature .~ (temperature) & #timeoutMs .~ (timeoutMs) & #topP .~ (topP) & #stopSequences .~ (fromMaybe [] stopSequences) & #seed .~ (seed) & #frequencyPenalty .~ (frequencyPenalty) & #presencePenalty .~ (presencePenalty) & #cacheRetention .~ (cacheRetention) & #speed .~ (speed) & #responseFormat .~ (responseFormat) & #toolChoice .~ (toolChoice) & #headers .~ (fromMaybe Map.empty headers) & #metadata .~ (fromMaybe Map.empty metadata))
+
+-- | One declaration for the HTTP and the CLI branches.
+timeoutSetting :: Setting Int
+timeoutSetting = publicSettingWithRenderer (optionKey "timeout_ms") "Whole-call deadline in milliseconds (1-86400000)" positiveIntDecoder (Text.pack . show)
 
 optionKey :: Text -> Key
 optionKey suffix = stableKey ("behavior.options." <> suffix)

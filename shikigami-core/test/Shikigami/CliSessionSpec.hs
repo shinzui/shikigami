@@ -5,6 +5,7 @@ module Shikigami.CliSessionSpec (tests, probeTests) where
 import Baikai.Content (AssistantContent (..), TextContent (..), ToolCall (..), ToolResultContent (..))
 import Baikai.Context (Context (..), emptyContext)
 import Baikai.Error (BaikaiError (..))
+import Baikai.Evidence (evidenceRequest)
 import Baikai.Message (AssistantPayload (..), Message (..), ToolProgress (..), ToolResultPayload (..), user)
 import Baikai.Options (Options, emptyOptions)
 import Baikai.Provider.Registry (ApiProvider (complete))
@@ -13,6 +14,7 @@ import Baikai.StopReason (StopReason (..))
 import Baikai.Tool (Tool, mkTool)
 import Baikai.Usage (zeroUsage)
 import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (async, cancel, wait)
 import Control.Exception (SomeException, try)
 import Control.Lens ((&), (.~))
 import Control.Monad (forM_, unless)
@@ -63,6 +65,15 @@ tests =
       testCase "a deadline ends the session and its detached child" deadline,
       testCase "output beyond the bound ends the session" flooded,
       testCase "an idle session ends and its directory is removed" idle,
+      testCase "a cancelled turn ends its session and process group" cancelledTurn,
+      testCase "a silent session is started again once, and the second answers" silentOnce,
+      testCase "two silent sessions end at the turn's deadline, with no third start" silentTwice,
+      testCase "a session that has spoken is not started again" spokenThenQuiet,
+      testCase "the specification's deadline bounds a turn" specDeadline,
+      testCase "at the limit a waiting session gives way, and its run still finishes" displaced,
+      testCase "an answering session never gives way" answeringKept,
+      testCase "events name the run whose call started the session" runNamed,
+      testCase "release ends its sessions together" releasedTogether,
       testCase "a session offering another tool is refused" unconfined,
       testCase "an option a session cannot honor is refused before any start" unhonoredOption
     ]
@@ -77,7 +88,7 @@ opening :: Context
 opening = emptyContext & #systemPrompt .~ Just "You are a test." & #messages .~ Vector.singleton (user "do the task") & #tools .~ Vector.fromList noteTools
 
 claudeSpec :: FilePath -> CliSessionSpec
-claudeSpec executable = CliSessionSpec {vendor = ClaudeCode, model = Nothing, executable}
+claudeSpec executable = CliSessionSpec {vendor = ClaudeCode, model = Nothing, executable, turnDeadline = Nothing}
 
 renders :: IO ()
 renders = do
@@ -207,6 +218,99 @@ idle = withBridge (\s -> s {idleSeconds = 1}) [[calls [("read_note", object [])]
   liveSessions bridge >>= (@?= [])
   map shape <$> readIORef events >>= (@?= ["started", "turn 1", "ended idle"])
 
+cancelledTurn :: IO ()
+cancelledTurn = withScript [] \root script record -> do
+  let pidfile = root </> "child.pid"
+  writeScript script record [[object ["detach" .= pidfile], object ["sleep" .= (30 :: Int)]]]
+  events <- newIORef []
+  inBridge root script events id \bridge -> do
+    running <- async (turn bridge opening emptyOptions)
+    started <- eventually (doesPathExist pidfile)
+    assertBool "the CLI is running" started
+    cancel running
+    liveSessions bridge >>= (@?= [])
+    map shape <$> readIORef events >>= (@?= ["started", "ended cancelled"])
+    listDirectory (root </> "st" </> "cli-sessions") >>= mapM (\one -> listDirectory (root </> "st" </> "cli-sessions" </> one)) >>= (@?= [["pid"]])
+  child <- read <$> readFile pidfile
+  gone <- eventually (either (const True) (const False) <$> try @SomeException (signalProcess nullSignal child))
+  assertBool "the process group was killed" gone
+
+quiet :: Value
+quiet = object ["sleep" .= (30 :: Int)]
+
+silentOnce :: IO ()
+silentOnce = withBridge (\s -> s {silentMilliseconds = 1500}) [[quiet], [final "second"]] \bridge record events -> do
+  response <- turn bridge opening emptyOptions
+  texts response @?= ["second"]
+  map shape <$> readIORef events >>= (@?= ["started", "ended silent", "started", "restarted", "ended finished"])
+  prompts <- mapMaybe (field "prompt") <$> recorded record
+  prompts @?= [String "do the task", String "do the task"]
+
+silentTwice :: IO ()
+silentTwice = withBridge (\s -> s {silentMilliseconds = 1000, turnMilliseconds = 2500}) [[quiet], [quiet], [final "never"]] \bridge _ events -> do
+  response <- turn bridge opening emptyOptions
+  response.message.stopReason @?= ErrorReason
+  map shape <$> readIORef events >>= (@?= ["started", "ended silent", "started", "restarted", "ended deadline-passed"])
+
+spokenThenQuiet :: IO ()
+spokenThenQuiet = withBridge (\s -> s {silentMilliseconds = 1500, turnMilliseconds = 3000}) [[say "thinking", quiet], [final "never"]] \bridge _ events -> do
+  response <- turn bridge opening emptyOptions
+  response.message.stopReason @?= ErrorReason
+  map shape <$> readIORef events >>= (@?= ["started", "ended deadline-passed"])
+
+specDeadline :: IO ()
+specDeadline = withScript [[quiet]] \root script _ -> do
+  events <- newIORef []
+  inBridgeFor (\spec -> spec {turnDeadline = Just 1000}) root script events id \bridge -> do
+    response <- turn bridge opening emptyOptions
+    response.message.stopReason @?= ErrorReason
+  map shape <$> readIORef events >>= (@?= ["started", "ended deadline-passed"])
+
+displaced :: IO ()
+displaced = withBridge (\s -> s {sessionLimit = 1}) [[calls [("read_note", object [])], quiet], [final "b"], [final "a again"]] \bridge _ events -> do
+  first <- turn bridge opening emptyOptions
+  other <- turn bridge opening emptyOptions
+  texts other @?= ["b"]
+  second <- turn bridge (continue opening first [("the note", False)]) emptyOptions
+  texts second @?= ["a again"]
+  map shape <$> readIORef events >>= (@?= ["started", "turn 1", "ended displaced", "started", "ended finished", "started", "restarted", "ended finished"])
+
+answeringKept :: IO ()
+answeringKept = withBridge (\s -> s {sessionLimit = 1}) [[object ["sleep" .= (3 :: Int)], final "slow"], [final "quick"]] \bridge _ events -> do
+  slow <- async (turn bridge opening emptyOptions)
+  running <- eventually ((== 1) . length <$> liveSessions bridge)
+  assertBool "the slow session runs" running
+  -- The fake takes its script by order of start; let the first one take it.
+  threadDelay 1000000
+  quick <- turn bridge opening emptyOptions
+  texts quick @?= ["quick"]
+  texts <$> wait slow >>= (@?= ["slow"])
+  ended <- filter ("ended" `isPrefixOf`) . map shape <$> readIORef events
+  ended @?= ["ended finished", "ended finished"]
+
+runNamed :: IO ()
+runNamed = withBridge id [[calls [("read_note", object [])], final "done"]] \bridge _ events -> do
+  let options = emptyOptions & #evidence .~ Just (evidenceRequest "run-7")
+  first <- turn bridge opening options
+  _ <- turn bridge (continue opening first [("ok", False)]) options
+  runs <- map eventRun <$> readIORef events
+  runs @?= replicate 3 (Just "run-7")
+  where
+    eventRun = \case
+      SessionStarted ref _ _ _ -> ref.run
+      SessionRestarted ref _ -> ref.run
+      TurnYielded ref _ -> ref.run
+      SessionEnded ref _ _ _ -> ref.run
+
+releasedTogether :: IO ()
+releasedTogether = withScript (replicate 3 [calls [("read_note", object [])], quiet]) \root script _ -> do
+  events <- newIORef []
+  inBridge root script events id \bridge -> do
+    forM_ [1 .. 3 :: Int] \_ -> turn bridge opening emptyOptions
+    length <$> liveSessions bridge >>= (@?= 3)
+  ended <- filter ("ended" `isPrefixOf`) . map shape <$> readIORef events
+  ended @?= replicate 3 "ended released"
+
 unconfined :: IO ()
 unconfined = withBridge id [[object ["initTools" .= (["Bash", "mcp__shikigami__read_note"] :: [Text])], object ["sleep" .= (30 :: Int)]]] \bridge _ events -> do
   response <- turn bridge opening emptyOptions
@@ -252,7 +356,7 @@ shape = \case
   SessionStarted {} -> "started"
   SessionRestarted {} -> "restarted"
   TurnYielded _ count -> "turn " <> show count
-  SessionEnded _ end _ -> "ended " <> Text.unpack (renderSessionEnd end)
+  SessionEnded _ end _ _ -> "ended " <> Text.unpack (renderSessionEnd end)
 
 say :: Text -> Value
 say text = object ["say" .= text]
@@ -320,7 +424,10 @@ writeScript :: FilePath -> FilePath -> [[Value]] -> IO ()
 writeScript script record sessions = Aeson.encodeFile script (object ["record" .= record, "sessions" .= sessions])
 
 inBridge :: FilePath -> FilePath -> IORef [SessionEvent] -> (BridgeSettings -> BridgeSettings) -> (SessionBridge -> IO a) -> IO a
-inBridge root script events adjust use = do
+inBridge = inBridgeFor id
+
+inBridgeFor :: (CliSessionSpec -> CliSessionSpec) -> FilePath -> FilePath -> IORef [SessionEvent] -> (BridgeSettings -> BridgeSettings) -> (SessionBridge -> IO a) -> IO a
+inBridgeFor specify root script events adjust use = do
   self <- getExecutablePath
   let settings =
         adjust
@@ -328,7 +435,7 @@ inBridge root script events adjust use = do
             { prefixArguments = ["--fake-cli", Text.pack script],
               emit = \event -> atomicModifyIORef' events (\seen -> (seen <> [event], ()))
             }
-  result <- withCliSessionBridge settings (claudeSpec self) use
+  result <- withCliSessionBridge settings (specify (claudeSpec self)) use
   leftover <- listDirectory (root </> "st" </> "cli-sessions")
   unless (null leftover) (assertFailure ("bridge directories left behind: " <> show leftover))
   either (assertFailure . Text.unpack . renderBridgeRefusal) pure result

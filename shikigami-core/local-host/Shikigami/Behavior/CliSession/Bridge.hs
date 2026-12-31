@@ -17,14 +17,21 @@
 -- process group, with a cleared environment, an empty working directory and
 -- bounded retained output. Ending a session signals the whole group, so a
 -- detached descendant cannot outlive it.
+--
+-- One bridge may serve many runs at once (plan 183). A turn finds its session
+-- by the call ids it answers, so runs never share one. A turn that is
+-- cancelled ends its session, a session that stays silent is started again
+-- once, and live sessions have a limit.
 module Shikigami.Behavior.CliSession.Bridge
   ( BridgeSettings (..),
     Relay (..),
     defaultBridgeSettings,
     SessionId,
+    SessionRef (..),
     SessionEvent (..),
     SessionEnd (..),
     renderSessionEnd,
+    sessionEndLabel,
     logSessionEvent,
     BridgeRefusal (..),
     renderBridgeRefusal,
@@ -43,6 +50,7 @@ import Baikai.Error (BaikaiError, invalidRequest, processError, providerError)
 import Baikai.Evidence
   ( CallStatus (CallSucceeded),
     EndpointIdentity (..),
+    EvidenceRequest (runId),
     ModelCallEvidence,
     Observed (Observed),
     TransportKind (TransportSubprocess),
@@ -65,9 +73,9 @@ import Baikai.Stream (liftCompleteToStream)
 import Baikai.Tool (Tool)
 import Baikai.Usage (Usage (..), zeroUsage)
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (Async, async, cancel)
+import Control.Concurrent.Async (Async, async, asyncWithUnmask, cancel, mapConcurrently_)
 import Control.Concurrent.STM
-import Control.Exception (IOException, SomeException, bracket, finally, mask_, try)
+import Control.Exception (IOException, SomeException, bracket, finally, mask, mask_, onException, try)
 import Control.Lens ((&), (.~))
 import Control.Monad (forM_, forever, unless, void, when)
 import Data.Aeson (Value (..), object, (.:), (.:?), (.=))
@@ -79,7 +87,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Generics.Labels ()
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (find)
+import Data.List (find, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
@@ -126,6 +134,15 @@ data BridgeSettings = BridgeSettings
     idleSeconds :: !Int,
     -- | No session lives longer.
     sessionSeconds :: !Int,
+    -- | The longest one turn may take, over both of its starts. The call's
+    -- own @timeoutMs@ and the specification's deadline apply when shorter.
+    turnMilliseconds :: !Int,
+    -- | A session that has sent nothing in a turn for this long is ended,
+    -- and the turn starts once more from its context.
+    silentMilliseconds :: !Int,
+    -- | Live sessions at once. A start beyond it ends the session that has
+    -- waited longest for a tool result; one that is answering is never ended.
+    sessionLimit :: !Int,
     -- | A session whose standard output exceeds this ends.
     retainedBytes :: !Int,
     emit :: !(SessionEvent -> IO ())
@@ -140,22 +157,34 @@ defaultBridgeSettings stateDirectory relay =
       gatherMilliseconds = 150,
       idleSeconds = 900,
       sessionSeconds = 3600,
+      turnMilliseconds = 3600000,
+      silentMilliseconds = 3600000,
+      sessionLimit = 8,
       retainedBytes = 4 * 1048576,
       emit = \_ -> pure ()
     }
 
 type SessionId = Text
 
+-- | A session and the run whose call started it, as that call named it in
+-- its evidence request.
+data SessionRef = SessionRef
+  { session :: !SessionId,
+    run :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show)
+
 -- | What the bridge reports. None carries prompt, output or argument text.
 data SessionEvent
   = -- | Session, vendor, vendor version, model.
-    SessionStarted !SessionId !CliVendor !Text !(Maybe Text)
+    SessionStarted !SessionRef !CliVendor !Text !(Maybe Text)
   | -- | A session started again from the transcript, and why.
-    SessionRestarted !SessionId !Text
+    SessionRestarted !SessionRef !Text
   | -- | A turn that yielded this many tool calls.
-    TurnYielded !SessionId !Int
-  | -- | How it ended and the standard-output bytes it produced.
-    SessionEnded !SessionId !SessionEnd !Int
+    TurnYielded !SessionRef !Int
+  | -- | How it ended, the standard-output bytes it produced and its age in
+    -- seconds.
+    SessionEnded !SessionRef !SessionEnd !Int !Int
   deriving stock (Eq, Show)
 
 data SessionEnd
@@ -168,6 +197,12 @@ data SessionEnd
     Unconfined
   | Idle
   | Released
+  | -- | Its turn was cancelled from outside.
+    Cancelled
+  | -- | It sent nothing for the silent bound.
+    Silent
+  | -- | Another session needed its place.
+    Displaced
   deriving stock (Eq, Show)
 
 renderSessionEnd :: SessionEnd -> Text
@@ -180,13 +215,25 @@ renderSessionEnd = \case
   Unconfined -> "unconfined"
   Idle -> "idle"
   Released -> "released"
+  Cancelled -> "cancelled"
+  Silent -> "silent"
+  Displaced -> "displaced"
+
+-- | 'renderSessionEnd' without the exit code: a closed set of words, for a
+-- metric's label.
+sessionEndLabel :: SessionEnd -> Text
+sessionEndLabel = \case
+  Exited _ -> "exited"
+  end -> renderSessionEnd end
 
 logSessionEvent :: Log.Logger -> SessionEvent -> IO ()
 logSessionEvent logger = \case
-  SessionStarted session vendor version model -> Log.logInfo logger "behavior.cli_session.started" ["session" .= session, "vendor" .= cliVendorText vendor, "version" .= version, "model" .= model]
-  SessionRestarted session reason -> Log.logInfo logger "behavior.cli_session.restarted" ["session" .= session, "reason" .= reason]
-  TurnYielded session calls -> Log.logInfo logger "behavior.cli_session.turn" ["session" .= session, "calls" .= calls]
-  SessionEnded session end bytes -> Log.logInfo logger "behavior.cli_session.ended" ["session" .= session, "reason" .= renderSessionEnd end, "bytes" .= bytes]
+  SessionStarted ref vendor version model -> Log.logInfo logger "behavior.cli_session.started" (identity ref <> ["vendor" .= cliVendorText vendor, "version" .= version, "model" .= model])
+  SessionRestarted ref reason -> Log.logInfo logger "behavior.cli_session.restarted" (identity ref <> ["reason" .= reason])
+  TurnYielded ref calls -> Log.logInfo logger "behavior.cli_session.turn" (identity ref <> ["calls" .= calls])
+  SessionEnded ref end bytes age -> Log.logInfo logger "behavior.cli_session.ended" (identity ref <> ["reason" .= renderSessionEnd end, "bytes" .= bytes, "seconds" .= age])
+  where
+    identity ref = ["session" .= ref.session, "run_id" .= ref.run]
 
 data BridgeRefusal
   = ExecutableUnavailable !FilePath
@@ -210,7 +257,7 @@ data SessionBridge = SessionBridge
   }
 
 data Session = Session
-  { sessionId :: !SessionId,
+  { ref :: !SessionRef,
     directory :: !FilePath,
     started :: !UTCTime,
     signals :: !(TQueue Signal),
@@ -274,7 +321,7 @@ openCliSessionBridge settings spec = do
           let release = do
                 cancel sweeping
                 held <- readTVarIO sessions
-                mapM_ (\session -> endSession bridge session Released) (Map.elems held)
+                mapConcurrently_ (\session -> endSession bridge session Released) (Map.elems held)
                 removePathForcibly root
           pure (Right (bridge, release))
 
@@ -299,13 +346,26 @@ completeTurn bridge model context options = do
     Nothing -> do
       let results = trailingResults context
           answers = map (\payload -> (payload.toolCallId, CallAnswer (resultText payload) payload.isError)) results
-      matched <- atomically (deliver answers)
-      session <- case matched of
-        Just session -> pure (Right session)
-        Nothing -> startSession bridge context
-      case session of
-        Left problem -> failed begun problem
-        Right live -> awaitTurn bridge live model options begun
+      -- Masked from the moment a session is this turn's: whatever stops the
+      -- turn, a cancellation included, ends the session it was waiting for.
+      mask \restore -> do
+        let await live = restore (awaitTurn bridge live model options begun deadline (Just silentAt)) `onException` endSession bridge live Cancelled
+            again =
+              start (Just "the session was silent") >>= \case
+                Left problem -> failed begun problem
+                Right live -> finished =<< (restore (awaitTurn bridge live model options begun deadline Nothing) `onException` endSession bridge live Cancelled)
+            finished = maybe (failed begun (providerError "the CLI session was silent")) pure
+        matched <- atomically (deliver answers)
+        session <- maybe (start Nothing) (pure . Right) matched
+        case session of
+          Left problem -> failed begun problem
+          Right live -> await live >>= maybe again pure
+      where
+        start = startSession bridge context options
+        limit = minimum (bridge.settings.turnMilliseconds : maybe [] pure bridge.spec.turnDeadline <> maybe [] pure (Options.timeoutMs options))
+        deadline = after limit
+        silentAt = after bridge.settings.silentMilliseconds
+        after milliseconds = addUTCTime (fromIntegral milliseconds / 1000) begun
   where
     failed begun problem = do
       now <- getCurrentTime
@@ -320,6 +380,7 @@ completeTurn bridge model context options = do
         Just (session, open) -> do
           forM_ answers \(callId, answer) -> forM_ (Map.lookup callId open) \slot -> putTMVar slot answer
           writeTVar session.open (foldr (Map.delete . fst) open answers)
+          writeTVar session.busy True
           pure (Just session)
 
 -- | Options a session cannot honor are refused, never dropped. The output
@@ -342,8 +403,11 @@ trailingResults context = reverse (go (reverse (Vector.toList context.messages))
       ToolResultMessage payload : rest -> payload : go rest
       _ -> []
 
-startSession :: SessionBridge -> Context -> IO (Either BaikaiError Session)
-startSession bridge context = do
+-- | Start a session from the whole context. The reason, when given, is why an
+-- earlier one was given up. Runs masked, so that a cancelled start leaves
+-- no process outside the bridge's map.
+startSession :: SessionBridge -> Context -> Options -> Maybe Text -> IO (Either BaikaiError Session)
+startSession bridge context options again = do
   sessionId <- ("s" <>) <$> randomHex 4
   now <- getCurrentTime
   let directory = bridge.root </> Text.unpack sessionId
@@ -359,7 +423,10 @@ startSession bridge context = do
           }
       (instructions, prompt) = sessionPrompt context
       launch = renderLaunch bridge.spec bridge.settings.prefixArguments paths instructions prompt
-      restarted = any isAssistant (Vector.toList context.messages)
+      ref = SessionRef {session = sessionId, run = (.runId) <$> Options.evidence options}
+      restarted = case again of
+        Just _ -> again
+        Nothing -> if any isAssistant (Vector.toList context.messages) then Just "started from the transcript" else Nothing
   createDirectory directory
   setFileMode directory 0o700
   createDirectory paths.workDirectory
@@ -396,18 +463,22 @@ startSession bridge context = do
       ended <- newTVarIO Nothing
       output <- newIORef 0
       workers <- newIORef []
-      let session = Session {sessionId, directory, started = now, signals, open, said, busy, lastActive, ended, output, process = handle, group, workers}
+      let session = Session {ref, directory, started = now, signals, open, said, busy, lastActive, ended, output, process = handle, group, workers}
       spawnedWorkers <-
         sequence
-          [ async (feed input launch.input),
-            async (acceptCalls (Vector.toList context.tools) session listener `finally` close listener),
-            async (readOutput bridge session out handle),
-            async (drain err)
+          [ worker (feed input launch.input),
+            worker (acceptCalls (Vector.toList context.tools) session listener `finally` close listener),
+            worker (readOutput bridge session out handle),
+            worker (drain err)
           ]
       writeIORef workers spawnedWorkers
-      atomically (modifyTVar' bridge.sessions (Map.insert sessionId session))
-      bridge.settings.emit (SessionStarted sessionId bridge.spec.vendor bridge.version bridge.spec.model)
-      when restarted (bridge.settings.emit (SessionRestarted sessionId "started from the transcript"))
+      displaced <- atomically (admit session)
+      ( do
+          mapM_ (\other -> tearDown bridge other Displaced) displaced
+          bridge.settings.emit (SessionStarted ref bridge.spec.vendor bridge.version bridge.spec.model)
+          forM_ restarted (bridge.settings.emit . SessionRestarted ref)
+        )
+        `onException` endSession bridge session Cancelled
       pure (Right session)
     Right _ -> do
       close listener
@@ -418,6 +489,21 @@ startSession bridge context = do
       removePathForcibly directory
       pure (Left (providerError ("cannot start " <> Text.pack launch.program)))
   where
+    worker action = asyncWithUnmask \unmask -> unmask action
+    -- Take a place, ending as many waiting sessions as the limit asks for.
+    -- Choosing and claiming them is one transaction, so two starts never
+    -- choose the same one and no turn can be delivered to it meanwhile.
+    admit session = do
+      held <- readTVar bridge.sessions
+      waiting <- filterWaiting (Map.elems held)
+      let excess = Map.size held + 1 - bridge.settings.sessionLimit
+          chosen = take excess (map snd (sortOn fst waiting))
+      forM_ chosen \other -> claimEnd bridge other Displaced
+      modifyTVar' bridge.sessions (Map.insert session.ref.session session)
+      pure chosen
+    filterWaiting held = do
+      seen <- traverse (\other -> (,,other) <$> readTVar other.busy <*> readTVar other.lastActive) held
+      pure [(active, other) | (False, active, other) <- seen]
     isAssistant = \case
       AssistantMessage _ -> True
       _ -> False
@@ -451,42 +537,49 @@ acceptCalls tools session listener = do
         writeTQueue session.signals (Arrived callId name arguments)
       pure (atomically (readTMVar slot))
 
--- | Wait for what the session does next and answer the turn with it.
-awaitTurn :: SessionBridge -> Session -> Model -> Options -> UTCTime -> IO Response
-awaitTurn bridge session model options begun = do
-  atomically (writeTVar session.busy True)
+-- | Wait for what the session does next and answer the turn with it. Given a
+-- time by which the session must have sent something, 'Nothing' means that it
+-- had not, and that it was ended.
+awaitTurn :: SessionBridge -> Session -> Model -> Options -> UTCTime -> UTCTime -> Maybe UTCTime -> IO (Maybe Response)
+awaitTurn bridge session model options begun turnEnd silentAt = do
   let sessionEnd = addUTCTime (fromIntegral bridge.settings.sessionSeconds) session.started
-      deadline = maybe sessionEnd (\ms -> min sessionEnd (addUTCTime (fromIntegral ms / 1000) begun)) (Options.timeoutMs options)
-  response <- next deadline
+      deadline = min sessionEnd turnEnd
+  response <- case silentAt of
+    Just bound
+      | bound < deadline ->
+          arrival bound >>= \case
+            Nothing -> Nothing <$ endSession bridge session Silent
+            Just signal -> Just <$> handle deadline signal
+    _ -> Just <$> next deadline
   now <- getCurrentTime
   atomically do
     writeTVar session.busy False
     writeTVar session.lastActive now
   pure response
   where
-    next deadline = do
+    arrival bound = do
       now <- getCurrentTime
-      arrived <- timeout (max 0 (floor (realToFrac (diffUTCTime deadline now) * 1000000 :: Double))) (atomically (readTQueue session.signals))
-      case arrived of
-        Nothing -> end DeadlinePassed "the CLI session's turn deadline passed"
-        Just (Said text) -> do
-          atomically (modifyTVar' session.said (text :))
-          next deadline
-        Just (Arrived callId name arguments) -> do
-          calls <- gather [(callId, name, arguments)]
-          texts <- atomically (readTVar session.said <* writeTVar session.said [])
-          bridge.settings.emit (TurnYielded session.sessionId (length calls))
-          respond
-            ToolUse
-            ( map (AssistantText . TextContent) (reverse texts)
-                <> [AssistantToolCall ToolCall {id_ = callId', name = name', arguments = arguments'} | (callId', name', arguments') <- calls]
-            )
-            zeroUsage
-        Just (Concluded text usage) -> do
-          atomically (writeTVar session.said [])
-          endSession bridge session Finished
-          respond Stop [AssistantText (TextContent text)] usage
-        Just (Stopped reason) -> end reason ("the CLI session ended: " <> renderSessionEnd reason)
+      timeout (max 0 (floor (realToFrac (diffUTCTime bound now) * 1000000 :: Double))) (atomically (readTQueue session.signals))
+    next deadline = arrival deadline >>= maybe (end DeadlinePassed "the CLI session's turn deadline passed") (handle deadline)
+    handle deadline = \case
+      Said text -> do
+        atomically (modifyTVar' session.said (text :))
+        next deadline
+      Arrived callId name arguments -> do
+        calls <- gather [(callId, name, arguments)]
+        texts <- atomically (readTVar session.said <* writeTVar session.said [])
+        bridge.settings.emit (TurnYielded session.ref (length calls))
+        respond
+          ToolUse
+          ( map (AssistantText . TextContent) (reverse texts)
+              <> [AssistantToolCall ToolCall {id_ = callId', name = name', arguments = arguments'} | (callId', name', arguments') <- calls]
+          )
+          zeroUsage
+      Concluded text usage -> do
+        atomically (writeTVar session.said [])
+        endSession bridge session Finished
+        respond Stop [AssistantText (TextContent text)] usage
+      Stopped reason -> end reason ("the CLI session ended: " <> renderSessionEnd reason)
     end reason message = do
       endSession bridge session reason
       now <- getCurrentTime
@@ -505,7 +598,7 @@ awaitTurn bridge session model options begun = do
         Nothing -> pure calls
     respond stop blocks usage = do
       now <- getCurrentTime
-      evidence <- responseEvidence bridge model options begun now session.sessionId
+      evidence <- responseEvidence bridge model options begun now session.ref.session
       pure
         ( emptyResponse
             & #message . #content .~ Vector.fromList blocks
@@ -515,7 +608,7 @@ awaitTurn bridge session model options begun = do
             & #model .~ model
             & #api .~ cliSessionApi
             & #provider .~ cliVendorText bridge.spec.vendor
-            & #responseId .~ Just session.sessionId
+            & #responseId .~ Just session.ref.session
             & #latencyMs .~ latency begun now
             & #evidence .~ evidence
         )
@@ -643,22 +736,30 @@ readOutput bridge session out handle = do
 -- workers, remove its directory and report.
 endSession :: SessionBridge -> Session -> SessionEnd -> IO ()
 endSession bridge session reason = mask_ do
-  first <- atomically do
-    current <- readTVar session.ended
-    case current of
-      Just _ -> pure False
-      Nothing -> do
-        writeTVar session.ended (Just reason)
-        modifyTVar' bridge.sessions (Map.delete session.sessionId)
-        pure True
-  when first do
-    forM_ session.group \pid -> void (try @SomeException (signalProcessGroup sigTERM pid))
-    _ <- timeout 5000000 (try @SomeException (waitForProcess session.process))
-    forM_ session.group \pid -> void (try @SomeException (signalProcessGroup sigKILL pid))
-    readIORef session.workers >>= mapM_ cancel
-    removePathForcibly session.directory
-    bytes <- readIORef session.output
-    bridge.settings.emit (SessionEnded session.sessionId reason bytes)
+  first <- atomically (claimEnd bridge session reason)
+  when first (tearDown bridge session reason)
+
+-- | Take a session out of the bridge. 'True' for the one caller that must
+-- then tear it down.
+claimEnd :: SessionBridge -> Session -> SessionEnd -> STM Bool
+claimEnd bridge session reason =
+  readTVar session.ended >>= \case
+    Just _ -> pure False
+    Nothing -> do
+      writeTVar session.ended (Just reason)
+      modifyTVar' bridge.sessions (Map.delete session.ref.session)
+      pure True
+
+tearDown :: SessionBridge -> Session -> SessionEnd -> IO ()
+tearDown bridge session reason = do
+  forM_ session.group \pid -> void (try @SomeException (signalProcessGroup sigTERM pid))
+  _ <- timeout 5000000 (try @SomeException (waitForProcess session.process))
+  forM_ session.group \pid -> void (try @SomeException (signalProcessGroup sigKILL pid))
+  readIORef session.workers >>= mapM_ cancel
+  removePathForcibly session.directory
+  bytes <- readIORef session.output
+  now <- getCurrentTime
+  bridge.settings.emit (SessionEnded session.ref reason bytes (floor (diffUTCTime now session.started)))
 
 -- | End sessions idle or past their lifetime.
 reaper :: SessionBridge -> IO ()
@@ -667,10 +768,20 @@ reaper bridge = forever do
   now <- getCurrentTime
   held <- readTVarIO bridge.sessions
   forM_ (Map.elems held) \session -> do
-    (busy, active) <- atomically ((,) <$> readTVar session.busy <*> readTVar session.lastActive)
-    if diffUTCTime now session.started > fromIntegral bridge.settings.sessionSeconds
-      then endSession bridge session DeadlinePassed
-      else when (not busy && diffUTCTime now active > fromIntegral bridge.settings.idleSeconds) (endSession bridge session Idle)
+    -- Checking and claiming is one transaction, so a turn that arrives
+    -- meanwhile either keeps its session or starts another.
+    mask_ do
+      claimed <- atomically do
+        busy <- readTVar session.busy
+        active <- readTVar session.lastActive
+        let reason
+              | diffUTCTime now session.started > fromIntegral bridge.settings.sessionSeconds = Just DeadlinePassed
+              | not busy && diffUTCTime now active > fromIntegral bridge.settings.idleSeconds = Just Idle
+              | otherwise = Nothing
+        case reason of
+          Nothing -> pure Nothing
+          Just end -> (\first -> if first then Just end else Nothing) <$> claimEnd bridge session end
+      forM_ claimed (tearDown bridge session)
 
 -- | Remove the directories of bridges whose process is gone, killing the
 -- process groups their sessions recorded.
