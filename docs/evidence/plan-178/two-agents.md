@@ -35,7 +35,7 @@ nobody, and none reached the limit of 6. No reply addressed a name that is not p
 Eleven model calls answered in 3.8 to 14.2 seconds each. Two of them had first hung: the
 endpoint ended the `claude` process after 30 seconds, and the second attempt answered. A hop took
 12 to 67 seconds while three exchanges ran at once, because of those hangs and because one worker
-makes these calls one after another.
+makes one model call at a time unless `worker.capacity` is raised, which this run did not do.
 
 Two earlier attempts stalled, both because of the endpoint and not of Shikigami. It first
 refused requests that carried earlier turns. Then, before it had a deadline, one `claude` call

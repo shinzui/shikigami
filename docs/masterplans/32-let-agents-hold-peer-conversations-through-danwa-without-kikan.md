@@ -257,7 +257,7 @@ Found while implementing:
   ([FRIC-173](../friction-log/173-a-skill-turn-spends-five-one-second-resume-passes-besides-its-model-call.md)).
 - Two mistakes passed review and tests and showed up only in live runs: turn ids that collided
   between agents, and an example topic with a space.
-- One worker makes its model calls one after another, so a slow call delays every conversation
+- By default one worker makes one model call at a time, so a slow call delays every conversation
   it serves. With three exchanges at once, and two calls that hung for 30 seconds, a hop took
   12 to 67 seconds.
 
