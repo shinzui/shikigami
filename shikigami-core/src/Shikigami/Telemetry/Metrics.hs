@@ -21,6 +21,7 @@ module Shikigami.Telemetry.Metrics
     recordActionRecordEvent,
     recordPeerWakes,
     recordWakeDelay,
+    recordCliSessionEnded,
   )
 where
 
@@ -65,7 +66,8 @@ data ShikigamiMetrics = ShikigamiMetrics
     packGauges :: !(Gauge Int64),
     recordEvents :: !(Counter Int64),
     peerWakes :: !(Counter Int64),
-    wakeDelay :: !Histogram
+    wakeDelay :: !Histogram,
+    cliSessionsEnded :: !(Counter Int64)
   }
 
 -- | Instrumentation scope shared by every process. Process identity belongs in
@@ -95,7 +97,8 @@ newShikigamiMetrics meter = liftIO do
   packGauges <- meterCreateGaugeInt64 meter "shikigami.pack.gauges" Nothing (Just "Levels a flow pack asked the worker to sample, by pack and gauge; absent until the pack has one to report.") defaultAdvisoryParameters
   peerWakes <- meterCreateCounterInt64 meter "shikigami.conversation.peer_wakes" (Just "{wake}") (Just "Peers that agents' replies asked to wake, by decision: granted or limit_reached.") defaultAdvisoryParameters
   wakeDelay <- meterCreateHistogram meter "shikigami.conversation.wake_delay_seconds" (Just "s") (Just "Time from the mention of an agent to the start of its turn, by whether a person or an agent wrote the message.") defaultAdvisoryParameters
-  pure ShikigamiMetrics {peerWakes, wakeDelay, packGauges, runsStarted, runsCompleted, runsFailed, runsRetried, runsDeadLettered, queueDepth, consumerRecords, streamDispositions, packEvents, recordEvents}
+  cliSessionsEnded <- meterCreateCounterInt64 meter "shikigami.cli_session.ended" (Just "{session}") (Just "Vendor CLI sessions that ended, by vendor and reason.") defaultAdvisoryParameters
+  pure ShikigamiMetrics {cliSessionsEnded, peerWakes, wakeDelay, packGauges, runsStarted, runsCompleted, runsFailed, runsRetried, runsDeadLettered, queueDepth, consumerRecords, streamDispositions, packEvents, recordEvents}
   where
     counter name description =
       meterCreateCounterInt64 meter name (Just "{run}") (Just description) defaultAdvisoryParameters
@@ -181,3 +184,9 @@ recordPeerWakes metrics decision count =
 recordWakeDelay :: (MonadIO m) => ShikigamiMetrics -> Text -> Double -> m ()
 recordWakeDelay metrics speaker seconds =
   liftIO (histogramRecord metrics.wakeDelay seconds (attributes (attr "speaker" speaker)))
+
+-- | A vendor CLI session ended. The reason is one of the closed set of words
+-- 'Shikigami.Behavior.CliSession.Bridge.sessionEndLabel' gives.
+recordCliSessionEnded :: (MonadIO m) => ShikigamiMetrics -> Text -> Text -> m ()
+recordCliSessionEnded metrics vendor reason =
+  liftIO (counterAdd metrics.cliSessionsEnded 1 (attributes (attr "vendor" vendor <> attr "reason" reason)))

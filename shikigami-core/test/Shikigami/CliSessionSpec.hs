@@ -34,6 +34,7 @@ import Data.Vector qualified as Vector
 import Numeric (showHex)
 import Shikigami.Behavior.CliSession
 import Shikigami.Behavior.CliSession.Bridge
+import Shikigami.Behavior.CliSession.Host (SessionBounds (..), workerSessionBounds)
 import Shikigami.Behavior.CliSession.Vendor
 import Shikigami.Execution.Policy.Types (Discovery (..), defaultHarnessPolicy)
 import Shikigami.Execution.Start (checkSkillModel)
@@ -74,6 +75,8 @@ tests =
       testCase "an answering session never gives way" answeringKept,
       testCase "events name the run whose call started the session" runNamed,
       testCase "release ends its sessions together" releasedTogether,
+      testCase "no login refuses before any start, without repeating what the CLI printed" loggedOut,
+      testCase "a worker's bounds come from its run timeout and capacity" workerBounds,
       testCase "a session offering another tool is refused" unconfined,
       testCase "an option a session cannot honor is refused before any start" unhonoredOption
     ]
@@ -310,6 +313,25 @@ releasedTogether = withScript (replicate 3 [calls [("read_note", object [])], qu
     length <$> liveSessions bridge >>= (@?= 3)
   ended <- filter ("ended" `isPrefixOf`) . map shape <$> readIORef events
   ended @?= replicate 3 "ended released"
+
+loggedOut :: IO ()
+loggedOut = withScript [] \root script _ -> do
+  writeFile (script <> ".logged-out") ""
+  self <- getExecutablePath
+  let settings = (defaultBridgeSettings (root </> "st") Relay {program = self, arguments = []}) {prefixArguments = ["--fake-cli", Text.pack script]}
+  opened <- withCliSessionBridge settings (claudeSpec self) (const (pure ()))
+  opened @?= Left ClaudeLoginMissing
+  renderBridgeRefusal ClaudeLoginMissing @?= "claude is not logged in; run: claude auth login"
+
+workerBounds :: IO ()
+workerBounds = do
+  let bounds timeoutSeconds execution turnDeadline = workerSessionBounds timeoutSeconds execution (claudeSpec "unused") {turnDeadline}
+  bounds 300 1 Nothing @?= Right (SessionBounds {turnMilliseconds = 270000, silentMilliseconds = 135000, sessionLimit = 8})
+  bounds 300 20 (Just 60000) @?= Right (SessionBounds {turnMilliseconds = 60000, silentMilliseconds = 30000, sessionLimit = 20})
+  bounds 86400 1 Nothing @?= Right (SessionBounds {turnMilliseconds = 3470000, silentMilliseconds = 1735000, sessionLimit = 8})
+  bounds 60 1 Nothing @?= Right (SessionBounds {turnMilliseconds = 30000, silentMilliseconds = 15000, sessionLimit = 8})
+  forM_ [(59, Nothing, "worker.run_timeout_seconds"), (300, Just 270001, "behavior.options.timeout_ms")] \(timeoutSeconds, turnDeadline, named) ->
+    either (assertBool "names the setting" . (named `Text.isInfixOf`)) (assertFailure . show) (bounds timeoutSeconds 1 turnDeadline)
 
 unconfined :: IO ()
 unconfined = withBridge id [[object ["initTools" .= (["Bash", "mcp__shikigami__read_note"] :: [Text])], object ["sleep" .= (30 :: Int)]]] \bridge _ events -> do

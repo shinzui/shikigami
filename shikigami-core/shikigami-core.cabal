@@ -1122,6 +1122,7 @@ library local-host
   exposed-modules:
     Shikigami.App.Cli.FrontDoor.Run
     Shikigami.Behavior.CliSession.Bridge
+    Shikigami.Behavior.CliSession.Host
     Shikigami.Behavior.CliSession.Mcp
     Shikigami.Behavior.CliSession.Vendor
     Shikigami.Capability.Declared.Local

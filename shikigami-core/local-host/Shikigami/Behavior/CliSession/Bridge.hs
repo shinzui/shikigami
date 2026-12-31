@@ -239,12 +239,14 @@ data BridgeRefusal
   = ExecutableUnavailable !FilePath
   | SocketPathTooLong !FilePath
   | CodexLoginMissing !FilePath
+  | ClaudeLoginMissing
   deriving stock (Eq, Show)
 
 renderBridgeRefusal :: BridgeRefusal -> Text
 renderBridgeRefusal = \case
   ExecutableUnavailable path -> "cannot run " <> Text.pack path <> " --version; install the vendor CLI and log in"
   SocketPathTooLong path -> "the session socket path " <> Text.pack path <> " is too long; choose a shorter state directory"
+  ClaudeLoginMissing -> "claude is not logged in; run: claude auth login"
   CodexLoginMissing path -> "no Codex login at " <> Text.pack path <> "; run: codex login"
 
 data SessionBridge = SessionBridge
@@ -305,12 +307,15 @@ openCliSessionBridge settings spec = do
   version <- vendorVersion settings spec
   loginPresent <- case spec.vendor of
     Codex -> doesFileExist (codexAuth </> "auth.json")
-    ClaudeCode -> pure True
+    ClaudeCode -> maybe (pure True) (const (claudeLoggedIn settings spec)) version
   case () of
     _
       | length longestSocket > 100 -> pure (Left (SocketPathTooLong longestSocket))
       | Nothing <- version -> pure (Left (ExecutableUnavailable spec.executable))
-      | not loginPresent -> pure (Left (CodexLoginMissing (codexAuth </> "auth.json")))
+      | not loginPresent ->
+          pure . Left $ case spec.vendor of
+            Codex -> CodexLoginMissing (codexAuth </> "auth.json")
+            ClaudeCode -> ClaudeLoginMissing
       | Just found <- version -> mask_ do
           createDirectory root
           setFileMode root 0o700
@@ -437,9 +442,8 @@ startSession bridge context options again = do
   listener <- socket AF_UNIX Stream defaultProtocol
   bind listener (SockAddrUnix paths.socket)
   listen listener 4
-  ambient <- getEnvironment
-  let inherited = [(name, value) | name <- map Text.unpack (baseEnvironment <> launch.inherit), Just value <- [lookup name ambient]]
-      environment = inherited <> [(Text.unpack name, Text.unpack value) | (name, value) <- launch.environment]
+  inherited <- inheritedEnvironment launch.inherit
+  let environment = inherited <> [(Text.unpack name, Text.unpack value) | (name, value) <- launch.environment]
       processSpec =
         (proc launch.program (map Text.unpack launch.arguments))
           { cwd = Just paths.workDirectory,
@@ -808,6 +812,21 @@ vendorVersion settings spec = do
   pure case result of
     Just (Right (ExitSuccess, out, _)) | not (null (words out)) -> Just (Text.take 128 (Text.strip (Text.pack out)))
     _ -> Nothing
+
+-- | Whether Claude Code has a login, asked with the environment a session
+-- gets. What it prints can name an account, so it is dropped.
+claudeLoggedIn :: BridgeSettings -> CliSessionSpec -> IO Bool
+claudeLoggedIn settings spec = do
+  environment <- inheritedEnvironment claudeInherits
+  result <- timeout 15000000 (try @SomeException (readCreateProcessWithExitCode (proc spec.executable (map Text.unpack (settings.prefixArguments <> ["auth", "status"]))) {env = Just environment} ""))
+  pure case result of
+    Just (Right (ExitSuccess, _, _)) -> True
+    _ -> False
+
+inheritedEnvironment :: [Text] -> IO [(String, String)]
+inheritedEnvironment extra = do
+  ambient <- getEnvironment
+  pure [(name, value) | name <- map Text.unpack (baseEnvironment <> extra), Just value <- [lookup name ambient]]
 
 randomHex :: Int -> IO Text
 randomHex count = do

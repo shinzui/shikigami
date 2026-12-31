@@ -62,7 +62,7 @@ command-line processes has a limit.
 - [x] (2026-12-30) M1. The bridge that turns a vendor command line into a model is safe to share among many
   runs in one long-lived process. Accepted when the new `cli session` cases pass in
   `shikigami-core-test`, and each fails without its change.
-- [ ] M2. A `local-operator` worker answers a queued skill through a vendor command line, and
+- [x] (2026-12-30) M2. A `local-operator` worker answers a queued skill through a vendor command line, and
   every other tier refuses at start. Accepted when the new `danwa-distribution-test` cases pass
   against a stand-in `claude`.
 - [ ] M3. Two agents hold a conversation in Danwa on the operator's real Claude Code login, with
@@ -77,6 +77,11 @@ command-line processes has a limit.
 - The reaper decided that a session was idle and ended it in two steps, so a tool result arriving
   between them could be delivered to a session about to be killed. Deciding and claiming are now
   one transaction.
+- `claude auth status` exits 0 with a login and 1 without one, and works in the cleared
+  environment a session gets. The check sits in the bridge's opening, beside the one for Codex,
+  and not in `openSessionProvider`, so the core suite covers it with its fake command line.
+- `just keiro-gate` reports the generated layer as out of date while any file under
+  `shikigami-core/src` has an uncommitted change. Commit first, then run it.
 
 
 ## Decision Log

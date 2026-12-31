@@ -11,7 +11,9 @@ description:
 
 license: BSD-3-Clause
 build-type: Simple
-extra-source-files: agents/*.dhall
+extra-source-files:
+  agents/*.dhall
+  test/agents/*.dhall
 
 common common
   default-language: GHC2024
@@ -69,12 +71,16 @@ test-suite danwa-distribution-test
     OverloadedStrings
 
   build-tool-depends:
-    danwa-distribution:shikigami-danwa-worker
+    danwa-distribution:shikigami-danwa,
+    danwa-distribution:shikigami-danwa-worker,
 
   build-depends:
+    directory,
+    filepath,
     process,
     shikigami-core,
     shikigami-migrations:test-support,
     tasty,
     tasty-hunit,
     text,
+    unix,

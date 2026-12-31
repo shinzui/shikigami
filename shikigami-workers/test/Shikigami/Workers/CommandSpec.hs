@@ -25,6 +25,7 @@ import Options.Applicative
 import Settei.Env (envSnapshot, environmentSource)
 import Shikigami.App.Config
 import Shikigami.App.Config.Load (ConfigRun (..), appConfigRun)
+import Shikigami.Behavior.CliSession (CliVendor (..), cliSessionSpec, cliVendorText)
 import Shikigami.Trust.Tier (TrustTier (..))
 import Shikigami.Workers.Command
   ( RoleInfo (..),
@@ -32,7 +33,7 @@ import Shikigami.Workers.Command
     workerRoleInfo,
     workerRoles,
   )
-import Shikigami.Workers.Command.Worker (workerTierAdmission)
+import Shikigami.Workers.Command.Worker (workerCliSession, workerTierAdmission)
 import System.Exit (ExitCode (ExitSuccess))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -57,6 +58,16 @@ tests =
         workerTierAdmission defaultAppConfig @?= Right ()
         workerTierAdmission defaultAppConfig {trustTier = LocalOperator} @?= Right ()
         assertBool "bare multi-tenant refused" (either (const True) (const False) (workerTierAdmission defaultAppConfig {trustTier = MultiTenant})),
+      testCase "a vendor CLI is a worker's model under local-operator alone" $
+        sequence_
+          [ case (tier, workerCliSession defaultAppConfig {trustTier = tier, behaviorProvider = UseCliSession (cliSessionSpec vendor Nothing)}) of
+              (LocalOperator, Right (Just _)) -> pure ()
+              (LocalOperator, other) -> assertFailure (show other)
+              (_, Left refusal) -> mapM_ (\part -> assertBool refusal (part `isInfixOf` refusal)) ["behavior.provider=" <> Text.unpack (cliVendorText vendor), "local-operator", "trust.tier"]
+              (_, Right _) -> assertFailure (show tier <> " admitted a vendor CLI")
+          | tier <- [Contained, MultiTenant, LocalOperator],
+            vendor <- [ClaudeCode, Codex]
+          ],
       testCase "every worker executable renders --help" $
         mapM_
           ( \info -> do

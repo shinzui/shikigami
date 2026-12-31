@@ -2,10 +2,12 @@ module Shikigami.Workers.Command.Worker
   ( runWorkerCmd,
     runResumeCmd,
     workerTierAdmission,
+    workerCliSession,
   )
 where
 
 import Baikai.Trace.Sink.OpenTelemetry (otelSink)
+import Control.Exception (bracket)
 import Control.Monad (forM, forM_, void)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
@@ -33,6 +35,9 @@ import Shikigami.App.Config.Load (requireDatabaseUrl)
 import Shikigami.Approval.Channel (ApprovalChannelAdapter (..), buildApprovalChannels, chooseApprovalChannel, composeApprovalNotifier)
 import Shikigami.Authority (Authority, mkOutputKind, recordedIn)
 import Shikigami.Authority.Configured (buildConfiguredAuthority)
+import Shikigami.Behavior.CliSession (CliSessionSpec (..), cliVendorText)
+import Shikigami.Behavior.CliSession.Bridge (SessionEvent (SessionEnded), bridgeVersion, logSessionEvent, sessionEndLabel)
+import Shikigami.Behavior.CliSession.Host (SessionBounds (..), admitCliSession, boundedBy, openSessionProvider, workerSessionBounds)
 import Shikigami.Behavior.Provider (newBehaviorEnvFor)
 import Shikigami.Behavior.Run (withProgramTasks)
 import Shikigami.CodingAgent.Workflow (CodingAgentRunners)
@@ -58,7 +63,7 @@ import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Sink (GrantSource (DbGrants))
 import Shikigami.Sink.Http (HttpLimits (..))
 import Shikigami.Telemetry (withRunTelemetry)
-import Shikigami.Telemetry.Metrics (ShikigamiMetrics, recordPackEvent)
+import Shikigami.Telemetry.Metrics (ShikigamiMetrics, recordCliSessionEnded, recordPackEvent)
 import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory)
 import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCodingAgents)
@@ -102,14 +107,10 @@ runWorkerCmdWith packs resumeBudget config = do
   logger <- Log.newStderrLogger Log.Info
   flows <- composeFlowRegistryOrExit logger "shikigami-worker" (builtinPack : packs)
   either Exit.die pure (workerTierAdmission config)
-  -- A vendor CLI as the model needs the session bridge, which only a
-  -- foreground local-operator run composes (plan 144).
-  case config.behaviorProvider of
-    Config.UseCliSession _ -> Exit.die "shikigami-worker: refusing to start; behavior.provider=claude-code or codex runs only in a foreground local-operator run (shikigami agent run)"
-    _ -> pure ()
+  cliSession <- either Exit.die pure (workerCliSession config)
   connStr <- Config.revealSecretText <$> requireDatabaseUrl "shikigami-worker" config
   verifyShikigamiMigrations connStr
-  withRunTelemetry "shikigami.worker" \tr keiroMetrics shikigamiMetrics -> do
+  withRunTelemetry "shikigami.worker" \tr keiroMetrics shikigamiMetrics -> withCliSessions logger shikigamiMetrics cliSession do
     behEnv <- withProgramTasks (lookupTask flows) <$> newBehaviorEnvFor logger ((.behaviorProvider) config) (Just (otelSink tr))
     let settings = runtimeConnectionSettings logger keiroMetrics connStr
     withObservedStore tr settings $ \st storeMetrics -> do
@@ -271,6 +272,42 @@ workerTierAdmission config = case (config.trustTier, config.actionAuthorization)
   (MultiTenant, ActionAuthorizationDisabled) ->
     Left "shikigami-worker: refusing to start; trust.tier=multi-tenant requires an authority (authorization.actions.mode other than disabled, such as kikan under the Kikan distribution)"
   _ -> Right ()
+
+-- | The vendor CLI this worker uses as its model and the bounds of its
+-- sessions, 'Nothing' for any other provider, or why it must not start.
+workerCliSession :: AppConfig -> Either String (Maybe (CliSessionSpec, SessionBounds))
+workerCliSession config = case config.behaviorProvider of
+  Config.UseCliSession spec -> either (Left . ("shikigami-worker: refusing to start; " <>) . Text.unpack) (Right . Just . (spec,)) do
+    either (Left . (<> "; set trust.tier=local-operator on your own machine, or use an HTTP provider")) Right (admitCliSession "this worker" config.trustTier spec)
+    workerSessionBounds (durationTime config.runTimeout) (Capacity.capacityLimit config.capacity.execution) spec
+  _ -> Right Nothing
+
+-- | Hold one session bridge for everything the worker runs, and end its
+-- sessions however the worker stops: a stop signal and a failed loop both
+-- reach here as an exception.
+withCliSessions :: Log.Logger -> ShikigamiMetrics -> Maybe (CliSessionSpec, SessionBounds) -> IO a -> IO a
+withCliSessions _ _ Nothing use = use
+withCliSessions logger metrics (Just (spec, bounds)) use = bracket open snd (const use)
+  where
+    vendor = cliVendorText spec.vendor
+    open = do
+      opened@(bridge, _) <- openSessionProvider (boundedBy bounds) emit spec >>= either (Exit.die . ("shikigami-worker: refusing to start; " <>) . Text.unpack) pure
+      Log.logInfo
+        logger
+        "worker.cli_session.enabled"
+        [ "vendor" .= vendor,
+          "version" .= bridgeVersion bridge,
+          "model" .= spec.model,
+          "turn_ms" .= bounds.turnMilliseconds,
+          "silent_ms" .= bounds.silentMilliseconds,
+          "session_limit" .= bounds.sessionLimit
+        ]
+      pure opened
+    emit event = do
+      logSessionEvent logger event
+      case event of
+        SessionEnded _ end _ _ -> recordCliSessionEnded metrics vendor (sessionEndLabel end)
+        _ -> pure ()
 
 -- | The coding-agent runners of this worker's tier.
 workerCodingAgents :: Log.Logger -> ShikigamiMetrics -> Pool -> AppConfig -> [AgentDecl] -> IO CodingAgentRunners

@@ -12,6 +12,7 @@ module Shikigami.Behavior.CliSession.Vendor
     sessionPrompt,
     resultText,
     baseEnvironment,
+    claudeInherits,
     mcpServerName,
     codexFeaturesOff,
   )
@@ -72,6 +73,9 @@ data SessionLaunch = SessionLaunch
 
 -- | Names every session receives from the operator's environment. @HOME@
 -- carries the vendor's own login.
+claudeInherits :: [Text]
+claudeInherits = ["CLAUDE_CONFIG_DIR"]
+
 baseEnvironment :: [Text]
 baseEnvironment = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"]
 
@@ -130,7 +134,7 @@ renderLaunch spec prefix paths system prompt = case spec.vendor of
                ]
             <> maybe [] (\name -> ["--model", name]) spec.model,
         environment = [("MCP_TOOL_TIMEOUT", Text.pack (show (paths.toolSeconds * 1000))), ("DISABLE_AUTOUPDATER", "1")],
-        inherit = ["CLAUDE_CONFIG_DIR"],
+        inherit = claudeInherits,
         files = [("mcp.json", Lazy.toStrict (Aeson.encode claudeServers))],
         links = [],
         input = Text.Encoding.encodeUtf8 prompt

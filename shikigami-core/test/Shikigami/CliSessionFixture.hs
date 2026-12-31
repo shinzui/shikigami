@@ -6,6 +6,8 @@
 -- input, starts the MCP server its @--mcp-config@ names, lists the tools,
 -- prints a stream-json @init@ event naming them, then follows its script.
 -- @<test-binary> --fake-cli <script> --version@ prints a version line, and
+-- @… auth status@ succeeds unless a @.logged-out@ file sits beside the
+-- script, and
 -- @<test-binary> --fake-cli-relay --socket <path>@ is the bridge's relay.
 --
 -- The script is JSON: @{"record": path, "sessions": [[step…]…]}@. Each
@@ -48,6 +50,10 @@ cliSessionFixtureMain :: [String] -> Maybe (IO ())
 cliSessionFixtureMain = \case
   ["--fake-cli-relay", "--socket", path] -> Just (runMcpRelay path >>= exitWith)
   ("--fake-cli" : _ : ["--version"]) -> Just (putStrLn "fake-cli 1.0")
+  ("--fake-cli" : script : ["auth", "status"]) -> Just do
+    putStrLn "someone@example.com"
+    refused <- doesFileExist (script <> ".logged-out")
+    exitWith (if refused then ExitFailure 1 else ExitSuccess)
   ("--fake-cli" : script : arguments) -> Just (fakeSession script arguments)
   _ -> Nothing
 
