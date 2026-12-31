@@ -52,6 +52,7 @@ library internal
     Shikigami.Agent.Catalog
     Shikigami.Agent.Conversation
     Shikigami.Agent.Conversation.Channel
+    Shikigami.Agent.Conversation.Peer
     Shikigami.Agent.Conversation.SessionIndex
     Shikigami.Agent.Decl
     Shikigami.Agent.DeclarationValue
@@ -605,6 +606,7 @@ library
     Shikigami.Agent.Catalog,
     Shikigami.Agent.Conversation,
     Shikigami.Agent.Conversation.Channel,
+    Shikigami.Agent.Conversation.Peer,
     Shikigami.Agent.Conversation.SessionIndex,
     Shikigami.Agent.Decl,
     Shikigami.Agent.DeclarationValue,
@@ -1056,6 +1058,7 @@ library pack-sdk
   reexported-modules:
     Shikigami.Agent.Approval.Workflow,
     Shikigami.Agent.Conversation.Channel,
+    Shikigami.Agent.Conversation.Peer,
     Shikigami.Agent.Loader,
     Shikigami.Agent.Run.Key,
     Shikigami.Agent.Workflow.Name,
@@ -1187,6 +1190,7 @@ test-suite shikigami-core-test
     Shikigami.CliSessionFixture
     Shikigami.CliSessionSpec
     Shikigami.CodingAgentSpec
+    Shikigami.ConversationPeerSpec
     Shikigami.DecisionContractSpec
     Shikigami.DecisionModelCatalogSpec
     Shikigami.DecisionRunnerSpec

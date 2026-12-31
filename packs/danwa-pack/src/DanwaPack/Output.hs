@@ -19,7 +19,9 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Servant.Client (ClientEnv, mkClientEnv, parseBaseUrl)
+import Shikigami.Agent.Conversation.Peer (Peer (..), PeerDirectory, peerForAgent)
 import Shikigami.Agent.DeclarationValue
+import Shikigami.Agent.Name (AgentName)
 import Shikigami.Output
 import Shikigami.Output.Registration (AdapterContext (..), OutputRegistration (..))
 import Shikigami.Sink.Auth (packSecretToken, staticTokenSource)
@@ -31,18 +33,19 @@ import Shikigami.Sink.Types
 -- another host.
 data DanwaService = DanwaService
   { client :: !ClientEnv,
-    config :: !DanwaConfig
+    config :: !DanwaConfig,
+    peers :: !(Maybe PeerDirectory)
   }
 
 -- | Build the client once, at start. Refuses an unparseable base URL.
 loadDanwaService :: AdapterContext -> IO (Either Text DanwaService)
 loadDanwaService AdapterContext {settings, httpLimits} = case loadDanwaEndpoint settings of
   Left problem -> pure (Left problem)
-  Right DanwaEndpoint {config, token} -> case parseBaseUrl (Text.unpack config.baseUrl) of
+  Right DanwaEndpoint {config, peers, token} -> case parseBaseUrl (Text.unpack config.baseUrl) of
     Nothing -> pure (Left "sinks.danwa.base_url is not a valid base URL")
     Just base -> do
       manager <- newTypedClientManager httpLimits (staticTokenSource . packSecretToken <$> token)
-      pure (Right DanwaService {client = mkClientEnv manager base, config})
+      pure (Right DanwaService {client = mkClientEnv manager base, config, peers})
 
 danwaOutputRegistrations :: [OutputRegistration]
 danwaOutputRegistrations =
@@ -72,7 +75,14 @@ danwaConversationAdapter service =
     target DanwaConversationOutput {topic, thread} = maybe topic (\DanwaTarget {conversationId} -> declarationCoordinateText conversationId) thread :| []
     dispatch delivery config =
       either danwaFailure (Delivered . declarationCoordinate . declarationCoordinateText)
-        <$> runDanwaWithHeaders service.client delivery.traceHeaders service.config delivery.receipts config delivery.result
+        <$> runDanwaWithHeaders service.client delivery.traceHeaders (speaking service delivery.agent) delivery.receipts config delivery.result
+
+-- | An agent the operator lists speaks as its own participant. Any other speaks
+-- as the configured one.
+speaking :: DanwaService -> AgentName -> DanwaConfig
+speaking DanwaService {config, peers} agent = case peers >>= (`peerForAgent` agent) of
+  Just peer -> config {agentParticipant = declarationCoordinate (declarationCoordinateText peer.participant)}
+  Nothing -> config
 
 danwaFailure :: DanwaError -> SinkOutcome
 danwaFailure failure

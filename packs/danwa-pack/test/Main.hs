@@ -8,6 +8,7 @@ import DanwaPack.AuthoritySpec qualified as AuthoritySpec
 import DanwaPack.ConversationSpec qualified as ConversationSpec
 import DanwaPack.OutputSpec qualified as OutputSpec
 import DanwaPack.Outputs (danwaApprovalChannel)
+import DanwaPack.PeersSpec qualified as PeersSpec
 import DanwaPack.TypedClientSpec qualified as TypedClientSpec
 import Shikigami.Approval.Channel (chooseApprovalChannel)
 import Shikigami.Flow.Pack (FlowPack (..), flowPackNameText)
@@ -23,6 +24,7 @@ main =
             flowPackNameText danwaPack.name @?= "danwa"
             chooseApprovalChannel danwaPack.approvalChannels Nothing @?= Right danwaApprovalChannel,
           OutputSpec.tests,
+          PeersSpec.tests,
           ApprovalSpec.tests,
           AuthoritySpec.tests,
           ConversationSpec.tests,

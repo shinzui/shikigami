@@ -272,6 +272,7 @@
       "pack-sdk": [
         "Shikigami.Agent.Approval.Workflow",
         "Shikigami.Agent.Conversation.Channel",
+        "Shikigami.Agent.Conversation.Peer",
         "Shikigami.Agent.Loader",
         "Shikigami.Agent.Run.Key",
         "Shikigami.Agent.Workflow.Name",

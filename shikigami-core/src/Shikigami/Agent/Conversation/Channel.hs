@@ -28,6 +28,11 @@ module Shikigami.Agent.Conversation.Channel
     channelForEventType,
     channelForAgent,
     agentEventType,
+
+    -- * Peers
+    channelPeers,
+    withChannelPeers,
+    channelDirectory,
   )
 where
 
@@ -35,9 +40,11 @@ import Data.Aeson (Value, withObject, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.List (find, nub)
 import Data.Text qualified as Text
+import Shikigami.Agent.Conversation.Peer (PeerDirectory)
 import Shikigami.Agent.Decl (AgentDecl (..), Trigger (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Output (OutputDecl)
+import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Prelude hiding ((.=))
 
 -- | One message addressed to an agent, in the kernel's terms. The workflow
@@ -84,29 +91,49 @@ instance FromJSON InboundMessage where
         <*> o .: "agentParticipantId"
         <*> o .: "occurredAt"
 
--- | What a pack supplies for one conversation service.
-data ConversationChannel = ConversationChannel
-  { -- | A short name for logs and refusals, such as @danwa@.
-    name :: !Text,
-    -- | The integration event type that addresses an agent in this channel.
-    eventType :: !Text,
-    -- | Read one delivery's payload. A 'Left' is a permanent refusal of that
-    -- delivery, with a bounded reason.
-    decodeMessage :: !(Value -> Either Text InboundMessage),
-    -- | The output that posts the agent's reply under the message it answers.
-    -- It is checked against the composition's outputs and grants like any
-    -- declared output.
-    replyOutput :: !(InboundMessage -> OutputDecl)
+-- | What a pack supplies for one conversation service. The first constructor
+-- is closed (ADR-143): what a channel gained later is in the second, and the
+-- functions under /Peers/ read it from either.
+data ConversationChannel
+  = ConversationChannel
+      { -- | A short name for logs and refusals, such as @danwa@.
+        name :: !Text,
+        -- | The integration event type that addresses an agent in this channel.
+        eventType :: !Text,
+        -- | Read one delivery's payload. A 'Left' is a permanent refusal of that
+        -- delivery, with a bounded reason.
+        decodeMessage :: !(Value -> Either Text InboundMessage),
+        -- | The output that posts the agent's reply under the message it answers.
+        -- It is checked against the composition's outputs and grants like any
+        -- declared output.
+        replyOutput :: !(InboundMessage -> OutputDecl)
+      }
+  | -- | A channel whose agents can be told apart and may address each other.
+    ConversationChannelWithPeers
+      { name :: !Text,
+        eventType :: !Text,
+        decodeMessage :: !(Value -> Either Text InboundMessage),
+        replyOutput :: !(InboundMessage -> OutputDecl),
+        -- | The operator's directory of this channel's agents, from the pack's
+        -- validated settings. 'Nothing' when the operator set none: every
+        -- agent that declares the event type then answers every message.
+        peerDirectory :: !(PackSettings -> Either Text (Maybe PeerDirectory))
+      }
+
+-- | A registered channel and, once 'withChannelPeers' has read them, its peers.
+data RegisteredChannel = RegisteredChannel
+  { channel :: !ConversationChannel,
+    peers :: !(Maybe PeerDirectory)
   }
 
 -- | Sealed: every name and every event type is unique.
-newtype ConversationChannels = ConversationChannels [ConversationChannel]
+newtype ConversationChannels = ConversationChannels [RegisteredChannel]
 
 mkConversationChannels :: [ConversationChannel] -> Either Text ConversationChannels
 mkConversationChannels channels
   | length (nub names) /= length names = Left ("two conversation channels share a name: " <> Text.intercalate ", " names)
   | length (nub events) /= length events = Left ("two conversation channels claim one event type: " <> Text.intercalate ", " events)
-  | otherwise = Right (ConversationChannels channels)
+  | otherwise = Right (ConversationChannels [RegisteredChannel {channel, peers = Nothing} | channel <- channels])
   where
     names = (.name) <$> channels
     events = (.eventType) <$> channels
@@ -115,10 +142,28 @@ noConversationChannels :: ConversationChannels
 noConversationChannels = ConversationChannels []
 
 conversationChannelList :: ConversationChannels -> [ConversationChannel]
-conversationChannelList (ConversationChannels channels) = channels
+conversationChannelList (ConversationChannels registered) = (.channel) <$> registered
+
+-- | The peers one channel's settings name. 'Nothing' for a channel without them.
+channelPeers :: PackSettings -> ConversationChannel -> Either Text (Maybe PeerDirectory)
+channelPeers settings = \case
+  ConversationChannel {} -> Right Nothing
+  ConversationChannelWithPeers {peerDirectory} -> peerDirectory settings
+
+-- | Read every channel's peers, once, when a process starts.
+withChannelPeers :: PackSettings -> ConversationChannels -> Either Text ConversationChannels
+withChannelPeers settings (ConversationChannels registered) = ConversationChannels <$> traverse resolve registered
+  where
+    resolve RegisteredChannel {channel} = do
+      peers <- channelPeers settings channel
+      pure RegisteredChannel {channel, peers}
+
+-- | The peers 'withChannelPeers' read for the channel of this event type.
+channelDirectory :: ConversationChannels -> Text -> Maybe PeerDirectory
+channelDirectory (ConversationChannels registered) wanted = find ((== wanted) . (.channel.eventType)) registered >>= (.peers)
 
 channelForEventType :: ConversationChannels -> Text -> Maybe ConversationChannel
-channelForEventType (ConversationChannels channels) wanted = find ((== wanted) . (.eventType)) channels
+channelForEventType channels wanted = find ((== wanted) . (.eventType)) (conversationChannelList channels)
 
 -- | The channel an agent converses in: the one whose event type its
 -- @Trigger.Event@ declares. 'Nothing' for any other agent.

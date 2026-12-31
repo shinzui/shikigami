@@ -31,6 +31,7 @@ import Shikigami.CapabilityProviderSpec qualified as CapabilityProviderSpec
 import Shikigami.CliSessionFixture (cliSessionFixtureMain)
 import Shikigami.CliSessionSpec qualified as CliSessionSpec
 import Shikigami.CodingAgentSpec qualified as CodingAgentSpec
+import Shikigami.ConversationPeerSpec qualified as ConversationPeerSpec
 import Shikigami.DecisionContractSpec qualified as DecisionContractSpec
 import Shikigami.DecisionModelCatalogSpec qualified as DecisionModelCatalogSpec
 import Shikigami.DecisionRunnerSpec qualified as DecisionRunnerSpec
@@ -168,6 +169,7 @@ suite = do
             PlaybookSpec.tests,
             ProcessLocalSpec.tests,
             CodingAgentSpec.tests,
+            ConversationPeerSpec.tests,
             RouterCatalogSpec.tests,
             RouterDecisionSpec.tests,
             RouterDeclarationSpec.tests,

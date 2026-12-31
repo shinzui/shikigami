@@ -62,7 +62,7 @@ import Shikigami.Trust.LocalOperator.Approvals (defaultApprovalsPath)
 import Shikigami.Trust.LocalOperator.Grant (defaultStateDirectory)
 import Shikigami.Trust.LocalOperator.Host (LocalOperatorPaths (..), queuedCodingAgents)
 import Shikigami.Trust.Tier (TrustTier (..))
-import Shikigami.Workers.Config (WorkerEnv (..), configuredEvidenceHost, directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startProcessDirectory)
+import Shikigami.Workers.Config (WorkerEnv (..), configuredEvidenceHost, directoryLoopRegistration, persistAgentLoadReport, schedulerSchedules, startConversationChannels, startProcessDirectory)
 import Shikigami.Workers.Registry (runWorkers)
 import Shikigami.Workspace.ConfiguredHost (WorkerSites (..), configuredWorkerWorkspaceHost, configuredWorkspaceTransfers, routedWorkspaceTransfers)
 import Shikigami.Workspace.Settings (WorkspaceRepository (..), WorkspaceSettings (..))
@@ -124,6 +124,7 @@ runWorkerCmdWith packs resumeBudget config = do
       agents <- enabledAgentsFromReport logger report
       Log.logInfo logger "worker.agents.loaded" ["count" .= length agents]
       refuseUndeployableAgents flows logger agents
+      conversations <- startConversationChannels logger config.packSettings flows agents
       let httpLimits =
             HttpLimits
               { requestBytes = (.httpRequestMaxBytes) config,
@@ -215,6 +216,7 @@ runWorkerCmdWith packs resumeBudget config = do
                   behaviorEnv = behEnv,
                   decisions = decisionServices flows (either (error . show) id config.decisionModelCatalog),
                   flows,
+                  conversations,
                   actionAuthority,
                   workspace = fst <$> workspace,
                   repositoryEvidence,

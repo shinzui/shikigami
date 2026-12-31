@@ -61,7 +61,8 @@ import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName, agentNameText)
 import Shikigami.Agent.Principal (AgentIdentity (..), AgentPrincipal, compatibilityIdentity, mkAgentPrincipal, resolveAgentIdentity)
 
-import Shikigami.Agent.Conversation.Channel (ConversationChannels, channelForAgent, noConversationChannels)
+import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, InboundMessage (..), channelDirectory, channelForAgent, channelForEventType, noConversationChannels)
+import Shikigami.Agent.Conversation.Peer (Peer (..), peerForParticipant)
 import Shikigami.Agent.RunJob (RunJob (..), RunRouteKind (..), TriggerKind (TriggeredByEvent))
 import Shikigami.Agent.RunJob qualified as RunJob
 import Shikigami.App (AppEnv (..), runAppIO)
@@ -328,7 +329,7 @@ processIntegrationEvent ::
   IO RecordDisposition
 processIntegrationEvent logger appEnv directory channels agents onHit event kafka payloadValue = do
   receivedAt <- getCurrentTime
-  prepared <- prepareEventHits directory channels receivedAt agents payloadValue event
+  prepared <- prepareEventHits logger directory channels receivedAt agents payloadValue event
   attempt <-
     Exception.try @NotifierStartError $
       runAppIO appEnv $
@@ -496,16 +497,31 @@ streamMatchOf agent = case agent ^. #trigger of
   Stream {match = streamMatch} -> Just streamMatch
   _ -> Nothing
 
-prepareEventHits :: Directory.DirectoryHandle -> ConversationChannels -> UTCTime -> [AgentDecl] -> Value -> IntegrationEvent -> IO [PreparedTrigger EventHit]
-prepareEventHits directory channels receivedAt agents payloadValue event =
-  traverse
-    prepare
-    [ agent
-    | agent <- agents,
-      Just expectedEventType <- [eventTriggerTypeOf agent],
-      expectedEventType == event ^. #eventType
-    ]
+prepareEventHits :: Log.Logger -> Directory.DirectoryHandle -> ConversationChannels -> UTCTime -> [AgentDecl] -> Value -> IntegrationEvent -> IO [PreparedTrigger EventHit]
+prepareEventHits logger directory channels receivedAt agents payloadValue event = do
+  let addressed = addressedAgents channels (event ^. #eventType) payloadValue declared
+  case addressed of
+    (Just message, []) | not (null declared) -> reportUnmatched message
+    _ -> pure ()
+  traverse prepare (snd addressed)
   where
+    declared =
+      [ agent
+      | agent <- agents,
+        Just expectedEventType <- [eventTriggerTypeOf agent],
+        expectedEventType == event ^. #eventType
+      ]
+    -- Several deployments may read one topic, so most of what each sees is for
+    -- another: a debug line, with ids only.
+    reportUnmatched message =
+      Log.logDebug
+        logger
+        "events.addressee.unmatched"
+        [ "event_type" .= (event ^. #eventType),
+          "conversation" .= message.conversationId,
+          "message" .= message.messageId,
+          "participant" .= message.agentParticipantId
+        ]
     prepare agent = do
       let job =
             RunJob
@@ -535,6 +551,19 @@ prepareEventHits directory channels receivedAt agents payloadValue event =
                 payload = payloadValue
               }
       prepareTrigger directory "event" agent job hit
+
+-- | The agents a conversation message is for, with the message when the
+-- channel's peer directory decided it. Without a directory, or for a payload
+-- the channel cannot read, every agent that declared the event is chosen: the
+-- worker reports an unreadable payload where an operator looks for it. A message
+-- that an agent addressed to itself is for nobody.
+addressedAgents :: ConversationChannels -> Text -> Value -> [AgentDecl] -> (Maybe InboundMessage, [AgentDecl])
+addressedAgents channels eventType payloadValue declared = fromMaybe (Nothing, declared) do
+  peers <- channelDirectory channels eventType
+  channel <- channelForEventType channels eventType
+  message <- either (const Nothing) Just (channel.decodeMessage payloadValue)
+  let addressee = (.agent) <$> peerForParticipant peers message.agentParticipantId
+  pure (Just message, [agent | message.author /= message.agentParticipantId, agent <- declared, Just (agent ^. #name) == addressee])
 
 eventInboxHandler :: [PreparedTrigger EventHit] -> IntegrationEvent -> Tx.Transaction [Handled EventHit]
 eventInboxHandler prepared _event = traverse commitTrigger prepared

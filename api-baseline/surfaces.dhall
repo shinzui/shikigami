@@ -429,6 +429,7 @@ in  [ { name = "agent-declaration"
             { component = "shikigami-core"
             , modules =
               [ "Shikigami.Agent.Conversation.Channel"
+              , "Shikigami.Agent.Conversation.Peer"
               , "Shikigami.Objective.Tracker.Provider"
               ]
             , pinned = "api-baseline/goldens/exports/pack-service-ports.txt"

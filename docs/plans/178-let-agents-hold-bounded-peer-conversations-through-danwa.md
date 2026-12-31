@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-31T01:13:03Z
       mode: "update"
       note: "Use Danwa's client, keep conversationWorkflowId, find an older owner from session scope, Danwa's actual join, view and key answers, example agents in M1"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T02:16:35Z
+      mode: "implement"
+      note: "Implementation started: addressee matching"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"

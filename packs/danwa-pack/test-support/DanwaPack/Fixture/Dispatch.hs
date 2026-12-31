@@ -43,7 +43,7 @@ testDanwaService :: DanwaConfig -> IO DanwaService
 testDanwaService config = do
   manager <- newTypedClientManager testHttpLimits Nothing
   base <- maybe (error "testDanwaService: invalid Danwa base URL") pure (parseBaseUrl (Text.unpack config.baseUrl))
-  pure DanwaService {client = mkClientEnv manager base, config}
+  pure DanwaService {client = mkClientEnv manager base, config, peers = Nothing}
 
 -- | Port 1 is not listening; a case that accidentally reaches Danwa fails
 -- loudly rather than quietly succeeding against a real one.

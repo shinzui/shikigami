@@ -43,7 +43,7 @@ import Shikigami.App.Config.Load (requireDatabaseUrl, withConfigOptions)
 import Shikigami.App.Role (RoleInfo (..))
 import Shikigami.Directory (DirectoryRuntime (..))
 import Shikigami.Flow.Builtin (builtinPack)
-import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, packDirectorySources, registeredConversationChannels, streamIntakeOf)
+import Shikigami.Flow.Pack (FlowPack (..), composeFlowRegistryOrExit, packDirectorySources, streamIntakeOf)
 import Shikigami.Health.Supervision (superviseLoops)
 import Shikigami.Health.Worker
   ( Heartbeats,
@@ -65,7 +65,7 @@ import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Telemetry (withRunTelemetry)
 import Shikigami.Trigger.Enqueue (ensureRunQueue)
 import Shikigami.Trigger.Intake (EventHit (..), StreamHit (..), ensureDeadLetterQueue)
-import Shikigami.Workers.Config (directoryLoopRegistration, persistAgentLoadReport, startProcessDirectory)
+import Shikigami.Workers.Config (directoryLoopRegistration, persistAgentLoadReport, startConversationChannels, startProcessDirectory)
 
 -- ── The roles ───────────────────────────────────────────────────────────────
 
@@ -245,7 +245,8 @@ runConsumeEvents name packs config = do
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
         startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
       flows <- composeFlowRegistryOrExit logger name.binary (builtinPack : packs)
-      let consumerLoop = subscribeIntegrationEventStream logger (consumerSupervisor registry) shikigamiMetrics appEnv directory (registeredConversationChannels flows) cfg agents onHit
+      channels <- startConversationChannels logger config.packSettings flows agents
+      let consumerLoop = subscribeIntegrationEventStream logger (consumerSupervisor registry) shikigamiMetrics appEnv directory channels cfg agents onHit
           directoryLoops = maybe [] (pure . (DirectoryLoop,)) directoryRefresher
       serveProbesWith
         logger

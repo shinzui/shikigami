@@ -63,6 +63,7 @@ library
   build-depends:
     aeson,
     base,
+    containers,
     danwa-api,
     danwa-client,
     danwa-core,
@@ -113,6 +114,7 @@ test-suite danwa-pack-test
     DanwaPack.AuthoritySpec
     DanwaPack.ConversationSpec
     DanwaPack.OutputSpec
+    DanwaPack.PeersSpec
     DanwaPack.TypedClientSpec
 
   build-depends:

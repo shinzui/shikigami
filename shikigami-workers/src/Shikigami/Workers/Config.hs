@@ -30,6 +30,7 @@ module Shikigami.Workers.Config
     agentRunDeps,
     configuredEvidenceHost,
     conversationEnv,
+    startConversationChannels,
     persistAgentLoadReport,
     schedulerSchedules,
     principalIdsByAgent,
@@ -39,6 +40,7 @@ module Shikigami.Workers.Config
   )
 where
 
+import Control.Monad (forM_)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Foldable (traverse_)
@@ -50,6 +52,8 @@ import Keiro.Telemetry (KeiroMetrics)
 import Shikigami.Agent.Approval qualified as Approval
 import Shikigami.Agent.Approval.Workflow qualified as ApprovalWorkflow
 import Shikigami.Agent.Conversation qualified as Conversation
+import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, channelDirectory, conversationChannelList, withChannelPeers)
+import Shikigami.Agent.Conversation.Peer (Peer (..), directoryPeers, directoryWakeLimit, wakeLimitCount)
 import Shikigami.Agent.Decl (AgentDecl (..), DelegationBudget, IdentityDecl (..), Trigger (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Loader (AgentLoadReport)
@@ -128,6 +132,9 @@ data WorkerEnv = WorkerEnv
     decisions :: !FlowDecision.DecisionServices,
     -- | The packs this worker composed at start.
     flows :: !FlowRegistry,
+    -- | The composed packs' conversation channels, with the peers their
+    -- settings name ('startConversationChannels').
+    conversations :: !ConversationChannels,
     actionAuthority :: !Authority,
     workspace :: !(Maybe WorkspaceHost),
     repositoryEvidence :: !(Maybe EvidenceHost),
@@ -299,6 +306,30 @@ agentRunDeps env =
 envPool :: WorkerEnv -> Pool
 envPool WorkerEnv {pool = p} = p
 
+-- | The composed channels with their peers, read once when a process starts.
+-- A setting that does not describe a peer directory is fatal. A peer without a
+-- declaration here may run in another deployment, so it is only reported.
+startConversationChannels :: Log.Logger -> PackSettings -> FlowRegistry -> [AgentDecl] -> IO ConversationChannels
+startConversationChannels logger settings flows agents =
+  case withChannelPeers settings (registeredConversationChannels flows) of
+    Left problem -> do
+      Log.logError logger "conversation.peers.invalid" ["reason" .= problem]
+      exitFailure
+    Right channels -> do
+      forM_ (conversationChannelList channels) \channel ->
+        forM_ (channelDirectory channels channel.eventType) \peers -> do
+          let declared = [name | AgentDecl {name} <- agents]
+              names = (.agent) <$> directoryPeers peers
+          Log.logInfo
+            logger
+            "conversation.peers.loaded"
+            [ "channel" .= channel.name,
+              "agents" .= names,
+              "undeclared_here" .= filter (`notElem` declared) names,
+              "wake_limit" .= wakeLimitCount (directoryWakeLimit peers)
+            ]
+      pure channels
+
 -- | The conversation workflow's environment.
 conversationEnv :: WorkerEnv -> Conversation.ConversationEnv
 conversationEnv env =
@@ -315,7 +346,7 @@ conversationEnv env =
       Conversation.agents = (.agents) env,
       Conversation.grants = envGrants env,
       Conversation.outputs = env.outputs,
-      Conversation.channels = registeredConversationChannels env.flows,
+      Conversation.channels = env.conversations,
       Conversation.directory = envDirectory env
     }
 

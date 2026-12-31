@@ -5,6 +5,7 @@ module Shikigami.StreamInboxSpec (tests) where
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as Keys
+import Data.Aeson.Types qualified as Aeson (parseEither)
 import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
@@ -29,6 +30,8 @@ import Pgmq (Message (..), MessageBody (..), MessageId (..), QueueName, ReadMess
 import Shibuya.Core.Ack (AckDecision (..))
 import Shikigami.Activity (ActivityEnvelope (..), Actor (..), Subject (..))
 import Shikigami.Activity.Coordinate
+import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, InboundMessage (..), mkConversationChannels, withChannelPeers)
+import Shikigami.Agent.Conversation.Peer (Peer (..), defaultWakeLimit, mkPeerDirectory)
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..), StreamMatch (..), Trigger (..), defaultMemoryPolicy)
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName, mkAgentName)
@@ -44,6 +47,7 @@ import Shikigami.Execution.Quantity (parseResourceAmount)
 import Shikigami.Execution.Resources (Dimension (..), Envelope (..), Limit (..))
 import Shikigami.Log qualified as Log
 import Shikigami.Migrations.TestSupport (DatabaseFixture, withShikigamiFreshDatabase)
+import Shikigami.Pack.Setting (noPackSettings)
 import Shikigami.RepositoryEvidenceFixture qualified as Evidence
 import Shikigami.RunJobs qualified as RunJobs
 import Shikigami.Trigger.Enqueue (enqueueAddressedRunWithKey, ensureRunQueue, runQueueName)
@@ -61,6 +65,7 @@ import Shikigami.Trigger.Intake
     processDecodedActivityObserving,
     processDecodedActivityWithDirectory,
     processDecodedIntegrationEvent,
+    processDecodedIntegrationEventWithDirectory,
   )
 import Shikigami.Trigger.RequestKey qualified as Addressed
 import Shikigami.Trigger.Schedule (parseCron)
@@ -97,6 +102,30 @@ tests databaseFixture =
           jobs <- readRunJobs pool
           assertEqual "both native inbox deliveries enqueue" 2 (length jobs)
           assertEqual "independent workflows" 2 (Set.size (Set.fromList (map runJobWorkflowId jobs))),
+      testCase "with peers configured, only the addressed agent is enqueued" do
+        withFixture databaseFixture \appEnv pool -> do
+          ensureQueue pool
+          logged <- newIORef []
+          let agents = [streamAgent {name = fixtureAgentName agent, trigger = Event {eventType = declarationCoordinate "chat.addressed"}} | agent <- ["planner", "researcher"]]
+              deliver channels identifier author addressee =
+                processDecodedIntegrationEventWithDirectory
+                  Log.Logger {minLevel = Log.Debug, sink = \line -> modifyIORef' logged (line :)}
+                  appEnv
+                  disabledDirectoryHandle
+                  channels
+                  agents
+                  (const (pure ()))
+                  (encodeJsonIntegrationEvent activityEvent {messageId = identifier, eventType = "chat.addressed"} (Aeson.object ["author" .= (author :: Text), "to" .= (addressee :: Text)]))
+                  Nothing
+              enqueued = fmap (.agentName) <$> readRunJobs pool
+          withPeers <- either (assertFailure . Text.unpack) pure (withChannelPeers noPackSettings chatChannels)
+          deliver withPeers "to-planner" "someone" "p1" >>= assertEqual "accepted" Enqueued
+          deliver withPeers "to-a-stranger" "someone" "p9" >>= assertEqual "accepted, for nobody here" Enqueued
+          deliver withPeers "to-itself" "p2" "p2" >>= assertEqual "accepted, for nobody" Enqueued
+          enqueued >>= assertEqual "only the addressed agent" [fixtureAgentName "planner"]
+          deliver chatChannels "without-peers" "someone" "p1" >>= assertEqual "accepted" Enqueued
+          enqueued >>= assertEqual "every agent, as before" (fixtureAgentName <$> ["planner", "researcher"])
+          assertEqual "each message for nobody is one line" 2 . length . filter ("events.addressee.unmatched" `ByteString.isInfixOf`) =<< readIORef logged,
       testCase "RepositoryEvidence stream redelivery retains one verified job and one bounded pin" $
         withSystemTempDirectory "stream-repository-evidence" \temporary ->
           withShikigamiFreshDatabase databaseFixture \connection ->
@@ -553,6 +582,37 @@ streamAgent =
       decisionModels = [],
       routing = Nothing
     }
+
+-- | A channel whose directory lists @planner@ as @p1@ and @researcher@ as @p2@.
+chatChannels :: ConversationChannels
+chatChannels =
+  either (error . Text.unpack) id $
+    mkConversationChannels
+      [ ConversationChannelWithPeers
+          { name = "chat",
+            eventType = "chat.addressed",
+            decodeMessage = \payload -> case Aeson.parseEither read' payload of
+              Left problem -> Left (Text.pack problem)
+              Right message -> Right message,
+            replyOutput = \_ -> error "the intake asks for no reply",
+            peerDirectory = \_ -> Right (either (error . show) Just (mkPeerDirectory defaultWakeLimit [peer "planner" "p1", peer "researcher" "p2"]))
+          }
+      ]
+  where
+    peer agent participant = Peer {agent = fixtureAgentName agent, participant = declarationCoordinate participant, mayAddress = mempty}
+    read' = Aeson.withObject "chat" \fields -> do
+      author <- fields Aeson..: "author"
+      addressee <- fields Aeson..: "to"
+      pure
+        InboundMessage
+          { conversationId = declarationCoordinate "c1",
+            messageId = declarationCoordinate "m1",
+            parentMessageId = Nothing,
+            author,
+            content = "hello",
+            agentParticipantId = addressee,
+            occurredAt = UTCTime (fromGregorian 2026 8 19) 0
+          }
 
 activityEvent :: IntegrationEvent
 activityEvent =

@@ -17,6 +17,7 @@ module DanwaPack.Conversation
 where
 
 import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaTarget (..), danwaConversationOutput)
+import DanwaPack.Settings (danwaPeers)
 import Data.Aeson (withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Text qualified as Text
@@ -76,7 +77,7 @@ addressedMessageEventType = "danwa.message-addressed-to-agent"
 -- | The channel the pack registers.
 danwaChannel :: ConversationChannel
 danwaChannel =
-  ConversationChannel
+  ConversationChannelWithPeers
     { name = "danwa",
       eventType = addressedMessageEventType,
       decodeMessage = \payload -> case Aeson.fromJSON payload of
@@ -95,7 +96,8 @@ danwaChannel =
               -- Whoever was addressed answers: the mention made that
               -- participant a member of the conversation.
               author = Just (declarationCoordinate (declarationCoordinateText message.agentParticipantId))
-            }
+            },
+      peerDirectory = danwaPeers
     }
 
 -- | The kernel's view of an addressed message. Danwa's embellishment and

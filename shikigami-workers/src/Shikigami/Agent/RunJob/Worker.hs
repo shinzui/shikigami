@@ -59,7 +59,6 @@ import Shikigami.Duration
 import Shikigami.Execution.Attempt qualified as Execution
 import Shikigami.Execution.Executor qualified as Executor
 import Shikigami.Execution.Request (ExecutionContext (..))
-import Shikigami.Flow.Pack (registeredConversationChannels)
 import Shikigami.Log qualified as Log
 import Shikigami.Prelude hiding ((.=))
 import Shikigami.RunJobs (runJob)
@@ -306,7 +305,7 @@ runConversationAgent env job payload =
           "reason" .= ("unknown_agent" :: Text)
         ]
       pure (deadOutcome "unknown_agent" detail)
-    Just decl -> case channelForAgent (registeredConversationChannels env.flows) decl of
+    Just decl -> case channelForAgent env.conversations decl of
       Nothing -> routeError (noConversationChannel decl)
       Just channel -> case channel.decodeMessage payload of
         Left problem -> routeError problem
