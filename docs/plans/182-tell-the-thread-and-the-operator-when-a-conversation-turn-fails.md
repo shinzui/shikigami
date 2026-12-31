@@ -10,6 +10,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-31T04:17:47Z
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-31T04:48:45Z
+      mode: "update"
+      note: "Added Milestone 3: admin conversations show lists failed turns from a new table"
 ---
 
 # Tell the thread and the operator when a conversation turn fails
@@ -36,20 +42,23 @@ Reading the code for this plan showed a second effect, which the friction entry 
 mention. After one failed turn, the agent stops answering in that thread. Every later message
 replays the old failure and is dead-lettered with the old reason, even after the key is fixed.
 
-After this change a failed turn is a turn that ended, and four things are true:
+After this change a failed turn is a turn that ended, and five things are true:
 
 - The thread gets one short, fixed notice from the agent, such as "I could not answer this
   message: the model call failed. The operator's log has the reason."
 - The worker logs one `conversation.turn_failed` line that names the agent, the conversation,
   the message, a cause and the reason, and a counter records it.
+- `shikigami admin conversations show <conversation>` lists the failed turn: when it failed,
+  which agent, which message, the cause and the reason. It still does so after the log is
+  gone.
 - The reason says what happened. A provider failure reads `model call failed: …` with the
   provider's own message, not `ExecutionOutputInvalid`.
 - The next message in the same thread is answered as usual, with the thread's history intact.
 
 To see it working, run the Danwa distribution with a model endpoint that refuses connections
-and mention an agent. The notice appears in the thread and the line appears in the log. Point
-the worker at a working endpoint, mention the agent again in the same thread, and its answer
-arrives.
+and mention an agent. The notice appears in the thread, the line appears in the log, and
+`shikigami admin conversations show` lists the failed turn. Point the worker at a working
+endpoint, mention the agent again in the same thread, and its answer arrives.
 
 
 ## Progress
@@ -61,11 +70,15 @@ arrives.
 - [ ] M2. A failed conversation turn is journaled, tells the thread once, and leaves the
   conversation open for the next message. Accepted when the six tests named in Validation
   pass, `just keiro-gate HEAD` reports no breaking change, and `just api-baseline` passes.
-- [ ] M3. The worker logs `conversation.turn_failed` and counts
+- [ ] M3. `shikigami admin conversations show` lists a conversation's failed turns, the
+  latest first and at most twenty, from a table written with each failure's journal record.
+  Accepted when the tests named in Validation pass and both migration suites are green.
+- [ ] M4. The worker logs `conversation.turn_failed` and counts
   `shikigami.conversation.turn_failures` once for each failed turn. Accepted when the worker
   test passes.
-- [ ] M4. A live run shows the notice, the log line and the later answer. The guide, the
-  workflow-versioning note and an ADR are published, and FRIC-171 is resolved.
+- [ ] M5. A live run shows the notice, the log line, the failed turn in the operator's
+  command, and the later answer. The guides, the workflow-versioning note and an ADR are
+  published, and FRIC-171 is resolved.
 
 
 ## Surprises & Discoveries
@@ -117,10 +130,29 @@ arrives.
   acknowledged.
   Rationale: The run ledger and the dead-letter archive keep meaning what they mean today.
   Date: 2026-12-30
-- Decision: `shikigami admin conversations show` does not list failed turns in this plan.
-  Rationale: The log line, the counter and the notice end the silence. A durable operator
-  view needs a table, a migration and a change to a pinned command, and can follow once this
-  is in use.
+- Decision: `shikigami admin conversations show` lists failed turns. Each one is a row in a
+  new table, `shikigami.conversation_turn_failures`, written in the transaction that stores
+  the turn's journal record.
+  Rationale: The user asked for this on 2026-12-30. It replaces the first draft's decision to
+  leave the command alone. A log line can be missed or rotated away, and this command is
+  where an operator already asks why a thread went quiet. The command reads tables and never
+  a journal: lanes, the round and the replies are rows. Reading `turn-failed` records out of
+  keiro's journal would tie the command to keiro's storage and make it walk every generation
+  of every epoch. `shikigami.conversation_round_replies` is the precedent: the same key,
+  written by the turn and read by the command.
+  Date: 2026-12-30
+- Decision: The command prints each failed turn's reason, the same bounded text the worker
+  logs.
+  Rationale: The cause alone, such as `model_call_failed`, does not say what to fix, and the
+  log may be gone. The reason is one line of at most 512 characters with credentials removed,
+  and only the operator sees it. The command still prints no message text.
+  Date: 2026-12-30
+- Decision: The cause, the stored record and the table's write live in a new exposed module,
+  `Shikigami.Agent.Conversation.Failure`.
+  Rationale: The conversation module defines no SQL. `Round.hs` and `Lane.hs` each keep one
+  concept of a conversation beside its rows, and this follows them. The set of exposed core
+  modules is a pinned surface whose rule calls a new module a reviewed change, so the pin is
+  updated in the same commit and the commit message names it.
   Date: 2026-12-30
 
 
@@ -224,6 +256,19 @@ ends without reading it.
   `shikigami-core/data/shikigami.topology.json` are produced from it.
 - `shikigami-core/src/Shikigami/Behavior/Error.hs` has `boundedBehaviorDetail`, which makes a
   text one line, at most 512 characters, and removes common credential spellings.
+- `shikigami-core/src/Shikigami/Agent/Conversation/Inspection.hs` has `inspectConversation`,
+  which reads what `shikigami admin conversations show` prints: the lanes from
+  `shikigami.conversation_lanes`, the round from `shikigami.conversation_rounds`, and the
+  latest 20 decisions about waking peers from `shikigami.conversation_round_replies`. It
+  reads tables and never a journal. `shikigami-core/src/Shikigami/Agent/Conversation/Round.hs`
+  writes the last two tables from inside a turn's transaction.
+- `shikigami-server/src/Shikigami/Server/Command/Conversations.hs` has `renderConversation`,
+  the text form of that view. With `--json` the command prints the view's JSON form.
+- `shikigami-migrations/sql-migrations/` holds the database schema as numbered SQL files.
+  The file `manifest` lists them in order, and `migrations.lock` holds one SHA-256 line for
+  each. `shikigami-migrations/expected-schema.txt` is a reviewed snapshot of the schema they
+  produce. A worker or a command refuses to start against a database whose applied
+  migrations differ from the ones it was built with.
 
 ### Rules this work must follow
 
@@ -327,7 +372,12 @@ notice in the same transaction, reports a `TurnFailed` event, and waits for the 
 All changes are in `shikigami-core/src/Shikigami/Agent/Conversation.hs` unless a file is
 named.
 
-**Types.** Add these and export them:
+**Types.** Add these in a new module,
+`shikigami-core/src/Shikigami/Agent/Conversation/Failure.hs`, and export them again from
+`Shikigami.Agent.Conversation`. List the module beside
+`Shikigami.Agent.Conversation.Inspection` in both module lists of
+`shikigami-core/shikigami-core.cabal`. Milestone 3 adds this concept's table to the same
+module.
 
 ```haskell
 -- | Why a turn ended without an answer. Closed, because it labels a metric.
@@ -363,6 +413,11 @@ data FailedTurn = FailedTurn
 
 -- | What the thread is told. The reason stays in the log.
 failureNotice :: TurnFailureCause -> Text
+
+-- | One word for what became of the notice: @enqueued@, @denied@,
+-- @authorization_failed@, @skipped@, @failed@, @rejected@, @delivered@ or
+-- @stubbed@, one for each 'SinkOutcome' constructor.
+noticeLabel :: SinkResult -> Text
 ```
 
 `TurnFailureCause` is stored as the text `turnFailureCauseText` gives, with a parser that
@@ -527,7 +582,110 @@ a failed turn withdraws the promise it armed. That assertion and the comment abo
 must change: the promise now stays pending and `turn-failed` is stored. "conversation
 permanent v2 failure completes as a replayable typed failure" must pass unchanged.
 
-### Milestone 3: the worker logs and counts the failure
+### Milestone 3: the operator's command lists failed turns
+
+At the end of this milestone `shikigami admin conversations show <conversation>` prints the
+conversation's failed turns, and `--json` carries them.
+
+**The table.** Create the migration with `just new-migration conversation-turn-failures`.
+The recipe takes the next number, which is 0070 unless another change has taken it, creates
+the file under `shikigami-migrations/sql-migrations/` and appends it to `manifest`. Keep the
+header the recipe wrote and add:
+
+```sql
+-- A turn of one agent in one conversation that ended without an answer. The
+-- workflow's journal holds the full record. This table is what
+-- `shikigami admin conversations show` reads.
+CREATE TABLE IF NOT EXISTS shikigami.conversation_turn_failures (
+  conversation_id text NOT NULL,
+  message_id text NOT NULL,
+  agent_name text NOT NULL,
+  cause text NOT NULL CHECK (cause IN ('model_call_failed','model_output_rejected','refused','failed')),
+  -- One line of at most 512 characters, with credentials removed.
+  detail text NOT NULL,
+  -- What became of the notice to the thread, as one word.
+  notice text NOT NULL,
+  failed_at timestamptz NOT NULL,
+  PRIMARY KEY (conversation_id, message_id, agent_name)
+);
+
+CREATE INDEX IF NOT EXISTS conversation_turn_failures_latest
+  ON shikigami.conversation_turn_failures (conversation_id, failed_at DESC);
+```
+
+The key and the index are those of `shikigami.conversation_round_replies` in
+`0069-conversation-rounds.sql`. No recipe maintains `migrations.lock`, so rebuild it with the
+command in Concrete Steps, and regenerate `shikigami-migrations/expected-schema.txt` as shown
+there.
+
+**The write.** In `Failure.hs` add:
+
+```haskell
+-- | Keep a failed turn where the operator's command reads it. Run it in the
+-- transaction that stores the turn's journal record. A message that fails
+-- again for the same agent keeps its first row.
+rememberFailedTurn :: Lane -> FailedTurn -> UTCTime -> Tx.Transaction ()
+```
+
+It is one `INSERT … ON CONFLICT (conversation_id, message_id, agent_name) DO NOTHING`,
+written as `insertReplyStmt` in `Round.hs` is. It stores `turnFailureCauseText failed.cause`,
+`Text.take 512 failed.detail` and `noticeLabel failed.notice`. The conflict clause is
+required. The same message can reach a new workflow instance after an idle timeout, and a
+second insert without the clause would abort the step's transaction on every retry.
+
+In `recordFailedTurn`, call it in the branch where the journal append is new, beside
+`enqueuePreparedSinkIntentTx`, with the time the journal record carries. The record, the row
+and the notice then commit together or not at all. No step is added, so the declaration and
+the patch stay as Milestone 2 left them.
+
+**The read.** In `shikigami-core/src/Shikigami/Agent/Conversation/Inspection.hs` add and
+export:
+
+```haskell
+data FailureView = FailureView
+  { agent :: !Text,
+    -- | The message that got no answer.
+    messageId :: !Text,
+    -- | @model_call_failed@, @model_output_rejected@, @refused@ or @failed@.
+    cause :: !Text,
+    -- | The reason, as the worker logged it.
+    detail :: !Text,
+    -- | What became of the notice to the thread, such as @enqueued@ or @denied@.
+    notice :: !Text,
+    failedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
+failureViewLimit :: Int
+failureViewLimit = 20
+```
+
+`ConversationView` gains `failures :: ![FailureView]`, the latest first and at most
+`failureViewLimit`. `inspectConversation` fills it with one more statement in the transaction
+it already runs, ordered by `failed_at DESC, message_id, agent_name` with the limit as a
+parameter, as `selectRepliesStmt` is. The view's columns are text, as `ReplyView`'s are, so
+this module does not import the workflow. The JSON form gains the key `failures`, a list of
+objects with the keys `agent`, `messageId`, `cause`, `detail`, `notice` and `failedAt`. No
+existing key changes. Correct the module's header comment: the view holds ids, names and a
+failed turn's reason, and no message text.
+
+`inspectConversation` returns `Nothing` for a conversation with no lane. A failed turn always
+has one, because `claimTurnLane` claims the lane before the workflow starts.
+
+**The text form.** In `renderConversation` in
+`shikigami-server/src/Shikigami/Server/Command/Conversations.hs`, print a blank line and this
+section after the round's part, whether or not the conversation has a round:
+
+```text
+failed turns, latest first
+  2026-06-27T00:00:00Z  planner  model_call_failed  notice enqueued  answering msg_9
+    model call failed: fixture failure
+```
+
+Each failed turn takes two lines, and the second is its reason, indented four spaces. A
+conversation with no failed turn gets the one line `failed turns  none`.
+
+### Milestone 4: the worker logs and counts the failure
 
 In `shikigami-core/src/Shikigami/Telemetry/Metrics.hs` add a counter beside `peerWakes`:
 
@@ -543,10 +701,10 @@ In `observeConversation` in `shikigami-workers/src/Shikigami/Workers/Config.hs`,
 for `TurnFailed`. It records the counter and logs one line at error level with the event
 `conversation.turn_failed` and these fields: `agent`, `conversation`, `message`, the run id
 under `Log.runIdKey` (the lane's workflow id, from `conversationWorkflowId lane`), `cause`,
-`detail`, and `notice`. `notice` is a fixed word for each `SinkOutcome` constructor, such as
-`enqueued` or `denied`. The comment on that function already states the rule: metrics carry
-no ids, and logs carry ids and names and no message text. The detail is a diagnostic, not
-message text, and it is already bounded and stripped of credentials.
+`detail`, and `notice`. `notice` is `noticeLabel failed.notice`, the word the table stores,
+such as `enqueued` or `denied`. The comment on that function already states the rule:
+metrics carry no ids, and logs carry ids and names and no message text. The detail is a
+diagnostic, not message text, and it is already bounded and stripped of credentials.
 
 Add a test in `shikigami-workers/test/` that passes a `TurnFailed` event to
 `observeConversation` and checks the log line's event, level and fields. Export the function
@@ -554,19 +712,28 @@ if it is not exported. `capturingLogger` in `shikigami-core/test/Shikigami/Agent
 shows how a test captures log lines, and `shikigami-workers/test/Shikigami/TelemetrySpec.hs`
 shows how a test builds metrics.
 
-### Milestone 4: a live run, the guide, and the records
+### Milestone 5: a live run, the guides, and the records
 
 Run the two example agents of `packs/danwa-distribution/agents/peers` against a live Danwa
 server, as [the guide](../user/danwa-agents.md) describes, with a model endpoint that refuses
 connections. Mention `planner`. Then give the worker an endpoint that answers and mention
 `planner` again in the same thread. Concrete Steps has the commands. Save the transcript in
 `docs/evidence/plan-182/failed-turn.md`: the thread's messages, the `conversation.turn_failed`
-line, and the later answer.
+line, the output of `shikigami admin conversations show`, and the later answer.
 
 In `docs/user/danwa-agents.md`, under "When no answer arrives", say that an agent whose turn
 fails posts a notice, name the `conversation.turn_failed` line and its `cause` values, and
 say that a later mention in the same thread is answered once the cause is fixed. Add a row to
-that section's table for the notice.
+that section's table for the notice. Under "See why an exchange stopped", add the
+`failed turns` section to the example output, say what its columns are, and change the
+sentence that says the command prints ids and names: it also prints a failed turn's reason,
+and still no message text.
+
+The command is described in two more places. In `docs/operations/operator-cli.md`, the
+paragraph under "Why did these agents stop answering each other?" lists what the command
+prints: add the latest 20 failed turns with their cause and reason. In
+`docs/capabilities/addressed-conversations.md`, the sentence that says the command prints
+how the wakes were used gains "and which turns failed".
 
 In `docs/workflow-versioning.md`, add a short section beside "Playbook outcomes" that
 describes the `shikigami-conversation-turn-failure-v1` patch: what the true branch stores,
@@ -576,7 +743,8 @@ be read by an older binary.
 Write `docs/adr/0159-a-conversation-turn-that-fails-is-a-turn-that-ended.md` in the form the
 other ADRs use (a numbered title, Date, Status, Context, Decision, Consequences). Use the
 next free number if 159 is taken, and add the ADR to `docs/adr/README.md` if that file lists
-them. It records the first four decisions of this plan's Decision Log.
+them. It records the first four decisions of this plan's Decision Log, and that failed turns
+are kept in a table which the operator's command reads.
 
 Resolve FRIC-171 with the friction script, then fill in Outcomes & Retrospective.
 
@@ -627,19 +795,57 @@ just api-baseline
 
 `just keiro-gate HEAD` must end without a `BREAKING` finding. The diff reports the new patch
 and the step inside it. `just api-baseline` runs the same gate against the tag
-`api-baseline-v1` and checks the pinned export lists. If it reports a pinned export list that
-gained a name, read that surface's `rule` in `api-baseline/surfaces.dhall`. Where the rule
-allows additions, pin it again with `just api-baseline-pin <surface>` and name the surface in
-the commit message. Where it does not, keep the new name out of that module.
+`api-baseline-v1` and checks the pinned surfaces. It reports `core-exposed-modules`, because
+`Shikigami.Agent.Conversation.Failure` is new. Pin that surface again and name it in the
+commit message:
 
-Milestone 3:
+```bash
+just api-baseline-pin core-exposed-modules
+just api-baseline
+```
+
+If it reports another pinned export list that gained a name, read that surface's `rule` in
+`api-baseline/surfaces.dhall`. Where the rule allows additions, pin it the same way. Where it
+does not, keep the new name out of that module.
+
+Milestone 3. Create the migration, write the SQL of Plan of Work into the file the recipe
+names, then rebuild the lock and the schema snapshot:
+
+```bash
+just new-migration conversation-turn-failures
+(cd shikigami-migrations/sql-migrations \
+  && while IFS= read -r f; do shasum -a 256 "$f"; done < manifest > migrations.lock)
+just migration-schema-isolation
+cabal test shikigami-migrations-test
+SHIKIGAMI_REGENERATE_EXPECTED_SCHEMA=1 cabal test shikigami-migrations-smoke
+git diff shikigami-migrations/expected-schema.txt
+cabal test shikigami-migrations-smoke
+```
+
+The lock is one `shasum` line for each file in `manifest`, in the manifest's order. The diff
+of `expected-schema.txt` must add lines for `conversation_turn_failures` and its index, and
+change nothing else. If it shows anything else, do not commit it: find what else changed the
+schema first. Then the code and its tests:
+
+```bash
+cabal build all
+cabal test shikigami-core-postgres-test --test-options='-p "failed turn"'
+cabal test shikigami-server-test --test-options='-p "failed turn"'
+cabal test shikigami-core-test shikigami-core-postgres-test shikigami-server-test
+just api-baseline
+```
+
+`just api-baseline` passes without a new pin here. The command's usage text has not changed,
+and no pinned export list covers `Shikigami.Agent.Conversation.Inspection`.
+
+Milestone 4:
 
 ```bash
 cabal test shikigami-workers-test --test-options='-p "turn_failed"'
 cabal test shikigami-workers-test
 ```
 
-Milestone 4, the live run. Follow steps 1 to 3 of `docs/user/danwa-agents.md` and its section
+Milestone 5, the live run. Follow steps 1 to 3 of `docs/user/danwa-agents.md` and its section
 "Let agents ask each other" to create the database, start Danwa, set
 `SHIKIGAMI_AGENTS_DIRECTORY=packs/danwa-distribution/agents/peers` and
 `SHIKIGAMI_SINKS_DANWA_PEERS`, and grant both agents `danwa.conversation`. Start the worker
@@ -666,6 +872,25 @@ grep conversation.turn_failed worker.log
 The log line has `"cause":"model_call_failed"`, the agent `planner`, the conversation and
 message ids, and a `detail` that begins `model call failed:`.
 
+The operator's command lists the same failure:
+
+```bash
+cabal run shikigami-danwa -- admin conversations show "$C"
+```
+
+```text
+conversation  conv_…
+
+lanes (shikigami.conversation)
+  planner  epoch 0  conversation~conv_…
+
+round         none: no agent with peers has replied
+
+failed turns, latest first
+  2026-12-31T…Z  planner  model_call_failed  notice enqueued  answering msg_…
+    model call failed: …
+```
+
 Stop the worker. Start it again with an endpoint that answers. No API key is needed and none
 should be asked for. `OPENAI_API_KEY` on this machine is rejected with 401, and the worker
 refuses CLI providers
@@ -675,15 +900,17 @@ Put a small OpenAI-compatible HTTP endpoint on localhost around baikai's CLI pro
 to it. Turn the CLI's tools, settings and MCP servers off, give each call a deadline, and
 pass earlier turns on. Keep this helper out of the repository. Mention `planner` again in the
 same thread, on a new message. Its answer appears, and no new `conversation.turn_failed`
-line is written. Stop the processes you started by their saved process ids, and drop the
-database you created.
+line is written. Run `admin conversations show` once more: the failed turn is still listed,
+and the answer is now among the replies. Stop the processes you started by their saved
+process ids, and drop the database you created.
 
 Validate the documents and close the friction entry:
 
 ```bash
 just user-docs-validate
+just capabilities-validate
 bun agents/skills/exec-plan/record-friction.ts update --id FRIC-171 --status resolved \
-  --resolution "A failed turn posts a notice, logs conversation.turn_failed with its cause, and leaves the conversation open." \
+  --resolution "A failed turn posts a notice, logs conversation.turn_failed with its cause, is listed by admin conversations show, and leaves the conversation open." \
   --change "Resolved by plan 182" --model <your-model-id> --harness <name>
 ```
 
@@ -750,32 +977,59 @@ Milestone 2:
   encodings, `just keiro-gate HEAD` reports no breaking change, and `just api-baseline`
   passes.
 
-Milestone 3, in `shikigami-workers-test`:
+Milestone 3:
+
+- In `ConversationRoundSpec.hs`, "an operator sees a failed turn with its cause and reason".
+  With the failure switch on, one message from a person fails. `inspectConversation` then
+  lists one failed turn: the agent `heartbeat`, the message's id, the cause `failed`, a
+  detail that contains `fixture refusal`, and the notice `enqueued`. Delivering the same
+  message again leaves one. With the switch off, a second message is answered, the failed
+  turn is still listed, and the view's JSON contains neither message's text.
+- In `ConversationRoundSpec.hs`, "an operator is shown the latest twenty failed turns".
+  Twenty-one rows are written with `rememberFailedTurn`, for twenty-one messages at
+  increasing times, one of them with a detail of 600 characters. `inspectConversation`
+  returns twenty, the latest first, and no detail is longer than 512 characters. Writing one
+  of them again with another cause changes nothing and raises no error.
+- In `ExecutionSelectionWorkflowSpec.hs`, the Milestone 2 test of a failing provider also
+  reads the conversation and finds one failed turn, with the cause `model_call_failed` and a
+  detail that begins `model call failed:`.
+- In `shikigami-server/test/Shikigami/Server/CommandSpec.hs`, "a conversation's failed turns
+  are shown with their cause and reason". A view with no round and one failed turn renders
+  the `failed turns, latest first` section with its two lines. The existing case "a
+  conversation is shown with its lanes, its round and why its agents stopped" gets an empty
+  `failures` and two more expected lines, a blank one and `failed turns  none`.
+- `cabal test shikigami-migrations-test shikigami-migrations-smoke` passes. The lock matches
+  the files, and the reviewed change to `expected-schema.txt` adds only the new table and
+  its index.
+
+Milestone 4, in `shikigami-workers-test`:
 
 - "a failed turn is logged as conversation.turn_failed". One `TurnFailed` event produces one
   error-level line with that event name and the fields `agent`, `conversation`, `message`,
   the run id, `cause`, `detail` and `notice`.
 
-Milestone 4:
+Milestone 5:
 
 - The live transcript in `docs/evidence/plan-182/failed-turn.md` shows the notice in the
-  thread, the `conversation.turn_failed` line with `model_call_failed`, and an answer to a
-  later mention in the same thread.
-- `just user-docs-validate` passes, and FRIC-171 has the status `resolved`.
+  thread, the `conversation.turn_failed` line with `model_call_failed`, the failed turn in
+  the output of `shikigami admin conversations show`, and an answer to a later mention in
+  the same thread.
+- `just user-docs-validate` and `just capabilities-validate` pass, and FRIC-171 has the
+  status `resolved`.
 
 Before the final commit, run the whole set once more on the final tree:
 
 ```bash
 cabal build all
 cabal test shikigami-core-test shikigami-core-postgres-test shikigami-workers-test
+cabal test shikigami-server-test shikigami-migrations-test shikigami-migrations-smoke
 cabal test danwa-pack danwa-distribution
 just keiro-gate HEAD^
 just api-baseline
 ```
 
-Not required by this plan, and recorded here only as proposals: listing failed turns in
-`shikigami admin conversations show`, and ending an execution at once when the provider says
-the failure cannot succeed on a retry.
+Not required by this plan, and recorded here only as a proposal: ending an execution at once
+when the provider says the failure cannot succeed on a retry.
 
 
 ## Idempotence and Recovery
@@ -783,9 +1037,25 @@ the failure cannot succeed on a retry.
 Every command above can be run again. `just keiro-scaffold` rewrites the generated modules
 from `domain/`, and the tests create their own databases.
 
-The new step is safe to repeat. The `turn-failed` record and the notice are written in one
-transaction, so a crash leaves both or neither, and a replay that finds the record enqueues
-nothing. `resolve-session` is the existing step and already repeats safely.
+The new step is safe to repeat. The `turn-failed` record, the table's row and the notice are
+written in one transaction, so a crash leaves all or none, and a replay that finds the record
+writes nothing. The row's insert ignores a conflict, so a message that fails again in a later
+workflow instance keeps its first row and cannot abort the step. `resolve-session` is the
+existing step and already repeats safely.
+
+The migration's statements use `IF NOT EXISTS`, so applying it again changes nothing. Until
+it is committed, its SQL file may still change. After each change, rebuild `migrations.lock`
+with the command in Concrete Steps, run `touch shikigami-migrations/shikigami-migrations.cabal`
+so that the copy embedded in the binaries is rebuilt, and regenerate the schema snapshot. The
+tests create their own databases and need nothing more. A database you kept that applied an
+earlier draft refuses to start with a checksum mismatch: drop it and create it again. Once the
+migration is committed, never edit the file. Add another migration.
+
+The table is not pruned, as `shikigami.conversation_round_replies` is not. It gains one row
+for each failed turn, with a reason of at most 512 characters, and the command reads twenty.
+
+A failed turn recorded by a build between Milestones 2 and 3 has a journal record and no
+row, so the command does not list it. Only a development database can hold one.
 
 A generation that was suspended when the new binary starts has no stored patch set that names
 the new id, so it takes the false branch and fails as before. Its thread takes the new branch
@@ -794,7 +1064,8 @@ earlier failure is not repaired by this plan: its workflow is completed and its 
 not move. In a development database, the simplest remedy is a new thread.
 
 Do not deploy a binary from before this plan against a database this one has written to. It
-cannot decode `ExecutionModelCallFailed`, and it lacks the true branch of the patch.
+cannot decode `ExecutionModelCallFailed`, and it lacks the true branch of the patch. It also
+refuses to start, because the database holds a migration it does not know.
 
 If `just keiro-gate` reports `WorkflowBodyChanged`, the new step is outside its patch block
 in `domain/shikigami/conversation.keiro`. Move it inside, scaffold again, and rerun the gate.
@@ -812,10 +1083,21 @@ New and changed names, all in `shikigami-core` unless noted:
 
 - `Shikigami.Execution.Transcript.ExecutionError` gains
   `ExecutionModelCallFailed !Retryability !Text`. It is stored in journals.
-- `Shikigami.Agent.Conversation` exports `TurnFailureCause (..)`, `turnFailureCauseText`,
-  `FailedTurn (..)` and `failureNotice`, and `ConversationEvent` gains
-  `TurnFailed {lane :: !Lane, failed :: !FailedTurn}`. `FailedTurn` is stored in journals
-  under the step `turn-failed`.
+- A new exposed module, `Shikigami.Agent.Conversation.Failure`, exports
+  `TurnFailureCause (..)`, `turnFailureCauseText`, `TurnFailure (..)`, `FailedTurn (..)`,
+  `failureNotice`, `noticeLabel` and `rememberFailedTurn`. The pinned surface
+  `core-exposed-modules` gains the module. `FailedTurn` is stored in journals under the step
+  `turn-failed`.
+- `Shikigami.Agent.Conversation` exports those types again, and `ConversationEvent` gains
+  `TurnFailed {lane :: !Lane, failed :: !FailedTurn}`.
+- The table `shikigami.conversation_turn_failures` is new, with one row for each agent and
+  message, created by the migration `conversation-turn-failures`. Its `cause` column accepts
+  the four texts of `turnFailureCauseText`, so a fifth cause needs a migration that widens
+  the check.
+- `Shikigami.Agent.Conversation.Inspection` exports `FailureView (..)` and
+  `failureViewLimit`, and `ConversationView` gains `failures :: ![FailureView]`.
+- `shikigami admin conversations show` prints a `failed turns` section, and its `--json`
+  form gains the key `failures`. Its arguments and its other JSON keys do not change.
 - The workflow patch id `shikigami-conversation-turn-failure-v1` is declared in
   `domain/shikigami/conversation.keiro` and is permanent once a journal has stored it.
 - `Shikigami.Telemetry.Metrics` gains `recordTurnFailure` and the counter
@@ -824,4 +1106,10 @@ New and changed names, all in `shikigami-core` unless noted:
 
 Unchanged on purpose: `ConversationTurnFailure`, `ConversationSubmission`,
 `conversationJobOutcome`, the stored types of every existing step, the workflow's name and
-ids, and the output of `shikigami admin conversations show`.
+ids, and the usage of `shikigami admin conversations show`.
+
+Revision, 2026-12-30: `shikigami admin conversations show` now lists failed turns, because
+the user asked for it. The first draft left that as a proposal. The change adds Milestone 3,
+a table written with each failure's journal record and read and printed by the command. It
+moves the failure types into a module of their own, which holds the table's write. The
+worker's log line is now Milestone 4 and the live run Milestone 5.
