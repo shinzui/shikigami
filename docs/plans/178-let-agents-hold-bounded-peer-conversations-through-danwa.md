@@ -37,6 +37,11 @@ provenance:
       at: 2026-12-31T05:26:21Z
       mode: "update"
       note: "Closed; the Kikan run moved to its own plan"
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-31T15:08:06Z
+      mode: "update"
+      note: "Clarify conversation-wide context and wake accounting in the live evidence"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -299,6 +304,12 @@ one setting. Nothing needs Kikan.
 [ADR-158](../adr/0158-each-agent-has-its-own-lane-in-a-conversation-and-a-person-bounds-how-often-agents-wake-each-other.md)
 records the lanes and the limit, and the [guide](../user/danwa-agents.md#let-agents-ask-each-other)
 shows how to run it.
+
+The 2026-12-31 review clarified what the [live run](../evidence/plan-178/two-agents.md)
+proved at Danwa `b71cc77`. Each discussion used an ordinary workflow conversation.
+`latestMessages` reads across that conversation, and `reserveWakes` keeps one current round
+for it. Two reply threads under different root messages would share both. The run did
+not test Danwa's newer channels, topics or direct conversations.
 
 With a real model the example skills hand over when a fact is missing and stop by themselves.
 What is not shown: an exchange in the Kikan distribution, which is now [plan 184](184-run-the-peer-agents-in-the-kikan-distribution.md). The metrics are recorded in code, and

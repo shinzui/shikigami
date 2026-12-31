@@ -14,7 +14,7 @@ shared a journal, a session and a reply identity.
 Agents that can address each other also need an end. A reply that wakes a peer, whose reply
 wakes the first agent, is a loop that spends model calls until someone notices. Neither agent
 can be trusted to stop it, because what an agent writes is not an authority
-([ADR 0112](0112-kernel-invariants-are-closed-adts-and-injected-context-is-evidence.md)).
+([ADR 0112](0112-observed-content-is-evidence-and-never-instruction.md)).
 
 
 ## Decision
@@ -67,3 +67,24 @@ counted.
   text.
 - A woken agent reads the thread's latest messages from the chat service. If the service cannot
   be reached, the turn waits.
+
+
+## Danwa conversation scope, 2026-12-31
+
+Use an ordinary [workflow conversation](mori://shinzui/danwa/okf/capabilities/concepts/CAP-1)
+for each independent peer discussion. It lets a person participate and the pack join a new
+peer as an agent before mentioning it. Danwa's [addressed-message event](mori://shinzui/danwa/okf/capabilities/concepts/CAP-8)
+depends on that membership. Other timelines share the message routes and differ in who can join.
+
+- [Forum topics](mori://shinzui/danwa/okf/capabilities/concepts/CAP-15) and public
+  [channels](mori://shinzui/danwa/okf/capabilities/concepts/CAP-17) inherit a space's roster.
+  Space membership alone produces no agent wake.
+- A private channel can wake a joined agent. A new peer needs space membership and an
+  invitation before joining. The pack issues no invitation.
+- A [direct conversation](mori://shinzui/danwa/okf/capabilities/concepts/CAP-18) has a fixed
+  pair, leaves no seat for the person alongside two agents and emits no agent wake.
+
+Keep the consumer's input limited to the intended conversations. An addressed event carries
+no timeline shape. Two reply threads in one channel would share each agent's lane, the latest
+messages read for context and the [current round](../../shikigami-core/src/Shikigami/Agent/Conversation/Round.hs).
+A person's question in one thread could reset the allowance used by the other.

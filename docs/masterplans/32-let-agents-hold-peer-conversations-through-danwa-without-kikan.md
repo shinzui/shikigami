@@ -31,6 +31,11 @@ provenance:
       at: 2026-12-31T05:26:21Z
       mode: "update"
       note: "Closed; the Kikan run moved to its own plan"
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-31T15:08:06Z
+      mode: "update"
+      note: "Keep workflow conversations after comparing Danwa timeline membership, peer wakes and reply threads"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"
@@ -59,6 +64,10 @@ and read its reply under the agent's own name. With one more setting, that agent
 a permitted peer, the peer answers, and the exchange stops at a limit. The Kikan distribution
 includes the same Danwa package and keeps its commands, settings, output kinds and
 authorization.
+
+Use one ordinary Danwa workflow conversation per independent discussion. A person and both
+agents can join it. Even when people reply under different messages, the agents share one
+view of recent messages and one wake allowance per round.
 
 The exchange must also be efficient, which here means three things. A message from one agent
 to another crosses Danwa once and starts exactly one agent. The agent that wakes reads the
@@ -124,18 +133,13 @@ and its M2 needs neither.
 Start EP-3's first milestone as soon as EP-2 is complete. It binds each agent to its Danwa
 participant, which removes the limit EP-2 leaves (see Participant binding below).
 
-Shikigami pins Danwa's client at commit `301bc1b`, 174 commits behind Danwa's `b71cc77`. The
-plans were first written when current Danwa needed an older Keiro than Shikigami uses. That
-ended on 2026-12-30: `mori://shinzui/danwa/plans/45-upgrade-danwa-to-the-keiro-0-29-cohort`
-is complete (Danwa commit `85a725a`), and Danwa now requires the Keiro, Keiki, Kiroku and
-relay-pagination versions that Shikigami's `cabal.project` already constrains.
+When planning began Shikigami pinned Danwa's client at `301bc1b` and newer Danwa code
+needed an older Keiro. On 2026-12-30 Danwa aligned its dependencies with Shikigami's `cabal.project` in
+`mori://shinzui/danwa/plans/45-upgrade-danwa-to-the-keiro-0-29-cohort`.
 
-EP-2 therefore raises the pin in its second milestone, in the same change as the author
-fix. The two belong together: the current client types a post's author as a participant
-id, so it cannot send today's wrong author at all. EP-3 then calls Danwa's own client to
-join a participant, post with an operation key, add a mention and read a thread. EP-2 says
-when to give the raise up. If it does, EP-3 writes those four requests by hand in
-`DanwaPack.Output.Wire`, as first planned.
+EP-2 raised the pin to `b71cc77` alongside the author fix. The client requires a participant
+id for the author. EP-3 used that client to join a participant, post with an operation key,
+add a mention and read a conversation.
 
 
 ## Integration Points
@@ -145,10 +149,8 @@ keys and `danwaPack` value. EP-2 adds an authority, raises the Danwa client pin 
 who authors a post. EP-3 adds the peer setting, the second channel constructor and posts
 with mentions.
 
-**The Danwa client pin**, the `danwa` `source-repository-package` in `cabal.project` and the
-three `danwa-*` entries in `nix/qualification/cohort.json`. EP-1 leaves it alone, because a
-newer client changes types and EP-1 must change only imports. EP-2 owns the raise. EP-3
-builds on whichever client EP-2 leaves.
+**The Danwa client pin.** EP-2 owns the `danwa` `source-repository-package` in `cabal.project`
+and the four `danwa-*` entries in `nix/qualification/cohort.json`. EP-3 uses the same pin.
 
 **`DanwaConversationOutput`**, the typed configuration of the `danwa.conversation` output.
 EP-1 moves it unchanged. EP-2 adds an optional `author`. EP-3 adds an optional `mentions`.
@@ -208,8 +210,16 @@ and both plans rely on them:
 
 EP-2 owns the test stub that applies the first rule. EP-3 extends the stub with membership,
 operation keys, mentions and the message list, and makes it drop a mention as Danwa does, so
-that a missing join fails a test. EP-3 owns `DanwaPack.Output.Wire` only if EP-2 gives up
-the pin raise.
+that a missing join fails a test.
+
+**Conversation scope.** Danwa now uses `ConversationId` for the timeline of any discussion.
+The [Danwa client](../../packs/danwa-pack/src/DanwaPack/Output/Client.hs) opens a root
+[workflow conversation](mori://shinzui/danwa/okf/capabilities/concepts/CAP-1) with
+`kind = "thread"`. The declared `topic` supplies text for the opening message. Replies target
+the message they answer. As [ADR-158](../adr/0158-each-agent-has-its-own-lane-in-a-conversation-and-a-person-bounds-how-often-agents-wake-each-other.md)
+explains, the kernel scopes lanes, recent context and the current round to the conversation. Danwa's
+[reply threads](mori://shinzui/danwa/okf/capabilities/concepts/CAP-3) group messages under
+a root within that timeline. They create no separate session or wake allowance here.
 
 **Thread context**, the recent messages of a conversation as an agent's turn sees them.
 EP-3 owns it: the kernel defines `ThreadReader` beside the peer directory, the Danwa pack
@@ -246,6 +256,15 @@ One check was moved out and has not been run: the same exchange in the Kikan dis
 
 
 ## Surprises & Discoveries
+
+On 2026-12-31 we compared the live run at `b71cc77` with Danwa source at `60038ae`.
+Danwa now accepts keyed posts across timeline shapes. Posting successfully does not
+establish that a peer will wake. The [addressed-message worker](mori://shinzui/danwa/okf/capabilities/concepts/CAP-8)
+checks the recipient's own conversation membership at the mention. The
+[event decoder](../../packs/danwa-pack/src/DanwaPack/Conversation.hs) receives the
+conversation id and immediate parent, with no timeline shape or thread root. A mention of
+a joined agent in a private channel can reach this same consumer. Intake cannot distinguish
+it from a workflow conversation by the event alone.
 
 Found while implementing:
 
@@ -371,6 +390,12 @@ are also unchecked against a running system.
   Rationale: The user decided this on 2026-12-30. The vision is peer conversations without Kikan,
   and that is shown. The run needs services that only the user can provide.
   Date: 2026-12-30
+- On 2026-12-31 we kept ordinary workflow conversations for peer exchanges. They support
+  the person and both agents joining on demand. A shared room would mix unrelated questions
+  in the context and charge their replies against one current round. Revisit this when
+  agents need to work in an existing room or follow independent reply threads. First prove
+  that a mention wakes only the intended member and that two simultaneous discussions
+  keep separate context and wake counts. A client upgrade alone cannot provide that isolation.
 
 
 ## Outcomes & Retrospective
@@ -410,3 +435,7 @@ from its session, creates its example agents before the first live run that load
 and no longer promises a scheduled agent in the standalone distribution. The run steps in
 EP-2 and EP-3 configure Danwa's worker through its environment and create Shikigami's
 database with exact commands.
+
+On 2026-12-31 we reviewed Danwa's new timeline model and clarified the scope of EP-3.
+All three plans remain complete. The live evidence covers `b71cc77` only. We reviewed
+`60038ae` in source and left the client pin unchanged.
