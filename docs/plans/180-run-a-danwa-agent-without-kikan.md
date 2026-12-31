@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-31T01:13:03Z
       mode: "update"
       note: "M2 raises the Danwa pin with a stated condition to give it up; run steps configure Danwa by environment; boundary and Kikan-mode tests; three more guide limits"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T01:45:31Z
+      mode: "implement"
+      note: "Implement the standalone Danwa distribution"
   reviews:
     - model: "claude-fable-5-2"
       harness: "claude-code"

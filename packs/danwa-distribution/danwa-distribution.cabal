@@ -1,0 +1,80 @@
+cabal-version: 3.4
+name: danwa-distribution
+version: 0.1.0.0
+synopsis: Shikigami executables composed with the Danwa pack, without Kikan
+description:
+  A distribution holds executables and no library. This one answers mentions
+  in Danwa threads: shikigami-danwa-consume-events queues a run for each
+  mention, shikigami-danwa-worker runs it and posts the reply, and
+  shikigami-danwa is the combined command. No executable links Kikan code, and
+  only the consumer links Kafka. See docs/user/danwa-agents.md.
+
+license: BSD-3-Clause
+build-type: Simple
+extra-source-files: agents/*.dhall
+
+common common
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -Wcompat
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+common composed
+  import: common
+  hs-source-dirs: src-shared
+  other-modules: Packs
+  build-depends:
+    base,
+    danwa-pack,
+    shikigami-core:flow-sdk,
+
+executable shikigami-danwa-worker
+  import: composed
+  hs-source-dirs: app/worker
+  main-is: Main.hs
+  build-depends: shikigami-workers
+
+executable shikigami-danwa-consume-events
+  import: composed
+  hs-source-dirs: app/consume-events
+  main-is: Main.hs
+  build-depends:
+    kafka-intake:consumer,
+    shikigami-workers,
+
+executable shikigami-danwa
+  import: composed
+  hs-source-dirs: app/admin
+  main-is: Main.hs
+  build-depends:
+    containers,
+    shikigami-agent,
+    shikigami-core,
+    shikigami-server,
+    text,
+
+test-suite danwa-distribution-test
+  import: composed
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  default-extensions:
+    BlockArguments
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  build-tool-depends:
+    danwa-distribution:shikigami-danwa-worker
+
+  build-depends:
+    process,
+    shikigami-core,
+    shikigami-migrations:test-support,
+    tasty,
+    tasty-hunit,
+    text,

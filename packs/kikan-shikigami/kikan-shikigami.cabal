@@ -51,8 +51,8 @@ executable kikan-shikigami-workspace-supervisor
   main-is: Main.hs
   build-depends: shikigami-workers
 
--- The two consumers link Kafka through the binding's intake library; no
--- other executable here does (plan 135, M5).
+-- The two consumers link Kafka through kafka-intake; no other executable
+-- here does.
 executable kikan-shikigami-consume-stream
   import: common
   hs-source-dirs: app/consume-stream
@@ -125,8 +125,8 @@ executable kikan-shikigami
     wai,
     warp,
 
--- What needs two composed use cases together. It shares no module with the
--- executables.
+-- What needs two composed use cases together. Beside the stub
+-- modules it shares only the pack list with the executables.
 test-suite kikan-shikigami-test
   type: exitcode-stdio-1.0
   default-language: GHC2024
@@ -143,6 +143,7 @@ test-suite kikan-shikigami-test
   hs-source-dirs:
     test
     admin
+    src-shared
 
   main-is: Main.hs
   other-modules:
@@ -164,6 +165,7 @@ test-suite kikan-shikigami-test
     Kikan.WatchdogQualificationSpec
     Kikan.WatchdogSweepSpec
     Kikan.WatchdogTelemetrySpec
+    Packs
 
   build-tool-depends: kikan-shikigami:kikan-shikigami
   ghc-options:
@@ -192,6 +194,7 @@ test-suite kikan-shikigami-test
     flow-pack-examples,
     flow-pack-initiative,
     flow-pack-initiative:test-support,
+    flow-pack-practice-review,
     flow-pack-watchdog,
     generic-lens,
     hasql,
@@ -215,6 +218,7 @@ test-suite kikan-shikigami-test
     kioku-core,
     kiroku-store,
     lens,
+    machine-pack,
     mmzk-typeid,
     optparse-applicative,
     pgmq-hasql,
@@ -226,6 +230,7 @@ test-suite kikan-shikigami-test
     shibuya-core,
     shikigami-api,
     shikigami-core,
+    shikigami-core:flow-sdk,
     shikigami-core:pack-sdk,
     shikigami-migrations:test-support,
     shikigami-server,

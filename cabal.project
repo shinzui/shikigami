@@ -11,6 +11,7 @@ packages:
   packs/flow-pack-watchdog
   packs/flow-pack-practice-review
   packs/examples-distribution
+  packs/danwa-distribution
   packs/danwa-pack
   packs/kafka-intake
   packs/kikan-shikigami-binding

@@ -8,21 +8,33 @@
 -- @danwa.conversation@ to a Kikan-En action.
 module DanwaPack
   ( danwaPack,
+    standaloneDanwaPack,
     danwaPackName,
   )
 where
 
 import DanwaPack.Approval (danwaApprovalChannels)
+import DanwaPack.Authority (danwaGrantsAuthority)
 import DanwaPack.Conversation (danwaChannel)
 import DanwaPack.Output (danwaOutputRegistrations)
 import DanwaPack.Settings (danwaSettings)
+import Shikigami.Authority.Adapter (AuthorityAdapter)
 import Shikigami.Flow.Sdk
 
 danwaPackName :: FlowPackName
 danwaPackName = either (error . show) id (parseFlowPackName "danwa")
 
+-- | For a distribution that brings its own authority, or needs none.
 danwaPack :: FlowPack
-danwaPack =
+danwaPack = packWith []
+
+-- | For a distribution with no authority service: 'danwaPack' with the
+-- @danwa-grants@ authority. Do not compose it beside a real authority.
+standaloneDanwaPack :: FlowPack
+standaloneDanwaPack = packWith [danwaGrantsAuthority]
+
+packWith :: [AuthorityAdapter] -> FlowPack
+packWith authorities =
   FlowPackWithServices
     { name = danwaPackName,
       flows = [],
@@ -33,7 +45,7 @@ danwaPack =
       triggers = noTriggerHooks,
       adminVerbs = [],
       gauges = [],
-      authorities = [],
+      authorities,
       outputs = danwaOutputRegistrations,
       approvalChannels = danwaApprovalChannels,
       trackerProviders = [],

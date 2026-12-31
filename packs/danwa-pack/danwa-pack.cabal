@@ -54,6 +54,7 @@ library
   exposed-modules:
     DanwaPack
     DanwaPack.Approval
+    DanwaPack.Authority
     DanwaPack.Conversation
     DanwaPack.Output
     DanwaPack.Output.Client
@@ -99,6 +100,7 @@ test-suite danwa-pack-test
 
   other-modules:
     DanwaPack.ApprovalSpec
+    DanwaPack.AuthoritySpec
     DanwaPack.ConversationSpec
     DanwaPack.OutputSpec
     DanwaPack.TypedClientSpec
@@ -107,6 +109,7 @@ test-suite danwa-pack-test
     aeson,
     base,
     bytestring,
+    containers,
     danwa-api,
     danwa-client,
     danwa-pack,

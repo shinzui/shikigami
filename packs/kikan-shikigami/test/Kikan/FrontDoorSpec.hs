@@ -4,6 +4,9 @@
 module Kikan.FrontDoorSpec (tests) where
 
 import Data.List (isInfixOf, isPrefixOf)
+import Packs (packs)
+import Shikigami.Authority.Adapter (AuthorityAdapter (..))
+import Shikigami.Flow.Pack (FlowPack (..))
 import System.Directory (findExecutable)
 import System.Exit (ExitCode (..))
 import System.Process (proc, readCreateProcessWithExitCode)
@@ -34,7 +37,11 @@ tests =
         plane <- run ["admin", "agents", "validate", heartbeat]
         earlier @?= plane
         let (exit, _, _) = earlier
-        exit @?= ExitSuccess
+        exit @?= ExitSuccess,
+      -- The danwa-grants authority would let a deployment here post to Danwa
+      -- without asking Kikan-En, so no composed pack may register it.
+      testCase "Kikan-En is the only authority a composed pack registers" do
+        ((.mode) <$> concatMap (.authorities) packs) @?= ["kikan"]
     ]
   where
     heartbeat = "../../agents/heartbeat.dhall"

@@ -159,7 +159,7 @@ isBindingModule name =
 -- stanza, tests included, they name no Kikan, Shomei or Rei package and import
 -- no @Kikan.@ module.
 kikanFreePacks :: [Text]
-kikanFreePacks = ["danwa-pack", "kafka-intake"]
+kikanFreePacks = ["danwa-distribution", "danwa-pack", "kafka-intake"]
 
 isKikanPackage :: Text -> Bool
 isKikanPackage name = any (`Text.isPrefixOf` name) ["kikan-", "shomei-", "rei-"]
@@ -507,6 +507,9 @@ tests =
         kernelViolations synthetic (fixture {outOfCore = [packNamed "kikan-shikigami-binding" planted]}) @?= []
         kernelViolations synthetic (fixture {kikanFreeImports = [("packs/danwa-pack/src/DanwaPack.hs", ["Danwa.Client", "Kikan.Shikigami.Binding.Outputs"])]})
           @?= [KikanFreePackImportsKikan "packs/danwa-pack/src/DanwaPack.hs" "Kikan.Shikigami.Binding.Outputs"],
+      testCase "a stanza answers for the dependencies of the common stanzas it imports" do
+        parseStanzas (Text.unlines ["common shared", "  build-depends:", "    base,", "    kikan-en-client,", "", "common composed", "  import: shared", "  build-depends:", "    text,", "", "executable danwa-worker", "  import: composed", "  build-depends: shikigami-workers", "", "library", "  build-depends:", "    aeson,"])
+          @?= [Stanza "executable" "danwa-worker" ["shikigami-workers", "text", "base", "kikan-en-client"], Stanza "library" "" ["aeson"]],
       testCase "each SDK facade exports exactly its golden list" do
         root <- repositoryRoot
         (policy, _) <- readTree

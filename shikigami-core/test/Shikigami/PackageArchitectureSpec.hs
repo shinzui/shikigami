@@ -36,6 +36,7 @@ import Control.Lens ((&), (.~))
 import Control.Monad (filterM)
 import Data.Generics.Labels ()
 import Data.List (isInfixOf, isSuffixOf, sort)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -209,17 +210,21 @@ tests =
               <> show offenders
           )
           (null offenders),
-      testCase "only test suites depend on the migrations test-support sublibrary" do
+      -- @shikigami-core:postgres-fixtures@ is itself fixtures, shared with a
+      -- pack's test suite, so it may use the sublibrary and is held to the rule.
+      testCase "only test suites depend on the test fixture sublibraries" do
         stanzas <- allStanzas
-        let offenders =
+        let fixtures = ["shikigami-migrations:test-support", "shikigami-core:postgres-fixtures"]
+            offenders =
               [ (package, (.kind) stanza, (.name) stanza)
               | (package, packageStanzas) <- stanzas,
                 stanza <- packageStanzas,
                 (.kind) stanza /= "test-suite",
-                "shikigami-migrations:test-support" `elem` (.dependencies) stanza
+                (package, (.name) stanza) /= ("shikigami-core", "postgres-fixtures"),
+                any (`elem` fixtures) ((.dependencies) stanza)
               ]
         assertBool
-          ("only test suites may use shikigami-migrations:test-support; found " <> show offenders)
+          ("only test suites may use " <> show fixtures <> "; found " <> show offenders)
           (null offenders),
       testCase "every package that ships a library also ships a test suite" do
         stanzas <- allStanzas
@@ -378,28 +383,51 @@ isProviderAdapterDependency dependency =
 -- | Split a @.cabal@ file into its stanzas and collect each one's dependencies.
 --
 -- A stanza begins at a line with no leading whitespace whose first word is
--- @library@, @executable@, @test-suite@, or @benchmark@, and continues until the
+-- @common@, @library@, @executable@, @test-suite@, or @benchmark@, and continues until the
 -- next such line. Accept both the repository's older leading-comma dependency
 -- style and cabal-fmt's trailing-comma style so the configured formatter cannot
 -- silently empty the architecture model.
+--
+-- A stanza also gets the dependencies of every @common@ stanza it imports, so a
+-- dependency cannot escape the rules by moving into one. The @common@ stanzas
+-- themselves are not returned.
 parseStanzas :: Text -> [Stanza]
-parseStanzas contents = go (Text.lines contents) Nothing []
+parseStanzas contents = [stanza & #dependencies .~ inherited stanza imports | (stanza, imports) <- parsed, (.kind) stanza /= "common"]
   where
+    parsed = go (Text.lines contents) Nothing []
+    commons = Map.fromList [((.name) stanza, (stanza, imports)) | (stanza, imports) <- parsed, (.kind) stanza == "common"]
+    -- Cabal requires a common stanza to be defined before it is imported, so
+    -- the imports cannot form a cycle.
+    inherited stanza imports =
+      (.dependencies) stanza <> concat [uncurry inherited common | name <- imports, Just common <- [Map.lookup name commons]]
+
     go [] current acc = reverse (maybe acc (: acc) current)
     go (line : rest) current acc =
       case stanzaHeader line of
-        Just (kind, name) -> go rest (Just (Stanza kind name [])) (maybe acc (: acc) current)
-        Nothing -> case (current, dependencyName line) of
-          (Just stanza, Just dependency) ->
-            go rest (Just (stanza & #dependencies .~ ((.dependencies) stanza <> [dependency]))) acc
+        Just (kind, name) -> go rest (Just (Stanza kind name [], [])) (maybe acc (: acc) current)
+        Nothing -> case current of
+          Just (stanza, imports)
+            | Just names <- importedStanzas line -> go rest (Just (stanza, imports <> names)) acc
+            | Just found <- inlineDependencies line -> go rest (Just (adding found stanza, imports)) acc
+            | Just dependency <- dependencyName line -> go rest (Just (adding [dependency] stanza, imports)) acc
           _ -> go rest current acc
+
+    adding found stanza = stanza & #dependencies .~ ((.dependencies) stanza <> found)
+
+    importedStanzas = fieldEntries "import:"
+
+    -- @build-depends: a, b@, all on the field's own line.
+    inlineDependencies = fieldEntries "build-depends:"
+
+    fieldEntries field line =
+      filter (not . Text.null) . fmap (Text.takeWhile (/= ' ') . Text.strip) . Text.splitOn "," <$> Text.stripPrefix field (Text.strip line)
 
     stanzaHeader line
       | Text.null line = Nothing
       | Text.head line == ' ' = Nothing
       | otherwise = case Text.words line of
           (kind : rest)
-            | kind `elem` ["library", "executable", "test-suite", "benchmark"] ->
+            | kind `elem` ["common", "library", "executable", "test-suite", "benchmark"] ->
                 Just (kind, Text.unwords rest)
           _ -> Nothing
 

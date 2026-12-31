@@ -52,6 +52,7 @@ unreachableDanwa = DanwaConfig {baseUrl = "http://localhost:1", agentParticipant
 data DanwaDispatch = DanwaDispatch
   { service :: !DanwaService,
     identity :: !AgentIdentity,
+    grants :: !GrantSource,
     traceHeaders :: ![Header],
     receipts :: !(Maybe DeliveryGuard)
   }
@@ -62,18 +63,19 @@ danwaDispatch service =
   DanwaDispatch
     { service,
       identity = compatibilityIdentity (either (error . show) id (mkAgentName "heartbeat")),
+      grants = StaticGrants defaultGrantTable,
       traceHeaders = [],
       receipts = Nothing
     }
 
 withTraceHeaders :: [Header] -> DanwaDispatch -> DanwaDispatch
-withTraceHeaders traceHeaders DanwaDispatch {service, identity, receipts} = DanwaDispatch {service, identity, traceHeaders, receipts}
+withTraceHeaders traceHeaders DanwaDispatch {service, identity, grants, receipts} = DanwaDispatch {service, identity, grants, traceHeaders, receipts}
 
 dispatchDanwa :: DanwaDispatch -> OutputDecl -> Value -> IO SinkResult
-dispatchDanwa DanwaDispatch {service, identity, traceHeaders, receipts} output result =
+dispatchDanwa DanwaDispatch {service, identity, grants, traceHeaders, receipts} output result =
   dispatchOutbox
     disabledDirectoryHandle
-    (StaticGrants defaultGrantTable)
+    grants
     route
     OutboxDelivery
       { identity,

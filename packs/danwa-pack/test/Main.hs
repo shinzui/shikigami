@@ -4,6 +4,7 @@ module Main (main) where
 
 import DanwaPack (danwaPack)
 import DanwaPack.ApprovalSpec qualified as ApprovalSpec
+import DanwaPack.AuthoritySpec qualified as AuthoritySpec
 import DanwaPack.ConversationSpec qualified as ConversationSpec
 import DanwaPack.OutputSpec qualified as OutputSpec
 import DanwaPack.Outputs (danwaApprovalChannel)
@@ -23,6 +24,7 @@ main =
             chooseApprovalChannel danwaPack.approvalChannels Nothing @?= Right danwaApprovalChannel,
           OutputSpec.tests,
           ApprovalSpec.tests,
+          AuthoritySpec.tests,
           ConversationSpec.tests,
           TypedClientSpec.tests
         ]
