@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Shikigami · How agents communicate</title>
+<meta name="claude:search" content="A visual guide to the ways Shikigami agents communicate: addressed runs, the activity stream, delegation, continuing workers, peer conversations, shared objectives, signals and waits, and playbook steps. Ends with a worked example of a swarm that combines them all on one project. Light page with a side menu, inline SVG diagrams and a comparison table for choosing a style.">
+<style>
+:root{color-scheme:light;--paper:#faf9f5;--surface:#fff;--ink:#202b35;--muted:#53636d;--line:#d9e0df;--blue:#215f86;--teal:#17796c;--amber:#8f5512;--soft-blue:#e7f1f7;--soft-teal:#e3f4ee;--soft-amber:#fff1de}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-x:clip}
+a{color:var(--blue);text-underline-offset:3px}a:hover{color:#13445f}
+a:focus-visible,.scroll:focus-visible{outline:3px solid #70a5be;outline-offset:2px;border-radius:4px}
+code{font:.88em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#edf1f1;padding:.12em .3em;border-radius:4px;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.17;letter-spacing:-.02em;text-wrap:balance}
+h1{font-size:clamp(2.1rem,4.4vw,3.2rem);margin:0 0 .8rem}
+h2{font-size:clamp(1.55rem,2.8vw,2.1rem);margin:0 0 .7rem}
+h3{font-size:1.15rem;margin:2rem 0 .4rem}
+p{margin:.5rem 0 1rem}main p,main li,main dd{max-width:72ch}
+ul{padding-left:1.25rem}li+li{margin-top:.4rem}
+.shell{max-width:1280px;margin:auto;display:grid;grid-template-columns:200px minmax(0,1fr);gap:3rem;padding:0 2rem}
+.side{position:sticky;top:0;align-self:start;max-height:100vh;padding:2.4rem 0;overflow:auto}
+.side b{display:block;font-size:1.1rem;margin:0 0 1rem .65rem}
+.side a{display:block;padding:.36rem .65rem;border-radius:6px;text-decoration:none;color:var(--muted);font-size:.9rem}
+.side a:hover{color:var(--blue);background:var(--soft-blue)}
+main{padding:2.4rem 0 5rem}
+section{margin-top:4.4rem;scroll-margin-top:1.5rem}
+.lead{font-size:1.18rem;color:#38505d}
+figure{margin:1.5rem 0}
+.scroll{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1rem}
+.scroll svg{display:block;width:100%;min-width:760px;height:auto}
+figcaption{font-size:.92rem;color:var(--muted);margin-top:.7rem;max-width:80ch}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;margin:1.8rem 0 1rem}
+.tiles a{display:block;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:.8rem .9rem 1rem;text-decoration:none;color:var(--ink)}
+.tiles a:hover{border-color:#70a5be;background:#fdfefe}
+.tiles svg{display:block;width:100%;height:auto}
+.tiles strong{display:block;margin-top:.5rem;line-height:1.25}
+.tiles span{display:block;color:var(--muted);font-size:.88rem;line-height:1.4;margin-top:.2rem}
+.key{display:flex;flex-wrap:wrap;gap:.4rem 1.3rem;font-size:.88rem;color:var(--muted);margin:0}
+.key i{display:inline-block;width:.85rem;height:.85rem;border-radius:3px;border:1.5px solid;margin-right:.4rem;vertical-align:-.1rem}
+table{border-collapse:collapse;width:100%;font-size:.92rem;line-height:1.45}
+.tbl{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin:1.3rem 0}
+.tbl table{min-width:640px}
+th,td{text-align:left;vertical-align:top;padding:.7rem .85rem;border-bottom:1px solid var(--line)}
+thead th{background:#f1f5f4;color:#334b58;font-size:.88rem}
+tbody th{font-weight:650}
+tbody tr:last-child>*{border-bottom:0}
+dl{margin:1rem 0}dt{font-weight:650;margin-top:.8rem}dd{margin:.1rem 0 0}
+.src{font-size:.92rem;color:var(--muted)}
+.more{columns:2;column-gap:2.5rem}.more li{break-inside:avoid}
+.steps{padding-left:1.4rem}.steps li{padding-left:.3rem}.steps li::marker{font-weight:650;color:var(--blue)}
+/* diagram parts */
+.grp{fill:none;stroke:#b6c4c8;stroke-width:1.4}.gt{font-size:14px;font-weight:650;fill:#465b66!important}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:#20313d}
+.t{font-size:16px;font-weight:650}.s{font-size:14px}.s,.x{fill:#465b66!important}.x{font-size:13px}
+.m{text-anchor:middle}.e{text-anchor:end}
+.run,.store,.person,.out{stroke-width:1.8}
+.run{fill:#e7f1f7;stroke:#5d98b5}.store{fill:#e3f4ee;stroke:#56a090}.person{fill:#fff1de;stroke:#cf9546}.out{fill:#fff;stroke:#9fb0b6}
+.park{fill:#fff;stroke:#5d98b5;stroke-width:1.8;stroke-dasharray:6 5}
+.f{fill:none;stroke:#3b6277;stroke-width:2.2}.d{stroke-dasharray:6 5}.g{stroke:#17796c}.o{stroke:#b06f1d}
+.life{stroke:#b6c4c8;stroke-width:1.6;stroke-dasharray:4 6}
+@media(max-width:1080px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){.shell{display:block;padding:0 1rem}.side{position:static;padding:1rem 0;border-bottom:1px solid var(--line)}.side nav{display:flex;overflow-x:auto;white-space:nowrap}.side a{flex:none}.side b{margin:0 0 .4rem .65rem}main{padding-top:1.6rem}section{margin-top:3.2rem}.more{columns:1}}
+@media(max-width:480px){.tiles{gap:.7rem}.tiles a{padding:.6rem .7rem .8rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{.shell{display:block}.side{display:none}figure,tr{break-inside:avoid}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b6277"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#17796c"/></marker>
+<marker id="ao" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b06f1d"/></marker>
+</defs></svg>
+<div class="shell">
+<aside class="side"><b>Agent communication</b>
+<nav aria-label="Sections">
+<a href="#styles">The eight styles</a>
+<a href="#choose">Which to use</a>
+<a href="#start">Runs and streams</a>
+<a href="#delegate">Delegation</a>
+<a href="#workers">Continuing workers</a>
+<a href="#peers">Peer conversations</a>
+<a href="#objective">Shared objectives</a>
+<a href="#signals">Signals and waits</a>
+<a href="#playbooks">Playbook steps</a>
+<a href="#outputs">Leaving Shikigami</a>
+<a href="#swarm">A swarm at work</a>
+<a href="#rules">Rules they share</a>
+<a href="#limits">Current limits</a>
+<a href="#sources">Sources</a>
+</nav></aside>
+<main>
+<header id="styles">
+<h1>How Shikigami agents communicate</h1>
+<p class="lead">Agents never call each other directly. Each exchange goes through something durable: a queue, a workflow journal, a mailbox, a thread or a shared record. A worker can restart in the middle and the exchange continues.</p>
+<div class="tiles">
+<a href="#start"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="14" y="38" width="62" height="44" rx="8"/><rect class="store" x="100" y="46" width="14" height="28"/><rect class="store" x="117" y="46" width="14" height="28"/><rect class="store" x="134" y="46" width="14" height="28"/><rect class="run" x="172" y="38" width="54" height="44" rx="8"/><path class="f" d="M76 60H98" marker-end="url(#a)"/><path class="f" d="M148 60H170" marker-end="url(#a)"/></svg><strong>Addressed run</strong><span>Start one named agent and move on</span></a>
+<a href="#start"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="14" y="12" width="56" height="34" rx="8"/><rect class="store" x="14" y="62" width="212" height="14" rx="7"/><path class="f" d="M42 46V60" marker-end="url(#a)"/><path class="f" d="M132 76V88" marker-end="url(#a)"/><path class="f" d="M200 76V88" marker-end="url(#a)"/><rect class="run" x="106" y="90" width="52" height="26" rx="7"/><rect class="run" x="174" y="90" width="52" height="26" rx="7"/></svg><strong>Activity stream</strong><span>Publish once; every matching agent runs</span></a>
+<a href="#delegate"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="84" y="10" width="72" height="34" rx="8"/><rect class="run" x="24" y="78" width="66" height="32" rx="8"/><rect class="run" x="150" y="78" width="66" height="32" rx="8"/><path class="f" d="M98 44L56 76" marker-end="url(#a)"/><path class="f" d="M142 44L184 76" marker-end="url(#a)"/><path class="f d g" d="M76 78L112 46" marker-end="url(#ag)"/><path class="f d g" d="M164 78L128 46" marker-end="url(#ag)"/></svg><strong>Delegation</strong><span>A parent starts children and waits for their results</span></a>
+<a href="#workers"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="10" y="38" width="58" height="44" rx="8"/><rect class="store" x="94" y="20" width="52" height="22"/><rect class="store" x="94" y="45" width="52" height="22"/><rect class="store" x="94" y="70" width="52" height="22"/><rect class="run" x="174" y="38" width="56" height="44" rx="8"/><path class="f" d="M68 50H92" marker-end="url(#a)"/><path class="f" d="M146 50H172" marker-end="url(#a)"/><path class="f d g" d="M200 82V108H38V84" marker-end="url(#ag)"/></svg><strong>Continuing worker</strong><span>A mailbox that takes follow-up work over time</span></a>
+<a href="#peers"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="12" y="14" width="60" height="38" rx="8"/><rect class="run" x="168" y="14" width="60" height="38" rx="8"/><path class="f" d="M72 26H166" marker-end="url(#a)"/><path class="f" d="M168 41H74" marker-end="url(#a)"/><circle class="person" cx="120" cy="88" r="12"/><path class="person" d="M98 118a22 18 0 0 1 44 0z"/><path class="f d o" d="M108 78L62 54" marker-end="url(#ao)"/></svg><strong>Peer conversation</strong><span>Agents answer each other in a thread people can join</span></a>
+<a href="#objective"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="store" x="84" y="26" width="72" height="68" rx="6"/><path class="f g" d="M96 44H144M96 60H144M96 76H126" stroke-width="2"/><rect class="run" x="10" y="12" width="46" height="30" rx="7"/><rect class="run" x="10" y="78" width="46" height="30" rx="7"/><rect class="run" x="184" y="44" width="46" height="30" rx="7"/><path class="f" d="M56 30L82 42" marker-end="url(#a)"/><path class="f" d="M56 92L82 80" marker-end="url(#a)"/><path class="f" d="M156 59H182" marker-end="url(#a)"/></svg><strong>Shared objective</strong><span>Agents read and update one record of the work</span></a>
+<a href="#signals"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="10" y="66" width="62" height="34" rx="6"/><rect class="park" x="72" y="66" width="88" height="34"/><rect class="run" x="160" y="66" width="68" height="34" rx="6"/><path class="f o" d="M160 14V62" marker-end="url(#ao)"/><circle cx="160" cy="14" r="7" fill="#b06f1d"/></svg><strong>Signal and wait</strong><span>A parked workflow resumes when its answer arrives</span></a>
+<a href="#playbooks"><svg viewBox="0 0 240 120" aria-hidden="true"><rect class="run" x="8" y="42" width="54" height="36" rx="8"/><rect class="run" x="93" y="42" width="54" height="36" rx="8"/><rect class="person" x="178" y="42" width="54" height="36" rx="8"/><path class="f" d="M62 60H91" marker-end="url(#a)"/><path class="f" d="M147 60H176" marker-end="url(#a)"/></svg><strong>Playbook steps</strong><span>Each step reads what earlier steps produced</span></a>
+</div>
+<p class="key"><span><i style="background:#e7f1f7;border-color:#5d98b5"></i>agent run or workflow</span><span><i style="background:#e3f4ee;border-color:#56a090"></i>durable queue, mailbox or record</span><span><i style="background:#fff1de;border-color:#cf9546"></i>person or decision</span><span><i style="background:#fff;border-color:#9fb0b6"></i>outside service or caller</span></p>
+<p>A large project can use all of these together. <a href="#swarm">A swarm at work</a> follows one from first notice to release.</p>
+</header>
+
+<section id="choose"><h2>Which style to use</h2>
+<p>Start with whether the sender needs an answer, then with how many exchanges the work takes.</p>
+<div class="tbl"><table><thead><tr><th>Style</th><th>Use it when</th><th>Does the sender wait?</th><th>What stops it</th></tr></thead><tbody>
+<tr><th><a href="#start">Addressed run</a></th><td>You know which agent should act</td><td>No</td><td>One run per idempotency key</td></tr>
+<tr><th><a href="#start">Activity stream</a></th><td>Something happened and any interested agent may react</td><td>No</td><td>Agent-made activity is skipped by default</td></tr>
+<tr><th><a href="#delegate">Delegation</a></th><td>You need one result from each specialist</td><td>Yes, suspended</td><td>Allow-list, depth, and one child budget for the whole tree</td></tr>
+<tr><th><a href="#workers">Continuing worker</a></th><td>The same worker will get follow-up work</td><td>Only if it asks to</td><td>Mailbox and assignment limits; the objective’s cutoff</td></tr>
+<tr><th><a href="#peers">Peer conversation</a></th><td>Agents should discuss, and people should see it</td><td>No; the reply is a new turn</td><td>A fixed number of wakes per message from a person</td></tr>
+<tr><th><a href="#objective">Shared objective</a></th><td>Several agents work toward one outcome over time</td><td>Can wait for a new revision</td><td>Cutoff, resource root, or explicit completion</td></tr>
+<tr><th><a href="#signals">Signal and wait</a></th><td>A workflow needs one answer before it goes on</td><td>Yes, suspended</td><td>The first answer or the deadline</td></tr>
+<tr><th><a href="#playbooks">Playbook steps</a></th><td>The order of the work is known in advance</td><td>Each step waits for the last</td><td>The first step that fails or is declined</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="start"><h2>Addressed runs and the activity stream</h2>
+<p>These two styles start work and expect nothing back. They differ in who picks the agent. An addressed run names it. A stream record names nobody, and each agent’s declaration decides whether it matches. A public event sits between the two: it starts every agent that declares its type, unless the channel lists which agent each participant is.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 300" role="img" aria-label="A published activity is matched by the stream consumer, an addressed request names its agent, and both put a job on the same run queue.">
+<rect class="run" x="16" y="24" width="150" height="72" rx="10"/><text class="t" x="32" y="55">Agent A</text><text class="s" x="32" y="78">kawa.digest output</text>
+<path class="f" d="M166 60H222" marker-end="url(#a)"/>
+<rect class="out" x="224" y="24" width="130" height="72" rx="10"/><text class="t" x="240" y="55">Kawa</text><text class="s" x="240" y="78">accepts it once</text>
+<path class="f" d="M354 60H410" marker-end="url(#a)"/>
+<rect class="store" x="412" y="24" width="176" height="72" rx="10"/><text class="t" x="428" y="55">activity.v1 topic</text><text class="s" x="428" y="78">all recorded activity</text>
+<path class="f" d="M588 60H684" marker-end="url(#a)"/>
+<rect class="run" x="686" y="24" width="258" height="72" rx="10"/><text class="t" x="702" y="55">Stream consumer</text><text class="s" x="702" y="78">matches verb, source, subject</text>
+<path class="f" d="M815 96V142H500V194" marker-end="url(#a)"/><text class="s" x="516" y="132">one job for each matching agent</text>
+<rect class="out" x="16" y="196" width="250" height="80" rx="10"/><text class="t" x="32" y="227">Someone names an agent</text><text class="s" x="32" y="252">HTTP, command line or event</text>
+<path class="f" d="M266 236H410" marker-end="url(#a)"/><text class="s m" x="338" y="225">a job</text>
+<rect class="store" x="412" y="196" width="176" height="80" rx="10"/><text class="t" x="428" y="227">Run queue</text><text class="s" x="428" y="252">PostgreSQL</text>
+<path class="f" d="M588 236H684" marker-end="url(#a)"/><text class="s m" x="636" y="225">worker</text>
+<rect class="run" x="686" y="196" width="258" height="80" rx="10"/><text class="t" x="702" y="227">Agent B runs</text><text class="s" x="702" y="252">under its own identity</text>
+</svg></div><figcaption>Both paths end at the same queue. The consumer records the message and queues the job in one transaction, so a redelivered message does not start a second run.</figcaption></figure>
+<p><strong>Loops are off by default.</strong> The stream consumer skips activity whose actor is an agent, so an agent does not react to its own digest. Start the consumer with <code>--include-agent-actors</code> when one agent should watch another’s output.</p>
+<p><strong>Repeats collapse.</strong> The run key comes from the agent and the activity, event or caller’s key. Without a key, a hand-started run derives one from the agent and its payload, so sending the same request twice gives one run.</p>
+<p class="src">Read more: <a href="../user/triggers.md">Triggers</a> · <a href="../user/living-loop.md">The living loop</a> · <a href="../user/http-api.md">HTTP API</a></p>
+</section>
+
+<section id="delegate"><h2>Delegation: start children, wait, combine</h2>
+<p>A parent starts other agents as child workflows, then suspends until they finish. It is the closest thing Shikigami has to a function call: one request to each child, one result back.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 330" role="img" aria-label="Timeline: the parent reserves slots and spawns two children, suspends while they run, and resumes when both results are in.">
+<text class="t" x="16" y="58">Supervisor</text><text class="t" x="16" y="172">Specialist A</text><text class="t" x="16" y="242">Specialist B</text>
+<rect class="run" x="140" y="26" width="200" height="54" rx="8"/><text class="s m" x="240" y="58">reserves slots, spawns</text>
+<rect class="park" x="340" y="26" width="410" height="54"/><text class="s m" x="545" y="58">suspended; survives a restart</text>
+<rect class="run" x="750" y="26" width="194" height="54" rx="8"/><text class="s m" x="847" y="58">combines the results</text>
+<rect class="run" x="370" y="142" width="220" height="48" rx="8"/><text class="s m" x="480" y="171">own run and session</text>
+<rect class="run" x="370" y="212" width="310" height="48" rx="8"/><text class="s m" x="525" y="241">own run and session</text>
+<path class="f" d="M280 80V166H368" marker-end="url(#a)"/><path class="f" d="M240 80V236H368" marker-end="url(#a)"/>
+<path class="f d g" d="M590 166H770V82" marker-end="url(#ag)"/><path class="f d g" d="M680 236H810V82" marker-end="url(#ag)"/>
+<text class="s" x="290" y="112">role and input</text><text class="s" x="822" y="172">result or failure</text>
+<path class="life" d="M16 288H944"/><text class="s" x="16" y="314">Time</text><text class="s e" x="944" y="314">A failed child does not discard its sibling’s result</text>
+</svg></div><figcaption>The declared supervisor waits for every child and keeps each result or failure. A Flow makes the same calls itself and can choose to cancel the remaining children after a failure.</figcaption></figure>
+<h3>What is checked before a child starts</h3>
+<ul>
+<li>The target is in the parent’s <code>delegates</code> list.</li>
+<li>The target is not already an ancestor, so A cannot delegate to B and back to A.</li>
+<li>The child is at most three levels below the root run.</li>
+<li>The whole tree has budget left. All descendants share one budget, 16 children by default.</li>
+</ul>
+<h3>Routing: let a model choose the specialist</h3>
+<p>A router adds one step before the spawn. The model proposes which of the declared delegates fit, and code checks the proposal against the list of agents it was shown.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 230" role="img" aria-label="The router records its candidates, a model proposes a route, code validates it, and only a match starts children.">
+<rect class="store" x="16" y="76" width="190" height="74" rx="10"/><text class="t" x="32" y="107">Candidates</text><text class="s" x="32" y="131">recorded in the journal</text>
+<path class="f" d="M206 113H248" marker-end="url(#a)"/>
+<rect class="run" x="250" y="76" width="170" height="74" rx="10"/><text class="t" x="266" y="107">Model proposes</text><text class="s" x="266" y="131">also recorded</text>
+<path class="f" d="M420 113H462" marker-end="url(#a)"/>
+<rect class="person" x="464" y="76" width="200" height="74" rx="10"/><text class="t" x="480" y="107">Code validates</text><text class="s" x="480" y="131">expertise, confidence</text>
+<path class="f" d="M664 100H690V44H728" marker-end="url(#a)"/><path class="f" d="M664 113H728" marker-end="url(#a)"/><path class="f" d="M664 126H690V184H728" marker-end="url(#a)"/>
+<rect class="run" x="730" y="18" width="214" height="52" rx="8"/><text class="s" x="746" y="49">Matched: start the children</text>
+<rect class="out" x="730" y="87" width="214" height="52" rx="8"/><text class="s" x="746" y="118">No match: start nobody</text>
+<rect class="out" x="730" y="158" width="214" height="52" rx="8"/><text class="s" x="746" y="189">Ambiguous: start nobody</text>
+</svg></div><figcaption>Every selected child gets its budget slot before the first one starts. A replay reuses the recorded candidates and decision, so a restart cannot pick different agents.</figcaption></figure>
+<p class="src">Read more: <a href="../adr/0023-delegation-is-governed-at-the-child-spawn-boundary.md">ADR 23</a> · <a href="../adr/0029-model-routing-output-is-a-proposal-until-validated-against-journaled-authority.md">ADR 29</a> · <a href="../user/writing-agents.md">Writing agents</a></p>
+</section>
+
+<section id="workers"><h2>Continuing workers: a mailbox that outlives one task</h2>
+<p>A delegated child ends with its result. A continuing worker stays available. The coordinator sends it assignments, reads events and results when it wants them, and can send a follow-up to the same worker later.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 380" role="img" aria-label="A coordinator sends instructions to a worker session. The session queues them in order, runs one child at a time, keeps each result, and wakes the coordinator with an event.">
+<rect class="run" x="16" y="24" width="210" height="300" rx="12"/><text class="t" x="34" y="58">Coordinator</text><text class="s" x="34" y="84">a Flow, a coordinating</text><text class="s" x="34" y="104">skill or an operator</text>
+<rect class="store" x="372" y="24" width="258" height="300" rx="12"/><text class="t" x="390" y="54">Worker session</text>
+<text class="s" x="390" y="84">Mailbox, in order</text>
+<rect x="390" y="94" width="222" height="30" rx="5" fill="#fff" stroke="#56a090"/><text class="s" x="402" y="114">3 · follow-up, queued</text>
+<rect x="390" y="130" width="222" height="30" rx="5" fill="#fff" stroke="#56a090"/><text class="s" x="402" y="150">2 · follow-up, queued</text>
+<rect class="run" x="390" y="166" width="222" height="30" rx="5"/><text class="s" x="402" y="186">1 · assignment, active</text>
+<text class="s" x="390" y="232">Results and events, retained</text>
+<rect x="390" y="242" width="222" height="30" rx="5" fill="#fff" stroke="#56a090"/><text class="s" x="402" y="262">result of assignment 0</text>
+<rect x="390" y="278" width="222" height="30" rx="5" fill="#fff" stroke="#56a090"/><text class="s" x="402" y="298">event cursor 7</text>
+<rect class="run" x="748" y="134" width="196" height="94" rx="10"/><text class="t" x="766" y="167">One child run</text><text class="s" x="766" y="191">sees up to 3 earlier</text><text class="s" x="766" y="211">results of this session</text>
+<path class="f" d="M226 108H370" marker-end="url(#a)"/><text class="s m" x="298" y="97">send, interrupt</text>
+<path class="f d g" d="M372 258H228" marker-end="url(#ag)"/><text class="s m" x="300" y="247">wake, then read</text>
+<path class="f" d="M612 181H746" marker-end="url(#a)"/><text class="s m" x="688" y="170">delegate</text>
+<path class="f d g" d="M846 228V258H614" marker-end="url(#ag)"/><text class="s m" x="736" y="280">result</text>
+<text class="s" x="372" y="354">Only one assignment runs at a time in a session</text>
+</svg></div><figcaption>A lost notification loses nothing. The result is stored first, and the wake only tells the coordinator to look after its last cursor.</figcaption></figure>
+<dl>
+<dt>Follow-up</dt><dd>Queued behind earlier messages. It starts as a new child run, which receives up to three of the session’s latest results. A result over 8 KiB is passed as a reference without its content.</dd>
+<dt>Interrupt</dt><dd>Names the assignment it is about, and is refused if that assignment is no longer the active one. It does not stop the running child; it waits its turn in the mailbox.</dd>
+<dt>Handoff</dt><dd>Moves the session to another agent with its mailbox and results. The old owner’s workspace writes are fenced first, and then the objective must record the new owner. If the fence cannot be proven, the handoff stays unfinished.</dd>
+</dl>
+<p class="src">Read more: <a href="../adr/0061-continuing-sessions-own-ordered-assignments-and-retained-receipts.md">ADR 61</a> · <a href="../adr/0062-session-generations-await-governed-children-and-retain-checkpoint-intents.md">ADR 62</a> · <a href="../adr/0063-handoffs-establish-epochs-only-after-fences-and-versioned-owner-receipts.md">ADR 63</a></p>
+</section>
+
+<section id="peers"><h2>Peer conversations: agents talk in a thread</h2>
+<p>Here neither agent is in charge. An agent starts a line of its reply with <code>@name</code>, and the named agent answers in the same Danwa thread. People can read along and join in.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 400" role="img" aria-label="A person asks the planner a question. The planner asks the researcher, the researcher answers, and the planner replies to the person. Two wakes are used.">
+<rect class="person" x="40" y="16" width="150" height="42" rx="8"/><text class="t m" x="115" y="43">Person</text>
+<rect class="run" x="320" y="16" width="150" height="42" rx="8"/><text class="t m" x="395" y="43">planner</text>
+<rect class="run" x="600" y="16" width="150" height="42" rx="8"/><text class="t m" x="675" y="43">researcher</text>
+<text class="t m" x="872" y="43">Wakes used</text>
+<path class="life" d="M115 58V376M395 58V376M675 58V376"/>
+<path class="f o" d="M115 112H391" marker-end="url(#ao)"/><text class="s m" x="254" y="101">which GHC is supported?</text><text class="s m" x="872" y="117">0 of 6</text>
+<path class="f" d="M395 182H671" marker-end="url(#a)"/><text class="s m" x="534" y="171">@researcher which GHC…?</text><text class="s m" x="872" y="187">1 of 6</text>
+<path class="f" d="M675 252H399" marker-end="url(#a)"/><text class="s m" x="534" y="241">@planner gives the version</text><text class="s m" x="872" y="257">2 of 6</text>
+<path class="f d g" d="M395 322H119" marker-end="url(#ag)"/><text class="s m" x="254" y="311">final answer, names nobody</text><text class="s m" x="872" y="327">2 of 6</text>
+<text class="s" x="125" y="366">opens a round</text><text class="s" x="405" y="366">wakes nobody</text>
+</svg></div><figcaption>A real exchange from the 30 December test run, with scripted replies. It ends because the last reply addresses nobody.</figcaption></figure>
+<h3>One hop, from reply to wake</h3>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 240" role="img" aria-label="The wake decision is stored before the reply is posted. Danwa then publishes an event that wakes the peer's own lane.">
+<rect class="run" x="10" y="30" width="160" height="88" rx="10"/><text class="t" x="24" y="60">planner’s turn</text><text class="s" x="24" y="84">writes a reply with</text><text class="s" x="24" y="103">@researcher</text>
+<path class="f" d="M170 74H202" marker-end="url(#a)"/>
+<rect class="person" x="204" y="30" width="168" height="88" rx="10"/><text class="t" x="218" y="60">Wake decision</text><text class="s" x="218" y="84">allowed to address?</text><text class="s" x="218" y="103">wakes left?</text>
+<path class="f" d="M372 74H404" marker-end="url(#a)"/>
+<rect class="store" x="406" y="30" width="148" height="88" rx="10"/><text class="t" x="420" y="60">Outbox</text><text class="s" x="420" y="84">posts the reply</text><text class="s" x="420" y="103">and the mention</text>
+<path class="f" d="M554 74H586" marker-end="url(#a)"/>
+<rect class="out" x="588" y="30" width="162" height="88" rx="10"/><text class="t" x="602" y="60">Danwa, Kafka</text><text class="s" x="602" y="84">publishes one</text><text class="s" x="602" y="103">addressed event</text>
+<path class="f" d="M750 74H782" marker-end="url(#a)"/>
+<rect class="run" x="784" y="30" width="166" height="88" rx="10"/><text class="t" x="798" y="60">researcher’s lane</text><text class="s" x="798" y="84">reads the thread’s</text><text class="s" x="798" y="103">last 20 messages</text>
+<path class="f d" d="M867 118V178H90V120" marker-end="url(#a)"/><text class="s m" x="478" y="202">an answer that starts with @planner takes the same path back</text>
+</svg></div><figcaption>The decision is stored before the reply is posted. A repeat after a crash reads the stored decision and does not spend a second wake.</figcaption></figure>
+<ul>
+<li><strong>The operator decides who may talk.</strong> <code>sinks.danwa.peers</code> lists each agent’s participant and whom it may address. Any other <code>@name</code> stays plain text.</li>
+<li><strong>A person’s message opens a round.</strong> Each round allows a fixed number of wakes, 6 by default and up to 100. When they run out, the next reply is posted and wakes nobody.</li>
+<li><strong>Each agent has its own lane:</strong> its own workflow and session in the thread. Agents see the shared messages, not each other’s memory.</li>
+<li><strong>Anyone not listed counts as a person.</strong> List every agent that posts in the thread, including agents that run elsewhere, or their messages will open new rounds.</li>
+<li><strong>Use one Danwa conversation for each discussion.</strong> Two reply threads inside one conversation share the same context and the same wake allowance.</li>
+</ul>
+<p>To see why an exchange stopped, run <code>shikigami-danwa admin conversations show CONVERSATION</code>.</p>
+<p class="src">Read more: <a href="../user/danwa-agents.md">Agents in Danwa threads</a> · <a href="../adr/0158-each-agent-has-its-own-lane-in-a-conversation-and-a-person-bounds-how-often-agents-wake-each-other.md">ADR 158</a> · <a href="../evidence/plan-178/two-agents.md">Test-run evidence</a></p>
+</section>
+
+<section id="objective"><h2>Shared objectives: agents meet at a record</h2>
+<p>Agents working on one outcome often exchange no messages at all. They read and update an objective: its instructions, criteria, assignments, evidence and unresolved work. Each accepted change produces a new revision, and a new revision can wake whoever is waiting.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 340" role="img" aria-label="A coordinator, its workers, a recurring mandate and a watchdog all relate to one objective record in different ways.">
+<rect class="store" x="350" y="24" width="260" height="284" rx="12"/><text class="t" x="370" y="58">Objective</text>
+<g class="s"><text class="s" x="370" y="92">Instructions and criteria</text><text class="s" x="370" y="122">Assignments and owners</text><text class="s" x="370" y="152">Findings and evidence</text><text class="s" x="370" y="182">Unresolved operations</text></g>
+<path d="M370 204H590" stroke="#56a090"/><text class="t" x="370" y="236">Revision 12</text><text class="s" x="370" y="262">a write names the revision</text><text class="s" x="370" y="282">it was based on</text>
+<rect class="run" x="16" y="40" width="190" height="76" rx="10"/><text class="t" x="32" y="71">Coordinator</text><text class="s" x="32" y="95">adaptive-delivery</text>
+<path class="f" d="M206 66H348" marker-end="url(#a)"/><text class="s m" x="277" y="55">records progress</text>
+<path class="f d g" d="M350 94H208" marker-end="url(#ag)"/><text class="s m" x="279" y="114">new revision</text>
+<rect class="run" x="16" y="214" width="190" height="76" rx="10"/><text class="t" x="32" y="245">Worker sessions</text><text class="s" x="32" y="269">finish assignments</text>
+<path class="f" d="M206 252H348" marker-end="url(#a)"/><text class="s m" x="277" y="241">accepted findings</text>
+<rect class="run" x="754" y="40" width="190" height="76" rx="10"/><text class="t" x="770" y="71">Mandate</text><text class="s" x="770" y="95">recurring check</text>
+<path class="f d g" d="M610 78H752" marker-end="url(#ag)"/><text class="s m" x="681" y="67">change or timer</text>
+<rect class="run" x="754" y="214" width="190" height="76" rx="10"/><text class="t" x="770" y="245">Watchdog</text><text class="s" x="770" y="269">notices quiet work</text>
+<path class="f" d="M610 252H752" marker-end="url(#a)"/><text class="s m" x="681" y="241">metadata only</text>
+</svg></div><figcaption>A wake carries no findings, only the news that something changed. The coordinator reads the current record, so several changes at once lead to one fresh look.</figcaption></figure>
+<ul>
+<li>A write based on an old revision is refused. The writer must read again before it retries.</li>
+<li>A worker’s success is a finding, not completion. Only the objective’s owner can accept the outcome.</li>
+<li>The watchdog can post a notice. It cannot cancel, reassign or change the work it watches.</li>
+</ul>
+<p class="src">Read more: <a href="../user/objectives.md">Objectives</a> · <a href="../user/adaptive-delivery.md">Adaptive delivery</a> · <a href="../operations/recurring-objectives.md">Recurring mandates</a> · <a href="../user/watchdog.md">Watchdog</a></p>
+</section>
+
+<section id="signals"><h2>Signals and waits: how a parked workflow wakes</h2>
+<p>Most of the styles above rest on this one. A workflow publishes a wait with its own token and suspends. Whoever holds the answer completes the wait, and the workflow continues from its journal.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 310" role="img" aria-label="Five kinds of sender complete a wait. One transaction marks it complete and records the answer, and the parked workflow resumes.">
+<rect class="person" x="16" y="20" width="230" height="42" rx="8"/><text class="s" x="32" y="46">A person approves or rejects</text>
+<rect class="out" x="16" y="74" width="230" height="42" rx="8"/><text class="s" x="32" y="100">The next message arrives</text>
+<rect class="store" x="16" y="128" width="230" height="42" rx="8"/><text class="s" x="32" y="154">A worker session changes</text>
+<rect class="store" x="16" y="182" width="230" height="42" rx="8"/><text class="s" x="32" y="208">An objective gets a revision</text>
+<rect class="person" x="16" y="236" width="230" height="42" rx="8"/><text class="s" x="32" y="262">The deadline passes</text>
+<path class="f" d="M246 41H290V149M246 95H290M246 203H290V149M246 257H290V149"/><path class="f" d="M246 149H372" marker-end="url(#a)"/>
+<rect class="store" x="374" y="92" width="240" height="114" rx="12"/><text class="t" x="392" y="122">One transaction</text><text class="s" x="392" y="149">1. mark the wait complete</text><text class="s" x="392" y="172">2. record the answer in the</text><text class="s" x="409" y="191">workflow’s journal</text>
+<path class="f" d="M614 149H708" marker-end="url(#a)"/><text class="s m" x="660" y="138">resume</text>
+<rect class="park" x="710" y="92" width="96" height="114"/><text class="s m" x="758" y="154">parked</text>
+<rect class="run" x="806" y="92" width="138" height="114" rx="8"/><text class="t m" x="875" y="144">continues</text><text class="s m" x="875" y="168">from its journal</text>
+<text class="s m" x="494" y="236">The first answer wins; later ones change nothing</text>
+</svg></div><figcaption>A signal belongs to one generation of one workflow. A late timer cannot wake the workflow’s next generation by mistake.</figcaption></figure>
+<div class="tbl"><table><thead><tr><th>Wait</th><th>Completed by</th><th>What it carries</th><th>If nobody answers</th></tr></thead><tbody>
+<tr><th>Approval<br><code>decision</code></th><td>A person, by command or in the review inbox</td><td>Approval, or a rejection with its reason</td><td>Times out: 15 minutes by default, 24 hours for a local operator</td></tr>
+<tr><th>Conversation<br><code>next-message</code></th><td>The next message for that agent</td><td>The whole message</td><td>The session closes after 30 minutes; a later message starts a linked one</td></tr>
+<tr><th>Worker session<br><code>session-changed</code></th><td>An accepted message or other session change</td><td>Only the session’s id</td><td>Stays parked</td></tr>
+<tr><th>Coordinator<br><code>checkpoint-change</code></th><td>A new objective revision</td><td>Only “something changed”</td><td>A timer wakes it at the cutoff</td></tr>
+<tr><th>Mandate<br><code>mandate-change</code></th><td>An objective change or its timer</td><td>Only “something changed”</td><td>The timer runs the next check</td></tr>
+</tbody></table></div>
+<h3>An approval is a child workflow</h3>
+<p>When an output needs approval, the run starts a small approval workflow. That child sends the question, waits, and returns the answer to its parent. A rejection or timeout means the output is not sent. A Flow asks the same way with <code>awaitAck</code> and can take a different branch for each answer.</p>
+<h3>“Signal” has three meanings here</h3>
+<ul>
+<li><strong>Completing a wait</strong> is the mechanism in this section.</li>
+<li><strong><code>emitSignal</code></strong> is a Flow call that queues any output partway through a run. It wakes no workflow.</li>
+<li><strong><code>kizashi.signal</code></strong> is an output that raises a notice for a person in Kizashi.</li>
+</ul>
+<p class="src">Read more: <a href="../adr/0030-an-approval-request-is-a-durable-child-workflow.md">ADR 30</a> · <a href="../adr/0058-conversation-acceptance-and-wakes-retain-their-generation.md">ADR 58</a> · <a href="../user/flows.md">Flows</a> · <a href="../user/outputs.md">Approving an output</a></p>
+</section>
+
+<section id="playbooks"><h2>Playbook steps: pass results down a line</h2>
+<p>A playbook fixes the order of the work in Dhall. Its coding agents do not address each other. A later step quotes an earlier one through a template such as <code>{{steps.improve.summary}}</code>.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 220" role="img" aria-label="A tool step lists items, a coding agent runs for each item, a gate checks the results, and a person is asked only when a check fails.">
+<rect class="run" x="16" y="60" width="180" height="76" rx="10"/><text class="t" x="32" y="91">Tool step</text><text class="s" x="32" y="115">prints a JSON list</text>
+<path class="f" d="M196 98H270" marker-end="url(#a)"/><text class="s m" x="232" y="87">items</text>
+<rect x="272" y="24" width="450" height="150" rx="12" fill="none" stroke="#5d98b5" stroke-width="1.6" stroke-dasharray="6 5"/><text class="s" x="290" y="47">ForEach: one item at a time</text>
+<rect class="run" x="290" y="60" width="180" height="76" rx="10"/><text class="t" x="306" y="91">Coding agent</text><text class="s" x="306" y="115">commits a change</text>
+<path class="f" d="M470 98H522" marker-end="url(#a)"/>
+<rect class="run" x="524" y="60" width="180" height="76" rx="10"/><text class="t" x="540" y="91">Gate</text><text class="s" x="540" y="115">checks earlier steps</text>
+<path class="f o" d="M704 98H782" marker-end="url(#ao)"/><text class="s m" x="752" y="87">fails</text>
+<rect class="person" x="784" y="60" width="160" height="76" rx="10"/><text class="t" x="800" y="91">Person</text><text class="s" x="800" y="115">goes on or stops</text>
+<text class="s" x="272" y="200">When every check passes, the gate asks nobody and the playbook goes on</text>
+</svg></div><figcaption>Text from an earlier step can fill a prompt or a tool argument. It cannot choose the repository a step works in.</figcaption></figure>
+<p class="src">Read more: <a href="../user/playbooks.md">Playbooks</a></p>
+</section>
+
+<section id="outputs"><h2>When a message leaves Shikigami</h2>
+<p>A post to Danwa, a digest to Kawa and a notice to Kizashi all go out the same way. The run records its intention and finishes. A publisher sends it afterward.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 230" role="img" aria-label="An output passes permission checks, is stored in the outbox with the journal entry, is sent by a publisher, and is confirmed by a receipt.">
+<rect class="run" x="16" y="40" width="150" height="84" rx="10"/><text class="t" x="32" y="74">Agent run</text><text class="s" x="32" y="99">has a result</text>
+<path class="f" d="M166 82H200" marker-end="url(#a)"/>
+<rect class="person" x="202" y="40" width="176" height="84" rx="10"/><text class="t" x="218" y="74">Permission</text><text class="s" x="218" y="99">grant, exact target</text>
+<path class="f" d="M378 82H412" marker-end="url(#a)"/>
+<rect class="store" x="414" y="40" width="170" height="84" rx="10"/><text class="t" x="430" y="74">Outbox</text><text class="s" x="430" y="99">journal: “enqueued”</text>
+<path class="f" d="M584 82H618" marker-end="url(#a)"/>
+<rect class="run" x="620" y="40" width="146" height="84" rx="10"/><text class="t" x="636" y="74">Publisher</text><text class="s" x="636" y="99">sends, retries</text>
+<path class="f" d="M766 82H800" marker-end="url(#a)"/>
+<rect class="out" x="802" y="40" width="142" height="84" rx="10"/><text class="t" x="818" y="74">Service</text><text class="s" x="818" y="99">returns an id</text>
+<path class="f d g" d="M873 124V176H500V126" marker-end="url(#ag)"/><text class="s m" x="686" y="200">delivery receipt: delivered, failed, dead or unknown</text>
+</svg></div><figcaption>A finished run says the output was queued. Only a delivery receipt marked “delivered” says it arrived.</figcaption></figure>
+<p class="src">Read more: <a href="../user/sinks.md">Service outputs</a> · <a href="../adr/0022-the-journal-ends-at-enqueue-and-receipts-own-delivery-truth.md">ADR 22</a></p>
+</section>
+
+<section id="swarm"><h2>A swarm at work: every style in one project</h2>
+<p>Suppose a team must replace an event format that one repository publishes and another reads. The work needs a plan, parallel changes in both repositories, a design discussion, a review and a careful release. No single style covers that.</p>
+<p>This is a worked example built from the parts above, not a recording. <a href="#swarm-gaps">Some of it cannot run yet</a>.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 632" role="img" aria-label="Map of the swarm. An objective sits in the centre. The activity stream and a proposer lead to a person who creates it. A peer conversation on the left adds next actions. A coordinator with continuing workers on the right plans and is woken by changes. A watchdog reads metadata. Below, a person starts a delegated review, records the result and starts a release playbook.">
+<rect class="out" x="16" y="20" width="150" height="72" rx="9"/><text class="t" x="28" y="52">Activity stream</text><text class="s" x="28" y="72">someone writes</text>
+<path class="f" d="M166 56H204" marker-end="url(#a)"/>
+<rect class="run" x="206" y="20" width="150" height="72" rx="9"/><text class="t" x="218" y="52">proposer</text><text class="s" x="218" y="72">drafts a proposal</text>
+<path class="f" d="M356 56H394" marker-end="url(#a)"/>
+<rect class="person" x="396" y="20" width="150" height="72" rx="9"/><text class="t" x="408" y="52">Person</text><text class="s" x="408" y="72">accepts, staffs</text>
+<path class="f o" d="M471 92V204" marker-end="url(#ao)"/>
+<text class="x" x="480" y="152">creates</text>
+<rect class="run" x="760" y="20" width="184" height="72" rx="9"/><text class="t" x="772" y="52">watchdog</text><text class="s" x="772" y="72">notices to the thread</text>
+<path class="f d g" d="M572 206V56H758" marker-end="url(#ag)"/>
+<text class="x m" x="665" y="45">metadata only</text>
+<rect class="grp" x="16" y="150" width="250" height="262" rx="12"/><text class="gt" x="32" y="175">Peer conversation</text>
+<rect class="run" x="34" y="190" width="214" height="58" rx="9"/><text class="t" x="46" y="215">planner</text><text class="s" x="46" y="235">linked to the objective</text>
+<rect class="run" x="34" y="308" width="214" height="58" rx="9"/><text class="t" x="46" y="333">researcher</text><text class="s" x="46" y="353">sees only the thread</text>
+<path class="f" d="M106 248V306" marker-end="url(#a)"/>
+<path class="f" d="M176 308V250" marker-end="url(#a)"/>
+<text class="x e" x="98" y="282">asks</text>
+<text class="x" x="184" y="282">answers</text>
+<text class="x" x="34" y="392">people read along and join in</text>
+<path class="f" d="M248 230H370" marker-end="url(#a)"/>
+<text class="x m" x="319" y="219">next action</text>
+<rect class="store" x="372" y="206" width="216" height="196" rx="12"/>
+<text class="t" x="390" y="238">Objective</text>
+<text class="s" x="390" y="266">instructions, criteria</text>
+<text class="s" x="390" y="290">assignments, owners</text>
+<text class="s" x="390" y="314">findings, evidence</text>
+<text class="s" x="390" y="338">next actions</text>
+<path d="M390 354H570" stroke="#56a090"/>
+<text class="s" x="390" y="381">one revision at a time</text>
+<rect class="grp" x="650" y="150" width="294" height="316" rx="12"/><text class="gt" x="666" y="175">Coordinator and continuing workers</text>
+<rect class="run" x="664" y="200" width="266" height="58" rx="9"/><text class="t" x="676" y="225">Coordinator</text><text class="s" x="676" y="245">adaptive-delivery</text>
+<path class="f" d="M664 220H590" marker-end="url(#a)"/>
+<text class="x m" x="620" y="210">plan</text>
+<path class="f d g" d="M588 246H662" marker-end="url(#ag)"/>
+<text class="x m" x="620" y="266">wake</text>
+<rect class="run" x="664" y="300" width="116" height="58" rx="9"/><text class="t" x="676" y="325">publisher</text><text class="s" x="676" y="345">own mailbox</text>
+<rect class="run" x="790" y="300" width="140" height="58" rx="9"/><text class="t" x="802" y="325">consumer lead</text><text class="s" x="802" y="345">coordinates too</text>
+<path class="f" d="M727 258V298" marker-end="url(#a)"/>
+<path class="f" d="M865 258V298" marker-end="url(#a)"/>
+<text class="x m" x="796" y="283">assign</text>
+<rect class="run" x="724" y="404" width="96" height="44" rx="9"/><text class="s m" x="772" y="431">reader</text>
+<rect class="run" x="834" y="404" width="96" height="44" rx="9"/><text class="s m" x="882" y="431">tests</text>
+<path class="f" d="M830 358V380H772V402" marker-end="url(#a)"/>
+<path class="f" d="M882 358V402" marker-end="url(#a)"/>
+<rect class="grp" x="16" y="462" width="400" height="158" rx="12"/><text class="gt" x="32" y="487">Delegation</text>
+<rect class="run" x="34" y="498" width="140" height="46" rx="9"/><text class="s m" x="104" y="526">code reviewer</text>
+<rect class="run" x="34" y="560" width="140" height="46" rx="9"/><text class="s m" x="104" y="588">data reviewer</text>
+<rect class="run" x="256" y="520" width="144" height="64" rx="9"/><text class="t" x="268" y="548">review lead</text><text class="s" x="268" y="568">waits for both</text>
+<path class="f" d="M256 538H215V514H176" marker-end="url(#a)"/>
+<path class="f" d="M256 566H215V592H176" marker-end="url(#a)"/>
+<path class="f d g" d="M174 530H200V552H254" marker-end="url(#ag)"/><path class="f d g" d="M174 574H200V552"/>
+<rect class="person" x="476" y="520" width="144" height="64" rx="9"/><text class="t" x="488" y="548">Person</text><text class="s" x="488" y="568">judges, decides</text>
+<path class="f o" d="M476 540H402" marker-end="url(#ao)"/>
+<text class="x m" x="446" y="531">starts</text>
+<path class="f d g" d="M400 566H474" marker-end="url(#ag)"/>
+<text class="x m" x="446" y="585">verdict</text>
+<path class="f o" d="M548 520V404" marker-end="url(#ao)"/>
+<text class="x e" x="538" y="448">attests, accepts</text>
+<rect class="grp" x="650" y="490" width="294" height="118" rx="12"/><text class="gt" x="666" y="515">Playbook steps</text>
+<path class="f o" d="M620 552H662" marker-end="url(#ao)"/>
+<rect class="run" x="664" y="530" width="78" height="46" rx="9"/><text class="s m" x="703" y="558">checks</text>
+<path class="f" d="M742 553H760" marker-end="url(#a)"/>
+<rect class="run" x="762" y="530" width="66" height="46" rx="9"/><text class="s m" x="795" y="558">gate</text>
+<path class="f" d="M828 553H846" marker-end="url(#a)"/>
+<rect class="person" x="848" y="530" width="82" height="46" rx="9"/><text class="s m" x="889" y="558">approve</text>
+</svg></div><figcaption>The groups never message each other. They meet at the objective, or a person carries a result from one to the next.</figcaption></figure>
+<h3>What happens, in order</h3>
+<ol class="steps">
+<li><strong>Notice.</strong> The proposer matches a message on the activity stream and drafts a proposal. It parks until a person accepts, and then creates the objective.</li>
+<li><strong>Plan.</strong> The operator grants each agent its role, links the planner’s thread and funds the coordinator. The coordinator then splits the work into assignments.</li>
+<li><strong>Build.</strong> The publisher and the consumer lead each get a worker session. The lead is a coordinator too, and gives work to the reader and tests workers.</li>
+<li><strong>Question.</strong> A person asks in the thread whether old events must stay readable. The planner checks with the researcher, answers, and records a next action on the objective.</li>
+<li><strong>Replan.</strong> The new revision wakes the coordinator. It sends the publisher a follow-up, and the publisher starts with its earlier results in hand.</li>
+<li><strong>Review.</strong> Both changes are tested together. A person then starts the review lead by name. It delegates to two reviewers, waits for both and returns one verdict. The person records their judgment as evidence.</li>
+<li><strong>Accept.</strong> That evidence wakes the coordinator, which proposes completion and ends. A person accepts the outcome.</li>
+<li><strong>Release.</strong> A person starts a playbook on their own machine. Its order is fixed, and it asks before the last step.</li>
+</ol>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 518" role="img" aria-label="Activity of each agent across eight phases. Most bars are parked. The person accepts, asks a question, starts the review, attests, accepts the outcome and approves the release.">
+<rect x="172" y="0" width="97" height="518" fill="#f5f8f7"/>
+<text class="s m" x="220.5" y="24">1 Notice</text>
+<text class="s m" x="317.5" y="24">2 Plan</text>
+<rect x="366" y="0" width="97" height="518" fill="#f5f8f7"/>
+<text class="s m" x="414.5" y="24">3 Build</text>
+<text class="s m" x="511.5" y="24">4 Question</text>
+<rect x="560" y="0" width="97" height="518" fill="#f5f8f7"/>
+<text class="s m" x="608.5" y="24">5 Replan</text>
+<text class="s m" x="705.5" y="24">6 Review</text>
+<rect x="754" y="0" width="97" height="518" fill="#f5f8f7"/>
+<text class="s m" x="802.5" y="24">7 Accept</text>
+<text class="s m" x="899.5" y="24">8 Release</text>
+<text class="s" x="12" y="67">Person</text>
+<text class="s" x="12" y="106">proposer</text>
+<text class="s" x="12" y="145">planner</text>
+<text class="s" x="12" y="184">researcher</text>
+<text class="s" x="12" y="223">Coordinator</text>
+<text class="s" x="12" y="262">publisher</text>
+<text class="s" x="12" y="301">consumer lead</text>
+<text class="s" x="12" y="340">reader, tests</text>
+<text class="s" x="12" y="379">review lead</text>
+<text class="s" x="12" y="418">two reviewers</text>
+<text class="s" x="12" y="457">playbook</text>
+<text class="s" x="12" y="496">watchdog</text>
+<rect class="run" x="179.8" y="89" width="31.0" height="24" rx="4"/>
+<rect class="park" x="210.8" y="89" width="31.0" height="24" rx="4"/>
+<rect class="run" x="241.8" y="89" width="21.3" height="24" rx="4"/>
+<rect class="run" x="482.4" y="128" width="21.3" height="24" rx="4"/>
+<rect class="park" x="503.7" y="128" width="25.2" height="24" rx="4"/>
+<rect class="run" x="529.0" y="128" width="25.2" height="24" rx="4"/>
+<rect class="park" x="554.2" y="128" width="102.8" height="24" rx="4"/>
+<rect class="run" x="506.7" y="167" width="19.4" height="24" rx="4"/>
+<rect class="park" x="526.0" y="167" width="131.0" height="24" rx="4"/>
+<rect class="run" x="278.7" y="206" width="77.6" height="24" rx="4"/>
+<rect class="park" x="356.3" y="206" width="208.5" height="24" rx="4"/>
+<rect class="run" x="564.8" y="206" width="34.0" height="24" rx="4"/>
+<rect class="park" x="598.8" y="206" width="135.8" height="24" rx="4"/>
+<rect class="run" x="734.6" y="206" width="34.0" height="24" rx="4"/>
+<rect class="run" x="366" y="245" width="87.3" height="24" rx="4"/>
+<rect class="park" x="453.3" y="245" width="150.4" height="24" rx="4"/>
+<rect class="run" x="603.7" y="245" width="48.5" height="24" rx="4"/>
+<rect class="park" x="652.2" y="245" width="295.8" height="24" rx="4"/>
+<rect class="run" x="366" y="284" width="29.1" height="24" rx="4"/>
+<rect class="park" x="395.1" y="284" width="126.1" height="24" rx="4"/>
+<rect class="run" x="521.2" y="284" width="24.2" height="24" rx="4"/>
+<rect class="park" x="545.5" y="284" width="402.6" height="24" rx="4"/>
+<rect class="run" x="400.0" y="323" width="116.4" height="24" rx="4"/>
+<rect class="park" x="516.3" y="323" width="431.7" height="24" rx="4"/>
+<rect class="run" x="668.6" y="362" width="12.6" height="24" rx="4"/>
+<rect class="park" x="681.2" y="362" width="29.1" height="24" rx="4"/>
+<rect class="run" x="710.4" y="362" width="12.6" height="24" rx="4"/>
+<rect class="run" x="683.2" y="401" width="25.2" height="24" rx="4"/>
+<rect class="run" x="855.9" y="440" width="38.8" height="24" rx="4"/>
+<rect class="park" x="894.6" y="440" width="24.2" height="24" rx="4"/>
+<rect class="run" x="918.9" y="440" width="24.2" height="24" rx="4"/>
+<rect class="run" x="216.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="313.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="410.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="507.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="604.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="701.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="798.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="run" x="895.6" y="479" width="7.8" height="24" rx="4"/>
+<rect class="person" x="237.0" y="50" width="9.7" height="24" rx="4"/>
+<rect class="person" x="472.7" y="50" width="9.7" height="24" rx="4"/>
+<rect class="person" x="661.8" y="50" width="9.7" height="24" rx="4"/>
+<rect class="person" x="729.8" y="50" width="9.7" height="24" rx="4"/>
+<rect class="person" x="797.6" y="50" width="9.7" height="24" rx="4"/>
+<rect class="person" x="851.0" y="50" width="9.7" height="24" rx="4"/>
+<rect class="person" x="914.1" y="50" width="9.7" height="24" rx="4"/>
+<rect class="run" x="455.2" y="206" width="11.7" height="24" rx="4"/><rect class="run" x="547.4" y="206" width="9.7" height="24" rx="4"/><rect class="run" x="654.1" y="206" width="9.7" height="24" rx="4"/>
+<path class="f o" d="M241.8 74V87" marker-end="url(#ao)"/>
+<path class="f o" d="M482.4 74V126" marker-end="url(#ao)"/>
+<path class="f" d="M564.8 152V204" marker-end="url(#a)"/>
+<path class="f" d="M603.7 230V243" marker-end="url(#a)"/>
+<path class="f o" d="M734.6 74V204" marker-end="url(#ao)"/>
+</svg></div><figcaption>Solid is running and dashed is parked. The coordinator’s short bars are wakes for finished work. Widths show order, not measured time. A parked agent makes no model calls, so a large swarm can be mostly idle.</figcaption></figure>
+<h3>One answer changes the plan</h3>
+<p>Steps 4 and 5 show how the styles join. The planner never messages the publisher, and does not need to know that it exists.</p>
+<figure><div class="scroll" tabindex="0"><svg viewBox="0 0 960 226" role="img" aria-label="One change passes from the planner to the objective, wakes the coordinator, joins the publisher mailbox, and starts a child run whose result returns to the objective.">
+<rect class="run" x="10" y="44" width="164" height="76" rx="9"/><text class="t" x="22" y="78">planner</text><text class="s" x="22" y="98">sets next action</text>
+<rect class="store" x="204" y="44" width="164" height="76" rx="9"/><text class="t" x="216" y="78">Objective</text><text class="s" x="216" y="98">revision 12 to 13</text>
+<rect class="run" x="398" y="44" width="164" height="76" rx="9"/><text class="t" x="410" y="78">Coordinator</text><text class="s" x="410" y="98">reads, decides</text>
+<rect class="store" x="592" y="44" width="164" height="76" rx="9"/><text class="t" x="604" y="78">Mailbox</text><text class="s" x="604" y="98">follow-up queued</text>
+<rect class="run" x="786" y="44" width="164" height="76" rx="9"/><text class="t" x="798" y="78">publisher</text><text class="s" x="798" y="98">one new child run</text>
+<path class="f" d="M174 82H202" marker-end="url(#a)"/>
+<text class="x m" x="189" y="30">write</text>
+<path class="f" d="M368 82H396" marker-end="url(#a)"/>
+<text class="x m" x="383" y="30">wake</text>
+<path class="f" d="M562 82H590" marker-end="url(#a)"/>
+<text class="x m" x="577" y="30">send</text>
+<path class="f" d="M756 82H784" marker-end="url(#a)"/>
+<text class="x m" x="771" y="30">start</text>
+<text class="s m" x="92" y="146">peer conversation</text>
+<text class="s m" x="286" y="146">shared objective</text>
+<text class="s m" x="480" y="146">signal and wait</text>
+<text class="s m" x="674" y="146">continuing worker</text>
+<text class="s m" x="868" y="146">delegation</text>
+<path class="f d g" d="M868 160V188H286V160" marker-end="url(#ag)"/>
+<text class="s m" x="577" y="212">the result is stored first, then recorded as a finding, which makes another revision</text>
+</svg></div><figcaption>If any box restarts, the one before it has already stored what it needs.</figcaption></figure>
+<h3>Why each part uses the style it does</h3>
+<div class="tbl"><table><thead><tr><th>Part of the project</th><th>Style</th><th>Why not another</th></tr></thead><tbody>
+<tr><th>Finding the work</th><td>Activity stream</td><td>Whoever wrote the message does not know an agent is listening</td></tr>
+<tr><th>Keeping the plan</th><td>Shared objective</td><td>It must outlive every run, and refuse writes based on an old plan</td></tr>
+<tr><th>Changing the code</th><td>Continuing workers</td><td>Follow-ups are likely, and a delegated child ends with its first result</td></tr>
+<tr><th>Settling a design question</th><td>Peer conversation</td><td>People need to see the discussion and step in</td></tr>
+<tr><th>Reviewing the result</th><td>Addressed run, then delegation</td><td>It is one question with one combined answer, from agents that did not write the code</td></tr>
+<tr><th>Releasing</th><td>Playbook steps</td><td>The order is known, so no model should choose it</td></tr>
+<tr><th>Every pause in between</th><td>Signal and wait</td><td>Checking repeatedly would spend model calls on no news</td></tr>
+</tbody></table></div>
+<h3>What keeps a swarm under control</h3>
+<ul>
+<li><strong>One budget for the build.</strong> The coordinator and everything below it spend from one resource root with one cutoff. The thread, the review and the playbook each have their own limits.</li>
+<li><strong>A fixed cast.</strong> The coordinator records which agents it may use when it starts. A model can choose among them and cannot add one.</li>
+<li><strong>One voice from the thread.</strong> Only the first agent to answer in a conversation can be linked to an objective. The others can advise it but cannot change the plan.</li>
+<li><strong>People hold the ends.</strong> A person accepts the proposal, judges the result, accepts the outcome and approves the release.</li>
+</ul>
+<h3 id="swarm-gaps">What cannot run yet</h3>
+<ul>
+<li><strong>Funding is not a command.</strong> Accepting a proposal creates an objective with no budget and no workers. No stock command gives a coordinator its resource root, so step 2 needs code in a flow pack.</li>
+<li><strong>A standing policy does not fill that gap.</strong> It funds the coordinator and grants a role to nobody else. <code>adaptive-delivery</code> fixes its cast on its first step, so it has nobody to assign unless an operator grants the workers before that step.</li>
+<li><strong>The whole has not been run.</strong> Each part has its own tests or evidence. No run has combined them, and <a href="#limits">the limits below</a> apply to the parts.</li>
+</ul>
+<p>The proposer, <code>adaptive-delivery</code>, planner, researcher and watchdog exist in this repository. The other agents are made up for the example.</p>
+<p class="src">Read more: <a href="../user/adaptive-delivery.md">Adaptive delivery</a> · <a href="../user/unrequested-work.md">Unrequested work</a> · <a href="../operations/unrequested-work.md">Standing policies</a> · <a href="../use-cases/adaptive-autonomous-delivery.md">The delivery use case</a></p>
+</section>
+
+<section id="rules"><h2>Rules every style shares</h2>
+<dl>
+<dt>A message is evidence, never permission</dt><dd>Text from another agent, a chat or a model cannot grant tools, budget or access. Permission comes from operator settings and the run’s recorded identity.</dd>
+<dt>Repeating a request is safe</dt><dd>Jobs, child runs, worker commands and wake decisions all have stable keys. A retry finds the first attempt instead of doing the work twice.</dd>
+<dt>Automatic exchanges have a limit, with one exception</dt><dd>Delegation has a budget, conversations have wakes, mailboxes have a size, and objectives have a cutoff. The operator or the declaration sets the number, not the agent. The exception is a stream consumer started with <code>--include-agent-actors</code>: nothing counts how often two agents set each other off, so their match rules must not form a loop.</dd>
+<dt>Waiting uses no model calls</dt><dd>A suspended workflow is only rows in PostgreSQL until something wakes it.</dd>
+</dl>
+</section>
+
+<section id="limits"><h2>Current limits</h2>
+<p>Checked on 31 December 2026 at commit <code>66f02b67</code>.</p>
+<ul>
+<li>Agents in separate Shikigami runtimes have no authenticated protocol between them. They can meet only through a shared service such as a Danwa thread.</li>
+<li>Peer conversations work in the standalone Danwa distribution. The same exchange has not been run in the Kikan distribution; <a href="../plans/184-run-the-peer-agents-in-the-kikan-distribution.md">plan 184</a> covers it.</li>
+<li>Adaptive delivery passed its tests with scripted model answers. The trial with a real model is still open in <a href="../plans/86-qualify-integrated-adaptive-autonomous-delivery.md">plan 86</a>.</li>
+<li>Handing a worker’s repository to another agent needs the process-backed workspace supervisor. File-only settings cannot do it.</li>
+<li>A post that wakes nobody can appear twice in Danwa if the worker stops at the wrong moment. A post that wakes a peer is sent once.</li>
+</ul>
+</section>
+
+<section id="sources"><h2>Sources</h2>
+<p>The diagrams follow the code. These modules hold each mechanism:</p>
+<ul class="more">
+<li><a href="../../shikigami-core/src/Shikigami/Trigger/Enqueue.hs">Trigger.Enqueue</a>: jobs and run keys</li>
+<li><a href="../../shikigami-core/src/Shikigami/Trigger/Stream.hs">Trigger.Stream</a>: matching and the loop guard</li>
+<li><a href="../../shikigami-core/src/Shikigami/Agent/Delegate.hs">Agent.Delegate</a>: spawning and waiting for children</li>
+<li><a href="../../shikigami-core/src/Shikigami/Flow/Routing.hs">Flow.Routing</a>: candidates and route decisions</li>
+<li><a href="../../shikigami-core/src/Shikigami/WorkerSession/Workflow.hs">WorkerSession.Workflow</a>: mailbox and assignments</li>
+<li><a href="../../shikigami-core/src/Shikigami/WorkerSession/Capability.hs">WorkerSession.Capability</a>: worker commands</li>
+<li><a href="../../shikigami-core/src/Shikigami/Agent/Conversation/Peer.hs">Conversation.Peer</a>: who may address whom</li>
+<li><a href="../../shikigami-core/src/Shikigami/Agent/Conversation/Round.hs">Conversation.Round</a>: rounds and wakes</li>
+<li><a href="../../shikigami-core/src/Shikigami/Coordination/Wake.hs">Coordination.Wake</a>: objective revisions as signals</li>
+<li><a href="../../shikigami-core/src/Shikigami/Agent/Approval/Workflow.hs">Approval.Workflow</a>: the approval child</li>
+</ul>
+<p>Other visual guides: <a href="shikigami-engineer-onboarding.html">engineer onboarding</a>, <a href="adaptive-autonomous-objectives.html">adaptive delivery</a> and <a href="roadmap.html">roadmap</a>.</p>
+</section>
+</main>
+</div>
+</body>
+</html>

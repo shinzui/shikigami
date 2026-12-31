@@ -16,7 +16,7 @@ refinements; design text is not implementation evidence.
 | Change a public surface deliberately | [API baseline](architecture/api-baseline.md): the surface inventory, stability levels and `just api-baseline`. The declaration baseline froze at `c54933b5` and the kernel baseline at `89151747` (tag `api-baseline-v1`): every surface enforces, and the pre-release exception has ended ([ADR-133](adr/0133-the-v1-baseline-names-every-public-surface-and-a-change-obeys-its-stability-level.md)) |
 | Choose the next delivery lane | [Roadmap](roadmap.md), [MasterPlans](masterplans/), [ExecPlans](plans/) |
 | Inspect adaptive delivery requirements | [Use case](use-cases/adaptive-autonomous-delivery.md), [theme](use-cases/themes/autonomous-work.md) |
-| Use the visual guides | [Onboarding](artifacts/shikigami-engineer-onboarding.html), [roadmap](artifacts/roadmap.html), [adaptive delivery](artifacts/adaptive-autonomous-objectives.html) |
+| Use the visual guides | [Onboarding](artifacts/shikigami-engineer-onboarding.html), [roadmap](artifacts/roadmap.html), [adaptive delivery](artifacts/adaptive-autonomous-objectives.html), [how agents communicate](artifacts/agent-communication.html) |
 
 Root accounting, assignment selection and recoverable Skill operations are
 implemented. Continuing-worker command/session primitives are partial; real
