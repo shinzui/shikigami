@@ -1,4 +1,5 @@
 DanwaPack.Outputs DanwaConversationOutput
+DanwaPack.Outputs DanwaConversationOutput.author
 DanwaPack.Outputs DanwaConversationOutput.thread
 DanwaPack.Outputs DanwaConversationOutput.topic
 DanwaPack.Outputs DanwaTarget

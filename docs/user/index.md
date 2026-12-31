@@ -47,5 +47,6 @@ okf_version: "0.2"
 
 # Tutorial
 
+- [Agents in Danwa threads](danwa-agents.md) - Run an agent that answers when someone mentions it in a Danwa thread, without the Kikan services.
 - [Getting Started](getting-started.md) - Try a stock declaration without services, then run a local agent with a migrated database.
 - [The Living Loop — running agents end to end](living-loop.md) - Exercise the worker, stream feedback loop, addressed conversations, and delegation.

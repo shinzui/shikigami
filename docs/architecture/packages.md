@@ -187,6 +187,15 @@ Danwa and Kafka need nothing from Kikan, so neither package may name a `kikan-*`
 `rei-*` package or a `Kikan.` module in any stanza. `just kernel-fitness` checks it
 ([ADR-156](../adr/0156-danwa-and-the-kafka-intake-are-packages-of-their-own-beside-the-kikan-binding.md)).
 
+`packs/danwa-distribution` is the distribution for one operator whose agents talk through Danwa.
+It composes `standaloneDanwaPack`, which is `danwaPack` with the `danwa-grants` authority, into
+`shikigami-danwa-worker`, `shikigami-danwa-consume-events` and the `shikigami-danwa` command. It
+has no scheduler, and only its consumer links Kafka. That authority allows Danwa posts and
+nothing else, and no other distribution registers it
+([ADR-157](../adr/0157-a-danwa-distribution-authorizes-its-own-posts-and-nothing-else.md)). The
+rule above holds it to the same boundary. [Its guide](../user/danwa-agents.md) runs it from an
+empty database.
+
 `packs/machine-pack` is the *machine pack* (MasterPlan 21,
 [ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md)).
 It has four libraries:

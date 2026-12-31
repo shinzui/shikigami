@@ -49,6 +49,7 @@ up PostgreSQL, use [Getting Started](getting-started.md).
 | Automate a multi-repository procedure | [Playbooks](playbooks.md) and the [modernization campaign](../../agents/campaigns/keiro-modernization/keiro-modernization.dhall) |
 | Extend an executable with compiled behavior | [Flow packs](flows.md#flow-packs), [typed decisions](typed-decisions.md), [package architecture](../architecture/packages.md) |
 | Let a Flow cite committed repository files | [Reading pinned repository evidence](flows.md#reading-pinned-repository-evidence), [operator setup](../operations/repository-evidence.md) |
+| Answer mentions in a Danwa thread, without Kikan | [Agents in Danwa threads](danwa-agents.md) |
 | Run a Kikan integration | [Kikan outputs and grants](sinks.md), [stream detectors](detectors.md), [living-loop walkthrough](living-loop.md) |
 | Explain a wait or inspect token and cost coverage | [Local run graphs](local-operator.md#what-you-granted-and-what-happened), [model usage](local-operator.md#inspect-model-usage) |
 | Submit work or follow its outcome | [Public HTTP API](http-api.md), [CLI reference](cli.md), [memory and sessions](memory.md) |

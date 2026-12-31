@@ -57,8 +57,8 @@ author fix applies in the Kikan distribution.
 ## Progress
 
 - [x] M1. A standalone distribution takes a mention from a live Danwa server, runs the agent and is authorized to send the reply. What Danwa answers is recorded. (2026-12-30)
-- [ ] M2. The reply appears in the live thread under the addressed agent's participant, and new threads work too.
-- [ ] M3. The setup guide, ADR and live transcript are published.
+- [x] M2. The reply appears in the live thread under the addressed agent's participant, and new threads work too.
+- [x] M3. The setup guide, ADR and live transcript are published.
 
 
 ## Surprises & Discoveries
@@ -119,6 +119,17 @@ Found while implementing M1, on 2026-12-30:
   package rule and exposed one old case: `shikigami-core:postgres-fixtures`, a library of test
   fixtures, uses the migrations test support. The rule now names it as a fixture library that
   only test suites may depend on.
+- The newer `danwa-core` needs a fourth package, `danwa-migrations`, for its `configuration`
+  library. It joins `cabal.project` and the cohort. No constraint line changed, so the pin was
+  raised.
+- Danwa's typed client refuses its own server's `204` answers, because they carry no content
+  type. Joining a fresh thread would have failed after the server had applied it. The pack reads
+  that one answer as success (FRIC-170). The fix belongs in `mori://shinzui/danwa`.
+- The newer client also reads Danwa's declared error bodies, so a proxy's 503 in another format
+  became an unreadable response, which is permanent. The kernel's typed-client runner now
+  classifies an unreadable error answer by its status.
+- Five mentions were answered in 3.4 to 3.9 seconds, inside the expected two to four.
+- The first run of the guide stopped at its own migration step. It now sets `DATABASE_URL`.
 - Port 8080 was in use on this machine, so the live runs put Danwa on 8097.
 
 

@@ -181,15 +181,20 @@ Then start the worker with Danwa HTTP settings:
 ```bash
 $ cabal run kikan-shikigami-worker -- --agents agents \
     --set sinks.danwa.base_url=http://localhost:8080 \
-    --set sinks.danwa.agent_participant=part_shikigami
+    --set sinks.danwa.agent_participant=part_01h455vb4pex5vsknk084sn02q
 ```
 
 The sample `agents/danwa-heartbeat.dhall` listens for
 `danwa.message-addressed-to-agent`, which the Kikan binding's Danwa conversation channel serves, and
-replies through a `danwa.conversation` output. Run the worker as `kikan-shikigami-worker`: the stock
+replies through a `danwa.conversation` output, as the participant that was mentioned.
+`sinks.danwa.agent_participant` is who the agent speaks as in a thread it opens itself, and must
+be a Danwa participant id. Run the worker as `kikan-shikigami-worker`: the stock
 worker registers no conversation channel. Shikigami only
 uses Danwa's public integration topic and HTTP API in this path. It never reads Danwa's
 database, event store, read models, or outbox tables.
+
+To answer mentions without the Kikan services, use the
+[Danwa distribution](danwa-agents.md).
 
 ## Delegation
 

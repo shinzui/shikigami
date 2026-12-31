@@ -184,7 +184,7 @@ executables do; a stock executable refuses it as unknown.
 | `sinks.kizashi.default_recipient` | `recipient_default` | `SHIKIGAMI_SINKS_KIZASHI_DEFAULT_RECIPIENT` | Recipient used when a declared signal names none. Exact C13 target ids cannot contain `:` or `#`. |
 | `sinks.kanmon.base_url` | `http://localhost:8090` | `SHIKIGAMI_SINKS_KANMON_BASE_URL` | Base URL of Kanmon's guarded channel-action service. |
 | `sinks.danwa.base_url` | `http://localhost:8080` | `SHIKIGAMI_SINKS_DANWA_BASE_URL` | Base URL of the danwa conversation server. |
-| `sinks.danwa.agent_participant` | `part_shikigami` | `SHIKIGAMI_SINKS_DANWA_AGENT_PARTICIPANT` | danwa participant id Shikigami authors messages as. |
+| `sinks.danwa.agent_participant` | `part_shikigami` | `SHIKIGAMI_SINKS_DANWA_AGENT_PARTICIPANT` | Danwa participant id Shikigami speaks as when the output names no author, such as in a thread it opens. A reply to a mention comes from the mentioned participant instead. The default is a placeholder: a message sent as it fails, naming this key. |
 | `sinks.rei.base_url` | *(none)* | `SHIKIGAMI_SINKS_REI_BASE_URL` | Base URL of a rei ingestion endpoint. The one service URL with no default, because rei has no HTTP surface yet; unset means `rei.action` outputs fail visibly instead of silently. |
 | `credentials.sinks.kawa.token` | *(none — secret)* | `SHIKIGAMI_KAWA_TOKEN` | Optional bearer token sent only to the configured kawa host. |
 | `credentials.sinks.kizashi.token` | *(none — secret)* | `SHIKIGAMI_KIZASHI_TOKEN` | Optional bearer token sent only to the configured kizashi host. |

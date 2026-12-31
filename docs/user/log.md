@@ -1,5 +1,10 @@
 # Bundle Update Log
 
+## 2026-12-30
+
+* **Update**: Added [DOC-27](danwa-agents.md), from an empty database to an agent's answer in a Danwa thread with `packs/danwa-distribution`. The living-loop guide says that an answer comes from the mentioned participant and that `sinks.danwa.agent_participant` must be a Danwa participant id ([ExecPlan 180](../plans/180-run-a-danwa-agent-without-kikan.md)).
+* **Validation scope**: The guide's own commands were run against a live Danwa server and broker ([transcript](../evidence/plan-180/first-answer.md)).
+
 ## 2026-12-28
 
 - Added [DOC-26](agent-operations.md) for fleet observation, approvals,
