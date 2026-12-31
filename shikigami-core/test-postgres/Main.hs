@@ -10,6 +10,7 @@ import Shikigami.AppSpec qualified as AppSpec
 import Shikigami.ApprovalObservationSpec qualified as ApprovalObservationSpec
 import Shikigami.CampaignRecoverySpec qualified as Campaign
 import Shikigami.CodingAgentFlowSpec qualified as CodingAgentFlowSpec
+import Shikigami.ConversationRoundSpec qualified as ConversationRoundSpec
 import Shikigami.DecisionEvidenceSpec qualified as DecisionEvidenceSpec
 import Shikigami.DecisionExecutionSpec qualified as DecisionExecutionSpec
 import Shikigami.DecisionWorkflowSpec qualified as DecisionWorkflowSpec
@@ -77,6 +78,7 @@ suite = withShikigamiMigratedSuite \databaseFixture -> do
           IndexSpec.tests databaseFixture,
           LedgerSpec.tests databaseFixture,
           AgentWorkflowSpec.tests databaseFixture,
+          ConversationRoundSpec.tests databaseFixture,
           DecisionExecutionSpec.tests databaseFixture,
           DecisionEvidenceSpec.tests databaseFixture,
           DecisionWorkflowSpec.tests databaseFixture,

@@ -19,6 +19,8 @@ module Shikigami.Telemetry.Metrics
     recordPackEvent,
     recordPackGauge,
     recordActionRecordEvent,
+    recordPeerWakes,
+    recordWakeDelay,
   )
 where
 
@@ -36,12 +38,15 @@ import OpenTelemetry.Attributes
 import OpenTelemetry.Metric.Core
   ( Counter,
     Gauge,
+    Histogram,
     Meter,
     counterAdd,
     defaultAdvisoryParameters,
     gaugeRecord,
+    histogramRecord,
     meterCreateCounterInt64,
     meterCreateGaugeInt64,
+    meterCreateHistogram,
   )
 import OpenTelemetry.Trace.Core (InstrumentationLibrary (..))
 
@@ -58,7 +63,9 @@ data ShikigamiMetrics = ShikigamiMetrics
     streamDispositions :: !(Counter Int64),
     packEvents :: !(Counter Int64),
     packGauges :: !(Gauge Int64),
-    recordEvents :: !(Counter Int64)
+    recordEvents :: !(Counter Int64),
+    peerWakes :: !(Counter Int64),
+    wakeDelay :: !Histogram
   }
 
 -- | Instrumentation scope shared by every process. Process identity belongs in
@@ -86,7 +93,9 @@ newShikigamiMetrics meter = liftIO do
   packEvents <- counter "shikigami.pack.events" "Events a flow pack's interpreter counted, by pack and event."
   recordEvents <- meterCreateCounterInt64 meter "shikigami.record.events" (Just "{event}") (Just "Action record events by kind and decision; append_failed counts refused unrecorded actions.") defaultAdvisoryParameters
   packGauges <- meterCreateGaugeInt64 meter "shikigami.pack.gauges" Nothing (Just "Levels a flow pack asked the worker to sample, by pack and gauge; absent until the pack has one to report.") defaultAdvisoryParameters
-  pure ShikigamiMetrics {packGauges, runsStarted, runsCompleted, runsFailed, runsRetried, runsDeadLettered, queueDepth, consumerRecords, streamDispositions, packEvents, recordEvents}
+  peerWakes <- meterCreateCounterInt64 meter "shikigami.conversation.peer_wakes" (Just "{wake}") (Just "Peers that agents' replies asked to wake, by decision: granted or limit_reached.") defaultAdvisoryParameters
+  wakeDelay <- meterCreateHistogram meter "shikigami.conversation.wake_delay_seconds" (Just "s") (Just "Time from the mention of an agent to the start of its turn, by whether a person or an agent wrote the message.") defaultAdvisoryParameters
+  pure ShikigamiMetrics {peerWakes, wakeDelay, packGauges, runsStarted, runsCompleted, runsFailed, runsRetried, runsDeadLettered, queueDepth, consumerRecords, streamDispositions, packEvents, recordEvents}
   where
     counter name description =
       meterCreateCounterInt64 meter name (Just "{run}") (Just description) defaultAdvisoryParameters
@@ -161,3 +170,14 @@ recordPackGauge metrics pack gauge level =
 recordActionRecordEvent :: (MonadIO m) => ShikigamiMetrics -> Text -> Text -> m ()
 recordActionRecordEvent metrics kind decision =
   liftIO (counterAdd metrics.recordEvents 1 (attributes (attr "record.kind" kind <> attr "decision" decision)))
+
+-- | Peers one reply asked to wake, all under one decision.
+recordPeerWakes :: (MonadIO m) => ShikigamiMetrics -> Text -> Int64 -> m ()
+recordPeerWakes metrics decision count =
+  liftIO (counterAdd metrics.peerWakes count (attributes (attr "decision" decision)))
+
+-- | How long a turn waited, from the mention to its start. The speaker is
+-- @person@ or @agent@.
+recordWakeDelay :: (MonadIO m) => ShikigamiMetrics -> Text -> Double -> m ()
+recordWakeDelay metrics speaker seconds =
+  liftIO (histogramRecord metrics.wakeDelay seconds (attributes (attr "speaker" speaker)))

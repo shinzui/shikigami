@@ -3,6 +3,7 @@
 
 module Shikigami.Agent.Conversation
   ( ConversationEnv (..),
+    ConversationEvent (..),
     ConversationTurnFailure (..),
     ConversationSubmission (..),
     submitConversationTurnWithExecution,
@@ -28,13 +29,14 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseMaybe)
 import Data.Bifunctor (first)
-import Data.Foldable (traverse_)
+import Data.Foldable (toList, traverse_)
 import Data.Generics.Labels ()
 import Data.List (find)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
-import Data.Time (NominalDiffTime, addUTCTime)
+import Data.Time (NominalDiffTime, addUTCTime, diffUTCTime)
 import Data.UUID.V5 qualified as UUID.V5
 import Effectful (Eff, IOE, (:>))
 import Effectful.Error.Static (Error)
@@ -83,8 +85,10 @@ import Kiroku.Store.Effect.Resource (KirokuStoreResource)
 import Kiroku.Store.Error (StoreError)
 import Kiroku.Store.Transaction (runTransaction)
 import Kiroku.Store.Types (EventId)
-import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, InboundMessage (..), channelForAgent)
+import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, InboundMessage (..), channelDirectory, channelForAgent, channelReply, channelThreadReader)
 import Shikigami.Agent.Conversation.Lane (Lane (..), LaneBusy (..), LaneScope (..), claimLane, conversationEpochOfWorkflowId, conversationWorkflowId, conversationWorkflowName, endLaneEpoch, laneBusyDetail, laneOfWorkflow, laneSession, laneTurnId, rememberLaneSession)
+import Shikigami.Agent.Conversation.Peer (Peer (..), PeerDirectory, ProposedAddress (..), Speaker (..), ThreadMessage (..), ThreadReader (..), addressedPeers, directoryWakeLimit, peerForAgent, speakerOfParticipant, threadContentLimit, threadMessageLimit)
+import Shikigami.Agent.Conversation.Round (Reservation (..), WakeDecision (..), reserveWakes)
 import Shikigami.Agent.Decl (AgentDecl (..), IdentityDecl (..), requestedOverlays)
 import Shikigami.Agent.Decl qualified as Agent
 import Shikigami.Agent.DeclarationValue
@@ -143,6 +147,7 @@ import Shikigami.Sink.Types (SinkOutcome (Delivered, Enqueued), SinkResult (..))
 import Shikigami.WorkerSession.Tools qualified as WorkerTools
 import Shikigami.Workflow.Identity (awakeableOwner)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
+import System.Timeout (timeout)
 
 data ConversationEnv = ConversationEnv
   { appEnv :: !AppEnv,
@@ -166,9 +171,32 @@ data ConversationEnv = ConversationEnv
     -- | The conversation channels the composition's packs register; an agent
     -- converses in the one its event trigger names.
     channels :: !ConversationChannels,
-    directory :: !DirectoryHandle
+    directory :: !DirectoryHandle,
+    -- | Told what happens in turns, for metrics and logs. A repeated step may
+    -- tell it the same turn's start twice.
+    observe :: !(ConversationEvent -> IO ())
   }
   deriving stock (Generic)
+
+-- | What a turn reports to its process.
+data ConversationEvent
+  = -- | A turn started this long after its agent was mentioned.
+    TurnStarted !Speaker !NominalDiffTime
+  | -- | Peers a reply addressed were woken, or the round had no wakes left.
+    PeerWakesDecided
+      { lane :: !Lane,
+        messageId :: !(DeclarationCoordinate "conversation-message"),
+        round :: !Int,
+        decision :: !WakeDecision,
+        addressed :: ![AgentName]
+      }
+  | -- | A reply began a line with a name this agent may not address.
+    AddressNotPermitted
+      { lane :: !Lane,
+        messageId :: !(DeclarationCoordinate "conversation-message"),
+        named :: !Text
+      }
+  deriving stock (Eq, Show)
 
 conversationRunTimeout :: ConversationEnv -> Duration "agent-run"
 conversationRunTimeout ConversationEnv {runTimeout = timeout} = timeout
@@ -899,6 +927,9 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
   sid <- step (StepName "resolve-session") (liftIO (requireRight =<< resolveSession env recordedIdentity lane))
   userTurn <-
     step (StepName "record-user") do
+      liftIO do
+        now <- getCurrentTime
+        env.observe (TurnStarted (maybe SpeakerPerson (`speakerOfParticipant` msg.author) (turnPeers env decl)) (diffUTCTime now msg.occurredAt))
       (_, workflow) <- currentWorkflow
       generation <- currentRunGeneration
       let message = declarationCoordinateText msgMessageId
@@ -947,7 +978,8 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
         Right (Just _) -> pure (Left "objective work requires durable Skill execution")
         Right Nothing -> step (StepName "run-behavior-v2") do
           prior <- liftIO (loadTurns env sid)
-          liftIO (runBehaviorAttempt (durationTime (conversationRunTimeout env)) active decl (triggerOnly (behaviorPayload msg prior)))
+          payload <- liftIO (peerAwarePayload env decl msg (behaviorPayload msg prior))
+          liftIO (runBehaviorAttempt (durationTime (conversationRunTimeout env)) active decl (triggerOnly payload))
   case outputE of
     Left err -> pure (Left err)
     Right output -> do
@@ -957,7 +989,8 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
           turns <- liftIO (loadTurns env sid)
           let RecordedTurn {turnIndex = userTurnIndex} = userTurn
           channel <- maybe (liftIO (ioError (userError (Text.unpack (noChannelDetail decl))))) pure (channelForAgent env.channels decl)
-          assistantAndReplyE <- recordAssistantTurnAndEnqueueReply env.outputs channel lane ((.directory) env) ((.grants) env) recordedIdentity decl sid msg replyText (conversationTurnIndexNumber userTurnIndex) turns
+          reply <- decideReply env channel lane decl msg replyText
+          assistantAndReplyE <- recordAssistantTurnAndEnqueueReply env.outputs reply lane ((.directory) env) ((.grants) env) recordedIdentity decl sid msg replyText (conversationTurnIndexNumber userTurnIndex) turns
           (recordedTurn, recordedReply) <- either (liftIO . ioError . userError . Text.unpack) pure assistantAndReplyE
           pure AssistantTurnAndReply {assistantTurn = recordedTurn, assistantReply = recordedReply}
       let replyMessageId = sinkResultDetail sinkResult
@@ -1011,11 +1044,11 @@ runConversationSkillStep env recordedIdentity decl msg sid userTurn profile sele
             skillDir = SkillDir (Text.unpack (declarationCoordinateText path)),
             input = do
               prior <- loadTurns env sid
+              payload <- peerAwarePayload env decl msg case behaviorPayload msg [] of
+                Aeson.Object fields -> Aeson.Object (KeyMap.delete "turns" fields)
+                value -> value
               pure do
                 history <- traverse historicalTurn (filter (\row -> row.turnIndex < conversationTurnIndexNumber userTurn.turnIndex) prior)
-                let payload = case behaviorPayload msg [] of
-                      Aeson.Object fields -> Aeson.Object (KeyMap.delete "turns" fields)
-                      value -> value
                 Right (ExecutionStart.SkillInput (triggerOnly payload) history)
           }
   admitted <- step (StepName "admit-conversation-skill") (liftIO ((if useObjectives then ExecutionStart.admitObjectiveSkillExecution loadObjectives runtime describe assignment else ExecutionStart.admitSkillExecution runtime describe assignment) >>= executionResult))
@@ -1194,6 +1227,59 @@ loadConversationResult env lane messageId = do
           Just result <- [parseMaybe Aeson.parseJSON value],
           (.userTurnId) result == wantedUserTurnId
         ]
+
+-- | The directory of the channel this agent converses in, when there is one.
+turnPeers :: ConversationEnv -> AgentDecl -> Maybe PeerDirectory
+turnPeers env decl = channelForAgent env.channels decl >>= channelDirectory env.channels . (.eventType)
+
+-- | What an agent with peers is told besides the message: who wrote it, whom
+-- it may address, and the thread. Its own turns hold only what was addressed to
+-- it, so a peer that has just been woken would not know what a person asked.
+--
+-- Thread text is evidence, like the message, and gives no authority. A thread
+-- that cannot be read delays the turn: an answer without it would be worse.
+peerAwarePayload :: ConversationEnv -> AgentDecl -> InboundMessage -> Value -> IO Value
+peerAwarePayload env decl msg payload = case (turnPeers env decl, payload) of
+  (Just peers, Aeson.Object fields) -> do
+    earlier <- maybe (pure (Left "no thread reader is open")) readEarlier reader
+    thread <- either (\detail -> throwIO (TransientBehaviorFailure ("the conversation's thread could not be read: " <> boundedBehaviorDetail detail))) pure earlier
+    pure (Aeson.Object (fields <> KeyMap.fromList ["from" .= speaker peers msg.author, "mayAddress" .= maybe [] (map agentNameText . Set.toAscList . (.mayAddress)) (peerForAgent peers decl.name), "thread" .= map (entry peers) thread]))
+  _ -> pure payload
+  where
+    reader = channelForAgent env.channels decl >>= channelThreadReader env.channels . (.eventType)
+    -- One more than is shown, because the message being answered is among them.
+    readEarlier open =
+      maybe (Left "it took too long") (fmap (takeEnd threadMessageLimit . filter ((/= msg.messageId) . (.messageId))))
+        <$> timeout 5000000 (open.latest msg.conversationId (threadMessageLimit + 1))
+    takeEnd count values = drop (length values - count) values
+    speaker peers participant = case speakerOfParticipant peers participant of
+      SpeakerAgent name -> Aeson.object ["kind" .= ("agent" :: Text), "name" .= agentNameText name]
+      SpeakerPerson -> Aeson.object ["kind" .= ("person" :: Text)]
+    entry peers earlier =
+      Aeson.object
+        [ "messageId" .= earlier.messageId,
+          "from" .= speaker peers earlier.author,
+          "content" .= Text.take threadContentLimit earlier.content,
+          "postedAt" .= earlier.postedAt
+        ]
+
+-- | The output that posts this reply. The wakes it spends are reserved first,
+-- in a transaction of their own: a repeat after a crash reads the same decision
+-- and builds the same output.
+decideReply :: (IOE :> es, Store :> es) => ConversationEnv -> ConversationChannel -> Lane -> AgentDecl -> InboundMessage -> Text -> Eff es OutputDecl
+decideReply env channel lane decl msg replyText = case channelDirectory env.channels channel.eventType of
+  Nothing -> pure (channelReply channel msg [])
+  Just peers -> do
+    let proposed = addressedPeers peers decl.name replyText
+        permitted = [peer | Permitted peer <- proposed]
+    now <- liftIO getCurrentTime
+    reserved <- runTransaction (reserveWakes (directoryWakeLimit peers) lane msg (speakerOfParticipant peers msg.author) permitted now)
+    unless reserved.repeated $ liftIO do
+      forM_ [named | NotPermitted named <- proposed] \named -> env.observe AddressNotPermitted {lane, messageId = msg.messageId, named}
+      unless (null permitted) (env.observe PeerWakesDecided {lane, messageId = msg.messageId, round = reserved.round, decision = reserved.decision, addressed = (.agent) <$> permitted})
+    pure $ channelReply channel msg case reserved.decision of
+      WakesGranted names -> mapMaybe (peerForAgent peers) (toList names)
+      _ -> []
 
 replySinkStepName :: Text -> StepName
 replySinkStepName msgMessageId =
@@ -1403,7 +1489,7 @@ recordTurnOnce env recordedIdentity sid turnId desiredIndex role content turns =
 
 recordAssistantTurnAndEnqueueReply ::
   OutputRegistry ->
-  ConversationChannel ->
+  OutputDecl ->
   Lane ->
   (IOE :> es, Store :> es, KirokuStoreResource :> es, Error StoreError :> es) =>
   DirectoryHandle ->
@@ -1416,16 +1502,16 @@ recordAssistantTurnAndEnqueueReply ::
   Int ->
   [TurnRow] ->
   Eff es (Either Text (RecordedTurn, SinkResult))
-recordAssistantTurnAndEnqueueReply registry channel lane directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText userTurnIndex turns =
+recordAssistantTurnAndEnqueueReply registry reply lane directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText userTurnIndex turns =
   case find (\TurnRow {turnId = existingTurnId} -> existingTurnId == turnId) turns of
     Just TurnRow {turnIndex = existingTurnIndex} -> do
       accepted <- either (liftIO . ioError . userError . Text.unpack) pure (recordedTurnView turnId existingTurnIndex)
       now <- liftIO getCurrentTime
-      prepared <- liftIO (prepareConversationReplySinkIntent registry channel lane directoryHandle grantSource recordedIdentity decl sid msg replyText now)
+      prepared <- liftIO (prepareConversationReplySinkIntent registry reply lane directoryHandle grantSource recordedIdentity decl sid msg replyText now)
       pure (Right (accepted, AgentWorkflow.preparedSinkResult prepared))
     Nothing -> do
       now <- liftIO getCurrentTime
-      prepared <- liftIO (prepareConversationReplySinkIntent registry channel lane directoryHandle grantSource recordedIdentity decl sid msg replyText now)
+      prepared <- liftIO (prepareConversationReplySinkIntent registry reply lane directoryHandle grantSource recordedIdentity decl sid msg replyText now)
       existing <- Session.getById shikigamiMemorySpace sid
       case existing of
         Left err -> pure (Left (Text.pack (show err)))
@@ -1476,7 +1562,7 @@ recordAssistantTurnAndEnqueueReply registry channel lane directoryHandle grantSo
 
 prepareConversationReplySinkIntent ::
   OutputRegistry ->
-  ConversationChannel ->
+  OutputDecl ->
   Lane ->
   DirectoryHandle ->
   GrantSource ->
@@ -1487,7 +1573,7 @@ prepareConversationReplySinkIntent ::
   Text ->
   UTCTime ->
   IO AgentWorkflow.PreparedSinkIntent
-prepareConversationReplySinkIntent registry channel lane directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText now =
+prepareConversationReplySinkIntent registry reply lane directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText now =
   AgentWorkflow.prepareSinkIntent
     registry
     directoryHandle
@@ -1504,7 +1590,7 @@ prepareConversationReplySinkIntent registry channel lane directoryHandle grantSo
     -- The shared intent preparation path therefore derives no activity-backed
     -- recipient or channel-egress metadata.
     Nothing
-    (channel.replyOutput msg)
+    reply
     (Aeson.object ["reply" .= replyText])
     now
 

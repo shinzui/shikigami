@@ -11,7 +11,7 @@ module DanwaPack.Output
 where
 
 import Control.Monad (void)
-import DanwaPack.Output.Client (DanwaError, danwaErrorIsPermanent, renderDanwaError, runDanwaWithHeaders)
+import DanwaPack.Output.Client (DanwaError, danwaErrorIsPermanent, renderDanwaContent, renderDanwaError, runDanwaWithHeaders)
 import DanwaPack.Outputs
 import DanwaPack.Settings (DanwaConfig (..), DanwaEndpoint (..), loadDanwaEndpoint)
 import Data.Aeson (Value (Null))
@@ -19,7 +19,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Servant.Client (ClientEnv, mkClientEnv, parseBaseUrl)
-import Shikigami.Agent.Conversation.Peer (Peer (..), PeerDirectory, peerForAgent)
+import Shikigami.Agent.Conversation.Peer (Peer (..), PeerDirectory, ProposedAddress (..), addressedPeers, peerForAgent)
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Name (AgentName)
 import Shikigami.Output
@@ -75,7 +75,7 @@ danwaConversationAdapter service =
     target DanwaConversationOutput {topic, thread} = maybe topic (\DanwaTarget {conversationId} -> declarationCoordinateText conversationId) thread :| []
     dispatch delivery config =
       either danwaFailure (Delivered . declarationCoordinate . declarationCoordinateText)
-        <$> runDanwaWithHeaders service.client delivery.traceHeaders (speaking service delivery.agent) delivery.receipts config delivery.result
+        <$> runDanwaWithHeaders service.client delivery.traceHeaders (speaking service delivery.agent) delivery.receipts (waking service delivery.agent delivery.result config) delivery.result
 
 -- | An agent the operator lists speaks as its own participant. Any other speaks
 -- as the configured one.
@@ -83,6 +83,19 @@ speaking :: DanwaService -> AgentName -> DanwaConfig
 speaking DanwaService {config, peers} agent = case peers >>= (`peerForAgent` agent) of
   Just peer -> config {agentParticipant = declarationCoordinate (declarationCoordinateText peer.participant)}
   Nothing -> config
+
+-- | A new thread wakes the peers its opening message addresses. A reply's
+-- mentions were decided, and counted, before it was sent.
+waking :: DanwaService -> AgentName -> Value -> DanwaConversationOutput -> DanwaConversationOutput
+waking DanwaService {peers} agent result output = case (output.thread, peers) of
+  (Nothing, Just directory) ->
+    output
+      { mentions =
+          [ DanwaMention {participant = declarationCoordinate (declarationCoordinateText peer.participant), member = False}
+          | Permitted peer <- addressedPeers directory agent (renderDanwaContent result)
+          ]
+      }
+  _ -> output
 
 danwaFailure :: DanwaError -> SinkOutcome
 danwaFailure failure

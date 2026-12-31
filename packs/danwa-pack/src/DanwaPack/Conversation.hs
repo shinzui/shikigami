@@ -12,16 +12,22 @@ module DanwaPack.Conversation
   ( AddressedMessage (..),
     addressedMessageEventType,
     danwaChannel,
+    danwaThreadReader,
     inboundMessage,
   )
 where
 
-import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaTarget (..), danwaConversationOutput)
+import DanwaPack.Output (DanwaService (..), loadDanwaService)
+import DanwaPack.Output.Client (latestMessages, renderDanwaError)
+import DanwaPack.Outputs (DanwaConversationOutput (..), DanwaMention (..), DanwaTarget (..), danwaConversationOutput)
 import DanwaPack.Settings (danwaPeers)
 import Data.Aeson (withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
+import Data.Bifunctor (first)
+import Data.Foldable (toList)
 import Data.Text qualified as Text
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), InboundMessage (..))
+import Shikigami.Agent.Conversation.Peer (Peer (..), ThreadReader (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Prelude hiding ((.=))
 
@@ -83,22 +89,36 @@ danwaChannel =
       decodeMessage = \payload -> case Aeson.fromJSON payload of
         Aeson.Success addressed -> Right (inboundMessage addressed)
         Aeson.Error problem -> Left ("not a Danwa addressed message: " <> Text.take 256 (Text.pack problem)),
-      replyOutput = \message ->
+      replyOutput = danwaConversationOutput . replyTo,
+      peerReplyOutput = \message peers ->
         danwaConversationOutput
-          DanwaConversationOutput
-            { topic = "danwa-conversation",
-              thread =
-                Just
-                  DanwaTarget
-                    { conversationId = declarationCoordinate (declarationCoordinateText message.conversationId),
-                      parentMessageId = Just (declarationCoordinate (declarationCoordinateText message.messageId))
-                    },
-              -- Whoever was addressed answers: the mention made that
-              -- participant a member of the conversation.
-              author = Just (declarationCoordinate (declarationCoordinateText message.agentParticipantId))
+          (replyTo message)
+            { mentions =
+                -- Whoever wrote the message has posted here, so it has joined.
+                [ DanwaMention {participant = retag peer.participant, member = peer.participant == message.author}
+                | peer <- toList peers
+                ]
             },
-      peerDirectory = danwaPeers
+      peerDirectory = danwaPeers,
+      threadReader = fmap (fmap danwaThreadReader) . loadDanwaService
     }
+
+-- | A reply under the message it answers. Whoever was addressed answers: the
+-- mention made that participant a member of the conversation.
+replyTo :: InboundMessage -> DanwaConversationOutput
+replyTo message =
+  DanwaConversationOutput
+    { topic = "danwa-conversation",
+      thread = Just DanwaTarget {conversationId = retag message.conversationId, parentMessageId = Just (retag message.messageId)},
+      author = Just (retag message.agentParticipantId),
+      mentions = []
+    }
+
+danwaThreadReader :: DanwaService -> ThreadReader
+danwaThreadReader service = ThreadReader \conversation count -> first renderDanwaError <$> latestMessages service.client conversation count
+
+retag :: DeclarationCoordinate a -> DeclarationCoordinate b
+retag = declarationCoordinate . declarationCoordinateText
 
 -- | The kernel's view of an addressed message. Danwa's embellishment and
 -- mention ids stay on Danwa's side: the conversation loop needs neither.
@@ -113,6 +133,3 @@ inboundMessage addressed =
       agentParticipantId = retag addressed.agentParticipantId,
       occurredAt = addressed.occurredAt
     }
-  where
-    retag :: DeclarationCoordinate a -> DeclarationCoordinate b
-    retag = declarationCoordinate . declarationCoordinateText

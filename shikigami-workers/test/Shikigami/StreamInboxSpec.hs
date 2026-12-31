@@ -595,6 +595,8 @@ chatChannels =
               Left problem -> Left (Text.pack problem)
               Right message -> Right message,
             replyOutput = \_ -> error "the intake asks for no reply",
+            peerReplyOutput = \_ _ -> error "the intake asks for no reply",
+            threadReader = \_ -> error "the intake reads no thread",
             peerDirectory = \_ -> Right (either (error . show) Just (mkPeerDirectory defaultWakeLimit [peer "planner" "p1", peer "researcher" "p2"]))
           }
       ]

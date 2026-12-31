@@ -46,6 +46,7 @@ import Data.Aeson qualified as Aeson
 import Data.Foldable (traverse_)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
 import Data.Time (NominalDiffTime)
 import Hasql.Pool (Pool)
 import Keiro.Telemetry (KeiroMetrics)
@@ -53,7 +54,9 @@ import Shikigami.Agent.Approval qualified as Approval
 import Shikigami.Agent.Approval.Workflow qualified as ApprovalWorkflow
 import Shikigami.Agent.Conversation qualified as Conversation
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, channelDirectory, conversationChannelList, withChannelPeers)
-import Shikigami.Agent.Conversation.Peer (Peer (..), directoryPeers, directoryWakeLimit, wakeLimitCount)
+import Shikigami.Agent.Conversation.Lane (Lane (..))
+import Shikigami.Agent.Conversation.Peer (Peer (..), Speaker (..), directoryPeers, directoryWakeLimit, wakeLimitCount)
+import Shikigami.Agent.Conversation.Round (WakeDecision (..), wakeDecisionLabel)
 import Shikigami.Agent.Decl (AgentDecl (..), DelegationBudget, IdentityDecl (..), Trigger (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Agent.Loader (AgentLoadReport)
@@ -90,7 +93,7 @@ import Shikigami.Repository.Evidence.Settings (evidencePolicyRepositories, merge
 import Shikigami.RuntimePolicy
 import Shikigami.Sink (GrantSource)
 import Shikigami.Sink.GrantStore (withAuthority)
-import Shikigami.Telemetry.Metrics (ShikigamiMetrics)
+import Shikigami.Telemetry.Metrics (ShikigamiMetrics, recordPeerWakes, recordWakeDelay)
 import Shikigami.Trigger.Schedule (CatchUpPolicy, CronSchedule, cronExpressionText, parseCron)
 import Shikigami.Trigger.Scheduler qualified as Scheduler
 import Shikigami.WorkerSession.Transfer (WorkspaceProvider)
@@ -347,8 +350,23 @@ conversationEnv env =
       Conversation.grants = envGrants env,
       Conversation.outputs = env.outputs,
       Conversation.channels = env.conversations,
-      Conversation.directory = envDirectory env
+      Conversation.directory = envDirectory env,
+      Conversation.observe = observeConversation (envLogger env) (envMetrics env)
     }
+
+-- | Metrics carry no ids. Logs carry ids and names, and no message text.
+observeConversation :: Log.Logger -> ShikigamiMetrics -> Conversation.ConversationEvent -> IO ()
+observeConversation logger metrics = \case
+  Conversation.TurnStarted speaker waited ->
+    recordWakeDelay metrics (case speaker of SpeakerPerson -> "person"; SpeakerAgent _ -> "agent") (realToFrac waited)
+  Conversation.PeerWakesDecided {lane, messageId, round, decision, addressed} -> do
+    recordPeerWakes metrics (wakeDecisionLabel decision) (fromIntegral (length addressed))
+    let details = ["agent" .= lane.agent, "conversation" .= lane.conversationId, "message" .= messageId, "round" .= round, "addressed" .= addressed]
+    case decision of
+      WakeLimitReached -> Log.logInfo logger "conversation.peer_limit_reached" details
+      _ -> Log.logInfo logger "conversation.peers_addressed" details
+  Conversation.AddressNotPermitted {lane, messageId, named} ->
+    Log.logInfo logger "conversation.address_not_permitted" ["agent" .= lane.agent, "conversation" .= lane.conversationId, "message" .= messageId, "named" .= Text.take 128 named]
 
 objectiveRuntime :: WorkerEnv -> Objectives.ObjectiveRuntime
 objectiveRuntime env = Objectives.ObjectiveRuntime env.appEnv env.objectiveSettings env.directory env.actionAuthority (Just (Objectives.coordinationHost env.appEnv env.objectiveSettings env.directory env.actionAuthority env.agents env.delegationBudget env.workspaceTransfers))

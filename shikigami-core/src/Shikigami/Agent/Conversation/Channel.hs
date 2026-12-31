@@ -33,17 +33,22 @@ module Shikigami.Agent.Conversation.Channel
     channelPeers,
     withChannelPeers,
     channelDirectory,
+    openThreadReaders,
+    channelThreadReader,
+    channelReply,
   )
 where
 
 import Data.Aeson (Value, withObject, (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.List (find, nub)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Text qualified as Text
-import Shikigami.Agent.Conversation.Peer (PeerDirectory)
+import Shikigami.Agent.Conversation.Peer (Peer, PeerDirectory, ThreadReader)
 import Shikigami.Agent.Decl (AgentDecl (..), Trigger (..))
 import Shikigami.Agent.DeclarationValue
 import Shikigami.Output (OutputDecl)
+import Shikigami.Output.Registration (AdapterContext)
 import Shikigami.Pack.Setting (PackSettings)
 import Shikigami.Prelude hiding ((.=))
 
@@ -117,13 +122,20 @@ data ConversationChannel
         -- | The operator's directory of this channel's agents, from the pack's
         -- validated settings. 'Nothing' when the operator set none: every
         -- agent that declares the event type then answers every message.
-        peerDirectory :: !(PackSettings -> Either Text (Maybe PeerDirectory))
+        peerDirectory :: !(PackSettings -> Either Text (Maybe PeerDirectory)),
+        -- | The output that posts the reply and also wakes these peers.
+        peerReplyOutput :: !(InboundMessage -> NonEmpty Peer -> OutputDecl),
+        -- | Open the reader of this channel's threads, once, when a worker
+        -- starts and the operator has set a directory.
+        threadReader :: !(AdapterContext -> IO (Either Text ThreadReader))
       }
 
--- | A registered channel and, once 'withChannelPeers' has read them, its peers.
+-- | A registered channel, its peers once 'withChannelPeers' has read them, and
+-- its thread reader once 'openThreadReaders' has opened it.
 data RegisteredChannel = RegisteredChannel
   { channel :: !ConversationChannel,
-    peers :: !(Maybe PeerDirectory)
+    peers :: !(Maybe PeerDirectory),
+    reader :: !(Maybe ThreadReader)
   }
 
 -- | Sealed: every name and every event type is unique.
@@ -133,7 +145,7 @@ mkConversationChannels :: [ConversationChannel] -> Either Text ConversationChann
 mkConversationChannels channels
   | length (nub names) /= length names = Left ("two conversation channels share a name: " <> Text.intercalate ", " names)
   | length (nub events) /= length events = Left ("two conversation channels claim one event type: " <> Text.intercalate ", " events)
-  | otherwise = Right (ConversationChannels [RegisteredChannel {channel, peers = Nothing} | channel <- channels])
+  | otherwise = Right (ConversationChannels [RegisteredChannel {channel, peers = Nothing, reader = Nothing} | channel <- channels])
   where
     names = (.name) <$> channels
     events = (.eventType) <$> channels
@@ -154,13 +166,35 @@ channelPeers settings = \case
 withChannelPeers :: PackSettings -> ConversationChannels -> Either Text ConversationChannels
 withChannelPeers settings (ConversationChannels registered) = ConversationChannels <$> traverse resolve registered
   where
-    resolve RegisteredChannel {channel} = do
+    resolve RegisteredChannel {channel, reader} = do
       peers <- channelPeers settings channel
-      pure RegisteredChannel {channel, peers}
+      pure RegisteredChannel {channel, peers, reader}
+
+-- | Open the thread reader of every channel that has peers. Only a process
+-- that runs turns needs one.
+openThreadReaders :: AdapterContext -> ConversationChannels -> IO (Either Text ConversationChannels)
+openThreadReaders context (ConversationChannels registered) = fmap ConversationChannels . sequence <$> traverse open registered
+  where
+    open entry@RegisteredChannel {channel, peers} = case (channel, peers) of
+      (ConversationChannelWithPeers {threadReader}, Just _) -> fmap (\reader -> RegisteredChannel {channel, peers, reader = Just reader}) <$> threadReader context
+      _ -> pure (Right entry)
+
+-- | The reader 'openThreadReaders' opened for the channel of this event type.
+channelThreadReader :: ConversationChannels -> Text -> Maybe ThreadReader
+channelThreadReader channels wanted = registeredFor channels wanted >>= (.reader)
+
+-- | The output that posts a reply, waking these peers if there are any.
+channelReply :: ConversationChannel -> InboundMessage -> [Peer] -> OutputDecl
+channelReply channel message woken = case (channel, nonEmpty woken) of
+  (ConversationChannelWithPeers {peerReplyOutput}, Just peers) -> peerReplyOutput message peers
+  _ -> channel.replyOutput message
 
 -- | The peers 'withChannelPeers' read for the channel of this event type.
 channelDirectory :: ConversationChannels -> Text -> Maybe PeerDirectory
-channelDirectory (ConversationChannels registered) wanted = find ((== wanted) . (.channel.eventType)) registered >>= (.peers)
+channelDirectory channels wanted = registeredFor channels wanted >>= (.peers)
+
+registeredFor :: ConversationChannels -> Text -> Maybe RegisteredChannel
+registeredFor (ConversationChannels registered) wanted = find ((== wanted) . (.channel.eventType)) registered
 
 channelForEventType :: ConversationChannels -> Text -> Maybe ConversationChannel
 channelForEventType channels wanted = find ((== wanted) . (.eventType)) (conversationChannelList channels)

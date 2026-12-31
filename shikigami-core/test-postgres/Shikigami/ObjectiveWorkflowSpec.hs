@@ -158,6 +158,7 @@ conversationCreation fixture = Fixture.withConfiguredResourceFixture fixture id 
             agents = [declaration],
             outputs = unreachableOutputs,
             channels = fixtureChannels,
+            observe = const (pure ()),
             grants = StaticGrants (Map.singleton actor (Set.singleton danwaConversationKind)),
             directory
           }
@@ -272,6 +273,7 @@ oldShapeReplay fixture conversationCase = Fixture.withFixture fixture \env _ _ -
             agents = [declaration],
             outputs = unreachableOutputs,
             channels = fixtureChannels,
+            observe = const (pure ()),
             grants = StaticGrants (Map.singleton actor (Set.singleton danwaConversationKind)),
             directory
           }

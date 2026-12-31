@@ -573,6 +573,7 @@ tests fixture =
                     agents = [declaration],
                     outputs = unreachableOutputs,
                     channels = fixtureChannels,
+                    observe = const (pure ()),
                     grants = StaticGrants (Map.singleton (compatibilityIdentity (either (error . show) id (mkAgentName "router"))) (Set.singleton danwaConversationKind)),
                     directory = dependencies.directory
                   }

@@ -64,12 +64,15 @@ library
     aeson,
     base,
     containers,
+    crypton,
     danwa-api,
     danwa-client,
     danwa-core,
     danwa-pack:outputs,
     http-types,
     mtl,
+    relay-pagination,
+    relay-pagination-servant,
     servant-client,
     shikigami-core:flow-sdk,
     shikigami-core:pack-sdk,
@@ -88,6 +91,7 @@ library test-support
   build-depends:
     aeson,
     base,
+    bytestring,
     containers,
     danwa-api,
     danwa-core,
@@ -114,6 +118,7 @@ test-suite danwa-pack-test
     DanwaPack.AuthoritySpec
     DanwaPack.ConversationSpec
     DanwaPack.OutputSpec
+    DanwaPack.PeerPostSpec
     DanwaPack.PeersSpec
     DanwaPack.TypedClientSpec
 

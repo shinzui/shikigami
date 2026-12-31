@@ -4,6 +4,7 @@ Kikan.Shikigami.Binding.Outputs ChannelEgressOutput.channel
 Kikan.Shikigami.Binding.Outputs ChannelEgressOutput.conversationKey
 Kikan.Shikigami.Binding.Outputs DanwaConversationOutput
 Kikan.Shikigami.Binding.Outputs DanwaConversationOutput.author
+Kikan.Shikigami.Binding.Outputs DanwaConversationOutput.mentions
 Kikan.Shikigami.Binding.Outputs DanwaConversationOutput.thread
 Kikan.Shikigami.Binding.Outputs DanwaConversationOutput.topic
 Kikan.Shikigami.Binding.Outputs DanwaTarget

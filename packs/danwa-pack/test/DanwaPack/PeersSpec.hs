@@ -81,6 +81,6 @@ openedBy peers = do
   server <- newDanwaServer
   testWithApplication (pure (danwaApplication server)) \port -> do
     service <- testDanwaService DanwaConfig {baseUrl = "http://localhost:" <> Text.pack (show port), agentParticipant = declarationCoordinate agentParticipant}
-    result <- dispatchDanwa (danwaDispatch service {peers}) (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing}) (object ["reply" .= ("hello" :: Text)])
+    result <- dispatchDanwa (danwaDispatch service {peers}) (danwaConversationOutput DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing, mentions = []}) (object ["reply" .= ("hello" :: Text)])
     result.outcome @?= Delivered (declarationCoordinate postedMessage)
   fmap (.author) <$> postedMessages server

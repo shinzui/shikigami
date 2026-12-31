@@ -7,7 +7,9 @@ Shikigami.Agent.Approval.Workflow
 Shikigami.Agent.Catalog
 Shikigami.Agent.Conversation
 Shikigami.Agent.Conversation.Channel
+Shikigami.Agent.Conversation.Lane
 Shikigami.Agent.Conversation.Peer
+Shikigami.Agent.Conversation.Round
 Shikigami.Agent.Conversation.SessionIndex
 Shikigami.Agent.Decl
 Shikigami.Agent.DeclarationValue

@@ -21,6 +21,7 @@ import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Approval (ApprovalPolicySnapshot (..), renderApprovalChannel)
 import Shikigami.Agent.Approval.LocalInbox (localInboxDirectory, localInboxNotifier)
 import Shikigami.Agent.Approval.Workflow (ApprovalNotifier (..))
+import Shikigami.Agent.Conversation.Channel (openThreadReaders)
 import Shikigami.Agent.Decl (AgentDecl (..))
 import Shikigami.Agent.Loader (enabledAgentsFromReport, loadAgentsLoud)
 import Shikigami.Agent.Workflow qualified as AgentWorkflow
@@ -124,7 +125,7 @@ runWorkerCmdWith packs resumeBudget config = do
       agents <- enabledAgentsFromReport logger report
       Log.logInfo logger "worker.agents.loaded" ["count" .= length agents]
       refuseUndeployableAgents flows logger agents
-      conversations <- startConversationChannels logger config.packSettings flows agents
+      peered <- startConversationChannels logger config.packSettings flows agents
       let httpLimits =
             HttpLimits
               { requestBytes = (.httpRequestMaxBytes) config,
@@ -132,6 +133,7 @@ runWorkerCmdWith packs resumeBudget config = do
               }
           adapterContext = AdapterContext {logger, settings = config.packSettings, httpLimits}
           channelRegistrations = concatMap (.approvalChannels) packs
+      conversations <- openThreadReaders adapterContext peered >>= either (\problem -> Exit.die ("shikigami-worker: refusing to start; " <> Text.unpack problem)) pure
       -- Approval asks go through the channels the composed packs register,
       -- or the kernel's local inbox (plan 135, M3).
       approvalChannel <- either (\problem -> Exit.die ("shikigami-worker: refusing to start; " <> Text.unpack problem)) pure (chooseApprovalChannel channelRegistrations config.approvalChannel)

@@ -54,6 +54,7 @@ library internal
     Shikigami.Agent.Conversation.Channel
     Shikigami.Agent.Conversation.Lane
     Shikigami.Agent.Conversation.Peer
+    Shikigami.Agent.Conversation.Round
     Shikigami.Agent.Conversation.SessionIndex
     Shikigami.Agent.Decl
     Shikigami.Agent.DeclarationValue
@@ -609,6 +610,7 @@ library
     Shikigami.Agent.Conversation.Channel,
     Shikigami.Agent.Conversation.Lane,
     Shikigami.Agent.Conversation.Peer,
+    Shikigami.Agent.Conversation.Round,
     Shikigami.Agent.Conversation.SessionIndex,
     Shikigami.Agent.Decl,
     Shikigami.Agent.DeclarationValue,
@@ -1432,6 +1434,7 @@ test-suite shikigami-core-postgres-test
     Shikigami.ApprovalObservationSpec
     Shikigami.CampaignRecoverySpec
     Shikigami.CodingAgentFlowSpec
+    Shikigami.ConversationRoundSpec
     Shikigami.DecisionEvidenceSpec
     Shikigami.DecisionExecutionSpec
     Shikigami.DecisionWorkflowSpec

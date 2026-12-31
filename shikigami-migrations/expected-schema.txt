@@ -77,6 +77,19 @@ column	conversation_lanes.epoch	integer not null default 0
 column	conversation_lanes.scope	text not null
 column	conversation_lanes.session_id	text
 column	conversation_lanes.updated_at	timestamp with time zone not null default now()
+column	conversation_round_replies.addressed	text[] not null
+column	conversation_round_replies.agent_name	text not null
+column	conversation_round_replies.conversation_id	text not null
+column	conversation_round_replies.decided_at	timestamp with time zone not null
+column	conversation_round_replies.decision	text not null
+column	conversation_round_replies.message_id	text not null
+column	conversation_round_replies.round	integer not null
+column	conversation_rounds.conversation_id	text not null
+column	conversation_rounds.opener_at	timestamp with time zone
+column	conversation_rounds.opener_message_id	text
+column	conversation_rounds.round	integer not null
+column	conversation_rounds.updated_at	timestamp with time zone not null default now()
+column	conversation_rounds.wakes_used	integer not null
 column	conversation_sessions.conversation_id	text not null
 column	conversation_sessions.epoch	integer not null default 0
 column	conversation_sessions.session_id	text not null
@@ -747,6 +760,23 @@ constraint	conversation_lanes.conversation_lanes_pkey	PRIMARY KEY (conversation_
 constraint	conversation_lanes.conversation_lanes_scope_check	CHECK ((scope = ANY (ARRAY['conversation'::text, 'agent'::text])))
 constraint	conversation_lanes.conversation_lanes_scope_not_null	NOT NULL scope
 constraint	conversation_lanes.conversation_lanes_updated_at_not_null	NOT NULL updated_at
+constraint	conversation_round_replies.conversation_round_replies_addressed_not_null	NOT NULL addressed
+constraint	conversation_round_replies.conversation_round_replies_agent_name_not_null	NOT NULL agent_name
+constraint	conversation_round_replies.conversation_round_replies_conversation_id_not_null	NOT NULL conversation_id
+constraint	conversation_round_replies.conversation_round_replies_decided_at_not_null	NOT NULL decided_at
+constraint	conversation_round_replies.conversation_round_replies_decision_check	CHECK ((decision = ANY (ARRAY['none'::text, 'granted'::text, 'limit_reached'::text])))
+constraint	conversation_round_replies.conversation_round_replies_decision_not_null	NOT NULL decision
+constraint	conversation_round_replies.conversation_round_replies_message_id_not_null	NOT NULL message_id
+constraint	conversation_round_replies.conversation_round_replies_pkey	PRIMARY KEY (conversation_id, message_id, agent_name)
+constraint	conversation_round_replies.conversation_round_replies_round_not_null	NOT NULL round
+constraint	conversation_rounds.conversation_rounds_check	CHECK (((opener_message_id IS NULL) = (opener_at IS NULL)))
+constraint	conversation_rounds.conversation_rounds_conversation_id_not_null	NOT NULL conversation_id
+constraint	conversation_rounds.conversation_rounds_pkey	PRIMARY KEY (conversation_id)
+constraint	conversation_rounds.conversation_rounds_round_check	CHECK ((round >= 0))
+constraint	conversation_rounds.conversation_rounds_round_not_null	NOT NULL round
+constraint	conversation_rounds.conversation_rounds_updated_at_not_null	NOT NULL updated_at
+constraint	conversation_rounds.conversation_rounds_wakes_used_check	CHECK ((wakes_used >= 0))
+constraint	conversation_rounds.conversation_rounds_wakes_used_not_null	NOT NULL wakes_used
 constraint	conversation_sessions.conversation_sessions_conversation_id_not_null	NOT NULL conversation_id
 constraint	conversation_sessions.conversation_sessions_epoch_not_null	NOT NULL epoch
 constraint	conversation_sessions.conversation_sessions_pkey	PRIMARY KEY (conversation_id)
@@ -1548,6 +1578,9 @@ index	approval_observation_associations_pkey	CREATE UNIQUE INDEX approval_observ
 index	approval_observation_parent	CREATE INDEX approval_observation_parent ON shikigami.approval_observation_associations USING btree (parent_name, parent_id, review_id)
 index	conversation_lanes_one_conversation_lane	CREATE UNIQUE INDEX conversation_lanes_one_conversation_lane ON shikigami.conversation_lanes USING btree (conversation_id) WHERE (scope = 'conversation'::text)
 index	conversation_lanes_pkey	CREATE UNIQUE INDEX conversation_lanes_pkey ON shikigami.conversation_lanes USING btree (conversation_id, agent_name)
+index	conversation_round_replies_latest	CREATE INDEX conversation_round_replies_latest ON shikigami.conversation_round_replies USING btree (conversation_id, decided_at DESC)
+index	conversation_round_replies_pkey	CREATE UNIQUE INDEX conversation_round_replies_pkey ON shikigami.conversation_round_replies USING btree (conversation_id, message_id, agent_name)
+index	conversation_rounds_pkey	CREATE UNIQUE INDEX conversation_rounds_pkey ON shikigami.conversation_rounds USING btree (conversation_id)
 index	conversation_sessions_pkey	CREATE UNIQUE INDEX conversation_sessions_pkey ON shikigami.conversation_sessions USING btree (conversation_id)
 index	decision_attempts_correlation_id_key	CREATE UNIQUE INDEX decision_attempts_correlation_id_key ON shikigami.decision_attempts USING btree (correlation_id)
 index	decision_attempts_invocation	CREATE INDEX decision_attempts_invocation ON shikigami.decision_attempts USING btree (invocation_id, ordinal)
@@ -1754,6 +1787,8 @@ table	approval_bindings	kind=r
 table	approval_decisions	kind=r
 table	approval_observation_associations	kind=r
 table	conversation_lanes	kind=r
+table	conversation_round_replies	kind=r
+table	conversation_rounds	kind=r
 table	conversation_sessions	kind=r
 table	decision_attempts	kind=r
 table	decision_invocations	kind=r

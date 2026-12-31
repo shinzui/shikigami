@@ -1,4 +1,4 @@
-module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, missingTaskDecl, permanentFailureJob, capabilityDecl, capabilityJob, isCompleted, overlayIdentity) where
+module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, missingTaskDecl, permanentFailureJob, capabilityDecl, capabilityJob, isCompleted, overlayIdentity, conversationDecl, secondConversationDecl, withLaneEnv, drainConversationResumes) where
 
 import Baikai.Trace (TraceEvent (CallStarted), TraceSink (..))
 import Contravariant.Extras (contrazip5)
@@ -2709,7 +2709,8 @@ testConversationEnvIdle idleWindow appEnv behaviorEnv conversationAgents =
       Conversation.channels = fixtureChannels,
       Conversation.agents = conversationAgents,
       Conversation.grants = StaticGrants defaultGrantTable,
-      Conversation.directory = disabledDirectoryHandle
+      Conversation.directory = disabledDirectoryHandle,
+      Conversation.observe = const (pure ())
     }
 
 -- | A running session in the same agent scope under a different subject.

@@ -96,8 +96,8 @@ tests =
       -- Outputs are journaled, and a worker of the release before may deliver
       -- one written by this release.
       testCase "an output without an author is written as before, and the previous reader ignores one" do
-        Aeson.toJSON DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing} @?= object ["topic" .= ("support" :: Text)]
-        let written = Aeson.toJSON DanwaConversationOutput {topic = "support", thread = Nothing, author = Just (declarationCoordinate "part_agent_test")}
+        Aeson.toJSON DanwaConversationOutput {topic = "support", thread = Nothing, author = Nothing, mentions = []} @?= object ["topic" .= ("support" :: Text)]
+        let written = Aeson.toJSON DanwaConversationOutput {topic = "support", thread = Nothing, author = Just (declarationCoordinate "part_agent_test"), mentions = []}
             previousReader = withObject "danwa.conversation" \fields -> (,) <$> fields .:? "topic" <*> fields .:? "thread"
         parseEither previousReader written @?= Right (Just ("support" :: Text), Nothing :: Maybe DanwaTarget)
     ]

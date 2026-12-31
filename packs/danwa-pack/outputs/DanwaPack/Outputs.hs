@@ -14,6 +14,7 @@ module DanwaPack.Outputs
     danwaApprovalChannel,
     DanwaConversationOutput (..),
     DanwaTarget (..),
+    DanwaMention (..),
     danwaConversationOutput,
     decodeDanwaConversationOutput,
     danwaOutputErrors,
@@ -48,6 +49,16 @@ data DanwaTarget = DanwaTarget
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
+-- | An agent the post wakes, by mentioning it on the posted message.
+data DanwaMention = DanwaMention
+  { participant :: !(DeclarationCoordinate "danwa-participant"),
+    -- | Whether it is known to have joined the conversation. Danwa drops a
+    -- mention of anyone else without an error, so the post joins them first.
+    member :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
 -- | A Danwa post: into @thread@ when it is set, otherwise into a fresh
 -- thread whose opening line is the topic.
 data DanwaConversationOutput = DanwaConversationOutput
@@ -55,17 +66,19 @@ data DanwaConversationOutput = DanwaConversationOutput
     thread :: !(Maybe DanwaTarget),
     -- | The Danwa participant who speaks. Absent means the participant this
     -- deployment is configured with, @sinks.danwa.agent_participant@.
-    author :: !(Maybe (DeclarationCoordinate "danwa-participant"))
+    author :: !(Maybe (DeclarationCoordinate "danwa-participant")),
+    -- | Agents to wake. Usually none.
+    mentions :: ![DanwaMention]
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON DanwaConversationOutput where
-  toJSON DanwaConversationOutput {topic, thread, author} =
-    object (["topic" .= topic] <> ["thread" .= value | Just value <- [thread]] <> ["author" .= value | Just value <- [author]])
+  toJSON DanwaConversationOutput {topic, thread, author, mentions} =
+    object (["topic" .= topic] <> ["thread" .= value | Just value <- [thread]] <> ["author" .= value | Just value <- [author]] <> ["mentions" .= mentions | not (null mentions)])
 
 instance FromJSON DanwaConversationOutput where
   parseJSON = withObject "danwa.conversation" \fields ->
-    DanwaConversationOutput <$> (fromMaybe "" <$> fields .:? "topic") <*> fields .:? "thread" <*> fields .:? "author"
+    DanwaConversationOutput <$> (fromMaybe "" <$> fields .:? "topic") <*> fields .:? "thread" <*> fields .:? "author" <*> (fromMaybe [] <$> fields .:? "mentions")
 
 danwaConversationOutput :: DanwaConversationOutput -> OutputDecl
 danwaConversationOutput = OutputDecl danwaConversationKind . Aeson.toJSON

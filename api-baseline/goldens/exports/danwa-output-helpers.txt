@@ -1,7 +1,11 @@
 DanwaPack.Outputs DanwaConversationOutput
 DanwaPack.Outputs DanwaConversationOutput.author
+DanwaPack.Outputs DanwaConversationOutput.mentions
 DanwaPack.Outputs DanwaConversationOutput.thread
 DanwaPack.Outputs DanwaConversationOutput.topic
+DanwaPack.Outputs DanwaMention
+DanwaPack.Outputs DanwaMention.member
+DanwaPack.Outputs DanwaMention.participant
 DanwaPack.Outputs DanwaTarget
 DanwaPack.Outputs DanwaTarget.conversationId
 DanwaPack.Outputs DanwaTarget.parentMessageId

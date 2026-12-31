@@ -33,6 +33,12 @@ module Shikigami.Agent.Conversation.Peer
     speakerOfParticipant,
     ProposedAddress (..),
     addressedPeers,
+
+    -- * The thread they share
+    ThreadMessage (..),
+    ThreadReader (..),
+    threadMessageLimit,
+    threadContentLimit,
   )
 where
 
@@ -183,3 +189,26 @@ outsideFences = go Nothing
        in if Text.length indent <= 3 && not (Text.null body) && Text.head body `elem` ("`~" :: String) && Text.length fence >= 3
             then Just (fence, Text.strip (Text.drop (Text.length fence) body))
             else Nothing
+
+-- | One message of a conversation, whoever wrote it.
+data ThreadMessage = ThreadMessage
+  { messageId :: !(DeclarationCoordinate "conversation-message"),
+    author :: !(DeclarationCoordinate "conversation-participant"),
+    content :: !Text,
+    postedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
+-- | Reads the latest messages of a conversation, oldest first, at most the
+-- count asked for. A 'Left' may pass: the turn is tried again.
+newtype ThreadReader = ThreadReader
+  { latest :: DeclarationCoordinate "conversation" -> Int -> IO (Either Text [ThreadMessage])
+  }
+
+-- | How many earlier messages an agent that may be woken by a peer is shown.
+threadMessageLimit :: Int
+threadMessageLimit = 20
+
+-- | How many characters of each it is shown.
+threadContentLimit :: Int
+threadContentLimit = 2000
