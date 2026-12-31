@@ -2,6 +2,9 @@
 
 ## 2026-12-31
 
+* **Update**: FRIC-173 promoted: Promoted to plan 181, which replaces the fixed one-second resume sleep with a loop that follows work and wakes on store notifications.
+
+
 * **Update**: FRIC-171 logged: Seen again on 2026-12-30: an endpoint answered 400 to two agents' second turns, and both exchanges stopped with worker.conversation.accepted as the last line.
 
 

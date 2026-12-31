@@ -6,12 +6,17 @@ generated:
   by: "claude-code/claude-opus-5-6"
   at: "2026-12-31T03:49:57Z"
 frictionId: FRIC-173
-status: logged
+status: "promoted"
 impact: slowdown
 kind: interface
 origin: "mori://shinzui/shikigami"
 affects: "mori://shinzui/shikigami/packages/shikigami-core"
 plan: "docs/plans/178-let-agents-hold-bounded-peer-conversations-through-danwa.md"
+promotedTo: "mori://shinzui/shikigami/plans/181-resume-a-workflow-as-soon-as-it-has-work-instead-of-once-a-second"
+amended:
+  - by: "claude-code/claude-fable-5-2"
+    at: "2026-12-31T04:26:25Z"
+    change: "Promoted to plan 181, which replaces the fixed one-second resume sleep with a loop that follows work and wakes on store notifications."
 ---
 # A skill turn spends five one-second resume passes besides its model call
 
