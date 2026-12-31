@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-12-31
+
+* **Addition**: IR-34, IR-35 and IR-36, from the first console screen in `mori://shinzui/shikigami-ui/okf/designs/concepts/BRIEF-1`. They ask for a way back to a run after its reference expires, a link from a waiting run to its review, and the start, attempt and evidence source of a wait.
+
 ## 2026-12-27
 
 * IR-33 requests bounded idle CLI session cleanup following FRIC-162 and FRIC-163.
