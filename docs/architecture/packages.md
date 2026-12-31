@@ -36,8 +36,8 @@ grant for this declaration and repository, and writes a report. Durable runs use
 PostgreSQL. `shikigami agent behavior` can execute a synchronous behavior without
 a database. The local host machinery used by the agent and worker lives in the
 [local-host component](../../shikigami-core/shikigami-core.cabal). That component also holds
-the per-run MCP bridge that lets a local-operator Skill use a Claude Code or Codex login as its
-model (`Shikigami.Behavior.CliSession.Bridge`); the vendor CLI reaches it through the
+the MCP bridge that lets a local-operator run or worker use a Claude Code or Codex login as its
+model (`Shikigami.Behavior.CliSession.Bridge`, composed by `CliSession.Host`); the vendor CLI reaches it through the
 `shikigami-local mcp-bridge` relay
 ([ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)).
 

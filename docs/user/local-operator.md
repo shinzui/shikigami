@@ -132,7 +132,10 @@ starts a command, a file change or a web search, ends as `unconfined` and fails 
 
 - Only the `local-operator` tier can use it. Any other tier refuses before the run starts:
   `behavior.provider=claude-code runs only under the local-operator tier (this run is
-  contained)`. `shikigami-worker` refuses to start with it.
+  contained)`. A worker under this tier can use it too; see
+  [A worker on your login](#a-worker-on-your-login).
+- `behavior.options.timeout_ms` limits one model turn. Without it only the session's own limits
+  apply.
 - A session ends when the run's deadline passes, after 60 minutes, after 15 idle minutes, or
   past 4 MiB of output. If a session is lost, the next turn starts a new one from the
   conversation so far; the record shows `cli-session.restarted`.
@@ -146,6 +149,60 @@ and `cli-session.ended` (reason and output size). None of them contains prompt o
 After a vendor upgrade, requalify the flags with the probe in
 [plan 144](../plans/144-run-claude-code-and-codex-as-governed-skill-model-providers-through-a-per-run-mcp-bridge.md)
 ("Concrete Steps"). [ADR 0140](../adr/0140-cli-sessions-are-turn-mapped-model-providers-behind-a-per-run-mcp-bridge.md)
+records the design.
+
+### A worker on your login
+
+A worker on your own machine can answer queued runs and chat mentions the same way:
+
+```bash
+export SHIKIGAMI_LOCAL=$(cabal list-bin exe:shikigami-local)
+shikigami-worker --set trust.tier=local-operator --set behavior.provider=claude-code
+```
+
+Any worker takes these settings, such as `shikigami-danwa-worker`
+([agents in Danwa threads](danwa-agents.md)). Two things follow, and both are yours to accept:
+
+- **Everyone who can queue a run or mention an agent uses your login and its usage limits.**
+  Load only agents you would let any of them start.
+- **Whether your plan with the vendor allows this use is yours to check.**
+
+The worker checks at start that the CLI runs and is logged in, and refuses with the reason if
+not. Under a service manager, give it the `HOME` and `PATH` of the account that is logged in.
+It then logs `worker.cli_session.enabled` with the limits below.
+
+| Limit | Value |
+| --- | --- |
+| One model turn | `behavior.options.timeout_ms`; by default 30 seconds less than `worker.run_timeout_seconds`, so 270 seconds. A larger value is refused at start. |
+| A session that sends nothing | After half of that it is ended, and the turn starts once more. |
+| Sessions alive at once | 8, or `worker.capacity`'s `execution` if that is larger. At the limit, the session that has waited longest for a tool result is ended. Its run continues in a new session. |
+
+The CLI sometimes hangs without a word. The second limit is for that: lower `timeout_ms` to get
+an answer sooner when it happens. A turn that needs longer than the limit fails.
+
+Each session logs `behavior.cli_session.started`, `behavior.cli_session.restarted` and
+`behavior.cli_session.ended` with its `run_id`; the action record does not repeat them. The
+metric `shikigami.cli_session.ended` counts sessions by `vendor` and `reason`:
+
+| Reason | Meaning |
+| --- | --- |
+| `finished` | It gave its final answer. |
+| `silent` | It sent nothing for half a turn and was replaced. |
+| `deadline-passed` | The turn or the session took too long. |
+| `displaced` | Another session needed its place. |
+| `cancelled` | The run's own timeout or a stop ended the turn. |
+| `idle` | No tool result came for 15 minutes. |
+| `released` | The worker stopped. |
+| `exited` | The CLI stopped by itself. The log line has its exit code. |
+| `output-exceeded`, `unconfined` | It broke a limit above. |
+
+To stop the worker, send SIGTERM and allow it 45 seconds. Work in progress gets up to 30
+seconds to finish; then every session is ended. An interrupted turn is answered after the worker
+starts again. It first waits for the interrupted attempt's lease to end,
+`worker.run_timeout_seconds` plus 30 seconds after that attempt began: about seven minutes in all by
+default. After a `kill -9`, the
+next start ends the sessions that were left.
+[ADR 0159](../adr/0159-a-local-operator-worker-shares-one-cli-session-bridge-among-its-runs.md)
 records the design.
 
 ## Editing, running and committing

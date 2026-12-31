@@ -2,6 +2,9 @@
 
 ## 2026-12-31
 
+* **Addition**: FRIC-174 records slowdown tooling friction with https://github.com/anthropics/claude-code: Claude Code print mode sometimes hangs without sending anything
+
+
 * **Update**: FRIC-173 promoted: Promoted to plan 181, which replaces the fixed one-second resume sleep with a loop that follows work and wakes on store notifications.
 
 

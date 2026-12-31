@@ -65,7 +65,7 @@ command-line processes has a limit.
 - [x] (2026-12-30) M2. A `local-operator` worker answers a queued skill through a vendor command line, and
   every other tier refuses at start. Accepted when the new `danwa-distribution-test` cases pass
   against a stand-in `claude`.
-- [ ] M3. Two agents hold a conversation in Danwa on the operator's real Claude Code login, with
+- [x] (2026-12-30) M3. Two agents hold a conversation in Danwa on the operator's real Claude Code login, with
   no API key and no helper process. Accepted when the transcript, the guides and the ADR are
   published.
 
@@ -82,6 +82,11 @@ command-line processes has a limit.
   and not in `openSessionProvider`, so the core suite covers it with its fake command line.
 - `just keiro-gate` reports the generated layer as out of date while any file under
   `shikigami-core/src` has an uncommitted change. Commit first, then run it.
+- SIGTERM does not end a turn at once. The queue library gives work in progress up to 30 seconds,
+  and only then does the bridge end the session. A service manager needs to allow for that, so
+  the guide says 45 seconds.
+- An interrupted turn was answered 6 minutes and 23 seconds after its attempt began: the
+  330-second lease, and 53 seconds more until the turn ran.
 
 
 ## Decision Log
@@ -133,7 +138,24 @@ command-line processes has a limit.
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed on 2026-12-30. A `local-operator` worker answers queued skills and chat mentions through
+the operator's Claude Code or Codex login, with no API key and no helper process. Every other
+tier refuses at start. [The live run](../evidence/plan-183/cli-login-worker.md) shows two agents
+finishing an exchange in Danwa on each of the two logins.
+
+The turn bound and the restart proved necessary in the first exchange: one Claude Code session
+hung, was replaced after 135 seconds, and the turn still succeeded
+([FRIC-174](../friction-log/174-claude-code-print-mode-sometimes-hangs-without-sending-anything.md)). At the default that is a long wait for a
+chat. The guide says how to shorten it.
+
+Not shown with a real command line: a session that waits for a tool result, is displaced or is
+idle, because the two agents use no tools. The fake command line covers those cases.
+
+`shikigami-workers-test` still has the two failures of FRIC-137, and four cases that pass alone
+but failed in the full run beside other suites. All six failed the same way before this plan.
+
+[ADR 0159](../adr/0159-a-local-operator-worker-shares-one-cli-session-bridge-among-its-runs.md)
+records the scope and the bounds.
 
 
 ## Context and Orientation

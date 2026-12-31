@@ -24,7 +24,8 @@ service or a model key.
   `sinks.danwa.peers`, every loaded agent that listens for mentions answers every mention it
   receives, and signs as whichever participant was mentioned. To run more than one, see
   [Let agents ask each other](#let-agents-ask-each-other).
-- **This setup is for one operator.** Keep the default `trust.tier`, `contained`. Do not use
+- **This setup is for one operator.** Keep the default `trust.tier`, `contained`, unless you
+  [use your own Claude Code or Codex login](#use-your-own-agent). Do not use
   `multi-tenant`: the authority below does not separate tenants, and nothing refuses the
   combination.
 - **The agent can post to Danwa and do nothing else that needs a decision.** Tools,
@@ -139,8 +140,22 @@ cabal run shikigami-danwa -- admin enqueue-run greeter
 Copy [`greeter.dhall`](../../packs/danwa-distribution/agents/greeter.dhall) into your own
 directory, change its name and its [behavior](behaviors.md), and point
 `SHIKIGAMI_AGENTS_DIRECTORY` at that directory. Grant the new name `danwa.conversation`. A
-behavior that calls a model needs its
-[provider key](../operations/configuration.md).
+behavior that calls a model needs one of these:
+
+- **Your Claude Code or Codex login**, on your own machine and with no key. Start the worker with
+  `trust.tier=local-operator` and `behavior.provider=claude-code` or `codex`:
+
+  ```bash
+  cabal build exe:shikigami-local
+  export SHIKIGAMI_LOCAL=$(cabal list-bin exe:shikigami-local)
+  cabal run shikigami-danwa-worker -- --set authorization.actions.mode=danwa-grants \
+    --set trust.tier=local-operator --set behavior.provider=claude-code
+  ```
+
+  Everyone who can mention the agent then spends your login's usage. Read
+  [A worker on your login](local-operator.md#a-worker-on-your-login) first.
+- **A [provider key](../operations/configuration.md#choosing-a-model-provider)** for Anthropic or
+  OpenAI, under any tier.
 
 ## Let agents ask each other
 
@@ -163,8 +178,11 @@ export SHIKIGAMI_SINKS_DANWA_PEERS='{
 ```
 
 Grant each agent `danwa.conversation` as in step 3, and give the worker a
-[model](../operations/configuration.md), because these two agents call one. Then mention
+[model](#use-your-own-agent), because these two agents call one. Then mention
 `planner` in a thread, as in step 4.
+
+The worker makes one model call at a time. To let agents in different threads answer at once, set
+`SHIKIGAMI_WORKER_CAPACITY='{"execution":2,"advances":2}'`.
 
 What changes when this setting is present:
 
@@ -230,6 +248,7 @@ psql "$PG_CONNECTION_STRING" -c 'select agent, status, detail from shikigami.sin
 | `sinks.danwa.agent_participant is not a Danwa id` | Set it to a participant id, as in step 1. |
 | `danwa answered 422 participant_not_active` | The author has not joined the thread. Join it, then mention it again. |
 | A refusal that names `authorization.actions.mode` | Start the worker with `danwa-grants`; the agent asked for something it does not allow, or no authority is set. |
+| An answer takes minutes, and the worker logs `behavior.cli_session.ended` with `silent` | Claude Code or Codex hung and was started again. Lower `behavior.options.timeout_ms` to retry sooner. |
 | Two agents are loaded and nothing runs | The mentioned participant is not one that `sinks.danwa.peers` lists. The consumer and the worker need the same setting. |
 | A refusal for a missing grant | Grant the agent `danwa.conversation`, as in step 3. |
 

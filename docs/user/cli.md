@@ -634,8 +634,9 @@ and reads their endpoints from the binding's settings: set them with `--set`, fo
 (`SHIKIGAMI_SINKS_KAWA_BASE_URL` and so on). The worker flags `--kawa-url`, `--kizashi-url`,
 `--kanmon-url`, `--danwa-url` and `--danwa-agent` were removed with the kernel keys they set
 (plan 135, M3).
-**Needs the DB** (`database.connection_string`). It refuses to start with
-`behavior.provider=claude-code` or `codex`, which only a foreground `shikigami agent run` composes.
+**Needs the DB** (`database.connection_string`). `behavior.provider=claude-code` or `codex` needs
+`trust.tier=local-operator`; with any other tier the worker refuses to start. See
+[A worker on your login](./local-operator.md#a-worker-on-your-login).
 
 → See [The Living Loop](./living-loop.md).
 

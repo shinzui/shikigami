@@ -2,7 +2,9 @@
 
 Date: 2026-12-02
 
-Status: accepted
+Status: accepted. Its tier scope and bounds are amended by
+[ADR 0159](0159-a-local-operator-worker-shares-one-cli-session-bridge-among-its-runs.md), which admits
+a `local-operator` worker.
 
 
 ## Context
