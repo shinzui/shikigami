@@ -2,7 +2,7 @@
 
 module Shikigami.StreamInboxSpec (tests) where
 
-import Data.Aeson ((.=))
+import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as Keys
 import Data.Aeson.Types qualified as Aeson (parseEither)
@@ -601,8 +601,8 @@ chatChannels =
   where
     peer agent participant = Peer {agent = fixtureAgentName agent, participant = declarationCoordinate participant, mayAddress = mempty}
     read' = Aeson.withObject "chat" \fields -> do
-      author <- fields Aeson..: "author"
-      addressee <- fields Aeson..: "to"
+      author <- fields .: "author"
+      addressee <- fields .: "to"
       pure
         InboundMessage
           { conversationId = declarationCoordinate "c1",

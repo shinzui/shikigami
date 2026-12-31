@@ -31,9 +31,11 @@ import Kiroku.Store.Connection (KirokuStore (..), withStore)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Conversation qualified as Conversation
 import Shikigami.Agent.Conversation.Channel (InboundMessage (..))
+import Shikigami.Agent.Conversation.Lane qualified as Lane
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (Flow, Skill), IdentityDecl (..), RecordPolicy (Never), defaultDelegationBudget)
 import Shikigami.Agent.Decl qualified as ConversationDecl
 import Shikigami.Agent.DeclarationValue (declarationCoordinate, declarationCoordinateText)
+import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Agent.Principal (AgentIdentity (VerifiedIdentity), mkAgentPrincipal)
 import Shikigami.Agent.Run (AgentRunResult (..))
 import Shikigami.Agent.Run.Key (parseRunKey)
@@ -137,7 +139,7 @@ conversationCreation fixture = Fixture.withConfiguredResourceFixture fixture id 
       provider = stubApiProvider & #complete .~ complete & #stream .~ liftCompleteToStream complete
       message number = InboundMessage (declarationCoordinate "objective-conversation") (declarationCoordinate ("message-" <> Text.pack (show number))) Nothing (declarationCoordinate "human") "Continue the work" (declarationCoordinate "participant") now
   registry <- Provider.newProviderRegistryFrom [provider]
-  directory <- Directory.newDirectoryHandle (Directory.staticDirectorySource [Directory.PrincipalRecord (declarationCoordinate "agent_objectives_conversation") (declarationCoordinate "worker") Directory.Active])
+  directory <- Directory.newDirectoryHandle (Directory.staticDirectorySource [Directory.PrincipalRecord (declarationCoordinate "agent_objectives_conversation") (declarationCoordinate "worker") Directory.Active, Directory.PrincipalRecord (declarationCoordinate "agent_objectives_peer") (declarationCoordinate "peer") Directory.Active])
   Directory.refreshDirectory directory >>= (@?= Right ())
   let runtime = Objectives.ObjectiveRuntime env settings directory allowAllForTests Nothing
       configured = base & #providerRegistry .~ Just registry
@@ -161,7 +163,7 @@ conversationCreation fixture = Fixture.withConfiguredResourceFixture fixture id 
           }
       firstMessage = message (1 :: Int)
       secondMessage = message (2 :: Int)
-      workflowId = Conversation.conversationWorkflowId 0 firstMessage
+      workflowId = Conversation.conversationWorkflowId (Lane.Lane firstMessage.conversationId declaration.name Lane.ConversationLane 0)
       execution msg = Replay.executionIdFor (SelectionRuntime.conversationAssignmentIdFor (unWorkflowId workflowId) (declarationCoordinateText msg.messageId))
       original = Agent.executionRuntime dependencies
       executor = original {Executor.withTools = \snapshot context requested use -> case original of Executor.ExecutionRuntime {withTools = actual} -> actual snapshot context requested (use . map wrap)}
@@ -202,6 +204,25 @@ conversationCreation fixture = Fixture.withConfiguredResourceFixture fixture id 
   replies <- readIORef readReplies
   length replies @?= 2
   assertBool "later conversation reads the current authoritative revision" (containsRevision 3 (last replies))
+  -- A second agent converses here too. It may create objectives elsewhere, but
+  -- the conversation's session is not its own, so its turn has no objective.
+  let peerPrincipal = checked mkAgentPrincipal "agent_objectives_peer"
+      peerActor = VerifiedIdentity peerPrincipal
+      peer = declaration & #name .~ checked mkAgentName "peer" & #identity .~ Just (IdentityDecl (declarationCoordinate "agent_objectives_peer"))
+      peerRuntime = runtime & #settings . #agentCreation .~ [peerPrincipal]
+      peerConversation = conversation & #objectives .~ Just peerRuntime & #agents .~ [declaration, peer]
+      peerExecutor = Agent.executionRuntime (dependencies & #objectives .~ Just peerRuntime)
+      peerWorkflow = Conversation.conversationWorkflowId (Lane.Lane secondMessage.conversationId peer.name Lane.AgentLane 0)
+      peerExecution = Replay.executionIdFor (SelectionRuntime.conversationAssignmentIdFor (unWorkflowId peerWorkflow) (declarationCoordinateText secondMessage.messageId))
+  Conversation.submitConversationTurnWithExecution peerConversation peer peerActor Nothing secondMessage >>= (@?= Right Conversation.ConversationAccepted)
+  answered <- SelectionFixture.driveExecutionChild env peerExecutor peerExecution 40
+  assertBool (show answered) (answered.phase == Replay.Succeeded)
+  third <- Conversation.runConversationTurnWithExecution peerConversation peer peerActor Nothing secondMessage >>= right
+  assertBool "the peer has a session of its own" (third.sessionId /= second.sessionId)
+  Objectives.owned runtime (Goal.listObjectives (Objectives.hostFor runtime actor) Nothing 20) >>= right >>= (@?= [checked O.parseRevision 3]) . map (.revision)
+  Objectives.owned peerRuntime (Goal.listObjectives (Objectives.hostFor peerRuntime peerActor) Nothing 20) >>= right >>= (@?= 0) . length
+  -- Even with its own turn in hand, its work cannot be linked here.
+  Objectives.owned peerRuntime (Goal.admitConversationTurn (Objectives.hostFor peerRuntime peerActor) (O.runReference (unWorkflowId peerWorkflow)) (O.turnReference (declarationCoordinateText third.userTurnId)) conversationRef) >>= (@?= Left O.ObjectiveDenied) . void
 
 containsRevision :: Integer -> Aeson.Value -> Bool
 containsRevision expected = \case
@@ -228,7 +249,7 @@ oldShapeReplay fixture conversationCase = Fixture.withFixture fixture \env _ _ -
       declaration = (RouterFixture.successSpecialist "worker") & #identity .~ Just (IdentityDecl (declarationCoordinate "agent_objectives_old_shape")) & #behavior .~ Skill (declarationCoordinate "../agents/skills/triage-note") & #memory . #recordPolicy .~ Never & #trigger .~ ConversationDecl.Event (declarationCoordinate fixtureEventType)
       job = addressedRunJob now actor declaration.name AgentWorkflowRoute (Aeson.object []) (checked parseRunKey "old-shape-objectives")
       message = InboundMessage (declarationCoordinate "old-objective-conversation") (declarationCoordinate "old-message") Nothing (declarationCoordinate "human") "Original turn" (declarationCoordinate "participant") now
-      run = if conversationCase then Conversation.conversationWorkflowId 0 message else runJobWorkflowId job
+      run = if conversationCase then Conversation.conversationWorkflowId (Lane.Lane message.conversationId declaration.name Lane.ConversationLane 0) else runJobWorkflowId job
       name = if conversationCase then Conversation.conversationWorkflowName else Agent.agentRunWorkflowName
       input = if conversationCase then Aeson.object ["agentName" .= declaration.name, "identity" .= actor, "initialMessage" .= message] else toJSON job
       label = if conversationCase then "ingest-start" else "ingest-job"

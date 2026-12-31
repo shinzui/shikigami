@@ -3,7 +3,7 @@ module Shikigami.AgentWorkflowSpec (tests, testDepsWithAgents, decl, job, missin
 import Baikai.Trace (TraceEvent (CallStarted), TraceSink (..))
 import Contravariant.Extras (contrazip5)
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (concurrently)
+import Control.Concurrent.Async (concurrently, mapConcurrently)
 import Control.Concurrent.MVar
 import Control.Exception (SomeException, throwIO, try)
 import Control.Lens (view, (&), (.~))
@@ -55,6 +55,7 @@ import Keiro.Workflow.Resume (ResumeSummary (..), defaultWorkflowResumeOptions, 
 import Keiro.Workflow.Schema (WorkflowStepRow (..), recordStepTx)
 import Keiro.Workflow.Sleep (runWorkflowTimerWorker)
 import Keiro.Workflow.Types (continueSeedStepName)
+import Kioku.Api.Scope (MemoryScope)
 import Kioku.Api.Types (Confidence (MediumConfidence), MemoryRecord (..), MemoryType (MemoryPattern))
 import Kioku.Id (SessionId, genMemoryId, genSessionId, idText)
 import Kioku.Memory qualified as Memory
@@ -72,6 +73,7 @@ import Shikigami.Agent.Approval (ApprovalDecision (..), ApprovalEnv (..), Approv
 import Shikigami.Agent.Approval.Workflow qualified as ApprovalWorkflow
 import Shikigami.Agent.Conversation qualified as Conversation
 import Shikigami.Agent.Conversation.Channel (InboundMessage (..))
+import Shikigami.Agent.Conversation.Lane qualified as Lane
 import Shikigami.Agent.Conversation.SessionIndex qualified as SessionIndex
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..), IdentityDecl (..), ProfileRequirement (..), RecordPolicy (..), Trigger (..), defaultDelegationBudget, defaultMemoryPolicy, mkDelegationBudget, mkRecallLimit)
 import Shikigami.Agent.DeclarationValue
@@ -142,7 +144,7 @@ import Shikigami.Fixture.AcknowledgementFlow (acknowledgementFlowName, fixtureFl
 import Shikigami.Fixture.Conversation (fixtureChannels, fixtureEventType)
 import Shikigami.Fixture.ExecutionIdentity (fixtureRootId)
 import Shikigami.Fixture.Outputs (capturingApprovalChannel, capturingOutputs, unreachableOutputs)
-import Shikigami.Fixture.RawOutput (kawaDigest, kawaDigestKind, rawOutput)
+import Shikigami.Fixture.RawOutput (danwaConversationKind, kawaDigest, kawaDigestKind, rawOutput)
 import Shikigami.Flow.Decision qualified as FlowDecision
 import Shikigami.Flow.Pack (noPackMetrics)
 import Shikigami.Flow.Routing qualified as Routing
@@ -1121,7 +1123,7 @@ tests databaseFixture =
                 -- Nothing has run, so there is no instance and no generation.
                 -- currentGeneration answers 0 for an unknown workflow, so this
                 -- is also the proof that the new read is total.
-                cold <- Conversation.deliverConversationInputFromApp appEnv firstAddressedMessage
+                cold <- Conversation.deliverConversationInputFromApp appEnv (heartbeatLane 0) firstAddressedMessage
                 assertEqual "a conversation that never started has nothing to deliver to" False cold
 
                 firstTurn <- Conversation.runConversationTurn env conversationDecl firstAddressedMessage
@@ -1129,11 +1131,11 @@ tests databaseFixture =
 
                 -- The turn parked on next-message, so the promise is armed and
                 -- discoverable through the resolved generation.
-                delivered <- Conversation.deliverConversationInputFromApp appEnv secondAddressedMessage
+                delivered <- Conversation.deliverConversationInputFromApp appEnv (heartbeatLane 0) secondAddressedMessage
                 assertEqual "a parked conversation accepts the next message" True delivered
 
                 -- Signalling the same promise twice must not resolve it twice.
-                again <- Conversation.deliverConversationInputFromApp appEnv secondAddressedMessage
+                again <- Conversation.deliverConversationInputFromApp appEnv (heartbeatLane 0) secondAddressedMessage
                 assertEqual "the promise is consumed once" False again,
           -- The bounded-journal claim, stated as something that can fail. The
           -- old body ran every turn of a conversation in one immortal
@@ -1257,6 +1259,76 @@ tests databaseFixture =
           -- so this is a property of the timer id rather than of a counter
           -- somebody has to keep in step -- but it is only testable if the stale
           -- timer is actually fired.
+          testGroup
+            "lanes"
+            [ testCase "one message to two agents is two sessions, two workflows and two replies" $
+                withLaneEnv databaseFixture \appEnv env -> do
+                  first <- turnSession env conversationDecl firstAddressedMessage
+                  second <- turnSession env secondConversationDecl firstAddressedMessage
+                  assertBool "separate sessions" (first /= second)
+                  conversationInstances appEnv >>= assertEqual "separate workflows" ["conversation-agent~conv_thread_1~second~e0", "conversation~conv_thread_1"]
+                  outboxRows <- runAppIO appEnv (listOutbox "shinzui/shikigami")
+                  assertEqual "separate replies" (Right 2) (length <$> outboxRows)
+                  -- Each goes on in its own session.
+                  turnSession env secondConversationDecl secondAddressedMessage >>= assertEqual "second's session" second
+                  turnSession env conversationDecl secondAddressedMessage >>= assertEqual "first's session" first,
+              testCase "a conversation from before lanes stays with its agent, whoever is addressed first" $
+                withLaneEnv databaseFixture \appEnv env -> do
+                  original <- turnSession env conversationDecl firstAddressedMessage
+                  forgetLanes appEnv
+                  other <- turnSession env secondConversationDecl secondAddressedMessage
+                  assertBool "the other agent opens its own session" (other /= original)
+                  continued <- turnSession env conversationDecl secondAddressedMessage
+                  assertEqual "the original agent continues its session" original continued
+                  conversationInstances appEnv >>= assertEqual "under its old workflow id" ["conversation-agent~conv_thread_1~second~e0", "conversation~conv_thread_1"],
+              testCase "a conversation from before lanes that timed out opens its next epoch for its agent" $
+                withLaneEnv databaseFixture \appEnv env -> do
+                  original <- turnSession env conversationDecl firstAddressedMessage
+                  _ <- fireDueConversationIdleTimer appEnv
+                  runAppIO appEnv (resumeConversationOnce appEnv env) >>= assertEqual "the epoch ends" (Right 1) . fmap completed
+                  forgetLanes appEnv
+                  _ <- turnSession env secondConversationDecl secondAddressedMessage
+                  next <- turnSession env conversationDecl secondAddressedMessage
+                  conversationSessionState appEnv next >>= assertEqual "chained to its own session" ("running", Just (idText original))
+                  conversationInstances appEnv >>= assertEqual "under the old form of id" ["conversation-agent~conv_thread_1~second~e0", "conversation~conv_thread_1", "conversation~conv_thread_1~e1"],
+              testCase "a session scoped by the agent's name still names its owner" $
+                withLaneEnv databaseFixture \appEnv _ -> do
+                  now <- getCurrentTime
+                  sid <- startScopedConversationSession appEnv "heartbeat" (legacyAgentScope "heartbeat") "conv_thread_1"
+                  runAppIO appEnv (SessionIndex.rememberConversationSession "conv_thread_1" (idText sid) now) >>= assertEqual "indexed" (Right ())
+                  second <- claimedLane appEnv secondConversationDecl
+                  assertEqual "not the other agent's" Lane.AgentLane second.scope
+                  claimedLane appEnv conversationDecl >>= assertEqual "the owner's" (heartbeatLane 0),
+              testCase "a conversation that is still starting belongs to the agent its journal names" $
+                withLaneEnv databaseFixture \appEnv env -> do
+                  _ <- turnSession env conversationDecl firstAddressedMessage
+                  forgetLanes appEnv
+                  runAppIO appEnv (runTransaction (Tx.sql "DELETE FROM shikigami.conversation_sessions")) >>= assertEqual "no session named" (Right ())
+                  second <- claimedLane appEnv secondConversationDecl
+                  assertEqual "not the other agent's" Lane.AgentLane second.scope
+                  claimedLane appEnv conversationDecl >>= assertEqual "the owner's" (heartbeatLane 0),
+              testCase "two agents that claim at once share one conversation lane between them" $
+                withLaneEnv databaseFixture \appEnv _ -> do
+                  lanes <- mapConcurrently (claimedLane appEnv) (concat (replicate 4 [conversationDecl, secondConversationDecl]))
+                  let held = Set.fromList [(lane.agent, show lane.scope) | lane <- lanes]
+                  assertEqual "each agent has one lane" 2 (Set.size held)
+                  assertEqual "one is the conversation's" 1 (length [() | (_, "ConversationLane") <- Set.toList held]),
+              testCase "an idle timeout ends one lane and leaves the other running" $
+                withLaneEnv databaseFixture \appEnv env -> do
+                  first <- turnSession env conversationDecl firstAddressedMessage
+                  _ <- fireDueConversationIdleTimer appEnv
+                  second <- turnSession env secondConversationDecl firstAddressedMessage
+                  runAppIO appEnv (resumeConversationOnce appEnv env) >>= assertEqual "one epoch ends" (Right 1) . fmap completed
+                  conversationSessionState appEnv first >>= assertEqual "the idle lane's session" "completed" . fst
+                  conversationSessionState appEnv second >>= assertEqual "the other lane's session" "running" . fst
+                  -- The agent lane's own timeout opens its epoch 1.
+                  _ <- fireDueConversationIdleTimer appEnv
+                  runAppIO appEnv (resumeConversationOnce appEnv env) >>= assertEqual "the other epoch ends" (Right 1) . fmap completed
+                  next <- turnSession env secondConversationDecl secondAddressedMessage
+                  conversationSessionState appEnv next >>= assertEqual "chained to its own session" ("running", Just (idText second))
+                  instances <- conversationInstances appEnv
+                  assertBool (show instances) ("conversation-agent~conv_thread_1~second~e1" `elem` instances)
+            ],
           testCase "ignores a timer armed in a superseded generation" do
             (withShikigamiFreshDatabase databaseFixture) \connStr ->
               withStore (defaultConnectionSettings connStr) \_kirokuStore -> do
@@ -1409,7 +1481,7 @@ tests databaseFixture =
                   Left err -> assertFailure ("first turn should succeed, got " <> show err)
 
                 -- Claim the armed promise without letting the workflow advance.
-                claimed <- Conversation.deliverConversationInputFromApp appEnv secondAddressedMessage
+                claimed <- Conversation.deliverConversationInputFromApp appEnv (heartbeatLane 0) secondAddressedMessage
                 assertEqual "the second message claims the armed promise" True claimed
 
                 -- The third message now finds a live conversation with nothing
@@ -2561,10 +2633,57 @@ conversationStepKeys = conversationStepKeysAt 0
 
 conversationStepKeysAt :: Int -> AppEnv -> InboundMessage -> Int -> IO (Map Text Value)
 conversationStepKeysAt epoch appEnv msg generation = do
-  loaded <- runAppIO appEnv (loadStepIndex Conversation.conversationWorkflowName (Conversation.conversationWorkflowId epoch msg) generation)
+  loaded <- runAppIO appEnv (loadStepIndex Conversation.conversationWorkflowName (Conversation.conversationWorkflowId (heartbeatLane epoch) {Lane.conversationId = msg.conversationId}) generation)
   case loaded of
     Right keys -> pure keys
     Left err -> assertFailure ("loadStepIndex failed: " <> show err)
+
+-- | The lane a conversation's first agent holds.
+heartbeatLane :: Int -> Lane.Lane
+heartbeatLane epoch = Lane.Lane {conversationId = firstAddressedMessage.conversationId, agent = conversationDecl.name, scope = Lane.ConversationLane, epoch}
+
+-- | A second agent that converses in the same channel.
+secondConversationDecl :: AgentDecl
+secondConversationDecl = conversationDecl & #name .~ fixtureAgentName "second"
+
+-- | Two agents that may both reply.
+testLaneEnv :: AppEnv -> BehaviorEnv -> Conversation.ConversationEnv
+testLaneEnv appEnv behaviorEnv =
+  (testConversationEnvIdle (secondsToNominalDiffTime 1) appEnv behaviorEnv [conversationDecl, secondConversationDecl])
+    { Conversation.grants = StaticGrants (Map.fromList [(compatibilityIdentity agent.name, Set.singleton danwaConversationKind) | agent <- [conversationDecl, secondConversationDecl]])
+    }
+
+withLaneEnv :: DatabaseFixture -> (AppEnv -> Conversation.ConversationEnv -> IO ()) -> IO ()
+withLaneEnv databaseFixture use =
+  (withShikigamiFreshDatabase databaseFixture) \connStr ->
+    withStore (defaultConnectionSettings connStr) \_kirokuStore -> do
+      tracer <- noopTracer
+      behaviorEnv <- newBehaviorEnv
+      let appEnv = AppEnv {connectionSettings = defaultConnectionSettings connStr, tracer, metrics = Nothing, store = Nothing}
+      use appEnv (testLaneEnv appEnv behaviorEnv)
+
+turnSession :: Conversation.ConversationEnv -> AgentDecl -> InboundMessage -> IO SessionId
+turnSession env agent message =
+  Conversation.runConversationTurn env agent message >>= \case
+    Right result -> pure result.sessionId
+    Left err -> assertFailure ("the turn should succeed, got " <> show err)
+
+-- | What the database held before lanes: everything but the lane rows.
+forgetLanes :: AppEnv -> IO ()
+forgetLanes appEnv =
+  runAppIO appEnv (runTransaction (Tx.sql "DELETE FROM shikigami.conversation_lanes"))
+    >>= assertEqual "lane rows removed" (Right ())
+
+claimedLane :: AppEnv -> AgentDecl -> IO Lane.Lane
+claimedLane appEnv agent =
+  runAppIO appEnv (Lane.claimLane firstAddressedMessage.conversationId agent.name (CompatibilityAgent agent.name)) >>= \case
+    Right (Right lane) -> pure lane
+    other -> assertFailure ("the lane should be claimed, got " <> show other)
+
+conversationInstances :: AppEnv -> IO [Text]
+conversationInstances appEnv =
+  runAppIO appEnv (runTransaction (Tx.statement () (preparable "SELECT workflow_id FROM keiro.keiro_workflows WHERE workflow_name = 'shikigami.conversation' ORDER BY 1" Encoders.noParams (Decoders.rowList (Decoders.column (Decoders.nonNullable Decoders.text))))))
+    >>= either (assertFailure . show) pure
 
 testConversationEnv :: AppEnv -> BehaviorEnv -> [AgentDecl] -> Conversation.ConversationEnv
 testConversationEnv appEnv behaviorEnv conversationAgents =
@@ -2600,7 +2719,11 @@ testConversationEnvIdle idleWindow appEnv behaviorEnv conversationAgents =
 -- resolution then scanned them for a @subjectRef@ match. The decoy makes "we
 -- selected the right session" a claim with something to be wrong about.
 startDecoyConversationSession :: AppEnv -> Text -> Text -> IO SessionId
-startDecoyConversationSession appEnv agentName decoyConversationId = do
+startDecoyConversationSession appEnv agentName =
+  startScopedConversationSession appEnv agentName (agentScope (CompatibilityAgent (fixtureAgentName agentName)))
+
+startScopedConversationSession :: AppEnv -> Text -> MemoryScope -> Text -> IO SessionId
+startScopedConversationSession appEnv agentName scope decoyConversationId = do
   now <- getCurrentTime
   sid <- genSessionId
   let recordedIdentity = CompatibilityAgent (fixtureAgentName agentName)
@@ -2614,7 +2737,7 @@ startDecoyConversationSession appEnv agentName decoyConversationId = do
             ownerPrincipal = Nothing,
             agentId = agentName,
             focus = "conversation",
-            scope = agentScope recordedIdentity,
+            scope,
             subjectRef = Just decoyConversationId,
             previousSessionId = Nothing,
             parentSessionId = Nothing,

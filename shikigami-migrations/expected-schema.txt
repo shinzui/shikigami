@@ -70,6 +70,13 @@ column	approval_decisions.target	jsonb not null
 column	approval_observation_associations.parent_id	text not null
 column	approval_observation_associations.parent_name	text not null
 column	approval_observation_associations.review_id	text not null
+column	conversation_lanes.agent_name	text not null
+column	conversation_lanes.conversation_id	text not null
+column	conversation_lanes.created_at	timestamp with time zone not null default now()
+column	conversation_lanes.epoch	integer not null default 0
+column	conversation_lanes.scope	text not null
+column	conversation_lanes.session_id	text
+column	conversation_lanes.updated_at	timestamp with time zone not null default now()
 column	conversation_sessions.conversation_id	text not null
 column	conversation_sessions.epoch	integer not null default 0
 column	conversation_sessions.session_id	text not null
@@ -731,6 +738,15 @@ constraint	approval_observation_associations.approval_observation_associations_p
 constraint	approval_observation_associations.approval_observation_associations_parent_name_not_null	NOT NULL parent_name
 constraint	approval_observation_associations.approval_observation_associations_pkey	PRIMARY KEY (review_id)
 constraint	approval_observation_associations.approval_observation_associations_review_id_not_null	NOT NULL review_id
+constraint	conversation_lanes.conversation_lanes_agent_name_not_null	NOT NULL agent_name
+constraint	conversation_lanes.conversation_lanes_conversation_id_not_null	NOT NULL conversation_id
+constraint	conversation_lanes.conversation_lanes_created_at_not_null	NOT NULL created_at
+constraint	conversation_lanes.conversation_lanes_epoch_check	CHECK ((epoch >= 0))
+constraint	conversation_lanes.conversation_lanes_epoch_not_null	NOT NULL epoch
+constraint	conversation_lanes.conversation_lanes_pkey	PRIMARY KEY (conversation_id, agent_name)
+constraint	conversation_lanes.conversation_lanes_scope_check	CHECK ((scope = ANY (ARRAY['conversation'::text, 'agent'::text])))
+constraint	conversation_lanes.conversation_lanes_scope_not_null	NOT NULL scope
+constraint	conversation_lanes.conversation_lanes_updated_at_not_null	NOT NULL updated_at
 constraint	conversation_sessions.conversation_sessions_conversation_id_not_null	NOT NULL conversation_id
 constraint	conversation_sessions.conversation_sessions_epoch_not_null	NOT NULL epoch
 constraint	conversation_sessions.conversation_sessions_pkey	PRIMARY KEY (conversation_id)
@@ -1530,6 +1546,8 @@ index	approval_decisions_review_id_key	CREATE UNIQUE INDEX approval_decisions_re
 index	approval_decisions_target_key	CREATE UNIQUE INDEX approval_decisions_target_key ON shikigami.approval_decisions USING btree (target)
 index	approval_observation_associations_pkey	CREATE UNIQUE INDEX approval_observation_associations_pkey ON shikigami.approval_observation_associations USING btree (review_id)
 index	approval_observation_parent	CREATE INDEX approval_observation_parent ON shikigami.approval_observation_associations USING btree (parent_name, parent_id, review_id)
+index	conversation_lanes_one_conversation_lane	CREATE UNIQUE INDEX conversation_lanes_one_conversation_lane ON shikigami.conversation_lanes USING btree (conversation_id) WHERE (scope = 'conversation'::text)
+index	conversation_lanes_pkey	CREATE UNIQUE INDEX conversation_lanes_pkey ON shikigami.conversation_lanes USING btree (conversation_id, agent_name)
 index	conversation_sessions_pkey	CREATE UNIQUE INDEX conversation_sessions_pkey ON shikigami.conversation_sessions USING btree (conversation_id)
 index	decision_attempts_correlation_id_key	CREATE UNIQUE INDEX decision_attempts_correlation_id_key ON shikigami.decision_attempts USING btree (correlation_id)
 index	decision_attempts_invocation	CREATE INDEX decision_attempts_invocation ON shikigami.decision_attempts USING btree (invocation_id, ordinal)
@@ -1735,6 +1753,7 @@ table	agent_scope_aliases	kind=r
 table	approval_bindings	kind=r
 table	approval_decisions	kind=r
 table	approval_observation_associations	kind=r
+table	conversation_lanes	kind=r
 table	conversation_sessions	kind=r
 table	decision_attempts	kind=r
 table	decision_invocations	kind=r

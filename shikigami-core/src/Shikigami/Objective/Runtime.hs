@@ -9,6 +9,7 @@ module Shikigami.Objective.Runtime
     owned,
     resolveExecutionScope,
     resolveConversationScope,
+    refuseLinkedConversation,
     resolveFlowScope,
     authorizeScope,
     validateRetainedScope,
@@ -169,6 +170,13 @@ resolveConversationScope runtime run identity session root aliases assignment co
         Left err -> pure (Left err)
         Right admission | admission.participant == identity && admission.sessionId == KiokuId.idText session -> admitScope runtime run identity session root (Just aliases) (fmap (.receipt.objectiveId) admission.binding) (Scope.ConversationScope assignment conversation turn) Nothing
         _ -> pure (Left ObjectiveDenied)
+
+-- | For an agent that is not the one the conversation's session belongs to: it
+-- has no objective scope, and one linked to it here is refused.
+refuseLinkedConversation :: ObjectiveRuntime -> AgentIdentity -> ConversationRef -> IO (Either ObjectiveError (Maybe Scope.ObjectiveScope))
+refuseLinkedConversation runtime identity conversation = do
+  current <- owned runtime (runTransaction (Conversation.currentBinding conversation identity))
+  pure (current >>= maybe (Right Nothing) (const (Left ObjectiveDenied)))
 
 runTarget :: ObjectiveRuntime -> RunJob -> Maybe ExecutionRootId -> IO (Either ObjectiveError (Maybe ObjectiveId))
 runTarget runtime job root

@@ -84,7 +84,7 @@ import Kiroku.Store.Error (StoreError)
 import Kiroku.Store.Transaction (runTransaction)
 import Kiroku.Store.Types (EventId)
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, InboundMessage (..), channelForAgent)
-import Shikigami.Agent.Conversation.SessionIndex qualified as SessionIndex
+import Shikigami.Agent.Conversation.Lane (Lane (..), LaneBusy (..), LaneScope (..), claimLane, conversationEpochOfWorkflowId, conversationWorkflowId, conversationWorkflowName, endLaneEpoch, laneBusyDetail, laneOfWorkflow, laneSession, laneTurnId, rememberLaneSession)
 import Shikigami.Agent.Decl (AgentDecl (..), IdentityDecl (..), requestedOverlays)
 import Shikigami.Agent.Decl qualified as Agent
 import Shikigami.Agent.DeclarationValue
@@ -108,11 +108,14 @@ import Shikigami.Behavior.Skill (SkillDir (..))
 import Shikigami.Capability.Overlay (emptyResolvedCapabilitySet)
 import Shikigami.Capability.Provider (emptyCapabilityProviderRegistry)
 import Shikigami.Conversation.Generated.WorkflowRuntime qualified as ConversationGenerated
+import Shikigami.Decision.ModelAlias (ModelAlias)
 import Shikigami.Directory (DirectoryHandle)
 import Shikigami.Directory qualified as Directory
 import Shikigami.Duration
+import Shikigami.Execution.AssignmentKey (AssignmentKey)
 import Shikigami.Execution.Driver qualified as ExecutionDriver
 import Shikigami.Execution.Executor qualified as Executor
+import Shikigami.Execution.Identity (ExecutionRootId)
 import Shikigami.Execution.Policy.Types qualified as Harness
 import Shikigami.Execution.Request (ExecutionContext (..))
 import Shikigami.Execution.Resources qualified as Resources
@@ -130,6 +133,7 @@ import Shikigami.Log.Correlation (runCorrelationId)
 import Shikigami.Memory.Access (agentActor, shikigamiMemorySpace, shikigamiWriteContext)
 import Shikigami.Memory.Scope (agentScope)
 import Shikigami.Objective.Runtime qualified as Objectives
+import Shikigami.Objective.Scope (ObjectiveScope)
 import Shikigami.Objective.Tools qualified as ObjectiveTools
 import Shikigami.Objective.Types qualified as Objective
 import Shikigami.Output (OutputDecl (..), OutputRegistry)
@@ -137,9 +141,8 @@ import Shikigami.Prelude hiding ((.=))
 import Shikigami.Sink.GrantStore (GrantSource)
 import Shikigami.Sink.Types (SinkOutcome (Delivered, Enqueued), SinkResult (..))
 import Shikigami.WorkerSession.Tools qualified as WorkerTools
-import Shikigami.Workflow.Identity (awakeableOwner, scopedWorkflowId, workflowIdParts)
+import Shikigami.Workflow.Identity (awakeableOwner)
 import Shikigami.Workflow.Versioning (shikigamiWorkflowRunOptions)
-import Text.Read (readMaybe)
 
 data ConversationEnv = ConversationEnv
   { appEnv :: !AppEnv,
@@ -214,17 +217,17 @@ submitConversationTurnWithExecution env decl identity context msg = do
     Left failure -> pure (Left failure)
   where
     acceptedOrFailure failure = do
-      accepted <- conversationMessageAccepted env msg
+      claimed <- claimTurnLane env decl identity msg
+      accepted <- either (pure . Left) (\lane -> conversationMessageAccepted env lane msg) claimed
       pure $ case accepted of
         Right True -> Right ConversationAccepted
         Right False -> Left failure
         Left err -> Left err
 
-conversationMessageAccepted :: ConversationEnv -> InboundMessage -> IO (Either ConversationTurnFailure Bool)
-conversationMessageAccepted env msg = do
+conversationMessageAccepted :: ConversationEnv -> Lane -> InboundMessage -> IO (Either ConversationTurnFailure Bool)
+conversationMessageAccepted env lane msg = do
   loaded <- runKioku env do
-    epoch <- SessionIndex.lookupConversationEpoch (declarationCoordinateText msg.conversationId)
-    let workflowId = conversationWorkflowId epoch msg
+    let workflowId = conversationWorkflowId lane
     generation <- currentGeneration conversationWorkflowName workflowId
     indexes <- traverse (loadStepIndex conversationWorkflowName workflowId) [generation, generation - 1]
     pure (any owns indexes)
@@ -371,42 +374,6 @@ emptyConversationSeed =
       executionContext = Nothing
     }
 
--- | The literal lives in @domain\/shikigami-conversation.keiro@ and reaches
--- Haskell through the generated
--- "Shikigami.Conversation.Generated.WorkflowRuntime", so a rename has
--- exactly one place to happen and is gated by @keiro-dsl diff@.
-conversationWorkflowName :: WorkflowName
-conversationWorkflowName = ConversationGenerated.workflowName
-
--- | The workflow instance one epoch of a conversation runs as.
---
--- Epoch 0 is named by the conversation alone; later epochs carry an @e\<n\>@
--- part. The epoch has to be here because a keiro workflow instance is
--- identified by its workflow id, and a __completed instance cannot be
--- restarted__: running it again replays its recorded completion. A conversation
--- that ended on an idle timeout and then received another message would
--- therefore return the /previous/ epoch's turn result and silently drop the new
--- message. Ending an epoch and opening the next one is only coherent if the next
--- one is a different instance.
-conversationWorkflowId :: Int -> InboundMessage -> WorkflowId
-conversationWorkflowId epoch InboundMessage {conversationId}
-  | epoch <= 0 = scopedWorkflowId ("conversation" :| []) conversation
-  | otherwise = scopedWorkflowId ("conversation" :| [conversation]) ("e" <> Text.pack (show epoch))
-  where
-    conversation = declarationCoordinateText conversationId
-
--- | Recover an epoch from a workflow id.
---
--- The id is self-describing, which is what lets the workflow body know its own
--- epoch without a new journaled field: 'completeEpoch' needs it to say which
--- epoch the conversation is moving past, and asking 'currentWorkflow' is exact
--- where a carried counter would be one more thing to keep in step.
-conversationEpochOfWorkflowId :: WorkflowId -> Int
-conversationEpochOfWorkflowId (unWorkflowId -> identifier) =
-  case workflowIdParts identifier of
-    [_, _, suffix] | Just epoch <- Text.stripPrefix "e" suffix >>= readMaybe . Text.unpack -> epoch
-    _ -> 0
-
 runConversationTurn :: ConversationEnv -> AgentDecl -> InboundMessage -> IO (Either ConversationTurnFailure ConversationTurnResult)
 runConversationTurn env decl msg = do
   admitted <- Directory.identityAdmission ((.directory) env) (declaredPrincipalId decl) ((.name) decl)
@@ -418,43 +385,42 @@ runConversationTurnWithIdentity :: ConversationEnv -> AgentDecl -> AgentIdentity
 runConversationTurnWithIdentity env decl identity = runConversationTurnWithExecution env decl identity Nothing
 
 runConversationTurnWithExecution :: ConversationEnv -> AgentDecl -> AgentIdentity -> Maybe ExecutionContext -> InboundMessage -> IO (Either ConversationTurnFailure ConversationTurnResult)
-runConversationTurnWithExecution env decl identity executionContext msg@InboundMessage {conversationId = msgConversationId}
+runConversationTurnWithExecution env decl identity executionContext msg
   | Nothing <- channelForAgent env.channels decl = pure (Left (ConversationPermanentFailure (noChannelDetail decl)))
-  | otherwise = do
-      -- Which epoch is live is resolved once, before anything addresses the
-      -- conversation, because the workflow id depends on it.
-      epochE <- runKioku env (SessionIndex.lookupConversationEpoch (declarationCoordinateText msgConversationId))
-      case epochE of
-        Left err -> pure (Left (ConversationTransientFailure (Text.pack (show err))))
-        Right epoch -> do
-          compatible <- compatibleExecutionContext env epoch msg executionContext
+  | otherwise =
+      -- The lane and its live epoch are resolved once, before anything
+      -- addresses the conversation, because the workflow id depends on them.
+      claimTurnLane env decl identity msg >>= \case
+        Left failure -> pure (Left failure)
+        Right lane -> do
+          compatible <- compatibleExecutionContext env lane executionContext
           case compatible of
             Left refusal -> pure (Left refusal)
             Right False -> pure (Left (ConversationPermanentFailure "conversation execution context is pinned for its epoch"))
-            Right True -> drive epoch
+            Right True -> drive lane
   where
-    drive epoch = do
-      recorded <- loadConversationResult env (conversationWorkflowId epoch msg) (declarationCoordinateText msg.messageId)
+    drive lane = do
+      recorded <- loadConversationResult env lane msg.messageId
       case recorded of
         Just result -> pure (Right result)
         Nothing -> do
-          current <- currentConversationMessage env epoch msg
+          current <- currentConversationMessage env lane msg
           case current of
             Left refusal -> pure (Left refusal)
-            Right (Just True) -> driveConversationTurn env epoch msg conversationDriveBudget Nothing
+            Right (Just True) -> driveConversationTurn env lane msg conversationDriveBudget Nothing
             Right (Just False) -> pure (Left (ConversationBusy ("conversation is processing " <> declarationCoordinateText msg.messageId)))
-            Right Nothing -> deliverNew epoch
-    deliverNew epoch = do
-      delivered <- deliverConversationInput env msg
+            Right Nothing -> deliverNew lane
+    deliverNew lane = do
+      delivered <- deliverConversationInput env lane msg
       if delivered
-        then driveConversationTurn env epoch msg conversationDriveBudget Nothing
+        then driveConversationTurn env lane msg conversationDriveBudget Nothing
         else do
           -- Nothing accepted the message. Two very different situations look
           -- identical from here, and conflating them is what made the routine
           -- case run down an error path: either this conversation has never run
           -- (so it needs starting), or it is alive and mid-turn between
           -- journaled steps (so it needs a moment, not a restart).
-          live <- liveConversationInstance env epoch msg
+          live <- liveConversationInstance env lane
           if live
             then
               pure
@@ -463,14 +429,27 @@ runConversationTurnWithExecution env decl identity executionContext msg@InboundM
                         ("conversation is mid-turn; redelivering " <> declarationCoordinateText msg.messageId)
                     )
                 )
-            else driveConversationTurn env epoch msg conversationDriveBudget (Just ConversationStart {agentName = ((.name) decl), identity, initialMessage = msg, executionContext})
+            else driveConversationTurn env lane msg conversationDriveBudget (Just ConversationStart {agentName = ((.name) decl), identity, initialMessage = msg, executionContext})
+
+-- | The lane this agent converses in, claimed on its first message here.
+claimTurnLane :: ConversationEnv -> AgentDecl -> AgentIdentity -> InboundMessage -> IO (Either ConversationTurnFailure Lane)
+claimTurnLane env decl identity msg =
+  resolveConversationIdentity env decl identity >>= \case
+    Left reason -> pure (Left (ConversationTransientFailure reason))
+    Right resolved -> do
+      claimed <- runKioku env (claimLane msg.conversationId decl.name resolved)
+      pure case claimed of
+        Left err -> Left (ConversationTransientFailure (Text.pack (show err)))
+        Right (Left busy@LaneOwnerNotRecorded) -> Left (ConversationBusy (laneBusyDetail busy))
+        Right (Left busy@LaneOwnerUnavailable) -> Left (ConversationTransientFailure (laneBusyDetail busy))
+        Right (Right lane) -> Right lane
 
 -- A redelivery of the running turn must observe it, not complete the wake that
 -- belongs to its successor. This remains a bounded current-generation read.
-currentConversationMessage :: ConversationEnv -> Int -> InboundMessage -> IO (Either ConversationTurnFailure (Maybe Bool))
-currentConversationMessage env epoch msg = do
+currentConversationMessage :: ConversationEnv -> Lane -> InboundMessage -> IO (Either ConversationTurnFailure (Maybe Bool))
+currentConversationMessage env lane msg = do
   loaded <- runKioku env do
-    let workflowId = conversationWorkflowId epoch msg
+    let workflowId = conversationWorkflowId lane
     generation <- currentGeneration conversationWorkflowName workflowId
     index <- loadStepIndex conversationWorkflowName workflowId generation
     instanceRow <- lookupInstance conversationWorkflowName workflowId
@@ -486,11 +465,11 @@ currentConversationMessage env epoch msg = do
 
 -- | An unadorned follow-up keeps the epoch's admitted context. An explicitly
 -- different context is refused before a message can wake the live generation.
-compatibleExecutionContext :: ConversationEnv -> Int -> InboundMessage -> Maybe ExecutionContext -> IO (Either ConversationTurnFailure Bool)
-compatibleExecutionContext _ _ _ Nothing = pure (Right True)
-compatibleExecutionContext env epoch msg wanted = do
+compatibleExecutionContext :: ConversationEnv -> Lane -> Maybe ExecutionContext -> IO (Either ConversationTurnFailure Bool)
+compatibleExecutionContext _ _ Nothing = pure (Right True)
+compatibleExecutionContext env lane wanted = do
   loaded <- runKioku env do
-    let workflowId = conversationWorkflowId epoch msg
+    let workflowId = conversationWorkflowId lane
     instanceRow <- lookupInstance conversationWorkflowName workflowId
     case instanceRow of
       Just WorkflowInstanceRow {status} | status `elem` [WfRunning, WfSuspended] -> do
@@ -513,9 +492,9 @@ compatibleExecutionContext env epoch msg wanted = do
 -- work" are different questions: a failed or cancelled instance has a journal
 -- and would be reported busy forever, which would turn a permanent problem into
 -- an unbounded retry.
-liveConversationInstance :: ConversationEnv -> Int -> InboundMessage -> IO Bool
-liveConversationInstance env epoch msg = do
-  looked <- runKioku env (lookupInstance conversationWorkflowName (conversationWorkflowId epoch msg))
+liveConversationInstance :: ConversationEnv -> Lane -> IO Bool
+liveConversationInstance env lane = do
+  looked <- runKioku env (lookupInstance conversationWorkflowName (conversationWorkflowId lane))
   pure case looked of
     Right (Just WorkflowInstanceRow {status = WfRunning}) -> True
     Right (Just WorkflowInstanceRow {status = WfSuspended}) -> True
@@ -549,25 +528,25 @@ conversationDriveBudget = 8
 -- own turn.
 driveConversationTurn ::
   ConversationEnv ->
-  Int ->
+  Lane ->
   InboundMessage ->
   Int ->
   Maybe ConversationStart ->
   IO (Either ConversationTurnFailure ConversationTurnResult)
-driveConversationTurn env epoch msg budget mStart = do
-  outcomeE <- runConversationWorkflow env epoch mStart msg
+driveConversationTurn env lane msg budget mStart = do
+  outcomeE <- runConversationWorkflow env lane mStart
   case outcomeE of
     Left err -> pure (Left (ConversationTransientFailure (Text.pack (show err))))
     Right Failed -> pure (Left (ConversationTerminalFailure "conversation workflow failed"))
     Right Cancelled -> pure (Left (ConversationTerminalFailure "conversation workflow cancelled"))
     Right (Completed result) -> pure (first ConversationPermanentFailure result)
-    Right Suspended -> completedTurn env epoch msg
+    Right Suspended -> completedTurn env lane msg
     Right ContinuedAsNew -> do
-      loaded <- loadConversationResult env (conversationWorkflowId epoch msg) (declarationCoordinateText ((.messageId) msg))
+      loaded <- loadConversationResult env lane msg.messageId
       case loaded of
         Just result -> pure (Right result)
         Nothing
-          | budget > 0 -> driveConversationTurn env epoch msg (budget - 1) Nothing
+          | budget > 0 -> driveConversationTurn env lane msg (budget - 1) Nothing
           | otherwise ->
               pure
                 ( Left
@@ -577,9 +556,9 @@ driveConversationTurn env epoch msg budget mStart = do
                 )
 
 -- | Read back the turn this run journaled.
-completedTurn :: ConversationEnv -> Int -> InboundMessage -> IO (Either ConversationTurnFailure ConversationTurnResult)
-completedTurn env epoch msg = do
-  loaded <- loadConversationResult env (conversationWorkflowId epoch msg) (declarationCoordinateText ((.messageId) msg))
+completedTurn :: ConversationEnv -> Lane -> InboundMessage -> IO (Either ConversationTurnFailure ConversationTurnResult)
+completedTurn env lane msg = do
+  loaded <- loadConversationResult env lane msg.messageId
   pure case loaded of
     Just result -> Right result
     Nothing -> Left (ConversationBusy ("conversation is processing " <> declarationCoordinateText ((.messageId) msg)))
@@ -701,8 +680,8 @@ completeEpoch ::
   Eff (Workflow : AppEffects) (Either Text ConversationTurnResult)
 completeEpoch env recordedIdentity decl InboundMessage {conversationId = msgConversationId} result@ConversationTurnResult {sessionId = sid} = do
   (_, workflowId) <- currentWorkflow
-  let thisEpoch = conversationEpochOfWorkflowId workflowId
-  _ <- step (StepName "idle-timeout") (liftIO (requireRight =<< endConversationEpoch env recordedIdentity (declarationCoordinateText msgConversationId) thisEpoch sid))
+  let lane = laneOfWorkflow workflowId msgConversationId decl.name
+  _ <- step (StepName "idle-timeout") (liftIO (requireRight =<< endConversationEpoch env recordedIdentity lane sid))
   pure (Right result)
 
 -- | Close the session and hand the conversation to its next epoch.
@@ -716,10 +695,10 @@ completeEpoch env recordedIdentity decl InboundMessage {conversationId = msgConv
 --
 -- Both are safe to repeat, which is what a journaled step needs: kioku's
 -- completion is idempotent on an already-completed session, and
--- 'SessionIndex.advanceConversationEpoch' sets an absolute value under a
+-- 'endLaneEpoch' sets an absolute value under a
 -- @GREATEST@ rather than incrementing.
-endConversationEpoch :: ConversationEnv -> ResolvedAgentIdentity -> Text -> Int -> SessionId -> IO (Either Text Text)
-endConversationEpoch env recordedIdentity conversationId thisEpoch sid = do
+endConversationEpoch :: ConversationEnv -> ResolvedAgentIdentity -> Lane -> SessionId -> IO (Either Text Text)
+endConversationEpoch env recordedIdentity lane sid = do
   now <- getCurrentTime
   outcome <-
     runKioku env $
@@ -741,7 +720,7 @@ endConversationEpoch env recordedIdentity conversationId thisEpoch sid = do
     Left storeErr -> pure (Left ("conversation session completion could not reach the store: " <> Text.pack (show storeErr)))
     Right (Left refusal) -> pure (Left ("conversation session completion was refused: " <> Text.pack (show refusal)))
     Right (Right completed) -> do
-      advanced <- runKioku env (SessionIndex.advanceConversationEpoch conversationId (thisEpoch + 1) now)
+      advanced <- runKioku env (endLaneEpoch lane now)
       pure case advanced of
         Left storeErr -> Left ("conversation epoch could not be advanced: " <> Text.pack (show storeErr))
         Right () -> Right (idText completed)
@@ -915,7 +894,9 @@ admitConversationExecution env recordedIdentity decl msg executionContext = do
 
 processSelectedTurn :: ConversationEnv -> ConversationExecution -> ResolvedAgentIdentity -> AgentDecl -> InboundMessage -> Eff (Workflow : AppEffects) (Either Text ConversationTurnResult)
 processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessage {conversationId = msgConversationId, messageId = msgMessageId, content = msgContent} = do
-  sid <- step (StepName "resolve-session") (liftIO (requireRight =<< resolveSession env recordedIdentity decl (declarationCoordinateText msgConversationId)))
+  (_, laneWorkflow) <- currentWorkflow
+  let lane = laneOfWorkflow laneWorkflow msgConversationId decl.name
+  sid <- step (StepName "resolve-session") (liftIO (requireRight =<< resolveSession env recordedIdentity lane))
   userTurn <-
     step (StepName "record-user") do
       (_, workflow) <- currentWorkflow
@@ -942,7 +923,7 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
         )
       liftIO do
         turns <- loadTurns env sid
-        recordTurnOnce env recordedIdentity sid ("conversation:user:" <> declarationCoordinateText msgMessageId) Nothing "user" msgContent turns
+        recordTurnOnce env recordedIdentity sid (laneTurnId lane "user" msgMessageId) Nothing "user" msgContent turns
   outputE <- case selectedBehavior of
     DurableConversation profile selection -> case decl.behavior of
       Agent.Skill {path} -> runConversationSkillStep env recordedIdentity decl msg sid userTurn profile selection path
@@ -956,7 +937,7 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
             liftIO case (env.objectives, Objective.parseConversationRef (declarationCoordinateText msgConversationId)) of
               (Nothing, _) -> pure (Right Nothing)
               (Just host, Right conversation) ->
-                Objectives.resolveConversationScope host run (resolvedIdentity recordedIdentity) sid Nothing [] (SelectionRuntime.conversationAssignmentIdFor (unWorkflowId run) (declarationCoordinateText msgMessageId)) conversation (Objective.turnReference (declarationCoordinateText userTurn.turnId)) >>= \case
+                conversationObjectives lane host run (resolvedIdentity recordedIdentity) sid Nothing [] (SelectionRuntime.conversationAssignmentIdFor (unWorkflowId run) (declarationCoordinateText msgMessageId)) conversation (Objective.turnReference (declarationCoordinateText userTurn.turnId)) >>= \case
                   Left Objective.ObjectiveUnavailable -> throwIO (TransientBehaviorFailure "conversation objective authority unavailable")
                   value -> pure value
               _ -> pure (Left Objective.ObjectiveDenied)
@@ -976,7 +957,7 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
           turns <- liftIO (loadTurns env sid)
           let RecordedTurn {turnIndex = userTurnIndex} = userTurn
           channel <- maybe (liftIO (ioError (userError (Text.unpack (noChannelDetail decl))))) pure (channelForAgent env.channels decl)
-          assistantAndReplyE <- recordAssistantTurnAndEnqueueReply env.outputs channel ((.directory) env) ((.grants) env) recordedIdentity decl sid msg replyText (conversationTurnIndexNumber userTurnIndex) turns
+          assistantAndReplyE <- recordAssistantTurnAndEnqueueReply env.outputs channel lane ((.directory) env) ((.grants) env) recordedIdentity decl sid msg replyText (conversationTurnIndexNumber userTurnIndex) turns
           (recordedTurn, recordedReply) <- either (liftIO . ioError . userError . Text.unpack) pure assistantAndReplyE
           pure AssistantTurnAndReply {assistantTurn = recordedTurn, assistantReply = recordedReply}
       let replyMessageId = sinkResultDetail sinkResult
@@ -991,6 +972,15 @@ processSelectedTurn env selectedBehavior recordedIdentity decl msg@InboundMessag
               }
       Right <$> step (StepName "turn-result") (pure result)
 
+-- | The objective work a turn may do. An objective is linked to a conversation
+-- through its one indexed session, which belongs to the 'ConversationLane'. An
+-- agent in a lane of its own gets no objective tools, and a link that names it
+-- is refused, so its work is never credited to the other agent.
+conversationObjectives :: Lane -> Objectives.ObjectiveRuntime -> WorkflowId -> AgentIdentity -> SessionId -> Maybe ExecutionRootId -> [ModelAlias] -> AssignmentKey -> Objective.ConversationRef -> Objective.TurnReference -> IO (Either Objective.ObjectiveError (Maybe ObjectiveScope))
+conversationObjectives lane host run identity sid root aliases assignment conversation turn = case lane.scope of
+  ConversationLane -> Objectives.resolveConversationScope host run identity sid root aliases assignment conversation turn
+  AgentLane -> Objectives.refuseLinkedConversation host identity conversation
+
 runConversationSkillStep :: ConversationEnv -> ResolvedAgentIdentity -> AgentDecl -> InboundMessage -> SessionId -> RecordedTurn -> Maybe ResolvedProfile -> Selection.ExecutionSelection -> DeclarationCoordinate "skill-path" -> Eff (Workflow : AppEffects) (Either Text Value)
 runConversationSkillStep env recordedIdentity decl msg sid userTurn profile selection path = do
   (_, workflowId) <- currentWorkflow
@@ -1002,7 +992,7 @@ runConversationSkillStep env recordedIdentity decl msg sid userTurn profile sele
         Just host -> case Objective.parseConversationRef (declarationCoordinateText msg.conversationId) of
           Left _ -> pure (Left (Execution.ExecutionPolicyRefused "invalid objective conversation"))
           Right conversation ->
-            Objectives.resolveConversationScope host workflowId (resolvedIdentity recordedIdentity) sid selection.rootId selection.permittedAliases selection.assignmentId conversation (Objective.turnReference (declarationCoordinateText userTurn.turnId)) >>= \case
+            conversationObjectives (laneOfWorkflow workflowId msg.conversationId decl.name) host workflowId (resolvedIdentity recordedIdentity) sid selection.rootId selection.permittedAliases selection.assignmentId conversation (Objective.turnReference (declarationCoordinateText userTurn.turnId)) >>= \case
               Left Objective.ObjectiveUnavailable -> throwIO (TransientBehaviorFailure "conversation objective authority unavailable")
               Left Objective.ObjectiveUnresolved -> throwIO (TransientBehaviorFailure "conversation objective authority unresolved")
               Left err -> pure (Left (Execution.ExecutionPolicyRefused (Text.pack (show err))))
@@ -1081,19 +1071,18 @@ conversationTools env = WorkerTools.appendNativeFactory (ExecutionTools.staticNa
 
 runConversationWorkflow ::
   ConversationEnv ->
-  Int ->
+  Lane ->
   Maybe ConversationStart ->
-  InboundMessage ->
   IO (Either StoreError (WorkflowOutcome (Either Text ConversationTurnResult)))
-runConversationWorkflow env epoch mStart msg =
+runConversationWorkflow env lane mStart =
   runAppIO env.appEnv $
     runWorkflowWith
       (shikigamiWorkflowRunOptions ((.appEnv) env))
       conversationWorkflowName
-      (conversationWorkflowId epoch msg)
+      (conversationWorkflowId lane)
       (conversationWorkflow env mStart)
 
-deliverConversationInput :: ConversationEnv -> InboundMessage -> IO Bool
+deliverConversationInput :: ConversationEnv -> Lane -> InboundMessage -> IO Bool
 deliverConversationInput env = deliverConversationInputFromApp ((.appEnv) env)
 
 -- | Signal the live @next-message@ awakeable, if one is armed.
@@ -1105,13 +1094,12 @@ deliverConversationInput env = deliverConversationInputFromApp ((.appEnv) env)
 -- 'continueAsNew' moves the conversation to generation 1 a generation-0 read
 -- finds the previous generation's abandoned id and signals something nobody is
 -- awaiting.
-deliverConversationInputFromApp :: AppEnv -> InboundMessage -> IO Bool
-deliverConversationInputFromApp appEnv' msg@InboundMessage {conversationId = msgConversationId} = do
+deliverConversationInputFromApp :: AppEnv -> Lane -> InboundMessage -> IO Bool
+deliverConversationInputFromApp appEnv' lane msg = do
   result <- runAppIO appEnv' do
-    -- The epoch decides which instance, the generation decides which journal
+    -- The lane decides which instance, the generation decides which journal
     -- inside it. Both are resolved; neither is assumed.
-    epoch <- SessionIndex.lookupConversationEpoch (declarationCoordinateText msgConversationId)
-    let wid = conversationWorkflowId epoch msg
+    let wid = conversationWorkflowId lane
     generation <- currentGeneration conversationWorkflowName wid
     stepIndex <- loadStepIndex conversationWorkflowName wid generation
     let aids = pendingInputAids stepIndex
@@ -1181,8 +1169,8 @@ signalConversationWake workflowId generation aid wake = do
 -- to "the result for /this/ message". The match is made on
 -- 'ConversationTurnResult.userTurnId', which is derived from the message id
 -- (@conversation:user:\<messageId\>@) and is therefore exact.
-loadConversationResult :: ConversationEnv -> WorkflowId -> Text -> IO (Maybe ConversationTurnResult)
-loadConversationResult env workflowId msgMessageId = do
+loadConversationResult :: ConversationEnv -> Lane -> DeclarationCoordinate "conversation-message" -> IO (Maybe ConversationTurnResult)
+loadConversationResult env lane messageId = do
   result <- runAppIO ((.appEnv) env) do
     generation <- currentGeneration conversationWorkflowName workflowId
     traverse (loadStepIndex conversationWorkflowName workflowId) (generationsToSearch generation)
@@ -1190,7 +1178,8 @@ loadConversationResult env workflowId msgMessageId = do
     Right stepIndexes -> listToMaybe (mapMaybe turnResultIn stepIndexes)
     Left _ -> Nothing
   where
-    wantedUserTurnId = declarationCoordinate ("conversation:user:" <> msgMessageId)
+    workflowId = conversationWorkflowId lane
+    wantedUserTurnId = declarationCoordinate (laneTurnId lane "user" messageId)
 
     -- The live generation first, then the one a rotation just closed. Bounded at
     -- two: a single run advances the conversation by at most one turn, so the
@@ -1235,7 +1224,7 @@ turnPayload TurnRow {turnIndex, role, content} =
 -- ever had ('Session.getByScope') and then linearly scan for one whose
 -- @subjectRef@ matched — O(sessions per agent) on every turn, over a set that
 -- only grows because nothing ever completed a session. It now asks
--- @shikigami.conversation_sessions@ for this one conversation's session id.
+-- the lane for its session id.
 --
 -- Kioku remains the authority. The index answers with an id and kioku is still
 -- asked to produce the row, so a stale or wrong pointer can only cause a miss —
@@ -1256,16 +1245,16 @@ turnPayload TurnRow {turnIndex, role, content} =
 --    session, and the next message opens a session that names the closed one as
 --    its @previousSessionId@, so @Session.getChain@ can walk the whole
 --    conversation across every epoch it has had.
-resolveSession :: ConversationEnv -> ResolvedAgentIdentity -> AgentDecl -> Text -> IO (Either Text SessionId)
-resolveSession env recordedIdentity decl conversationId = do
-  indexedE <- runKioku env (SessionIndex.lookupConversationSession conversationId)
+resolveSession :: ConversationEnv -> ResolvedAgentIdentity -> Lane -> IO (Either Text SessionId)
+resolveSession env recordedIdentity lane = do
+  indexedE <- runKioku env (laneSession lane)
   case indexedE of
     Left err -> pure (Left (Text.pack (show err)))
     Right indexed -> do
-      confirmed <- maybe (pure Nothing) (confirmIndexedSession env conversationId) indexed
+      confirmed <- maybe (pure Nothing) (confirmIndexedSession env (declarationCoordinateText lane.conversationId)) indexed
       case confirmed of
         Just sid -> pure (Right sid)
-        Nothing -> scanForConversationSession env recordedIdentity decl conversationId indexed
+        Nothing -> scanForConversationSession env recordedIdentity lane indexed
 
 -- | Re-read an indexed pointer through kioku before trusting it.
 --
@@ -1290,9 +1279,10 @@ confirmIndexedSession env conversationId sidText =
 -- that has never had a session. When it points at a /completed/ session — the
 -- shape an idle timeout leaves behind — that id becomes the new session's
 -- lineage predecessor.
-scanForConversationSession :: ConversationEnv -> ResolvedAgentIdentity -> AgentDecl -> Text -> Maybe Text -> IO (Either Text SessionId)
-scanForConversationSession env recordedIdentity decl conversationId indexed = do
+scanForConversationSession :: ConversationEnv -> ResolvedAgentIdentity -> Lane -> Maybe Text -> IO (Either Text SessionId)
+scanForConversationSession env recordedIdentity lane indexed = do
   let scope = agentScope recordedIdentity
+      conversationId = declarationCoordinateText lane.conversationId
   rowsE <- runKioku env (Session.getByScope shikigamiMemorySpace scope)
   case rowsE of
     Left err -> pure (Left (Text.pack (show err)))
@@ -1302,10 +1292,10 @@ scanForConversationSession env recordedIdentity decl conversationId indexed = do
         Just (SessionRow {sessionId = sidText}) ->
           case parseId sidText of
             Left err -> pure (Left ("parse session id: " <> err))
-            Right sid -> fmap (const sid) <$> rememberSession env conversationId sid
+            Right sid -> fmap (const sid) <$> rememberSession env lane sid
         Nothing -> do
           previous <- previousEpochSession env conversationId indexed rows
-          startSession env recordedIdentity conversationId previous
+          startSession env recordedIdentity lane previous
 
 -- | The completed session the next epoch continues from, if there is one.
 --
@@ -1347,10 +1337,10 @@ completedSessionId env conversationId sidText =
 -- surfacing it retries the turn, which re-runs the scan and re-attempts the
 -- write. Discarding it would leave the conversation permanently on the scan
 -- path with nothing anywhere saying so.
-rememberSession :: ConversationEnv -> Text -> SessionId -> IO (Either Text ())
-rememberSession env conversationId sid = do
+rememberSession :: ConversationEnv -> Lane -> SessionId -> IO (Either Text ())
+rememberSession env lane sid = do
   now <- getCurrentTime
-  result <- runKioku env (SessionIndex.rememberConversationSession conversationId (idText sid) now)
+  result <- runKioku env (rememberLaneSession lane (idText sid) now)
   pure (first (\err -> "index conversation session: " <> Text.pack (show err)) result)
 
 isRunningConversationSession :: Text -> SessionRow -> Bool
@@ -1363,8 +1353,8 @@ isRunningConversationSession conversationId (SessionRow {subjectRef = rowSubject
 -- honest answer while nothing ever completed a session — there was never a
 -- previous epoch to name. Now that an idle timeout closes one, naming it is what
 -- makes a conversation's history walkable across epochs.
-startSession :: ConversationEnv -> ResolvedAgentIdentity -> Text -> Maybe SessionId -> IO (Either Text SessionId)
-startSession env recordedIdentity conversationId previousSession = do
+startSession :: ConversationEnv -> ResolvedAgentIdentity -> Lane -> Maybe SessionId -> IO (Either Text SessionId)
+startSession env recordedIdentity lane previousSession = do
   now <- getCurrentTime
   sid <- genSessionId
   let sessionAgentId = resolvedIdentityText recordedIdentity
@@ -1380,7 +1370,7 @@ startSession env recordedIdentity conversationId previousSession = do
             agentId = sessionAgentId,
             focus = "conversation",
             scope = agentScope recordedIdentity,
-            subjectRef = Just conversationId,
+            subjectRef = Just (declarationCoordinateText lane.conversationId),
             previousSessionId = previousSession,
             parentSessionId = Nothing,
             delegationDepth = 0,
@@ -1392,7 +1382,7 @@ startSession env recordedIdentity conversationId previousSession = do
     -- The index write follows the session it points at, so a crash between the
     -- two leaves a pointer-less session rather than a pointer to nothing. That
     -- is the direction 'scanForConversationSession' can repair.
-    Right (Right _) -> fmap (const sid) <$> rememberSession env conversationId sid
+    Right (Right _) -> fmap (const sid) <$> rememberSession env lane sid
 
 loadTurns :: ConversationEnv -> SessionId -> IO [TurnRow]
 loadTurns env sid = do
@@ -1414,6 +1404,7 @@ recordTurnOnce env recordedIdentity sid turnId desiredIndex role content turns =
 recordAssistantTurnAndEnqueueReply ::
   OutputRegistry ->
   ConversationChannel ->
+  Lane ->
   (IOE :> es, Store :> es, KirokuStoreResource :> es, Error StoreError :> es) =>
   DirectoryHandle ->
   GrantSource ->
@@ -1425,16 +1416,16 @@ recordAssistantTurnAndEnqueueReply ::
   Int ->
   [TurnRow] ->
   Eff es (Either Text (RecordedTurn, SinkResult))
-recordAssistantTurnAndEnqueueReply registry channel directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText userTurnIndex turns =
+recordAssistantTurnAndEnqueueReply registry channel lane directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText userTurnIndex turns =
   case find (\TurnRow {turnId = existingTurnId} -> existingTurnId == turnId) turns of
     Just TurnRow {turnIndex = existingTurnIndex} -> do
       accepted <- either (liftIO . ioError . userError . Text.unpack) pure (recordedTurnView turnId existingTurnIndex)
       now <- liftIO getCurrentTime
-      prepared <- liftIO (prepareConversationReplySinkIntent registry channel directoryHandle grantSource recordedIdentity decl sid msg replyText now)
+      prepared <- liftIO (prepareConversationReplySinkIntent registry channel lane directoryHandle grantSource recordedIdentity decl sid msg replyText now)
       pure (Right (accepted, AgentWorkflow.preparedSinkResult prepared))
     Nothing -> do
       now <- liftIO getCurrentTime
-      prepared <- liftIO (prepareConversationReplySinkIntent registry channel directoryHandle grantSource recordedIdentity decl sid msg replyText now)
+      prepared <- liftIO (prepareConversationReplySinkIntent registry channel lane directoryHandle grantSource recordedIdentity decl sid msg replyText now)
       existing <- Session.getById shikigamiMemorySpace sid
       case existing of
         Left err -> pure (Left (Text.pack (show err)))
@@ -1443,7 +1434,7 @@ recordAssistantTurnAndEnqueueReply registry channel directoryHandle grantSource 
           | rowStatus /= "running" -> pure (Left "SessionNotRunning")
           | otherwise -> appendAssistantTurn now prepared
   where
-    turnId = "conversation:assistant:" <> declarationCoordinateText msgMessageId
+    turnId = laneTurnId lane "assistant" msgMessageId
     turnIndex = userTurnIndex + 1
 
     appendAssistantTurn recordedAt prepared = do
@@ -1486,6 +1477,7 @@ recordAssistantTurnAndEnqueueReply registry channel directoryHandle grantSource 
 prepareConversationReplySinkIntent ::
   OutputRegistry ->
   ConversationChannel ->
+  Lane ->
   DirectoryHandle ->
   GrantSource ->
   ResolvedAgentIdentity ->
@@ -1495,13 +1487,14 @@ prepareConversationReplySinkIntent ::
   Text ->
   UTCTime ->
   IO AgentWorkflow.PreparedSinkIntent
-prepareConversationReplySinkIntent registry channel directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText now =
+prepareConversationReplySinkIntent registry channel lane directoryHandle grantSource recordedIdentity decl sid msg@InboundMessage {messageId = msgMessageId} replyText now =
   AgentWorkflow.prepareSinkIntent
     registry
     directoryHandle
     grantSource
     (resolvedIdentity recordedIdentity)
-    (conversationWorkflowId 0 msg)
+    -- A message is answered once per lane, whatever epoch answers it.
+    (conversationWorkflowId lane {epoch = 0})
     (replySinkStepName (declarationCoordinateText msgMessageId))
     ((.name) decl)
     sid

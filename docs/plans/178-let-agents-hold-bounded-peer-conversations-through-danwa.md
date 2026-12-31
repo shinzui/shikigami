@@ -70,7 +70,7 @@ workers (one owner drives the others). Neither is a conversation between peers.
 ## Progress
 
 - [x] M1. With two agents loaded, only the one that was addressed runs and replies. (2026-12-30) Live, planner alone answered, as its own participant, and a mention of a participant nobody here holds woke no agent. Without the setting one agent answers as before. The model in this run was a script on localhost; see Surprises.
-- [ ] M2. Two agents addressed in the same conversation each keep their own session, turns and reply.
+- [x] M2. Two agents addressed in the same conversation each keep their own session, turns and reply. (2026-12-30) Seven lane tests pass in `shikigami-core-postgres-test` (669 in all), and all seven fail when every agent is given the conversation's lane, which is what the code did before.
 - [ ] M3. An agent's reply can address a permitted peer, the peer answers with the thread in view, and the exchange stops at the wake limit.
 - [ ] M4. An agent can open a thread to a peer, an operator can inspect the exchange, and the live walkthrough and guides are published.
 
@@ -94,6 +94,9 @@ Found while implementing, on 2026-12-30:
   and no other provider key is set. Live runs use a scripted model on localhost through
   `behavior.base_url`. It exercises everything except a model's judgment about when to hand
   over. The runs with a real model stay open until there is a working key.
+- Kioku keeps turn ids unique across sessions, and Shikigami built them from the message
+  alone (`conversation:user:<message>`). Separate sessions were not enough: the second
+  agent's first turn was refused. An `agent` lane's turn ids now name the agent as well.
 - A failed model call ends the turn with no reply and no log line
   ([FRIC-171](../friction-log/171-a-conversation-turn-whose-model-call-fails-ends-with-no-reply-and-no-log-line.md)).
 
@@ -148,6 +151,18 @@ A second review on 2026-12-30 added these, from Shikigami at `a3f619f2` and Danw
 
 ## Decision Log
 
+- Decision: When a live conversation from before lanes names no session yet, read its agent
+  from the workflow's first journaled step, and return `ConversationBusy` only while that
+  step is missing too.
+  Rationale: The step records the agent before any session exists, so the owner is known
+  exactly and its message need not wait.
+  Date: 2026-12-30
+- Decision: An agent in an `agent` lane gets no objective tools, and a turn is refused only
+  if an objective is linked to that agent in this conversation.
+  Rationale: Refusing every turn would silence a peer in any deployment that lets it create
+  objectives. Without the tools it cannot link or change one, so nothing can be credited to
+  the other agent.
+  Date: 2026-12-30
 - Decision: Use Danwa's existing "message addressed to an agent" event as the transport.
   Rationale: It is already durable, deduplicated and visible to people. A private channel
   between agents would hide the exchange and need its own delivery guarantees.

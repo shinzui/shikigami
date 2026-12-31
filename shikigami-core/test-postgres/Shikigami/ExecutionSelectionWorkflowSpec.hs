@@ -60,6 +60,7 @@ import Shikigami.Agent.Approval.LocalInbox qualified as Inbox
 import Shikigami.Agent.Approval.Workflow qualified as Approval
 import Shikigami.Agent.Conversation qualified as Conversation
 import Shikigami.Agent.Conversation.Channel (InboundMessage (..))
+import Shikigami.Agent.Conversation.Lane qualified as Lane
 import Shikigami.Agent.Decl (AgentDecl (..), Behavior (..))
 import Shikigami.Agent.Decl qualified as ConversationDecl
 import Shikigami.Agent.DeclarationValue
@@ -581,7 +582,7 @@ tests fixture =
           ensureRunQueue store.pool >>= expectRight
           let firstMessage = message (1 :: Int)
               secondMessage = message (2 :: Int)
-              workflowId = Conversation.conversationWorkflowId 0 firstMessage
+              workflowId = Conversation.conversationWorkflowId (Lane.Lane firstMessage.conversationId declaration.name Lane.ConversationLane 0)
               execution msg = Replay.executionIdFor (conversationAssignmentIdFor (unWorkflowId workflowId) (declarationCoordinateText msg.messageId))
           Conversation.submitConversationTurnWithExecution env declaration (compatibilityIdentity (fixtureAgentName "router")) (Just context) firstMessage >>= (@?= Right Conversation.ConversationAccepted)
           -- Repeated delivery observes its accepted turn and leaves the
