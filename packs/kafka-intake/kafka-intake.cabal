@@ -1,0 +1,88 @@
+cabal-version: 3.4
+name: kafka-intake
+version: 0.1.0.0
+synopsis: Shikigami's Kafka consumers, for any distribution
+description:
+  The Kafka transport and the two consumer roles that turn stream records and
+  integration events into queued agent runs. A distribution builds a consumer
+  executable from a role, its own name and its packs. The package names no
+  service, and it has no main library: a pack's main library may not use
+  shikigami-workers, which a role must. See docs/architecture/packages.md.
+
+license: BSD-3-Clause
+build-type: Simple
+
+common common
+  default-language: GHC2024
+  default-extensions:
+    BlockArguments
+    DeriveAnyClass
+    DuplicateRecordFields
+    MultilineStrings
+    NoFieldSelectors
+    OverloadedLabels
+    OverloadedRecordDot
+    OverloadedStrings
+
+  ghc-options:
+    -Wall
+    -Werror=missing-fields
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+-- Only a consumer executable depends on this, so only it links Kafka.
+library consumer
+  import: common
+  visibility: public
+  hs-source-dirs: consumer
+  exposed-modules:
+    KafkaIntake
+    KafkaIntake.Role
+
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    effectful,
+    hw-kafka-client,
+    kafka-effectful,
+    keiro,
+    kiroku-store,
+    optparse-applicative,
+    pgmq-hasql,
+    settei,
+    settei-optparse-applicative,
+    shibuya-core,
+    shibuya-kafka-adapter,
+    shikigami-core,
+    shikigami-core:inspection,
+    shikigami-migrations,
+    shikigami-workers,
+    text,
+
+test-suite kafka-intake-test
+  import: common
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  other-modules: KafkaIntake.RoleSpec
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    base,
+    hw-kafka-client,
+    kafka-intake:consumer,
+    optparse-applicative,
+    settei-env,
+    shikigami-core,
+    shikigami-workers,
+    tasty,
+    tasty-hunit,
+    text,

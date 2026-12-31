@@ -54,7 +54,7 @@ boundary test that fails if either new package gains a Kikan dependency.
 ## Progress
 
 - [x] M1. `packs/danwa-pack` provides Danwa's output, conversation channel, approval channel and settings, and the Kikan distribution composes it. (2026-12-30) The moved cases pass in `danwa-pack-test` (15), with the binding's 77, the distribution's 49, the watchdog's 115 and the initiative's 120. In `kikan-shikigami admin flows` only the Danwa contributions moved, from `kikan-binding` to `danwa`.
-- [ ] M2. `packs/kafka-intake` provides both Kafka consumer roles, and the Kikan binding no longer has an `intake` library.
+- [x] M2. `packs/kafka-intake` provides both Kafka consumer roles, and the Kikan binding no longer has an `intake` library. (2026-12-30) The nine moved cases pass in `kafka-intake-test`, and `--help` and `--describe-config` of both Kikan consumers are byte for byte what they were.
 - [ ] M3. The boundary rules, Nix cohort, API baseline, guides and a new ADR describe the split, and all Kikan suites pass.
 
 

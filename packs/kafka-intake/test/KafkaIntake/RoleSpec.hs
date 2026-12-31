@@ -1,15 +1,15 @@
--- | The distribution's two consumer roles have working command lines, their
--- identically spelled flags land on different keys, and the Kafka transport
--- gives up on a failure reconnecting cannot repair (plan 135, M5; these cases
--- moved from the stock worker suite with the roles).
-module Kikan.Shikigami.Binding.IntakeSpec (tests) where
+-- | The two consumer roles have working command lines under the names a
+-- distribution gives them, their identically spelled flags land on different
+-- keys, and the Kafka transport gives up on a failure reconnecting cannot
+-- repair.
+module KafkaIntake.RoleSpec (tests) where
 
 import Data.List (isInfixOf)
 import Data.Text qualified as Text
 import Kafka.Consumer (RdKafkaRespErrT (RdKafkaRespErrAllBrokersDown, RdKafkaRespErrFatal, RdKafkaRespErrSaslAuthenticationFailed))
 import Kafka.Types (KafkaError (..))
-import Kikan.Shikigami.Binding.Intake (kafkaReconnectAllowed)
-import Kikan.Shikigami.Binding.Intake.Role (consumeEventsRoleInfo, consumeStreamRoleInfo)
+import KafkaIntake (kafkaReconnectAllowed)
+import KafkaIntake.Role (ConsumerName (..), consumeEventsRoleInfo, consumeStreamRoleInfo)
 import Options.Applicative
 import Settei.Env (envSnapshot, environmentSource)
 import Shikigami.App.Config
@@ -27,8 +27,8 @@ tests =
     [ testCase "Kafka deterministic and authentication failures do not reconnect forever" do
         map kafkaReconnectAllowed [KafkaBadConfiguration, KafkaBadSpecification "invalid", KafkaResponseError RdKafkaRespErrFatal, KafkaResponseError RdKafkaRespErrSaslAuthenticationFailed] @?= replicate 4 False
         kafkaReconnectAllowed (KafkaResponseError RdKafkaRespErrAllBrokersDown) @?= True,
-      testCase "the consumers are the distribution's, wired to the consumer roles" do
-        fmap (.binaryName) roles @?= ["kikan-shikigami-consume-stream", "kikan-shikigami-consume-events"]
+      testCase "the consumers carry the distribution's names, wired to the consumer roles" do
+        fmap (.binaryName) roles @?= ["example-consume-stream", "example-consume-events"]
         fmap (.role) roles @?= [StreamConsumerRole, EventConsumerRole],
       testCase "each consumer renders --help, reports its version and offers the diagnostic options" $
         mapM_
@@ -64,8 +64,8 @@ tests =
         config.kafkaIncludeAgentActors @?= ExcludeAgentActors
     ]
   where
-    stream = consumeStreamRoleInfo []
-    events = consumeEventsRoleInfo []
+    stream = consumeStreamRoleInfo ConsumerName {binary = "example-consume-stream", telemetryService = "example.consume-stream"} []
+    events = consumeEventsRoleInfo ConsumerName {binary = "example-consume-events", telemetryService = "example.consume-events"} []
     roles = [stream, events]
 
 -- | Parse with a role's real parser, then resolve with an injected

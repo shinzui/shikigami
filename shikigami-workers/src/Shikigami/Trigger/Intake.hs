@@ -8,8 +8,8 @@
 --
 -- It names no broker. A transport hands it a 'KafkaInboundRecord' (keiro's
 -- delivery shape) and turns the disposition into its own acknowledgement with
--- 'ackDecisionFor'; the Kafka transport is the Kikan binding's intake
--- library (plan 135, M5), so no stock package links a Kafka client.
+-- 'ackDecisionFor'; the Kafka transport is the kafka-intake
+-- package under packs/, so no stock package links a Kafka client.
 module Shikigami.Trigger.Intake
   ( StreamHit (..),
     EventHit (..),

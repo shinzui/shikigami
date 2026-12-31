@@ -233,7 +233,7 @@ standalone deployment authorizes a post. EP-3 records per-agent turns and the wa
 
 ## Progress
 
-EP-1 is in progress: its Danwa pack is done. The final gate for the whole initiative is one two-agent exchange
+EP-1 is in progress: the Danwa pack and the Kafka intake have moved. The final gate for the whole initiative is one two-agent exchange
 run live from the standalone distribution, then the same declarations and peer setting
 running in the Kikan distribution. EP-3 owns both runs.
 

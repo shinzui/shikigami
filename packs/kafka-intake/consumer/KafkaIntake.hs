@@ -1,15 +1,15 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE TypeApplications #-}
 
--- | The Kafka transport of the Kawa stream and integration-event intake
--- (plan 135, M5). Shibuya owns polling and offset storage. Each delivered
+-- | The Kafka transport of the activity-stream and integration-event intake.
+-- Shibuya owns polling and offset storage. Each delivered
 -- record is handed to the kernel's record intake ("Shikigami.Trigger.Intake"),
 -- which establishes exactly one durable disposition; this module turns that
 -- disposition into the one ack decision the broker sees.
 --
--- It lives in the binding's @intake@ library, apart from the binding itself,
--- so that only the distribution's consumer executables link a Kafka client.
-module Kikan.Shikigami.Binding.Intake
+-- It is a package of its own, so that only a distribution's consumer
+-- executables link a Kafka client.
+module KafkaIntake
   ( OnSupervisor,
     StreamConfig (..),
     subscribeActivityStream,

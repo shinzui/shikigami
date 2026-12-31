@@ -58,7 +58,7 @@ executable kikan-shikigami-consume-stream
   hs-source-dirs: app/consume-stream
   main-is: Main.hs
   build-depends:
-    kikan-shikigami-binding:intake,
+    kafka-intake:consumer,
     shikigami-workers,
 
 executable kikan-shikigami-consume-events
@@ -66,7 +66,7 @@ executable kikan-shikigami-consume-events
   hs-source-dirs: app/consume-events
   main-is: Main.hs
   build-depends:
-    kikan-shikigami-binding:intake,
+    kafka-intake:consumer,
     shikigami-workers,
 
 executable kikan-shikigami-scheduler

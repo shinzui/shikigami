@@ -1,14 +1,14 @@
--- | The Kikan distribution's two consumer roles (plan 135, M5):
--- @kikan-shikigami-consume-stream@ matches declared stream agents against the
--- Kawa activity stream, and @kikan-shikigami-consume-events@ matches declared
+-- | The two consumer roles a distribution can build: one matches declared
+-- stream agents against the @activity.v1@ stream, the other matches declared
 -- event agents against a public integration-event topic, such as Danwa's
 -- addressed messages. Both enqueue run jobs that any worker drains.
 --
--- The stock role set has no consumer: a stock composition still runs a
--- stream or event agent addressed by @enqueue-run@, but nothing there reads a
--- broker.
-module Kikan.Shikigami.Binding.Intake.Role
-  ( consumeStreamRoleInfo,
+-- A distribution names each executable through 'ConsumerName'. The stock role
+-- set has no consumer: a stock composition still runs a stream or event agent
+-- addressed by @enqueue-run@, but nothing there reads a broker.
+module KafkaIntake.Role
+  ( ConsumerName (..),
+    consumeStreamRoleInfo,
     consumeEventsRoleInfo,
     runConsumeStream,
     runConsumeEvents,
@@ -16,9 +16,10 @@ module Kikan.Shikigami.Binding.Intake.Role
 where
 
 import Data.Aeson ((.=))
-import Data.Aeson qualified as Aeson
 import Data.Maybe (catMaybes)
-import Kikan.Shikigami.Binding.Intake (OnSupervisor, StreamConfig (..), subscribeActivityStream, subscribeIntegrationEventStream)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import KafkaIntake (OnSupervisor, StreamConfig (..), subscribeActivityStream, subscribeIntegrationEventStream)
 import Kiroku.Store.Connection (KirokuStore (..))
 import Options.Applicative
 import Settei.Optparse (cliOverride, cliSources, namedOption)
@@ -68,36 +69,44 @@ import Shikigami.Workers.Config (directoryLoopRegistration, persistAgentLoadRepo
 
 -- ── The roles ───────────────────────────────────────────────────────────────
 
--- | @kikan-shikigami-consume-stream@, composed with the distribution's packs
+-- | What a distribution calls one of its consumers.
+data ConsumerName = ConsumerName
+  { -- | The executable, as its help, its errors and its flow registry name it.
+    binary :: !Text,
+    -- | The telemetry service name of the process.
+    telemetryService :: !Text
+  }
+
+-- | The activity-stream consumer, composed with the distribution's packs
 -- so a pack's stream hook has its say over the records that match its flows.
-consumeStreamRoleInfo :: [FlowPack] -> RoleInfo
-consumeStreamRoleInfo packs =
+consumeStreamRoleInfo :: ConsumerName -> [FlowPack] -> RoleInfo
+consumeStreamRoleInfo name packs =
   RoleInfo
-    { binaryName = "kikan-shikigami-consume-stream",
+    { binaryName = Text.unpack name.binary,
       role = StreamConsumerRole,
       packSettings = concatMap (.settings) packs,
       parserInfo =
         withConfigOptions
-          "kikan-shikigami-consume-stream"
+          (Text.unpack name.binary)
           "Consume the activity.v1 stream, match declared stream agents, enqueue run jobs"
-          (pure (runConsumeStream packs))
+          (pure (runConsumeStream name packs))
           streamConsumerSources
     }
 
--- | @kikan-shikigami-consume-events@, composed with the distribution's packs
--- so that an agent whose event type a pack's conversation channel serves (the
--- binding's Danwa channel) takes a conversation turn.
-consumeEventsRoleInfo :: [FlowPack] -> RoleInfo
-consumeEventsRoleInfo packs =
+-- | The integration-event consumer, composed with the distribution's packs so
+-- that an agent whose event type a pack's conversation channel serves (the
+-- Danwa pack's, for one) takes a conversation turn.
+consumeEventsRoleInfo :: ConsumerName -> [FlowPack] -> RoleInfo
+consumeEventsRoleInfo name packs =
   RoleInfo
-    { binaryName = "kikan-shikigami-consume-events",
+    { binaryName = Text.unpack name.binary,
       role = EventConsumerRole,
       packSettings = concatMap (.settings) packs,
       parserInfo =
         withConfigOptions
-          "kikan-shikigami-consume-events"
+          (Text.unpack name.binary)
           "Consume public integration events, match Event triggers, and enqueue run jobs"
-          (pure (runConsumeEvents packs))
+          (pure (runConsumeEvents name packs))
           (sourcesOf [agentsOption, brokerOption, eventsTopicOption, eventsGroupOption])
     }
 
@@ -112,15 +121,15 @@ consumeEventsRoleInfo packs =
 --
 -- The packs are composed beside the builtin pack. A pack's stream hook has a
 -- say over the records that match its flows' agents (docs/adr/0129).
-runConsumeStream :: [FlowPack] -> AppConfig -> IO ()
-runConsumeStream packs config = do
+runConsumeStream :: ConsumerName -> [FlowPack] -> AppConfig -> IO ()
+runConsumeStream name packs config = do
   logger <- Log.newStderrLogger Log.Info
   let include = (.kafkaIncludeAgentActors) config
       broker = (.kafkaBroker) config
       topic = (.kafkaActivityTopic) config
-  connStr <- Config.revealSecretText <$> requireDatabaseUrl "kikan-shikigami-consume-stream" config
+  connStr <- Config.revealSecretText <$> requireDatabaseUrl name.binary config
   verifyShikigamiMigrations connStr
-  withRunTelemetry "kikan-shikigami.consume-stream" \tr keiroMetrics shikigamiMetrics -> do
+  withRunTelemetry name.telemetryService \tr keiroMetrics shikigamiMetrics -> do
     let settings = runtimeConnectionSettings logger keiroMetrics connStr
     withObservedStore tr settings $ \st storeMetrics -> do
       registerRuntimeCatalog st
@@ -162,7 +171,7 @@ runConsumeStream packs config = do
           ((ConsumerLoop, loopStaleAfter ConsumerLoop) : directoryLoopRegistration ((.directorySettings) config))
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
         startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
-      flows <- composeFlowRegistryOrExit logger "kikan-shikigami-consume-stream" (builtinPack : packs)
+      flows <- composeFlowRegistryOrExit logger name.binary (builtinPack : packs)
       let intake = streamIntakeOf flows config.packSettings
           consumerLoop = subscribeActivityStream logger (consumerSupervisor registry) shikigamiMetrics appEnv directory intake cfg include agents onHit
           directoryLoops = maybe [] (pure . (DirectoryLoop,)) directoryRefresher
@@ -176,19 +185,19 @@ runConsumeStream packs config = do
 
 -- | Consume public integration events and enqueue matching @Trigger.Event@
 -- agents. Use this for danwa's @danwa.message-addressed.v1@ topic, where the
--- binding's Danwa channel turns an addressed message into a conversation turn.
+-- Danwa pack's channel turns an addressed message into a conversation turn.
 --
 -- Broker, topic, consumer group and manifest directory come from
 -- @kafka.broker@, @kafka.events.topic@, @kafka.groups.events@ and
 -- @agents.directory@.
-runConsumeEvents :: [FlowPack] -> AppConfig -> IO ()
-runConsumeEvents packs config = do
+runConsumeEvents :: ConsumerName -> [FlowPack] -> AppConfig -> IO ()
+runConsumeEvents name packs config = do
   logger <- Log.newStderrLogger Log.Info
   let broker = (.kafkaBroker) config
       topic = (.kafkaEventsTopic) config
-  connStr <- Config.revealSecretText <$> requireDatabaseUrl "kikan-shikigami-consume-events" config
+  connStr <- Config.revealSecretText <$> requireDatabaseUrl name.binary config
   verifyShikigamiMigrations connStr
-  withRunTelemetry "kikan-shikigami.consume-events" \tr keiroMetrics shikigamiMetrics -> do
+  withRunTelemetry name.telemetryService \tr keiroMetrics shikigamiMetrics -> do
     let settings = runtimeConnectionSettings logger keiroMetrics connStr
     withObservedStore tr settings $ \st storeMetrics -> do
       registerRuntimeCatalog st
@@ -235,7 +244,7 @@ runConsumeEvents packs config = do
           ((ConsumerLoop, loopStaleAfter ConsumerLoop) : directoryLoopRegistration ((.directorySettings) config))
       DirectoryRuntime {handle = directory, refresher = directoryRefresher} <-
         startProcessDirectory (packDirectorySources packs config.packSettings) logger registry ((.directorySettings) config)
-      flows <- composeFlowRegistryOrExit logger "kikan-shikigami-consume-events" (builtinPack : packs)
+      flows <- composeFlowRegistryOrExit logger name.binary (builtinPack : packs)
       let consumerLoop = subscribeIntegrationEventStream logger (consumerSupervisor registry) shikigamiMetrics appEnv directory (registeredConversationChannels flows) cfg agents onHit
           directoryLoops = maybe [] (pure . (DirectoryLoop,)) directoryRefresher
       serveProbesWith
