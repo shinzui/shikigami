@@ -21,6 +21,9 @@ let portsPlan =
 let bindingPlan =
       "docs/plans/135-move-the-kikan-service-bindings-out-of-shikigami-core-and-compose-a-kikan-distribution.md"
 
+let danwaPlan =
+      "docs/plans/179-move-danwa-and-the-kafka-intake-out-of-the-kikan-binding.md"
+
 let baselinePlan =
       "docs/plans/136-freeze-the-v1-api-baseline-with-a-surface-inventory-and-compatibility-checks.md"
 
@@ -463,6 +466,35 @@ in  [ { name = "agent-declaration"
             }
       , freeze = S.Freeze.Kernel
       , enforcement = S.Enforcement.Enforce
+      }
+    , { name = "danwa-output-helpers"
+      , owner = danwaPlan
+      , stability = S.Stability.Provisional
+      , rule =
+          "A typed Danwa output configuration or helper a flow body can import stays exported with the same meaning; new ones may be added."
+      , check =
+          S.Check.ExportList
+            { component = "danwa-pack:outputs"
+            , modules = [ "DanwaPack.Outputs" ]
+            , pinned = "api-baseline/goldens/exports/danwa-output-helpers.txt"
+            }
+      , freeze = S.Freeze.Kernel
+      , enforcement = S.Enforcement.Report
+      }
+    , { name = "danwa-output-dhall"
+      , owner = danwaPlan
+      , -- Provisional, with the helpers it mirrors.
+      stability = S.Stability.Provisional
+      , rule =
+          "A declaration that builds a Danwa output with the pack's Dhall helper keeps loading; new helpers may be added."
+      , check =
+          S.Check.DhallSchema
+            { schema = "packs/danwa-pack/dhall/Outputs.dhall"
+            , hash = "sha256:7b833de269941231199b876e9370e2e6e0d824c05fa33bc028d3bacb5607cb00"
+            , corpus = "api-baseline/corpus/danwa"
+            }
+      , freeze = S.Freeze.Kernel
+      , enforcement = S.Enforcement.Report
       }
     , { name = "pack-declaration-codec"
       , owner = masterPlan

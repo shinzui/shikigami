@@ -99,7 +99,9 @@ data KernelInputs = KernelInputs
     coordinatorImports :: ![(Text, [Text])],
     -- | What every Haskell source of the seven stock packages imports, by
     -- repository-relative path (plan 135, M6).
-    stockImports :: ![(FilePath, [Text])]
+    stockImports :: ![(FilePath, [Text])],
+    -- | The same for the 'kikanFreePacks'.
+    kikanFreeImports :: ![(FilePath, [Text])]
   }
   deriving stock (Eq, Show)
 
@@ -133,6 +135,10 @@ data KernelViolation
     StockDependsOnKikanClient !Text !Text
   | -- | (stock source file, the Kikan module it imports)
     StockImportsKikan !FilePath !Text
+  | -- | (stanza of a Kikan-free package, the Kikan package it names)
+    KikanFreePackDependsOnKikan !Text !Text
+  | -- | (source file of a Kikan-free package, the Kikan module it imports)
+    KikanFreePackImportsKikan !FilePath !Text
   deriving stock (Eq, Show)
 
 -- | The adaptive coordinator: the modules that stay in the kernel as a
@@ -149,9 +155,18 @@ isBindingModule :: Text -> Bool
 isBindingModule name =
   any (`Text.isPrefixOf` name) ["Kikan.", "Danwa.", "Rei.", "Shomei."]
 
--- | The client and stream libraries of the Kikan services. The stock
--- packages link none of them in any stanza: only the Kikan binding and the
--- distribution do (plan 135, M6).
+-- | The packages under @packs\/@ a distribution can use without Kikan. In every
+-- stanza, tests included, they name no Kikan, Shomei or Rei package and import
+-- no @Kikan.@ module.
+kikanFreePacks :: [Text]
+kikanFreePacks = ["danwa-pack", "kafka-intake"]
+
+isKikanPackage :: Text -> Bool
+isKikanPackage name = any (`Text.isPrefixOf` name) ["kikan-", "shomei-", "rei-"]
+
+-- | The client libraries of the outside services, and the stream libraries.
+-- The stock packages link none of them in any stanza: only a pack under
+-- @packs\/@, or a distribution, does.
 kikanClientLibraries :: [Text]
 kikanClientLibraries =
   [ "danwa-api",
@@ -195,7 +210,15 @@ kernelViolations policy inputs =
         dependency <- dependencyName <$> stanza.dependencies,
         dependency `elem` kikanClientLibraries
       ],
-      [StockImportsKikan path imported | (path, imports) <- inputs.stockImports, imported <- imports, isBindingModule imported]
+      [StockImportsKikan path imported | (path, imports) <- inputs.stockImports, imported <- imports, isBindingModule imported],
+      [ KikanFreePackDependsOnKikan (package.name <> ":" <> stanzaLabel stanza) dependency
+      | package <- inputs.outOfCore,
+        package.name `elem` kikanFreePacks,
+        stanza <- package.stanzas,
+        dependency <- dependencyName <$> stanza.dependencies,
+        isKikanPackage dependency
+      ],
+      [KikanFreePackImportsKikan path imported | (path, imports) <- inputs.kikanFreeImports, imported <- imports, "Kikan." `Text.isPrefixOf` imported]
     ]
   where
     modules = mapMaybe (\path -> (path,) <$> moduleOf path) inputs.sources
@@ -316,9 +339,13 @@ renderKernelViolation policy = \case
   CoordinatorImportsBinding owner imported ->
     owner <> " imports " <> imported <> ". The adaptive coordinator is a kernel primitive because it depends on no Kikan service; reach the service through a capability, or record a new disposition."
   StockDependsOnKikanClient stanza dependency ->
-    stanza <> " depends on " <> dependency <> "; the stock packages link no Kikan client or stream library. Put the code that needs it in packs/kikan-shikigami-binding, behind a kernel port."
+    stanza <> " depends on " <> dependency <> "; the stock packages link no service client or stream library. Put the code that needs it in a package under packs/, behind a kernel port: a Kikan service in packs/kikan-shikigami-binding, Danwa in packs/danwa-pack, Kafka in packs/kafka-intake."
   StockImportsKikan path imported ->
     Text.pack path <> " imports " <> imported <> "; no stock module knows a Kikan service. The Kikan binding implements the kernel's ports (docs/plans/135)."
+  KikanFreePackDependsOnKikan stanza dependency ->
+    stanza <> " depends on " <> dependency <> "; a distribution without Kikan composes this package, so no stanza of it may name a Kikan, Shomei or Rei package. Code that needs one belongs in packs/kikan-shikigami-binding or its distribution."
+  KikanFreePackImportsKikan path imported ->
+    Text.pack path <> " imports " <> imported <> "; a distribution without Kikan composes this package. Code that needs a Kikan module belongs in packs/kikan-shikigami-binding or its distribution."
   where
     leaving = \case
       LeavingToPack -> "to a flow pack"
@@ -358,15 +385,16 @@ readTree = do
     mapM
       (\(path, name) -> (name,) . importedModules <$> TIO.readFile (sourceRoot </> path))
       [(path, name) | path <- sources, Just name <- [moduleOf path], isCoordinatorModule name]
-  stockSources <- concat <$> mapM (stockHaskellSources root) expectedPackages
+  stockSources <- concat <$> mapM (packageHaskellSources . (root </>) . Text.unpack) expectedPackages
+  kikanFreeSources <- concat <$> mapM (packageHaskellSources . ((root </> "packs") </>) . Text.unpack) kikanFreePacks
   stockImports <- mapM (\path -> (makeRelative root path,) . importedModules <$> TIO.readFile path) stockSources
-  pure (ownership.kernel, KernelInputs {sources, stock = fmap parseStanzas <$> stockFiles, outOfCore, sdkExports, reviewedRoots, coordinatorImports, stockImports})
+  kikanFreeImports <- mapM (\path -> (makeRelative root path,) . importedModules <$> TIO.readFile path) kikanFreeSources
+  pure (ownership.kernel, KernelInputs {sources, stock = fmap parseStanzas <$> stockFiles, outOfCore, sdkExports, reviewedRoots, coordinatorImports, stockImports, kikanFreeImports})
 
--- | Every Haskell source of one stock package: each top-level directory but a
+-- | Every Haskell source of one package, given its directory: each top-level directory but a
 -- local database cluster, the build tree, SQL migrations and C sources.
-stockHaskellSources :: FilePath -> Text -> IO [FilePath]
-stockHaskellSources root package = do
-  let directory = root </> Text.unpack package
+packageHaskellSources :: FilePath -> IO [FilePath]
+packageHaskellSources directory = do
   entries <- listDirectory directory
   concat <$> mapM (haskellSources . (directory </>)) [entry | entry <- sort entries, entry `notElem` ["db", "dist-newstyle", "sql-migrations", "cbits"]]
 
@@ -463,7 +491,22 @@ tests =
         kernelViolations synthetic plantedImport @?= [StockImportsKikan "shikigami-core/src/Shikigami/Agent/Run.hs" "Rei.Client"]
         kernelViolations synthetic fixture @?= []
         kernelViolations synthetic plantedDependency @?= [StockDependsOnKikanClient "shikigami-core:test-suite shikigami-core-test" "rei-api-client"]
-        assertBool "the refusal names the binding" ("packs/kikan-shikigami-binding" `Text.isInfixOf` renderKernelViolation synthetic (StockDependsOnKikanClient "shikigami-core:library" "danwa-client")),
+        mapM_ (\home -> assertBool ("the refusal names " <> Text.unpack home) (home `Text.isInfixOf` renderKernelViolation synthetic (StockDependsOnKikanClient "shikigami-core:library" "danwa-client"))) ["packs/kikan-shikigami-binding", "packs/danwa-pack", "packs/kafka-intake"],
+      -- A distribution without Kikan composes these packages, so the rule reads
+      -- their tests as well as their libraries. A planted dependency in a test
+      -- suite and a planted import each fail; the binding may do both.
+      testCase "the packs a distribution uses without Kikan name nothing of Kikan's" do
+        (_, inputs) <- readTree
+        assertEqual "the walk found every Kikan-free package" kikanFreePacks [package.name | package <- inputs.outOfCore, package.name `elem` kikanFreePacks]
+        mapM_ (\package -> assertBool (Text.unpack package <> " has test sources in the walk") (any ((("packs/" <> Text.unpack package <> "/test/") `isPrefixOf`) . fst) inputs.kikanFreeImports)) kikanFreePacks
+        let packNamed name testDependencies = OutOfCorePackage name [library "" ["base", "shikigami-core:pack-sdk"], Stanza "test-suite" (name <> "-test") (["base", name] <> testDependencies)]
+            planted = ["kikan-shikigami-binding:test-support", "shomei-client >=0.1", "rei-api-client"]
+        kernelViolations synthetic (fixture {outOfCore = [packNamed "danwa-pack" ["danwa-api"]]}) @?= []
+        kernelViolations synthetic (fixture {outOfCore = [packNamed "danwa-pack" planted]})
+          @?= [KikanFreePackDependsOnKikan "danwa-pack:test-suite danwa-pack-test" dependency | dependency <- ["kikan-shikigami-binding", "shomei-client", "rei-api-client"]]
+        kernelViolations synthetic (fixture {outOfCore = [packNamed "kikan-shikigami-binding" planted]}) @?= []
+        kernelViolations synthetic (fixture {kikanFreeImports = [("packs/danwa-pack/src/DanwaPack.hs", ["Danwa.Client", "Kikan.Shikigami.Binding.Outputs"])]})
+          @?= [KikanFreePackImportsKikan "packs/danwa-pack/src/DanwaPack.hs" "Kikan.Shikigami.Binding.Outputs"],
       testCase "each SDK facade exports exactly its golden list" do
         root <- repositoryRoot
         (policy, _) <- readTree
@@ -548,7 +591,8 @@ tests =
           sdkExports = Map.empty,
           reviewedRoots = Set.fromList ["Agent", "Watchdog", "DanwaConversation"],
           coordinatorImports = [("Shikigami.Coordination.Workflow", ["Shikigami.Coordination.Runtime", "Shikigami.Flow.Decision"])],
-          stockImports = [("shikigami-core/src/Shikigami/Agent/Run.hs", ["Shikigami.Prelude", "Kiroku.Store.Effect"])]
+          stockImports = [("shikigami-core/src/Shikigami/Agent/Run.hs", ["Shikigami.Prelude", "Kiroku.Store.Effect"])],
+          kikanFreeImports = []
         }
     library = Stanza "library"
     goodPack =

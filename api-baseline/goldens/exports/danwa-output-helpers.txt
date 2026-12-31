@@ -1,0 +1,12 @@
+DanwaPack.Outputs DanwaConversationOutput
+DanwaPack.Outputs DanwaConversationOutput.thread
+DanwaPack.Outputs DanwaConversationOutput.topic
+DanwaPack.Outputs DanwaTarget
+DanwaPack.Outputs DanwaTarget.conversationId
+DanwaPack.Outputs DanwaTarget.parentMessageId
+DanwaPack.Outputs danwaApprovalChannel
+DanwaPack.Outputs danwaConversationKind
+DanwaPack.Outputs danwaConversationOutput
+DanwaPack.Outputs danwaOutputErrors
+DanwaPack.Outputs decodeDanwaConversationOutput
+DanwaPack.Outputs inThread

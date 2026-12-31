@@ -332,7 +332,7 @@ cli-bin:
 # Check every registered public surface against its pinned baseline
 # (docs/architecture/api-baseline.md). Run `just schema-pin-check` beside it
 # before merging. Build the checked executables, then link them, first:
-# cabal build api-baseline shikigami shikigami-admin shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding && just cli-bin
+# cabal build api-baseline shikigami shikigami-admin shikigami-local shikigami-machine-admin shikigami-machine shikigami-core kikan-shikigami-binding danwa-pack && just cli-bin
 # The shikigami front door reaches shikigami-admin through build/cli-bin.
 api-baseline *args:
     PATH="{{justfile_directory()}}/build/cli-bin:$PATH" cabal run -v0 api-baseline -- check api-baseline/surfaces.dhall {{args}}

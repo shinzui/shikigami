@@ -150,13 +150,11 @@ no library; each `main` passes its packs to `agentRunRoleInfoWith`, `workerRoleI
 `shikigami-migrations:test-support`; its libraries may not.
 
 `packs/kikan-shikigami` is the distribution for organizational use. It composes the Kikan
-binding and every pack into `kikan-shikigami-worker`, `kikan-shikigami-server`, `kikan-shikigami-scheduler`, `kikan-shikigami-consume-stream`, `kikan-shikigami-consume-events`,
+binding, the Danwa pack and every other pack into `kikan-shikigami-worker`, `kikan-shikigami-server`, `kikan-shikigami-scheduler`, `kikan-shikigami-consume-stream`, `kikan-shikigami-consume-events`,
 `kikan-shikigami-workspace-supervisor` and the `kikan-shikigami` command: the stock front
 door with `agent run` and the administration plane composed with the distribution's packs. The composed roles share the [distribution pack list](../../packs/kikan-shikigami/src-shared/Packs.hs). The two consumers are the only stream consumers there are: their Kafka
-transport and roles are the binding's `intake` library (`Kikan.Shikigami.Binding.Intake`), kept
-apart from the binding so nothing else links a Kafka client, and the record processing they
-hand each delivery to is the kernel's `Shikigami.Trigger.Intake` in `shikigami-workers`
-(plan 135, M5). The admin command also mounts the Kikan service stubs, `stub-kawa` and
+transport and roles are `packs/kafka-intake`, and the record processing they
+hand each delivery to is the kernel's `Shikigami.Trigger.Intake` in `shikigami-workers`. The admin command also mounts the Kikan service stubs, `stub-kawa` and
 `stub-kanmon`, and the `publish-fixture` producer, compiled from `admin/`. Its test suite, `kikan-shikigami-test`, holds what needs composed use cases
 together, such as the watchdog observing work the initiative pack admitted, the Kikan
 outputs delivered through the kernel's publisher, and the stubs.
@@ -166,18 +164,28 @@ services. It is held to the same rule as any pack library (the two SDK component
 light package forbids), and [plan 135](../plans/135-move-the-kikan-service-bindings-out-of-shikigami-core-and-compose-a-kikan-distribution.md)
 moved the Kikan-En authority (M2), the Kikan outputs, their clients, settings and approval
 channels (M3), the Rei objective tracker provider (M4, with its real-Rei qualification
-suite), and the Danwa conversation channel and the Kawa intake (M5) into it from
-`shikigami-core`. The conversation workflow itself stays a kernel primitive; the binding's
-`Kikan.Shikigami.Binding.Conversation` is its Danwa channel. The binding also publishes
+suite) into it from `shikigami-core`. The binding also publishes
 `kikan-shikigami-binding:outputs`, the typed output configurations and directing helpers
-(`toRecipient`, `inThread`) a pack's bodies may import, `kikan-shikigami-binding:intake`, the
-Kafka transport and the two consumer roles (the only library here that links a Kafka client,
-and the only one that may depend on `shikigami-workers`), and
+(`toRecipient`, and the Danwa pack's `inThread`) a pack's bodies may import, and
 `kikan-shikigami-binding:test-support`, its fixtures. The boundary check refuses any stock
 stanza that depends on a Kikan client or stream library and any stock source that imports a
 Kikan module ([ADR-131](../adr/0131-one-kernel-is-composed-two-ways-and-kikan-services-are-bindings.md)).
 `kikan-shikigami flows` lists it under `packs:` with what it contributes; the stock
 `shikigami flows` does not list it.
+
+`packs/danwa-pack` owns Danwa: the `danwa.conversation` output, the preferred `danwa` approval
+channel, the conversation channel that reads Danwa's addressed messages, and the `sinks.danwa`
+settings. The conversation workflow itself stays a kernel primitive. `danwa-pack:outputs` holds
+the typed output a body may import, and `danwa-pack:test-support` its fixtures.
+
+`packs/kafka-intake` owns the Kafka transport and the two consumer roles in one public library,
+`kafka-intake:consumer`. It is the only library that links a Kafka client. It has no main
+library, because it depends on `shikigami-workers`, which a pack's main library may not. A
+distribution builds a consumer executable from a role, a `ConsumerName` and its packs.
+
+Danwa and Kafka need nothing from Kikan, so neither package may name a `kikan-*`, `shomei-*` or
+`rei-*` package or a `Kikan.` module in any stanza. `just kernel-fitness` checks it
+([ADR-156](../adr/0156-danwa-and-the-kafka-intake-are-packages-of-their-own-beside-the-kikan-binding.md)).
 
 `packs/machine-pack` is the *machine pack* (MasterPlan 21,
 [ADR 0135](../adr/0135-machine-daemons-ship-as-a-pack-behind-a-kernel-workspace-site-port.md)).

@@ -1239,6 +1239,18 @@
       },
       "version": "0.1.0.0"
     },
+    "danwa-pack": {
+      "components": [
+        "lib",
+        "lib:outputs"
+      ],
+      "flags": {},
+      "source": {
+        "path": "packs/danwa-pack",
+        "type": "local"
+      },
+      "version": "0.1.0.0"
+    },
     "data-binary-ieee754": {
       "components": [
         "lib"

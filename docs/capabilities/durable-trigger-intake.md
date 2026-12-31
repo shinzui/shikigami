@@ -7,7 +7,7 @@ provider: "mori://shinzui/shikigami"
 status: "shipped"
 stability: "experimental"
 since: "unreleased"
-packages: ["shikigami-core", "shikigami-workers", "shikigami-migrations", "kikan-shikigami-binding", "kikan-shikigami"]
+packages: ["shikigami-core", "shikigami-workers", "shikigami-migrations", "kafka-intake", "kikan-shikigami"]
 interface: ["shikigami-scheduler", "kikan-shikigami-consume-stream", "kikan-shikigami-consume-events", "shikigami admin runs enqueue", "Shikigami.RunJobs", "Shikigami.Trigger.Enqueue"]
 tags: ["durable-trigger-intake"]
 generated:

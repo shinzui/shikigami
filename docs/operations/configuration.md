@@ -171,9 +171,10 @@ and the Kikan distribution's `kikan-shikigami-*`. A stock executable refuses the
 ### Kikan service settings
 
 The Kikan binding (`packs/kikan-shikigami-binding`) owns the endpoints and credentials of
-its outputs and approval channels (plan 135, M3). They keep the keys and variables they had
-as kernel settings, so only an executable composed with the binding (`kikan-shikigami-*`)
-accepts them; a stock executable refuses them as unknown.
+its outputs and approval channel, and the Danwa pack (`packs/danwa-pack`) owns the
+`sinks.danwa` keys. They keep the keys and variables they had as kernel settings. Only an
+executable composed with the pack that owns a key accepts it, as the `kikan-shikigami-*`
+executables do; a stock executable refuses it as unknown.
 
 | Key | Default | Environment | Meaning |
 |---|---|---|---|

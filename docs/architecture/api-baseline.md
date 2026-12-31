@@ -88,7 +88,7 @@ command that existed keeps its name and meaning, and new ones may be added.
 Build what the checks read, then run them from the repository root:
 
 ```sh
-cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding
+cabal build exe:api-baseline exe:shikigami exe:shikigami-admin exe:shikigami-local exe:shikigami-machine-admin exe:shikigami-machine shikigami-core kikan-shikigami-binding danwa-pack
 just cli-bin
 just api-baseline
 ```

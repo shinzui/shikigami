@@ -2,7 +2,7 @@
 
 Date: 2026-11-17
 
-Status: accepted
+Status: accepted. Amended by [ADR 0156](0156-danwa-and-the-kafka-intake-are-packages-of-their-own-beside-the-kikan-binding.md): Danwa and the Kafka intake have packages of their own.
 
 
 ## Context

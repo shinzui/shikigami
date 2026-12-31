@@ -14,6 +14,9 @@ generated:
 Use the Kikan distribution when the result of a run should reach Kawa,
 Kizashi, Rei, Danwa or Kanmon. Declare the destination in `outputs` using
 the binding's [Dhall helpers](../../packs/kikan-shikigami-binding/dhall/Outputs.dhall).
+Danwa has a pack of its own, with the same helper in its
+[Dhall file](../../packs/danwa-pack/dhall/Outputs.dhall), so another distribution can
+compose Danwa without the Kikan services.
 Delivery checks lifecycle, the grant for the output kind and authorization
 for the exact target. For a local report or to understand an empty `outputs`
 list, see [where a run's result goes](outputs.md).

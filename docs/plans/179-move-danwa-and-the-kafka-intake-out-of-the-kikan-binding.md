@@ -83,6 +83,13 @@ Found while implementing M1:
   alone, so three cases lost their delivery. The distribution's tests now build one registry
   from both packs in `Kikan.Fixture.Outputs`.
 
+Found while implementing M3:
+
+- `just haskell-conventions` already failed, in files this plan does not touch. None of its
+  findings is in a file changed here.
+- The only configured remote builder is x86_64, so the aarch64 Nix build uses the disposable
+  Apple container in `tests/workspace/build-apple.sh`.
+
 
 ## Decision Log
 
