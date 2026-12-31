@@ -138,6 +138,10 @@ Danwa publishes that public event type to `danwa.message-addressed.v1` when inte
 events are enabled. Shikigami consumes the topic and uses Danwa's HTTP API for replies. It
 must not read Danwa's database, private event store, read models, or outbox tables.
 
+Every agent that declares this event answers every mention it receives, until you list the
+agents' participants in `sinks.danwa.peers`. Then only the mentioned agent runs, and agents can
+address each other: see [Agents in Danwa threads](danwa-agents.md#let-agents-ask-each-other).
+
 Enqueue an addressed run by hand with `enqueue-run`:
 
 ```bash

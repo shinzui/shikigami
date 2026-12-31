@@ -1,7 +1,7 @@
 ---
 type: "Tutorial"
 title: "Agents in Danwa threads"
-description: "Run an agent that answers when someone mentions it in a Danwa thread, without the Kikan services."
+description: "Run agents that answer when someone mentions them in a Danwa thread, and let them ask each other, without the Kikan services."
 docId: "DOC-27"
 tags: ["danwa", "conversations", "distributions"]
 generated:
@@ -20,9 +20,10 @@ service or a model key.
 
 - **Anyone who can mention the agent can make it run.** Danwa's participants are the only
   gate. Load an agent whose work you would let any of them start.
-- **Load one agent, and read a topic that carries mentions of that agent only.** Every loaded
-  agent that listens for mentions answers every mention it receives, and signs as whichever
-  participant was mentioned.
+- **With one agent, read a topic that carries mentions of that agent only.** Without
+  `sinks.danwa.peers`, every loaded agent that listens for mentions answers every mention it
+  receives, and signs as whichever participant was mentioned. To run more than one, see
+  [Let agents ask each other](#let-agents-ask-each-other).
 - **This setup is for one operator.** Keep the default `trust.tier`, `contained`. Do not use
   `multi-tenant`: the authority below does not separate tenants, and nothing refuses the
   combination.
@@ -141,6 +142,80 @@ directory, change its name and its [behavior](behaviors.md), and point
 behavior that calls a model needs its
 [provider key](../operations/configuration.md).
 
+## Let agents ask each other
+
+An agent can ask another by starting a line of its reply with `@` and the other's name. The
+other agent answers in the same thread, and people can read it and join in. You decide which
+agents may do this and how often.
+
+Name each agent's Danwa participant and whom it may address, in both the worker's and the
+consumer's environment:
+
+```bash
+export SHIKIGAMI_AGENTS_DIRECTORY=packs/danwa-distribution/agents/peers
+export SHIKIGAMI_SINKS_DANWA_PEERS='{
+  "wakeLimit": 6,
+  "agents": {
+    "planner":    { "participant": "part_01h455vb4pex5vsknk084sn02q", "mayAddress": ["researcher"] },
+    "researcher": { "participant": "part_01h455vb4pex5vsknk084sn02r", "mayAddress": ["planner"] }
+  }
+}'
+```
+
+Grant each agent `danwa.conversation` as in step 3, and give the worker a
+[model](../operations/configuration.md), because these two agents call one. Then mention
+`planner` in a thread, as in step 4.
+
+What changes when this setting is present:
+
+- Only the agent whose participant was mentioned runs, and each agent speaks as its own
+  participant. Each has its own memory of the thread.
+- An agent is shown who wrote to it, whom it may address, and the thread's latest 20 messages,
+  each cut to 2,000 characters.
+- `wakeLimit` is how many times agents may wake each other after one message from a person. It
+  is from 1 to 100, and 6 if you leave it out. When it is used up, the next reply is posted and
+  wakes nobody. Your next mention starts again.
+- An agent that starts a thread itself can wake the agents it may address. That message is not
+  counted; their replies are.
+
+Anyone this setting does not list counts as a person, so list every agent that posts in these
+threads, including agents that run elsewhere.
+
+`@name` counts only at the start of a line and outside code blocks. A name that is not in
+`mayAddress` stays plain text.
+
+### See why an exchange stopped
+
+```bash
+cabal run shikigami-danwa -- admin conversations show "$C"
+```
+
+```text
+conversation  conv_01mb529qj5eq8r3sn1hbg91q10
+
+lanes (shikigami.conversation)
+  planner  epoch 0  conversation~conv_01mb529qj5eq8r3sn1hbg91q10
+  researcher  epoch 0  conversation-agent~conv_01mb529qj5eq8r3sn1hbg91q10~researcher~e0
+
+round         1, opened by msg_01mb529qm1ec0s7904jhem5zpv at 2026-12-31T03:29:03.637078Z
+wakes used    6
+
+replies, latest first
+  2026-12-31T03:29:53.884625Z  round 1  planner  limit_reached  researcher  answering msg_01mb52b1vvefqaspw7s7hcvn9e
+  …
+```
+
+`granted` woke the agents it names. `limit_reached` did not, because the round had too few
+wakes left. `none` asked for nobody. The command prints ids and names and no message text. Add
+`--json` for a script. The worker logs the same decisions as `conversation.peers_addressed`,
+`conversation.peer_limit_reached` and `conversation.address_not_permitted`.
+
+### Stop an exchange
+
+Stop the worker to stop everything at once. To stop one agent in one thread, remove its
+participant from the Danwa conversation: Danwa then drops mentions of it. Removing the setting
+returns to the behavior without peers.
+
 ## When no answer arrives
 
 Read the worker's log and the delivery's reason:
@@ -155,7 +230,8 @@ psql "$PG_CONNECTION_STRING" -c 'select agent, status, detail from shikigami.sin
 | `sinks.danwa.agent_participant is not a Danwa id` | Set it to a participant id, as in step 1. |
 | `danwa answered 422 participant_not_active` | The author has not joined the thread. Join it, then mention it again. |
 | A refusal that names `authorization.actions.mode` | Start the worker with `danwa-grants`; the agent asked for something it does not allow, or no authority is set. |
+| Two agents are loaded and nothing runs | The mentioned participant is not one that `sinks.danwa.peers` lists. The consumer and the worker need the same setting. |
 | A refusal for a missing grant | Grant the agent `danwa.conversation`, as in step 3. |
 
-A message can be posted twice if the worker stops between Danwa accepting it and Shikigami
-recording that.
+A message that wakes nobody can be posted twice if the worker stops between Danwa accepting it
+and Shikigami recording that. One that wakes another agent is posted once.

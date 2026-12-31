@@ -20,9 +20,11 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian, getCurrentTime)
 import Keiro.Integration.Event (decodeJsonIntegrationEvent)
 import Keiro.Outbox (OutboxRow (..), listOutbox)
+import Keiro.Workflow.Types (unWorkflowId)
 import Kiroku.Store.Transaction (runTransaction)
 import Shikigami.Agent.Conversation qualified as Conversation
 import Shikigami.Agent.Conversation.Channel (ConversationChannel (..), ConversationChannels, InboundMessage (..), mkConversationChannels, openThreadReaders, withChannelPeers)
+import Shikigami.Agent.Conversation.Inspection (ConversationView (..), LaneView (..), ReplyView (..), RoundView (..), inspectConversation)
 import Shikigami.Agent.Conversation.Lane (Lane (..), LaneScope (..))
 import Shikigami.Agent.Conversation.Peer
 import Shikigami.Agent.Conversation.Round (Reservation (..), WakeDecision (..), reserveWakes)
@@ -139,6 +141,19 @@ tests databaseFixture =
           assertBool "the resume worker finishes the turn" (advanced > 0)
           deliver chat message
           posted chat >>= (@?= [("heartbeat", ["second"])]),
+      testCase "an operator sees the lanes, the round and why the exchange stopped" $
+        withChat databaseFixture everyone \chat -> do
+          let look = runAppIO chat.appEnv (runTransaction (inspectConversation chatConversation)) >>= either (assertFailure . show) pure
+          look >>= (@?= Nothing)
+          say chat person "m-1" 0 "a private question" [first']
+          _ <- exchange chat
+          view <- look >>= maybe (assertFailure "the conversation has lanes") pure
+          [(agentNameText lane.agent, unWorkflowId lane.workflowId, lane.epoch) | lane <- view.lanes]
+            @?= [("heartbeat", "conversation~conv_thread_1", 0), ("second", "conversation-agent~conv_thread_1~second~e0", 0)]
+          view.round @?= Just RoundView {number = 1, wakesUsed = 3, openedBy = Just "m-1", openedAt = Just (at 0)}
+          [(reply.agent, reply.decision, reply.addressed) | reply <- view.replies]
+            @?= [("second", "limit_reached", ["heartbeat"]), ("heartbeat", "granted", ["second"]), ("second", "granted", ["heartbeat"]), ("heartbeat", "granted", ["second"])]
+          assertBool "no message text" (not ("private" `Text.isInfixOf` Text.pack (show (toJSON view)))),
       testCase "a name the operator did not allow wakes nobody and is told" $
         withChat databaseFixture everyone \chat -> do
           writeIORef chat.script (const "@nobody help\n@heartbeat me")

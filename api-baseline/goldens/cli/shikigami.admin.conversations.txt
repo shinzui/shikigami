@@ -1,0 +1,10 @@
+Usage: shikigami admin conversations COMMAND
+
+  Inspect the conversations agents take part in
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  show                     Show each agent's workflow, the round, and why agents
+                           did or did not wake each other

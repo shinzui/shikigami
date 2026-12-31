@@ -1,0 +1,9 @@
+Usage: shikigami admin conversations show CONVERSATION_ID [--json]
+
+  Show each agent's workflow, the round, and why agents did or did not wake each
+  other
+
+Available options:
+  CONVERSATION_ID          the chat service's id, such as conv_...
+  --json                   Emit machine-readable JSON
+  -h,--help                Show this help text

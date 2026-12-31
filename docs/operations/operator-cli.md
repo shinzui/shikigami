@@ -172,6 +172,16 @@ shikigami admin wf list --status running
 `shikigami.agent-run` for agent runs, or the conversation workflow name. Paging
 is by keyset: pass the last row's name and id to `--after NAME ID`.
 
+**"Why did these agents stop answering each other?"** — `conversations show`.
+
+```bash
+shikigami admin conversations show <conversation-id> [--json]
+```
+
+It prints each agent's conversation workflow id and epoch, the round, the wakes used and the
+latest 20 decisions, with ids and names and no message text. See
+[Agents in Danwa threads](../user/danwa-agents.md#see-why-an-exchange-stopped).
+
 **"What happened to this run?"** — `runs show`.
 
 ```bash

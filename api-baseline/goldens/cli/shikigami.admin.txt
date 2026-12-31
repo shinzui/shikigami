@@ -35,6 +35,7 @@ Agents and runs
                            deployment has loaded
   runs                     Inspect an agent run across its keiro workflow and
                            its kioku session, or enqueue one
+  conversations            Inspect the conversations agents take part in
   flows                    List every composed flow with its pack, default-model
                            requirement and decision slots
 

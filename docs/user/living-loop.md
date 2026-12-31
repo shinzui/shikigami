@@ -193,8 +193,9 @@ worker registers no conversation channel. Shikigami only
 uses Danwa's public integration topic and HTTP API in this path. It never reads Danwa's
 database, event store, read models, or outbox tables.
 
-To answer mentions without the Kikan services, use the
-[Danwa distribution](danwa-agents.md).
+To run several agents that can address each other, set `sinks.danwa.peers` for the worker and
+the consumer; it works the same in this distribution. To answer mentions without the Kikan
+services, use the Danwa distribution. [Agents in Danwa threads](danwa-agents.md) covers both.
 
 ## Delegation
 

@@ -124,6 +124,10 @@ configured agent participant, and posts the behavior output. Delivery receipts r
 started conversation across retries. A fresh conversation requires a non-empty topic because
 that stable value is the authorization target available before any Danwa IO.
 
+With `sinks.danwa.peers` set, an agent it lists speaks as its own participant, and a line of its
+message that begins with `@name` wakes that agent if the operator allows it. See
+[Agents in Danwa threads](danwa-agents.md#let-agents-ask-each-other).
+
 ## ChannelEgress — act through Kanmon
 
 ```dhall

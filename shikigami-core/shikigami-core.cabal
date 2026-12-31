@@ -52,6 +52,7 @@ library internal
     Shikigami.Agent.Catalog
     Shikigami.Agent.Conversation
     Shikigami.Agent.Conversation.Channel
+    Shikigami.Agent.Conversation.Inspection
     Shikigami.Agent.Conversation.Lane
     Shikigami.Agent.Conversation.Peer
     Shikigami.Agent.Conversation.Round
@@ -608,6 +609,7 @@ library
     Shikigami.Agent.Catalog,
     Shikigami.Agent.Conversation,
     Shikigami.Agent.Conversation.Channel,
+    Shikigami.Agent.Conversation.Inspection,
     Shikigami.Agent.Conversation.Lane,
     Shikigami.Agent.Conversation.Peer,
     Shikigami.Agent.Conversation.Round,

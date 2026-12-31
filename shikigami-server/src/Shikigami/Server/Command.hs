@@ -88,6 +88,7 @@ import Shikigami.Objective.Tracker.Control.Types (HistoryKind (Proposals, Public
 import Shikigami.Objective.Tracker.Provider (TrackerProviderRegistration)
 import Shikigami.Runtime (registerRuntimeCatalog, runtimeConnectionSettings)
 import Shikigami.Server.Command.Agents (runAgentsList, runAgentsSync)
+import Shikigami.Server.Command.Conversations (runConversationsShow)
 import Shikigami.Server.Command.Directory (DirectoryCheckOptions (..), runDirectoryCheck)
 import Shikigami.Server.Command.EnqueueRun (runEnqueueRun)
 import Shikigami.Server.Command.Executions (runExecutionsInspect)
@@ -294,6 +295,7 @@ adminSubcommandsWith :: [FlowPack] -> [AdminSubcommand]
 adminSubcommandsWith packs =
   [ verb "agents" AgentsAndRuns (agentsInfo packs directorySources),
     verb "runs" AgentsAndRuns (runsInfo directorySources),
+    verb "conversations" AgentsAndRuns conversationsInfo,
     verb "flows" AgentsAndRuns (flowsInfo packs),
     verb "approvals" Authority approvalsInfo,
     verb "publish-root-grants" Authority publicationInfo,
@@ -548,6 +550,18 @@ approvalsInfo =
   info
     (subparser (command "resolve" resolveApprovalInfo) <**> helper)
     (progDesc "Approve or reject pending human approval tokens")
+
+-- | @conversations show \<conversation-id\> [--json]@.
+conversationsInfo :: ParserInfo AdminAction
+conversationsInfo =
+  info
+    (subparser (command "show" showInfo) <**> helper)
+    (progDesc "Inspect the conversations agents take part in")
+  where
+    showInfo =
+      info
+        (((\conversation asJson -> (runConversationsShow (Text.pack conversation) asJson, [])) <$> strArgument (metavar "CONVERSATION_ID" <> help "the chat service's id, such as conv_...") <*> switch (long "json" <> help "Emit machine-readable JSON")) <**> helper)
+        (progDesc "Show each agent's workflow, the round, and why agents did or did not wake each other")
 
 -- | @runs show \<workflow-name\> \<workflow-id\> [--json]@.
 --

@@ -27,6 +27,9 @@ import Keiro.Workflow.Awakeable (AwakeableId, awakeableIdText)
 import Options.Applicative
 import Settei.Env (envSnapshot, environmentSource)
 import Shikigami.Agent.Approval (ApprovalDecision (..))
+import Shikigami.Agent.Conversation.Inspection (ConversationView (..), LaneView (..), ReplyView (..), RoundView (..))
+import Shikigami.Agent.DeclarationValue (declarationCoordinate)
+import Shikigami.Agent.Name (mkAgentName)
 import Shikigami.Agent.Principal (mkAgentPrincipal)
 import Shikigami.App.Config (AppConfig (..), Role (..), defaultAppConfig, environmentBindings, revealSecretText)
 import Shikigami.App.Config.Load (ConfigOptions (..), ConfigRun (..), DiagnosticMode (..), appConfigRun)
@@ -37,10 +40,12 @@ import Shikigami.Execution.Quantity (ResourceAmount, parseResourceAmount)
 import Shikigami.Execution.Resources qualified as Resources
 import Shikigami.Flow.Pack (AdminContext (..), AdminVerb (..), FlowPack (..), noTriggerHooks, parseFlowPackName)
 import Shikigami.Server.Command (AdminGroup (..), AdminSubcommand (..), adminContext, adminGroupTitle, adminInfo, adminInfoWith, adminPrefs, adminSubcommands, adminSubcommandsWith, packVerbNames, repeatedVerbs, reservedVerbs)
+import Shikigami.Server.Command.Conversations (renderConversation)
 import Shikigami.Server.Command.Ops (redactDatabaseUrl)
 import Shikigami.Server.Command.ResolveApproval (resolutionResult, resolveApprovalOptionsParser)
 import Shikigami.Server.Command.Resources (resourceView)
 import Shikigami.StateRevision (StateRevision, parseRevision)
+import Shikigami.Workflow.Identity (checkWorkflowId)
 import System.Directory (findExecutable, removeFile)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -58,6 +63,7 @@ tests =
         fmap (\subcommand -> (subcommand.name, subcommand.group)) adminSubcommands
           @?= [ ("agents", AgentsAndRuns),
                 ("runs", AgentsAndRuns),
+                ("conversations", AgentsAndRuns),
                 ("flows", AgentsAndRuns),
                 ("approvals", Authority),
                 ("publish-root-grants", Authority),
@@ -79,6 +85,31 @@ tests =
             policy = ["--policy", "next.json"]
             grants = ["--grants", "roots.json"]
         map parses [[], policy, grants, policy <> grants] @?= [False, False, False, True],
+      testCase "a conversation is shown with its lanes, its round and why its agents stopped" do
+        let at = UTCTime (fromGregorian 2026 6 27) 0
+            reply agent messageId decision addressed = ReplyView {agent, messageId, round = 2, decision, addressed, decidedAt = at}
+            lane agent epoch workflowId = LaneView {agent = either (error . show) id (mkAgentName agent), workflowId = either (error . show) id (checkWorkflowId workflowId), epoch}
+            view =
+              ConversationView
+                { conversationId = declarationCoordinate "conv_1",
+                  lanes = [lane "planner" 1 "conversation~conv_1~e1", lane "researcher" 0 "conversation-agent~conv_1~researcher~e0"],
+                  round = Just RoundView {number = 2, wakesUsed = 6, openedBy = Just "msg_1", openedAt = Just at},
+                  replies = [reply "planner" "msg_8" "limit_reached" ["researcher"], reply "researcher" "msg_7" "none" []]
+                }
+        Text.lines (renderConversation view)
+          @?= [ "conversation  conv_1",
+                "",
+                "lanes (shikigami.conversation)",
+                "  planner  epoch 1  conversation~conv_1~e1",
+                "  researcher  epoch 0  conversation-agent~conv_1~researcher~e0",
+                "",
+                "round         2, opened by msg_1 at 2026-06-27T00:00:00Z",
+                "wakes used    6",
+                "",
+                "replies, latest first",
+                "  2026-06-27T00:00:00Z  round 2  planner  limit_reached  researcher  answering msg_8",
+                "  2026-06-27T00:00:00Z  round 2  researcher  none  answering msg_7"
+              ],
       testCase "each object-and-verb spelling parses where its earlier spelling does" $
         mapM_
           ( \(new, earlier) -> do
