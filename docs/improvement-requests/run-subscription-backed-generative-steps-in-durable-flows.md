@@ -32,6 +32,12 @@ lets a local operator back a Skill run with a Claude Code or Codex login. It doe
 cover generative steps in a registered Flow on a worker, so it does not implement this
 request.
 
+Audit note (2027-01-01): this request is still proposed.
+[Plan 183](../plans/183-run-queued-agents-on-the-operator-s-claude-code-or-codex-login.md)
+lets a `local-operator` worker answer queued Skills and conversation turns through the
+operator's login. It does not qualify generative steps in a registered Flow, schema
+output or a distinct login failure on run status. Plan 80 still has five open milestones.
+
 ## Problem and current coverage
 
 The consumer's registered review Flow has two stages. A generative step drafts a

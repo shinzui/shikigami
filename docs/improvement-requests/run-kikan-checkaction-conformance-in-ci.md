@@ -4,6 +4,7 @@ title: "Verify composed agent action authorization in CI"
 description: "Gate the owner CI job on the real service and retain the service and fixture revisions."
 status: proposed
 origin: mori://shinzui/kikan
+originPlan: mori://shinzui/kikan/plans/20-re-point-the-conformance-harnesses-at-real-services
 timestamp: "2026-12-03T23:15:51Z"
 requestId: IR-29
 generated:

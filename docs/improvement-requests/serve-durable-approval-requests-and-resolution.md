@@ -2,8 +2,10 @@
 type: Improvement Request
 title: "Serve pending approvals and resolve them once"
 description: "Expose the existing parked workflow and notifier through authorized list and resolution operations."
-status: proposed
+status: in-progress
+targetPlan: docs/plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md
 origin: mori://shinzui/kikan
+originPlan: mori://shinzui/kikan/plans/22-shikigami-serving-surface-api-production-approvals-and-cost-capture-plans
 timestamp: "2026-12-03T23:19:10Z"
 requestId: IR-30
 generated:
@@ -35,6 +37,24 @@ reviews:
 # Serve pending approvals and resolve them once
 
 At a31caeaa, the agent approval workflow, local inbox and CLI already exist. The Kikan binding's `packs/kikan-shikigami-binding/src/Kikan/Shikigami/Binding/Approval.hs` registers both Danwa and Kizashi ask transports. Reuse these adapters and the worker policy. The gateway needs an attributed list of actionable reviews and their deadlines. Use the Kikan project-relative `docs/architecture/evolution/conformance/shikigami/CONTRACT.md` under `mori://shinzui/kikan` (artifact-level URI pending).
+
+## Status
+
+**In progress.** [Plan 172](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md),
+completed on 2026-12-28 under
+[MasterPlan 30](../masterplans/30-expose-agent-operations-for-shikigami-ui-from-observation-through-production-supervision.md),
+delivers the first two criteria on the operations listener. `GET /v1/shikigami/ops/approvals`
+pages the pending reviews an operator may see. Preview and confirmation commands
+approve or reject a review once, with one attributed receipt. The plan records the
+restart, hidden-review, competing-decision, replay, changed-input and timeout cases.
+The 2027-01-01 audit read those results and did not rerun them.
+
+The third criterion is open, and no plan owns it. This repository has no CI job that runs
+the Kikan list/resolve fixture against a native service. The fixture also
+calls the proposed `GET /v1/approvals` and `POST /v1/approvals/{awakeableId}/resolve`
+routes, which the delivered API does not serve, so the two projects must agree on one
+contract first. Callers are identified by operator grants. Shomei verification remains with
+[IR-31](verify-shomei-callers-on-the-agent-and-approval-api.md).
 
 ## Acceptance
 

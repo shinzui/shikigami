@@ -7,6 +7,7 @@ completedAt: "2026-12-27T02:45:34Z"
 targetPlan: docs/plans/160-report-model-usage-and-cost-by-run-and-conversation.md
 resolution: "Plan 160 delivers run and conversation usage, separate reported and estimated amounts and an optional authorized HTTP summary. Live invoice qualification remains with Plan 86."
 origin: mori://shinzui/kikan
+originPlan: mori://shinzui/kikan/plans/22-shikigami-serving-surface-api-production-approvals-and-cost-capture-plans
 timestamp: "2026-12-03T23:19:12Z"
 requestId: IR-32
 generated:

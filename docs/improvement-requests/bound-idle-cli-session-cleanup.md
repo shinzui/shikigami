@@ -2,7 +2,7 @@
 type: Improvement Request
 title: "Bound idle CLI session cleanup in the core suite"
 description: "Make the idle session test reliably observe cleanup or fail within a deadline so unattended verification can finish."
-status: proposed
+status: in-progress
 origin: mori://shinzui/shikigami
 timestamp: "2026-12-27T16:38:58Z"
 requestId: IR-33
@@ -46,3 +46,8 @@ ended at the first turn. It now waits for the idle end event under its existing
 five-second bound, then checks the live set, exact events and directory cleanup.
 Three consecutive runs of the CLI session group passed. The separate fault
 injection and proof of child reaping remain open.
+
+Audit note (2027-01-01): that wait landed in commit `0ae9347e` as a direct fix during
+[plan 166](../plans/166-serve-live-task-graphs-on-the-authenticated-inspection-listener.md),
+which does not own this request. No plan does. The idle case still does not assert that
+the child was reaped, and no test holds cleanup at a barrier, so both criteria stay open.

@@ -4,6 +4,7 @@ title: "Verify Shomei callers on the agent and approval API"
 description: "Bind human and machine requests to verified identities and authorize each addressed operation."
 status: proposed
 origin: mori://shinzui/kikan
+originPlan: mori://shinzui/kikan/plans/22-shikigami-serving-surface-api-production-approvals-and-cost-capture-plans
 timestamp: "2026-12-03T23:19:11Z"
 requestId: IR-31
 generated:
@@ -35,6 +36,17 @@ reviews:
 # Verify Shomei callers on the agent and approval API
 
 At a31caeaa, `shikigami-server/src/Shikigami/Caller/Verifier.hs` supports AuthDisabled and a configured bearer/caller pair. The public agent run route already accepts a request key and returns an existing receipt on replay. Extend inbound verification at that seam. Kanmon is a service caller. Keep this admission distinct from authority for effects performed later by an agent.
+
+## Status
+
+**Proposed; no implementation plan selected.** As of the 2027-01-01 audit, the public API
+still accepts either no authentication or one configured bearer identity, and no inbound
+verifier checks a Shomei issuer, audience, lifetime or signature.
+[Plan 167](../plans/167-serve-a-versioned-operator-contract-and-scoped-live-graphs.md) and
+[plan 172](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md)
+added scoped operator identities and hidden-review filtering on the separate operations
+listener. That is groundwork for the third criterion. Plan 167 keeps this request open
+for its issuer and public API obligations.
 
 ## Acceptance
 

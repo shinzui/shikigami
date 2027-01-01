@@ -22,6 +22,9 @@ which reviewed Shikigami at commit `86f31b08`. Whether it gates the delivered st
 `mori://shinzui/mori/okf/use-cases/concepts/UC-2` is an open maintainer decision recorded in
 `mori://shinzui/mori/plans/283-prove-agent-driven-dependency-upgrades-and-close-uc-2`.
 
+Audit note (2027-01-01): [IR-22](attest-workspace-run-outcomes-in-run-status.md), which this
+request depends on, was completed on 2026-12-26. Publication still has no plan.
+
 ## Problem and current coverage
 
 A workspace run ends with a commit in a private copy under the worker's storage root.

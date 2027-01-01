@@ -2,6 +2,24 @@
 
 ## 2027-01-01
 
+* **Audit**: Reviewed all 38 requests against current plans, source and history at 046a40c0. Now 15 completed, 9 in progress and 14 proposed. There is no bug-report bundle. Recorded plan evidence was read and not rerun.
+
+
+* **Update**: IR-30 status proposed -> in-progress, targetPlan [Plan 172](../plans/172-list-and-resolve-pending-agent-approvals-under-operator-authority.md): the plan delivered criteria 1 and 2 on 2026-12-28. Running the Kikan fixture against a native service in CI remains open.
+
+
+* **Update**: IR-33 status proposed -> in-progress: commit 0ae9347e made the idle test wait for the cleanup event. Proof of child reaping and the stalled-cleanup case remain open, and no plan owns them.
+
+
+* **Links**: Added source plans from `mori://shinzui/kikan`: `mori://shinzui/kikan/plans/20-re-point-the-conformance-harnesses-at-real-services` on IR-29, and `mori://shinzui/kikan/plans/22-shikigami-serving-surface-api-production-approvals-and-cost-capture-plans` on IR-30, IR-31 and IR-32.
+
+
+* **Note**: IR-23, IR-25, IR-28 and IR-31 gain dated audit notes without a status change. `just haskell-conventions` exits 1 again at 046a40c0 with 47 later findings, so IR-28's 2026-12-14 completion stands.
+
+
+* **Note**: `mori improvement-requests validate` still refuses links to plans that Mori has not registered, including the new IR-30 target and the source plans on IR-29 to IR-32. Every linked plan file exists, so the links stay.
+
+
 * **Addition**: IR-37 and IR-38, from `mori://shinzui/shikigami-ui/docs/initial-spec`, section 6.4. IR-37 asks for a record that explains why a peer conversation went quiet, after a [test](../evidence/plan-182/quiet-conversations.md) in which a reader explained four of eight cases. IR-38 asks for conversation reads on the operations API and depends on IR-37.
 
 ## 2026-12-31

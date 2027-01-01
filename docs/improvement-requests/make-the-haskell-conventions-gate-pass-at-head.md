@@ -32,6 +32,12 @@ links:
 resolved the hand-written findings and taught the checker the Keiro 0.26 banner.
 Generated files remain unchanged.
 
+Audit note (2027-01-01): the gate fails again at `046a40c0`, with 47 findings in 12 files.
+They are convention findings in hand-written modules, and the files reported at submission
+are not among them. This is a later regression, so the 2026-12-14 completion stands.
+[FRIC-161](../friction-log/161-the-conventions-check-reports-seven-unrelated-findings-on-the-operator-candidate.md)
+accepted the first seven findings on 2026-12-27. No open request tracks the rest.
+
 ## Context at submission
 
 `just haskell-conventions` runs `tools/style/check_haskell.py` over the whole
