@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2027-01-01
+
+* **Addition**: IR-37 and IR-38, from `mori://shinzui/shikigami-ui/docs/initial-spec`, section 6.4. IR-37 asks for a record that explains why a peer conversation went quiet, after a [test](../evidence/plan-182/quiet-conversations.md) in which a reader explained four of eight cases. IR-38 asks for conversation reads on the operations API and depends on IR-37.
+
 ## 2026-12-31
 
 * **Addition**: IR-34, IR-35 and IR-36, from the first console screen in `mori://shinzui/shikigami-ui/okf/designs/concepts/BRIEF-1`. They ask for a way back to a run after its reference expires, a link from a waiting run to its review, and the start, attempt and evidence source of a wait.

@@ -16,6 +16,11 @@ provenance:
       at: 2026-12-31T04:48:45Z
       mode: "update"
       note: "Added Milestone 3: admin conversations show lists failed turns from a new table"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2027-01-01T20:33:36Z
+      mode: "update"
+      note: "Live run confirmed the silent failure and the dead thread; linked IR-37 for what this plan does not cover"
 ---
 
 # Tell the thread and the operator when a conversation turn fails
@@ -83,7 +88,13 @@ endpoint, mention the agent again in the same thread, and its answer arrives.
 
 ## Surprises & Discoveries
 
-(None yet.)
+- On 2027-01-01, before any milestone started, a live run confirmed both effects this plan
+  describes ([evidence](../evidence/plan-182/quiet-conversations.md)). A refused model connection
+  left only `worker.conversation.accepted` in the log. After the model was repaired, the next
+  message in the same thread was dead-lettered with `ExecutionOutputInvalid`.
+- The same run showed quiet conversations that this plan does not explain: a wake that was
+  granted while the worker was stopped, and a peer name that was refused.
+  [IR-37](../improvement-requests/show-why-a-peer-conversation-went-quiet.md) asks for those.
 
 
 ## Decision Log
